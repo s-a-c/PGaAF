@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -45,7 +45,9 @@ None
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
 - **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)
+- **Ratatui TUI Wire Contract (Wave 2)**: [Ratified Ratatui TUI Contract](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#3-ratified-ratatui-tui-contract)
 - **Rejection Gate (Gates 1–5)**: [Five-Gate Mechanical Rejection Gate](0502-axiom-core-rejection-gate-and-workspace-dag.md#62-five-gate-mechanical-rejection-gate)
+- **Server-Driven Hypermedia Web UI (Wave 2)**: [Ratified Wave 2 Web UI Contract](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#2-ratified-wave-2-web-ui-contract)
 - **Session Context Binding (`is_trusted_pooled_session`)**: [Dual-Path is_trusted_pooled_session() Contract](0504-gather-decide-commit-abi-and-outbox-rls.md#64-dual-path-istrustedpooledsession-contract)
 - **Sidecar Migration Table (`migration_staging`)**: [Four-Phase NOT NULL Sidecar Migration Protocol](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#64-four-phase-not-null-sidecar-migration-protocol)
 - **Static SQL 3VL Linter (`sqlparser`)**: [Static SQL 3VL Linter and Two-Stage Routine Verification](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#63-static-sql-3vl-linter-and-two-stage-routine-verification)
