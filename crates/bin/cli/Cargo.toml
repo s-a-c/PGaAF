@@ -5,6 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-pgaaf-foundation = { path = "../../foundation" }
 pgaaf-surface-cli = { path = "../../surfaces/cli" }
 pgaaf-surface-tui = { path = "../../surfaces/tui" }

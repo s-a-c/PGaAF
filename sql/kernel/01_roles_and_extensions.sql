@@ -5,6 +5,10 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS plpgsql_check;
 
 DO $$
+DECLARE
+    v_gateway_pw text := NULLIF(pg_catalog.current_setting('pgaaf.gateway_password', true), '');
+    v_worker_pw text := NULLIF(pg_catalog.current_setting('pgaaf.worker_password', true), '');
+    v_operator_pw text := NULLIF(pg_catalog.current_setting('pgaaf.operator_password', true), '');
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'pgaaf_migration_owner') THEN
         CREATE ROLE pgaaf_migration_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
@@ -15,18 +19,39 @@ BEGIN
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'pgaaf_gateway_role') THEN
-        CREATE ROLE pgaaf_gateway_role LOGIN PASSWORD 'pgaaf_gateway_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+        IF v_gateway_pw IS NULL THEN
+            RAISE EXCEPTION 'Missing session setting pgaaf.gateway_password for pgaaf_gateway_role creation';
+        END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE ROLE pgaaf_gateway_role LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS',
+            v_gateway_pw
+        );
+    ELSIF v_gateway_pw IS NOT NULL THEN
+        EXECUTE pg_catalog.format('ALTER ROLE pgaaf_gateway_role WITH PASSWORD %L', v_gateway_pw);
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'pgaaf_outbox_worker') THEN
-        CREATE ROLE pgaaf_outbox_worker LOGIN PASSWORD 'pgaaf_worker_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+        IF v_worker_pw IS NULL THEN
+            RAISE EXCEPTION 'Missing session setting pgaaf.worker_password for pgaaf_outbox_worker creation';
+        END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE ROLE pgaaf_outbox_worker LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS',
+            v_worker_pw
+        );
+    ELSIF v_worker_pw IS NOT NULL THEN
+        EXECUTE pg_catalog.format('ALTER ROLE pgaaf_outbox_worker WITH PASSWORD %L', v_worker_pw);
     END IF;
 
     IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'pgaaf_direct_operator') THEN
-        CREATE ROLE pgaaf_direct_operator LOGIN PASSWORD 'pgaaf_operator_pw'
-            NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+        IF v_operator_pw IS NULL THEN
+            RAISE EXCEPTION 'Missing session setting pgaaf.operator_password for pgaaf_direct_operator creation';
+        END IF;
+        EXECUTE pg_catalog.format(
+            'CREATE ROLE pgaaf_direct_operator LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS',
+            v_operator_pw
+        );
+    ELSIF v_operator_pw IS NOT NULL THEN
+        EXECUTE pg_catalog.format('ALTER ROLE pgaaf_direct_operator WITH PASSWORD %L', v_operator_pw);
     END IF;
 END
 $$;

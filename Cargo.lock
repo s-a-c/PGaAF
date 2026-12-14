@@ -427,7 +427,6 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 name = "pgaaf-bin-cli"
 version = "0.1.0"
 dependencies = [
- "pgaaf-foundation",
  "pgaaf-surface-cli",
  "pgaaf-surface-tui",
 ]
@@ -445,7 +444,6 @@ name = "pgaaf-bin-gateway"
 version = "0.1.0"
 dependencies = [
  "pgaaf-decision-ledgerdesk",
- "pgaaf-foundation",
  "pgaaf-strata",
  "pgaaf-surface-a2ui",
  "pgaaf-surface-http",
@@ -510,8 +508,6 @@ version = "0.1.0"
 dependencies = [
  "deadpool-postgres",
  "pgaaf-core-axioms",
- "tokio",
- "tokio-postgres",
 ]
 
 [[package]]

@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
 use futures_util::future::poll_fn;
-use pgaaf_conformance::{primary_dsn, standby_dsn};
+use pgaaf_conformance::{
+    gateway_password, operator_password, primary_dsn, standby_dsn, worker_password,
+};
 use pgaaf_core_axioms::{CausalToken, PgLsn, ReadRoute};
 use pgaaf_strata::format_wait_for_lsn;
 use std::path::PathBuf;
@@ -47,7 +49,7 @@ async fn connect(dsn: &str) -> Client {
 }
 
 async fn create_ephemeral_db() -> String {
-    let suffix = &Uuid::new_v4().simple().to_string()[..12];
+    let suffix = &Uuid::now_v7().simple().to_string()[..12];
     let db_name = format!("pgaaf_t2_{suffix}");
     let admin = connect(&primary_dsn()).await;
     admin
@@ -61,6 +63,13 @@ async fn create_ephemeral_db() -> String {
     let s3 = std::fs::read_to_string(dir.join("03_ledgerdesk_reference.sql")).expect("03");
 
     let db_client = connect(&dsn_for_db(&primary_dsn(), &db_name)).await;
+    db_client
+        .execute(
+            "SELECT set_config('pgaaf.gateway_password', $1, false), set_config('pgaaf.worker_password', $2, false), set_config('pgaaf.operator_password', $3, false)",
+            &[&gateway_password(), &worker_password(), &operator_password()],
+        )
+        .await
+        .expect("configure role password settings");
     db_client.batch_execute(&s1).await.expect("apply 01");
     db_client.batch_execute(&s2).await.expect("apply 02");
     db_client.batch_execute(&s3).await.expect("apply 03");
@@ -85,12 +94,12 @@ async fn a4_outbox_skip_locked_concurrent_lease_ack_and_dlq() {
     let gw = connect(&dsn_for_role(
         &primary_dsn(),
         "pgaaf_gateway_role",
-        "pgaaf_gateway_pw",
+        &gateway_password(),
         &db,
     ))
     .await;
 
-    let tenant = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
     gw.batch_execute("BEGIN;").await.expect("begin");
     gw.execute(
         "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",
@@ -119,7 +128,7 @@ async fn a4_outbox_skip_locked_concurrent_lease_ack_and_dlq() {
     let worker_dsn = dsn_for_role(
         &primary_dsn(),
         "pgaaf_outbox_worker",
-        "pgaaf_worker_pw",
+        &worker_password(),
         &db,
     );
     let w1 = connect(&worker_dsn).await;
@@ -232,7 +241,7 @@ async fn a6_listen_notify_policy_epoch_invalidation() {
         .expect("listen");
 
     let writer = connect(&listen_dsn).await;
-    let tenant = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
     writer
         .execute(
             "INSERT INTO runtime.principal_bindings (tenant_id, principal_id, db_role, role_name)
@@ -266,12 +275,12 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     let gw_primary = connect(&dsn_for_role(
         &primary_dsn(),
         "pgaaf_gateway_role",
-        "pgaaf_gateway_pw",
+        &gateway_password(),
         &db,
     ))
     .await;
 
-    let tenant = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
     gw_primary.batch_execute("BEGIN;").await.expect("begin");
     gw_primary
         .execute(
@@ -344,7 +353,7 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     let gw_standby = connect(&dsn_for_role(
         &standby_dsn(),
         "pgaaf_gateway_role",
-        "pgaaf_gateway_pw",
+        &gateway_password(),
         &db,
     ))
     .await;
@@ -395,12 +404,12 @@ async fn pg19_online_repack_concurrently() {
     let gw = connect(&dsn_for_role(
         &primary_dsn(),
         "pgaaf_gateway_role",
-        "pgaaf_gateway_pw",
+        &gateway_password(),
         &db,
     ))
     .await;
 
-    let tenant = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
     gw.batch_execute("BEGIN;").await.expect("begin");
     gw.execute(
         "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",

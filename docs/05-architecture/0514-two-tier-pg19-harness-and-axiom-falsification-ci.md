@@ -6,7 +6,7 @@ tags: [architecture, postgres19, ci, testing, axioms, ledgerdesk]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0598]
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0515, docs/0598]
 ---
 
 # Two-Tier Live PG 19 Test Harness and Axiom Falsification CI
@@ -134,4 +134,5 @@ GitHub Actions (`.github/workflows/ci.yml`) runs two jobs:
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Wave 2 Server-Driven Hypermedia Web UI and Ratatui TUI](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md)
+- Next: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -11,5 +11,5 @@ pub fn exit_code_for_error(err: &ProblemDetails) -> i32 {
 }
 
 pub fn accepts_envelope(env: &SurfaceEnvelope) -> bool {
-    env.surface == surface_id()
+    env.targets(surface_id())
 }

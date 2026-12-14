@@ -272,7 +272,7 @@ Mandatory MCP `2026-07-28` rules:
 | --- | --- | --- | --- |
 | **Table** | `desk.work_item` | `(tenant_id, work_item_id)` PK, `title desk.work_title NOT NULL`, `status desk.work_status NOT NULL`, `assignee_id uuid NOT NULL`, `ledger_seq bigint NOT NULL`, `FORCE RLS` | `A1`, `A2`, `A3` |
 | **Table** | `desk.resource_reservation` | `PRIMARY KEY (tenant_id, resource_id, reserved_during WITHOUT OVERLAPS)` via `btree_gist 1.9`, `FORCE RLS` | `A1`, `A2`, `A8` |
-| **Ledger** | `desk.work_item_fact` | `PARTITION BY RANGE (recorded_at)`, per-leaf `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE OR TRUNCATE FOR EACH STATEMENT` trigger (`P0007`) | `A3` |
+| **Ledger** | `desk.work_item_fact` | `PARTITION BY RANGE (recorded_at)`, per-leaf `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` triggers (`P0007`) | `A3` |
 | **Sidecar** | `migration_staging.work_item__priority` | 1:1 PK `NOT NULL` sidecar exercising four-phase expand, backfill, shadow swap, and rollback (`0508` §6.4) | `A3` |
 | **Command** | `desk.create_work_item` | `mcp_tier = 'core'`, `idempotent = true`, pure Rust `Decide` + `ON CONFLICT DO SELECT` | `A4`, `A5` |
 | **Command** | `desk.assign_work_item` | `mcp_tier = 'core'`, emits `OutboxIntent` (`notify_assignee`), derived `Task` linked to `desk.work_item_assigned` | `A4`, `A5` |

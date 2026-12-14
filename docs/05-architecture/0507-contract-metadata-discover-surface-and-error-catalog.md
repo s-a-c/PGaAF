@@ -400,6 +400,13 @@ CREATE POLICY contract_metadata_visibility ON runtime.contract_metadata
         cardinality(required_roles) = 0
         OR required_roles && runtime.caller_roles()
     );
+
+-- Required under FORCE ROW LEVEL SECURITY so pgaaf_migration_owner can seed contracts (0514 §5, 0515 §4.2).
+CREATE POLICY contract_metadata_migration_owner ON runtime.contract_metadata
+    FOR ALL
+    TO pgaaf_migration_owner
+    USING (true)
+    WITH CHECK (true);
 ```
 
 ### 5.3. Contract Realization View and Discovery Function

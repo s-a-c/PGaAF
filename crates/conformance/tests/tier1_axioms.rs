@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_conformance::primary_dsn;
+use pgaaf_conformance::{gateway_password, operator_password, primary_dsn, worker_password};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use tokio_postgres::{Client, NoTls};
@@ -121,6 +121,12 @@ async fn ensure_tier1_work_db() -> String {
             .expect("create template db");
 
         let tmpl = connect(&dsn_for_db(&admin_dsn, TEMPLATE_DB)).await;
+        tmpl.execute(
+            "SELECT set_config('pgaaf.gateway_password', $1, false), set_config('pgaaf.worker_password', $2, false), set_config('pgaaf.operator_password', $3, false)",
+            &[&gateway_password(), &worker_password(), &operator_password()],
+        )
+        .await
+        .expect("configure role password settings");
         tmpl.batch_execute(&s1).await.expect("apply 01_roles");
         tmpl.batch_execute(&s2).await.expect("apply 02_runtime");
         tmpl.batch_execute(&s3).await.expect("apply 03_ledgerdesk");
@@ -167,11 +173,11 @@ async fn ensure_tier1_work_db() -> String {
 #[tokio::test]
 async fn a1_temporal_without_overlaps_rejects_overlap_with_23p01() {
     let _ = ensure_tier1_work_db().await;
-    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", "pgaaf_gateway_pw", WORK_DB);
+    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
     let client = connect(&gw_dsn).await;
 
-    let tenant = Uuid::new_v4();
-    let resource = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
+    let resource = Uuid::now_v7();
 
     client.batch_execute("BEGIN; SAVEPOINT sp_a1;").await.expect("begin");
     client
@@ -267,10 +273,10 @@ async fn a2_rls_force_zero_worker_tables_pinned_search_path_and_spoof_blocked() 
     assert_eq!(unpinned, 0, "every SECURITY DEFINER must pin search_path=pg_catalog, pg_temp");
 
     // 4. Tenant isolation & direct-operator set_config spoof blocked
-    let tenant_a = Uuid::new_v4();
-    let tenant_b = Uuid::new_v4();
+    let tenant_a = Uuid::now_v7();
+    let tenant_b = Uuid::now_v7();
 
-    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", "pgaaf_gateway_pw", WORK_DB);
+    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
     let gw = connect(&gw_dsn).await;
     gw.batch_execute("BEGIN; SAVEPOINT sp_a2;").await.expect("begin");
     gw.execute(
@@ -310,7 +316,7 @@ async fn a2_rls_force_zero_worker_tables_pinned_search_path_and_spoof_blocked() 
     let op_dsn = dsn_for_role(
         &primary_dsn(),
         "pgaaf_direct_operator",
-        "pgaaf_operator_pw",
+        &operator_password(),
         WORK_DB,
     );
     let op = connect(&op_dsn).await;
@@ -415,8 +421,8 @@ async fn a3_ledger_immutability_replica_role_not_null_and_negative_control() {
 
     // 4. Even superuser under session_replication_role = replica hits P0007
     admin.batch_execute("BEGIN; SAVEPOINT sp_rep;").await.expect("begin rep");
-    let tenant = Uuid::new_v4();
-    let wi = Uuid::new_v4();
+    let tenant = Uuid::now_v7();
+    let wi = Uuid::now_v7();
     admin
         .execute(
             "INSERT INTO desk.work_item_fact (tenant_id, work_item_id, event_type, payload, occurred_at)
@@ -460,11 +466,11 @@ async fn a3_ledger_immutability_replica_role_not_null_and_negative_control() {
 #[tokio::test]
 async fn a4_on_conflict_do_select_idempotency_and_p0010_conflict() {
     let _ = ensure_tier1_work_db().await;
-    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", "pgaaf_gateway_pw", WORK_DB);
+    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
     let gw = connect(&gw_dsn).await;
 
-    let tenant = Uuid::new_v4();
-    let idem_key = format!("idem-{}", Uuid::new_v4());
+    let tenant = Uuid::now_v7();
+    let idem_key = format!("idem-{}", Uuid::now_v7());
 
     gw.batch_execute("BEGIN; SAVEPOINT sp_a4;").await.expect("begin");
     gw.execute(
@@ -564,7 +570,7 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_and_pruned_error_catalog() 
     );
 
     // 3. discover_surface('mcp', 3, 'core') <= 4,000 tokens
-    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", "pgaaf_gateway_pw", WORK_DB);
+    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
     let gw = connect(&gw_dsn).await;
     let payload: serde_json::Value = gw
         .query_one("SELECT runtime.discover_surface('mcp', 3, 'core')", &[])

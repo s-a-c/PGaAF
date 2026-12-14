@@ -118,7 +118,7 @@ Milestone `M0` locked the eight axioms (`A1`–`A8`), the `Gather-Decide-Commit`
 
 ### 4.5. Native PG 19 Feature Target, Partitioned Ledger Triggers, and Idempotency Boundary DDL (q5)
 
-**Decision:** **Option A — Emit verified PG 19.0 primitives directly (`ON CONFLICT DO SELECT`, `base64url`, `error_on_null()`, `VIRTUAL` generated columns, `WITHOUT OVERLAPS`, `FOREIGN KEY ... PERIOD`, `BEGIN ATOMIC`, and `REPACK (CONCURRENTLY)` in `dba-ops`). Generate `runtime.ensure_ledger_partition()` attaching `BEFORE UPDATE OR DELETE OR TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` on every leaf partition. Probe the 7-day rolling partition window inside `Commit` before `ON CONFLICT DO SELECT` on `runtime.command_idempotency`.**
+**Decision:** **Option A — Emit verified PG 19.0 primitives directly (`ON CONFLICT DO SELECT`, `base64url`, `error_on_null()`, `VIRTUAL` generated columns, `WITHOUT OVERLAPS`, `FOREIGN KEY ... PERIOD`, `BEGIN ATOMIC`, and `REPACK (CONCURRENTLY)` in `dba-ops`). Generate `runtime.ensure_ledger_partition()` attaching `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` on every leaf partition (`0514` §5, `0515` §4.2). Probe the 7-day rolling partition window inside `Commit` before `ON CONFLICT DO SELECT` on `runtime.command_idempotency`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -327,7 +327,7 @@ Mandatory protocol rules:
 
 ### 6.5. Partitioned A3 Ledger Triggers, Idempotency Boundary DDL, and Apply Contract
 
-1. **Per-leaf `A3` statement triggers (`0319` §5.2):** PostgreSQL does not clone `FOR EACH STATEMENT` triggers onto child partitions. `Forma` generates `runtime.ensure_ledger_partition(p_parent regclass, p_from timestamptz, p_to timestamptz)` which creates the range partition AND attaches `BEFORE UPDATE OR DELETE OR TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` directly on the new leaf partition.
+1. **Per-leaf `A3` immutability triggers (`0319` §5.2, `0514` §5, `0515` §4.2):** Parent-targeted DML on partitioned ledgers does not fire statement-level `BEFORE UPDATE OR DELETE` triggers on leaf partitions, and PostgreSQL does not clone `FOR EACH STATEMENT` triggers onto child partitions. `Forma` generates `runtime.ensure_ledger_partition(p_parent regclass, p_from timestamptz, p_to timestamptz)` which creates the range partition AND attaches `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` directly on the new leaf partition. (M2 codegen MUST also incorporate the dual `BIGINT` identity PK + `pg_catalog.uuidv7()` external ID contract in `0515` §4.6 and the composite `(tenant_id, app_instance_id)` `FORCE RLS` + subscription quota contract in `0515` §4.7.)
 2. **Idempotency 7-day rolling probe (`0504` §8):** Because `runtime.command_idempotency` partitions by `created_at`, generated `Commit` routines first probe `(tenant_id, aggregate_key, idempotency_key)` with `created_at >= clock_timestamp() - interval '7 days'`. If a row exists across a midnight partition boundary, `Commit` compares `request_sha256` (returning the stored receipt or raising `P0010`) before executing `INSERT ... ON CONFLICT DO SELECT` into the current partition.
 3. **Migration ledger (`runtime.schema_migrations`):** `crates/bin/dba-ops migrate apply` records every applied `FormaPackage` in an append-only `NOT NULL` table owned by `pgaaf_migration_owner`:
 
@@ -345,7 +345,7 @@ CREATE TABLE runtime.schema_migrations (
 ## 7. Verified Facts
 
 - PostgreSQL 19.0 live-verified `ON CONFLICT DO SELECT`, `encode(..., 'base64url')`, `error_on_null()`, `REPACK (CONCURRENTLY)`, `WITHOUT OVERLAPS`, `btree_gist 1.9`, and `plpgsql_check v2.11.1`, while reverting `SQL/PGQ`, `FOR PORTION OF`, `MERGE/SPLIT PARTITIONS`, `pg_get_*_ddl()`, and online checksum toggling ([0307-pg19-server-only-relational-invariants.md](../03-research/0307-pg19-server-only-relational-invariants.md) §2).
-- PostgreSQL clones `FOR EACH ROW` triggers to child partitions but does NOT clone `FOR EACH STATEMENT` triggers ([0319-gateway-semaphore-listen-and-causal-routing.md](../03-research/0319-gateway-semaphore-listen-and-causal-routing.md) §5.2).
+- PostgreSQL clones `FOR EACH ROW` triggers to child partitions, does NOT clone `FOR EACH STATEMENT` triggers ([0319-gateway-semaphore-listen-and-causal-routing.md](../03-research/0319-gateway-semaphore-listen-and-causal-routing.md) §5.2), and requires `FOR EACH ROW` leaf triggers to intercept parent-targeted `UPDATE`/`DELETE` on partitioned ledgers ([0514-two-tier-pg19-harness-and-axiom-falsification-ci.md](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md) §5).
 - `0502` `A7` requires `crates/forma` and `crates/decisions/*` to remain sibling library crates under `crates/core-axioms` ([0502-axiom-core-rejection-gate-and-workspace-dag.md](0502-axiom-core-rejection-gate-and-workspace-dag.md) §6.3).
 
 ## 8. Mechanical Falsification and CI Gates
@@ -357,7 +357,7 @@ CREATE TABLE runtime.schema_migrations (
 | Routine verification split | Tier 1 | All `LANGUAGE sql` routines register `pg_depend` links via `BEGIN ATOMIC`, and `plpgsql_check` reports zero errors on all `LANGUAGE plpgsql` routines. |
 | Zero-orphan catalog gate | Tier 1 | `COUNT(runtime.contract_metadata) = COUNT(runtime.v_contract_realization)` after `dba-ops migrate apply`. |
 | Continuous `NOT NULL` sidecar gate | Tier 1 | Across all four sidecar phases, `pg_attribute.attnotnull = true` and `convalidated = true` hold on 100% of domain and `migration_staging` columns. |
-| Per-leaf partition trigger gate | Tier 1 | Every `pg_class` row with `relispartition = true` under an `A3` ledger holds an `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE OR TRUNCATE` statement trigger. |
+| Per-leaf partition trigger gate | Tier 1 | Every `pg_class` row with `relispartition = true` under an `A3` ledger holds `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` triggers. |
 | Midnight idempotency boundary test | Tier 2 | Replaying an `idempotency_key` across two adjacent daily partitions returns the original receipt with zero duplicate facts and raises `P0010` on payload mismatch. |
 
 ## 9. Risks

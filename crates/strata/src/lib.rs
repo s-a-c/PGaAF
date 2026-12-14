@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use deadpool_postgres::{PoolConfig, RecyclingMethod};
+use deadpool_postgres::{ManagerConfig, PoolConfig, RecyclingMethod};
 use pgaaf_core_axioms::PgLsn;
 
 /// Returns a `deadpool-postgres` recycling policy that always resets session state (`RESET ALL`).
@@ -8,6 +8,14 @@ pub fn clean_recycling_method() -> RecyclingMethod {
     RecyclingMethod::Clean
 }
 
+/// Returns a `deadpool-postgres` manager configuration pinned to `RecyclingMethod::Clean`.
+pub fn clean_manager_config() -> ManagerConfig {
+    ManagerConfig {
+        recycling_method: clean_recycling_method(),
+    }
+}
+
+/// Returns a `deadpool-postgres` pool sizing configuration with the requested `max_size`.
 pub fn clean_pool_config(max_size: usize) -> PoolConfig {
     PoolConfig::new(max_size)
 }

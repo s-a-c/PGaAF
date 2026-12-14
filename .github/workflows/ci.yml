@@ -13,6 +13,9 @@ jobs:
       PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
       PGAAF_PRIMARY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55432/postgres
       PGAAF_STANDBY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55433/postgres
+      PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
+      PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
+      PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -26,10 +29,11 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test --package pgaaf-conformance --test static_dag_and_purity
 
-      - name: Supply-chain and License Audit (cargo-deny)
+      - name: Supply-chain and License Audit (cargo-deny headless)
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --exclude pgaaf-surface-desktop-slint
 
       - name: Build PG 19 + plpgsql_check image
         run: |
@@ -64,3 +68,8 @@ jobs:
           components: clippy
       - name: Check Slint surface crate in isolation
         run: cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings
+
+      - name: Supply-chain and License Audit (cargo-deny workspace)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

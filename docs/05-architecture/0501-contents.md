@@ -6,7 +6,7 @@ tags: [architecture, documentation, contents]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -38,4 +38,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 5. [Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md) — Normative Wave 1 OAuth 2.1 Bearer auth, HTTP/OpenAPI 3.1, CLI `clap` dispatch, Core MCP `2026-07-28` (`stdio` + Streamable HTTP, `<= 4,000` tokens), and the `LedgerDesk` reference domain (`S-1005`).
 6. [Wave 2 Server-Driven Hypermedia Web UI and Ratatui TUI](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md) — Ratified Wave 2 `axum` + `maud` Variant A hypermedia contract (`<= 2 KB` inline SSE swapper, zero JS bundler) and responsive wrapped `ratatui` TUI (`S-1006`).
 7. [Two-Tier Live PG 19 Test Harness and Axiom Falsification CI](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md) — Ratified 17-crate Cargo workspace, two-node PostgreSQL 19.0 primary and streaming standby Docker Compose harness, and executable `A1`–`A8` falsification suites (`S-1003`).
-8. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+8. [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md) — Ratified reconciliation decisions across Linear `I-2`, `docs/05-architecture/`, live M1 code, EGM contracts, local Postgres.app Tier 1, dual `BIGINT` + `uuidv7()` keys, and composite `(tenant_id, app_instance_id)` multi-instance tenancy (`S-1008`).
+9. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

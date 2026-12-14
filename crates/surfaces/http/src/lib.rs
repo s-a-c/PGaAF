@@ -11,5 +11,5 @@ pub fn http_status_for_error(err: &ProblemDetails) -> u16 {
 }
 
 pub fn accepts_envelope(env: &SurfaceEnvelope) -> bool {
-    env.surface == surface_id()
+    env.targets(surface_id())
 }

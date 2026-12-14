@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -30,18 +30,21 @@ None
 
 ## 2. Topic Index
 
+- **Alignment and Reconciliation Decisions (`q1`–`q8`)**: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md#4-locked-decisions)
 - **Axiom Core (`A1`–`A8`)**: [Normative Eight-Axiom Core (A1-A8)](0502-axiom-core-rejection-gate-and-workspace-dag.md#61-normative-eight-axiom-core-a1-a8)
 - **Cargo Workspace Crate DAG**: [Single Cargo Workspace Crate DAG and CI Partition](0502-axiom-core-rejection-gate-and-workspace-dag.md#63-single-cargo-workspace-crate-dag-and-ci-partition)
 - **CLI Dynamic Dispatch (`clap`)**: [CLI Dynamic Dispatch and Deterministic Exit Codes](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#65-cli-dynamic-dispatch-and-deterministic-exit-codes)
 - **Command Idempotency (`ON CONFLICT DO SELECT`)**: [Commit Precondition Check and Command Idempotency DDL](0504-gather-decide-commit-abi-and-outbox-rls.md#62-commit-precondition-check-and-command-idempotency-ddl)
 - **Contract Metadata and Derived Projections**: [Contract Metadata Table and FORCE RLS](0507-contract-metadata-discover-surface-and-error-catalog.md#52-contract-metadata-table-and-force-rls)
 - **Core MCP `2026-07-28` (`<= 4,000` Tokens)**: [Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#63-core-mcp-2026-07-28-transports-and-two-tier-tool-discovery)
+- **Dual `BIGINT` + `uuidv7()` Keys**: [Entity Key Strategy: Dual BIGINT PK + Universal UUIDv7 (q7)](0515-alignment-and-reconciliation-decisions.md#46-entity-key-strategy-dual-bigint-pk--universal-uuidv7-q7)
 - **Error Catalog (Pruned v3 `RFC 9457`)**: [Pruned v3 Error Catalog DDL and Mapping Table](0507-contract-metadata-discover-surface-and-error-catalog.md#54-pruned-v3-error-catalog-ddl-and-mapping-table)
 - **Forma Dual Codegen (`FormaIR` / `FormaPackage`)**: [Dual PG 19 DDL and Rust DecisionSlice Projection](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#62-dual-pg-19-ddl-and-rust-decisionslice-projection)
 - **Gather-Decide-Commit ABI**: [Rust Gather-Decide-Commit ABI](0504-gather-decide-commit-abi-and-outbox-rls.md#61-rust-gather-decide-commit-abi)
 - **Headless CI Partition (`default-members`)**: [A8 Headless CI Partitioning and cargo-deny Governance (q4)](0502-axiom-core-rejection-gate-and-workspace-dag.md#44-a8-headless-ci-partitioning-and-cargo-deny-governance-q4)
 - **HTTP/OpenAPI 3.1 and Causal Headers**: [HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#62-httpopenapi-31-routes-causal-headers-and-cli-persistence)
 - **LedgerDesk Reference Domain (`A1`–`A8`)**: [LedgerDesk Minimal Reference Domain Schema](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#64-ledgerdesk-minimal-reference-domain-schema)
+- **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
 - **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)

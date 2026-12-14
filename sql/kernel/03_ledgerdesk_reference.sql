@@ -27,19 +27,7 @@ CREATE TABLE desk.work_item (
     PRIMARY KEY (tenant_id, work_item_id)
 );
 
-ALTER TABLE desk.work_item ENABLE ROW LEVEL SECURITY;
-ALTER TABLE desk.work_item FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY work_item_tenant_isolation ON desk.work_item
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('desk.work_item'::regclass, 'work_item_tenant_isolation');
 
 GRANT SELECT ON TABLE desk.work_item TO pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item TO pgaaf_kernel_exec;
@@ -58,19 +46,7 @@ CREATE TABLE migration_staging.work_item__priority (
         ON DELETE CASCADE
 );
 
-ALTER TABLE migration_staging.work_item__priority ENABLE ROW LEVEL SECURITY;
-ALTER TABLE migration_staging.work_item__priority FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY work_item_priority_tenant_isolation ON migration_staging.work_item__priority
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('migration_staging.work_item__priority'::regclass, 'work_item_priority_tenant_isolation');
 
 GRANT SELECT ON TABLE migration_staging.work_item__priority TO pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE migration_staging.work_item__priority TO pgaaf_kernel_exec;
@@ -87,19 +63,7 @@ CREATE TABLE desk.resource_reservation (
     PRIMARY KEY (tenant_id, resource_id, valid_during WITHOUT OVERLAPS)
 );
 
-ALTER TABLE desk.resource_reservation ENABLE ROW LEVEL SECURITY;
-ALTER TABLE desk.resource_reservation FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY resource_reservation_tenant_isolation ON desk.resource_reservation
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('desk.resource_reservation'::regclass, 'resource_reservation_tenant_isolation');
 
 GRANT SELECT, INSERT ON TABLE desk.resource_reservation TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 
@@ -117,19 +81,7 @@ CREATE TABLE desk.work_item_fact (
     PRIMARY KEY (tenant_id, fact_id, occurred_at)
 ) PARTITION BY RANGE (occurred_at);
 
-ALTER TABLE desk.work_item_fact ENABLE ROW LEVEL SECURITY;
-ALTER TABLE desk.work_item_fact FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY work_item_fact_tenant_isolation ON desk.work_item_fact
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('desk.work_item_fact'::regclass, 'work_item_fact_tenant_isolation');
 
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE desk.work_item_fact
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
@@ -253,6 +205,7 @@ AS $$
 DECLARE
     v_tenant_id uuid;
     v_principal_id text;
+    v_title text;
     v_payload_hash text;
     v_new_id uuid;
     v_new_response jsonb;
@@ -266,14 +219,15 @@ BEGIN
 
     v_tenant_id := runtime.current_tenant_id();
     v_principal_id := pg_catalog.current_setting('app.principal_id', true);
+    v_title := pg_catalog.btrim(p_title);
     v_payload_hash := pg_catalog.encode(
-        pg_catalog.sha256(pg_catalog.convert_to(p_title || ':' || p_priority::text, 'UTF8')),
+        pg_catalog.sha256(pg_catalog.convert_to(v_title || ':' || p_priority::text, 'UTF8')),
         'hex'
     );
     v_new_id := pg_catalog.uuidv7();
     v_new_response := pg_catalog.jsonb_build_object(
         'work_item_id', v_new_id,
-        'title', p_title,
+        'title', v_title,
         'priority', p_priority,
         'replayed', false
     );
@@ -297,7 +251,7 @@ BEGIN
     END IF;
 
     INSERT INTO desk.work_item (work_item_id, tenant_id, title, created_by)
-    VALUES (v_new_id, v_tenant_id, p_title, v_principal_id);
+    VALUES (v_new_id, v_tenant_id, v_title, v_principal_id);
 
     INSERT INTO migration_staging.work_item__priority (tenant_id, work_item_id, priority)
     VALUES (v_tenant_id, v_new_id, p_priority);
@@ -307,14 +261,14 @@ BEGIN
         v_tenant_id,
         v_new_id,
         'work_item.created',
-        pg_catalog.jsonb_build_object('title', p_title, 'priority', p_priority, 'actor', v_principal_id)
+        pg_catalog.jsonb_build_object('title', v_title, 'priority', p_priority, 'actor', v_principal_id)
     );
 
     INSERT INTO runtime.outbox (tenant_id, topic, payload)
     VALUES (
         v_tenant_id,
         'ledgerdesk.work_item.created',
-        pg_catalog.jsonb_build_object('work_item_id', v_new_id, 'title', p_title, 'priority', p_priority)
+        pg_catalog.jsonb_build_object('work_item_id', v_new_id, 'title', v_title, 'priority', p_priority)
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);

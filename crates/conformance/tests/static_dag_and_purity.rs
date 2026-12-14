@@ -206,7 +206,7 @@ fn a4_decision_crate_is_pure_and_deterministic() {
     check_a4_decision_purity(&graph).expect("A4 decision purity must hold");
 
     let ctx = DecisionContext {
-        tenant_id: TenantId(Uuid::new_v4()),
+        tenant_id: TenantId(Uuid::now_v7()),
         principal_id: PrincipalId("alice".to_string()),
         idempotency_key: IdempotencyKey("idem-1".to_string()),
         policy_epoch: 1,
@@ -239,7 +239,7 @@ fn a4_decision_crate_is_pure_and_deterministic() {
     let assign = AssignWorkItem::decide(
         &ctx,
         &AssignWorkItemInput {
-            work_item_id: Uuid::new_v4().to_string(),
+            work_item_id: Uuid::now_v7().to_string(),
             assignee: "bob".to_string(),
             expected_version: 1,
         },

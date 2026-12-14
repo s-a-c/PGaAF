@@ -55,16 +55,27 @@ END;
 GRANT EXECUTE ON FUNCTION runtime.current_tenant_id()
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_outbox_worker, pgaaf_direct_operator;
 
-CREATE POLICY principal_bindings_tenant_isolation ON runtime.principal_bindings
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
+CREATE OR REPLACE FUNCTION runtime.ensure_tenant_rls(
+    p_table regclass,
+    p_policy_name text
+)
+RETURNS void
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    EXECUTE pg_catalog.format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', p_table);
+    EXECUTE pg_catalog.format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', p_table);
+    EXECUTE pg_catalog.format('DROP POLICY IF EXISTS %I ON %s', p_policy_name, p_table);
+    EXECUTE pg_catalog.format(
+        'CREATE POLICY %I ON %s FOR ALL USING (current_user = ''pgaaf_kernel_exec'' OR tenant_id = runtime.current_tenant_id()) WITH CHECK (current_user = ''pgaaf_kernel_exec'' OR tenant_id = runtime.current_tenant_id())',
+        p_policy_name,
+        p_table
     );
+END;
+$$;
+
+SELECT runtime.ensure_tenant_rls('runtime.principal_bindings'::regclass, 'principal_bindings_tenant_isolation');
 
 GRANT SELECT ON TABLE runtime.principal_bindings TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 
@@ -241,19 +252,7 @@ CREATE TABLE runtime.command_idempotency_p2 PARTITION OF runtime.command_idempot
 CREATE TABLE runtime.command_idempotency_p3 PARTITION OF runtime.command_idempotency
     FOR VALUES WITH (MODULUS 4, REMAINDER 3);
 
-ALTER TABLE runtime.command_idempotency ENABLE ROW LEVEL SECURITY;
-ALTER TABLE runtime.command_idempotency FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY command_idempotency_tenant_isolation ON runtime.command_idempotency
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('runtime.command_idempotency'::regclass, 'command_idempotency_tenant_isolation');
 
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.command_idempotency TO pgaaf_kernel_exec;
 
@@ -279,19 +278,7 @@ CREATE TABLE runtime.outbox (
 CREATE INDEX idx_outbox_pending ON runtime.outbox (status, leased_until, created_at)
     WHERE status IN ('pending', 'leased');
 
-ALTER TABLE runtime.outbox ENABLE ROW LEVEL SECURITY;
-ALTER TABLE runtime.outbox FORCE ROW LEVEL SECURITY;
-
-CREATE POLICY outbox_kernel_and_tenant ON runtime.outbox
-    FOR ALL
-    USING (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    )
-    WITH CHECK (
-        current_user = 'pgaaf_kernel_exec'
-        OR tenant_id = runtime.current_tenant_id()
-    );
+SELECT runtime.ensure_tenant_rls('runtime.outbox'::regclass, 'outbox_kernel_and_tenant');
 
 REVOKE ALL ON TABLE runtime.outbox FROM PUBLIC, pgaaf_outbox_worker, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.outbox TO pgaaf_kernel_exec;

@@ -12,6 +12,12 @@ pub struct SurfaceEnvelope {
     pub payload: Value,
 }
 
+impl SurfaceEnvelope {
+    pub fn targets(&self, surface_id: &str) -> bool {
+        self.surface == surface_id
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProblemDetails {
     pub r#type: String,

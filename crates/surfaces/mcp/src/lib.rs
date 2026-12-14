@@ -11,5 +11,5 @@ pub fn is_mcp_error(err: &ProblemDetails) -> bool {
 }
 
 pub fn accepts_envelope(env: &SurfaceEnvelope) -> bool {
-    env.surface == surface_id()
+    env.targets(surface_id())
 }

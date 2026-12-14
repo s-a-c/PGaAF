@@ -4,7 +4,7 @@ disallowed-types = [
     { path = "std::net::TcpStream", reason = "A4 forbids network I/O in pure decision crates" },
     { path = "std::net::UdpSocket", reason = "A4 forbids network I/O in pure decision crates" },
     { path = "std::process::Command", reason = "A4 forbids process spawning in pure decision crates" },
-    { path = "std::time::SystemTime", reason = "A4 requires deterministic DecisionContext.logical_clock_ms" },
+    { path = "std::time::SystemTime", reason = "A4 forbids wall-clock access in pure decision crates; pass deterministic time via DecisionContext" },
 ]
 
 disallowed-methods = [
