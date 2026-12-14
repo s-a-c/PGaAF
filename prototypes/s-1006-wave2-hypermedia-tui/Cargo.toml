@@ -1,0 +1,12 @@
+# PROTOTYPE — THROWAWAY (Linear S-1006, Milestone M4).
+# Validates Server-Driven Hypermedia over SSE (axum + maud + native HTML)
+# paired with a pure-Rust ratatui TUI over the Wave 1 HTTP/SSE wire contract.
+# Zero PG drivers (A7), zero JS build toolchain (A8), in-memory LedgerDesk state.
+
+[workspace]
+resolver = "2"
+members = [
+    "proto-foundation",
+    "proto-gateway-web",
+    "proto-tui",
+]
