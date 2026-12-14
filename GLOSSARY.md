@@ -8,6 +8,10 @@ PGaAF v3 is an axiomatically strict application platform built exclusively on se
 The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants (`A1`–`A8`) governing every kernel and workspace crate.
 _Avoid_: CORE profile, v2 baseline
 
+**Causal Token**:
+The `(timeline_id, lsn)` watermark returned after a write and sent on subsequent reads to enforce monotonic Read-Your-Writes across transports.
+_Avoid_: bare LSN, read timestamp
+
 **Command Idempotency Receipt**:
 The stored commit outcome keyed by tenant, aggregate, idempotency key, and request hash so retried commands return one identical result.
 _Avoid_: dedup cache, retry token
@@ -20,6 +24,10 @@ _Avoid_: monolith, surface driver
 The read-only view that joins contract metadata to live PostgreSQL catalog tables so orphaned metadata fails visibly.
 _Avoid_: cached manifest table, static schema registry
 
+**Core MCP Tier**:
+The default subset of authorized operations exposed by MCP tool discovery within the `<= 4,000`-token context budget, paired with on-demand extended tool discovery.
+_Avoid_: full tool dump, unbounded MCP catalog
+
 **DecisionSlice**:
 The minimal typed read-only snapshot inspected by a pure decision function to evaluate a command.
 _Avoid_: full aggregate dump, ORM entity
@@ -31,6 +39,14 @@ _Avoid_: fifth primitive, ad-hoc JSONB hint
 **Error Catalog**:
 The pruned v3 table mapping PostgreSQL `SQLSTATE` codes deterministically to CLI exit codes, HTTP `RFC 9457` Problem Details, and MCP `isError` flags.
 _Avoid_: exception table, v2 error enum
+
+**FormaIR**:
+Canonical typed intermediate representation parsed from declarative model sources before PostgreSQL 19 SQL and Rust code generation.
+_Avoid_: schema blob, raw AST
+
+**FormaPackage**:
+Content-addressed deterministic bundle containing a `sha256` manifest, ordered native PostgreSQL 19 SQL units, and generated Rust structs.
+_Avoid_: migration folder, SQL dump
 
 **Headless Workspace Partition**:
 The default member set of the single workspace that runs all non-GUI tests inside a minimal Rust and PostgreSQL 19 container.
@@ -59,6 +75,10 @@ _Avoid_: client version guess, optimistic lock hint
 **Principal Policy Epoch**:
 A monotonic counter per principal that increments on role revocation and notifies gateway stream coordinators.
 _Avoid_: session TTL, cache invalidation timer
+
+**Reference Domain**:
+The minimal, zero-coupling domain schema (`LedgerDesk`) proving the **Axiom Core** and Wave 1 surfaces end-to-end without consumer app coupling.
+_Avoid_: demo app, prod tenant
 
 **Rejection Gate**:
 The five-step mechanical gate that blocks any proposed capability outside the **Axiom Core** unless impossibility, minimality, falsifiability, and containment pass.

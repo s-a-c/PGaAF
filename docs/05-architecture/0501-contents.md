@@ -6,7 +6,7 @@ tags: [architecture, documentation, contents]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -34,4 +34,6 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 1. [Ratified Axiom Core (A1-A8), Rejection Gate, and Cargo Workspace DAG](0502-axiom-core-rejection-gate-and-workspace-dag.md) — Final normative wording, mechanical falsification tiers, five-gate Rejection Gate, and single Cargo workspace crate DAG (`S-999`).
 2. [Gather-Decide-Commit ABI, Outbox RLS, and Optimistic Concurrency](0504-gather-decide-commit-abi-and-outbox-rls.md) — Ratified Rust and PG 19 ABIs for pure `Decide`, `ledger_seq` optimistic concurrency, `ON CONFLICT DO SELECT` idempotency, `pgaaf_outbox_worker` `FORCE RLS`, and `is_trusted_pooled_session()` (`S-1000`).
 3. [Runtime Contract Metadata, Surface Discovery, and Pruned Error Catalog DDL](0507-contract-metadata-discover-surface-and-error-catalog.md) — Normative PG 19 DDL for `runtime.contract_metadata`, `runtime.v_contract_realization`, `runtime.discover_surface()`, `runtime.principal_bindings`, and pruned v3 `runtime.error_catalog` (`S-1001`).
-4. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+4. [Forma Input IR, Native PG 19 DDL Target, and NOT NULL Sidecar Migrations](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md) — Normative `Forma` TOML IR, content-addressed `FormaPackage`, dual PG 19 and Rust codegen, static SQL 3VL linter, and four-phase `NOT NULL` sidecar migrations (`S-1004`).
+5. [Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md) — Normative Wave 1 OAuth 2.1 Bearer auth, HTTP/OpenAPI 3.1, CLI `clap` dispatch, Core MCP `2026-07-28` (`stdio` + Streamable HTTP, `<= 4,000` tokens), and the `LedgerDesk` reference domain (`S-1005`).
+6. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
