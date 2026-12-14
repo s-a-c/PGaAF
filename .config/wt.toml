@@ -1,0 +1,17 @@
+#:schema https://worktrunk.dev/schema/project-config.json
+
+# PGaAF project-local Worktrunk configuration.
+# Repository layout:
+#   Bare repo: /Users/s-a-c/Projects/s-a-c/PGaAF/.bare
+#   Worktrees: /Users/s-a-c/Projects/s-a-c/PGaAF/<branch> (siblings of main/)
+# Per-project worktree-path is pinned in ~/.config/worktrunk/config.toml
+# under [projects."github.com/s-a-c/PGaAF"].
+
+[commit.generation]
+template-append = """
+Project rules for PGaAF:
+- Use Conventional Commits (type(scope): subject).
+- Reference the Linear issue identifier (S-xxx) under Initiative I-2 when applicable.
+- Keep commit messages concise and factual.
+- Do not reference PGlite, v2 compatibility shims, or mock conformance passes.
+"""
