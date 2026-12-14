@@ -1,0 +1,15 @@
+# Axiom A4 pure decision crate static I/O ban (0502 §6.1).
+disallowed-types = [
+    { path = "std::fs::File", reason = "A4 forbids filesystem I/O in pure decision crates" },
+    { path = "std::net::TcpStream", reason = "A4 forbids network I/O in pure decision crates" },
+    { path = "std::net::UdpSocket", reason = "A4 forbids network I/O in pure decision crates" },
+    { path = "std::process::Command", reason = "A4 forbids process spawning in pure decision crates" },
+    { path = "std::time::SystemTime", reason = "A4 requires deterministic DecisionContext.logical_clock_ms" },
+]
+
+disallowed-methods = [
+    { path = "std::env::var", reason = "A4 forbids ambient environment reads in pure decision crates" },
+    { path = "std::env::vars", reason = "A4 forbids ambient environment reads in pure decision crates" },
+    { path = "std::fs::read", reason = "A4 forbids filesystem I/O in pure decision crates" },
+    { path = "std::fs::write", reason = "A4 forbids filesystem I/O in pure decision crates" },
+]

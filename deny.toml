@@ -1,0 +1,37 @@
+# PGaAF v3 workspace-wide cargo-deny policy (0502 §4.4, 0322 §2.1).
+# Headless A8 CI runs: cargo deny check --exclude pgaaf-surface-desktop-slint
+# GUI CI lane runs:    cargo deny check --workspace
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+
+[[licenses.exceptions]]
+crate = "slint"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "slint-build"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-core"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { name = "libpq-sys" },
+    { name = "pq-sys" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

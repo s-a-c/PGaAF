@@ -1,0 +1,9 @@
+[package]
+name = "pgaaf-decision-ledgerdesk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pgaaf-core-axioms = { path = "../../core-axioms" }
+serde_json = "1"

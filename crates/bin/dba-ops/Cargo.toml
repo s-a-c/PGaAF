@@ -1,0 +1,9 @@
+[package]
+name = "pgaaf-bin-dba-ops"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pgaaf-forma = { path = "../../forma" }
+pgaaf-strata = { path = "../../strata" }

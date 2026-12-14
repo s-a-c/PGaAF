@@ -1,0 +1,15 @@
+[package]
+name = "pgaaf-bin-gateway"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pgaaf-decision-ledgerdesk = { path = "../../decisions/ledgerdesk" }
+pgaaf-foundation = { path = "../../foundation" }
+pgaaf-strata = { path = "../../strata" }
+pgaaf-surface-a2ui = { path = "../../surfaces/a2ui" }
+pgaaf-surface-http = { path = "../../surfaces/http" }
+pgaaf-surface-mcp = { path = "../../surfaces/mcp" }
+pgaaf-surface-rex = { path = "../../surfaces/rex" }
+pgaaf-surface-web = { path = "../../surfaces/web" }

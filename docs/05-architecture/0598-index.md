@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -52,6 +52,7 @@ None
 - **Sidecar Migration Table (`migration_staging`)**: [Four-Phase NOT NULL Sidecar Migration Protocol](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#64-four-phase-not-null-sidecar-migration-protocol)
 - **Static SQL 3VL Linter (`sqlparser`)**: [Static SQL 3VL Linter and Two-Stage Routine Verification](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#63-static-sql-3vl-linter-and-two-stage-routine-verification)
 - **Surface Discovery (`discover_surface`)**: [Contract Realization View and Discovery Function](0507-contract-metadata-discover-surface-and-error-catalog.md#53-contract-realization-view-and-discovery-function)
+- **Two-Tier Live PG 19 Harness and Falsification CI**: [Live Axiom Falsification Matrix (A1-A8)](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md#4-live-axiom-falsification-matrix-a1-a8)
 
 ## 3. Glossary
 

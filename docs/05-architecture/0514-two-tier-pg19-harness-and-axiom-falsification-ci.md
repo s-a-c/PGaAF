@@ -1,0 +1,137 @@
+---
+type: architecture
+title: Two-Tier Live PG 19 Test Harness and Axiom Falsification CI
+description: Ratified specification and live verification record for the 17-crate Cargo workspace, two-node PostgreSQL 19.0 primary and streaming standby harness, and executable A1-A8 falsification suites.
+tags: [architecture, postgres19, ci, testing, axioms, ledgerdesk]
+timestamp: 2026-12-14
+provenance: agent
+status: ratified
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0598]
+---
+
+# Two-Tier Live PG 19 Test Harness and Axiom Falsification CI
+
+<details>
+  <summary style="font-size: 1.25em; font-weight: bold; margin: 0.83em 0; cursor: pointer;">
+    Expand for Table of Contents
+  </summary>
+
+- [1. Scope and Status](#1-scope-and-status)
+- [2. Harness Topology](#2-harness-topology)
+- [3. Workspace and Governance Layout](#3-workspace-and-governance-layout)
+- [4. Live Axiom Falsification Matrix (A1-A8)](#4-live-axiom-falsification-matrix-a1-a8)
+- [5. PostgreSQL 19.0 Live Findings](#5-postgresql-190-live-findings)
+- [6. Local Execution and CI Lanes](#6-local-execution-and-ci-lanes)
+- [7. Navigation](#7-navigation)
+
+</details>
+
+---
+
+## 1. Scope and Status
+
+This specification records the ratified two-tier PostgreSQL 19.0 test harness and CI pipeline for Linear issue `S-1003` (Milestone `M1`).
+
+Every invariant in `A1` through `A8` runs as an executable Rust test against a live two-node PostgreSQL 19.0 cluster.
+No mock database or synthetic SQL parser substitutes for PostgreSQL 19.0 execution.
+
+## 2. Harness Topology
+
+The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and `btree_gist`.
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': { 'darkMode': true, 'background': '#1e1e2e', 'primaryColor': '#313244', 'primaryTextColor': '#cdd6f4', 'primaryBorderColor': '#89b4fa', 'secondaryColor': '#45475a', 'secondaryTextColor': '#cdd6f4', 'secondaryBorderColor': '#cba6f7', 'tertiaryColor': '#181825', 'tertiaryTextColor': '#cdd6f4', 'tertiaryBorderColor': '#94e2d5', 'lineColor': '#89b4fa', 'textColor': '#cdd6f4', 'nodeTextColor': '#cdd6f4', 'clusterBkg': '#181825', 'clusterBorder': '#89b4fa', 'fontSize': '16px'}}}%%
+flowchart LR
+    subgraph CI["A8 Headless CI / Local Cargo"]
+        G1["Static DAG & Purity<br/>static_dag_and_purity.rs"]
+        G2["Tier 1 Axioms A1-A5<br/>tier1_axioms.rs"]
+        G3["Tier 2 Distributed A4/A6/REPACK<br/>tier2_distributed.rs"]
+    end
+
+    subgraph PG19["Two-Node PG 19.0 Harness (Docker Compose)"]
+        P["pg19-primary :55432<br/>Template DB + Advisory Lock<br/>Ephemeral Tier 2 DBs"]
+        S["pg19-standby :55433<br/>Streaming WAL Standby<br/>WAIT FOR LSN"]
+        P -->|"pg_basebackup -R -X stream<br/>synchronous_commit=on"| S
+    end
+
+    G1 -.->|"cargo metadata + clippy"| CI
+    G2 -->|"SAVEPOINT + RESET ALL"| P
+    G3 -->|"SKIP LOCKED + NOTIFY + REPACK"| P
+    G3 -->|"WAIT FOR LSN + Read-Your-Writes"| S
+```
+
+### 2.1 Tier 1 Isolation
+
+Tier 1 (`crates/conformance/tests/tier1_axioms.rs`) builds one pre-migrated template database (`pgaaf_tier1_template`) under `pg_advisory_lock(19001003)`.
+A SHA-256 digest of `sql/kernel/*.sql` is stored in `runtime.schema_migrations` so template changes trigger an automatic rebuild.
+Each Tier 1 test runs inside a `SAVEPOINT` on `pgaaf_tier1_work` and finishes with `ROLLBACK` and `RESET ALL`.
+
+### 2.2 Tier 2 Isolation
+
+Tier 2 (`crates/conformance/tests/tier2_distributed.rs`) creates an ephemeral database per test on `pg19-primary`, runs distributed tests with `--test-threads=1`, and drops the database on exit.
+This isolates `LISTEN/NOTIFY`, `FOR UPDATE SKIP LOCKED`, `WAIT FOR LSN`, and `REPACK (CONCURRENTLY)` across real committed transactions.
+
+## 3. Workspace and Governance Layout
+
+The root manifest (`Cargo.toml`) defines 17 workspace members matching `0502` §6.3:
+
+| Layer | Crates | PG Driver Allowed | In `default-members` |
+| --- | --- | --- | --- |
+| Core & Domain | `core-axioms`, `decisions/ledgerdesk`, `forma`, `foundation` | No | Yes |
+| Database Runtime | `strata` | Yes (`tokio-postgres`, `deadpool-postgres`) | Yes |
+| Headless Surfaces | `surfaces/{cli,http,mcp,tui,web,a2ui,rex}` | No | Yes |
+| GUI Surface | `surfaces/desktop-slint` | No | No (`A8` partition) |
+| Composition Binaries | `bin/gateway`, `bin/dba-ops` | Via `strata` | Yes |
+| CLI Binary | `bin/cli` | No | Yes |
+| Falsification Suite | `conformance` | Dev-only | Yes |
+
+Governance files enforce static rules alongside Cargo tests:
+
+- `deny.toml` enforces permissive license rules, scopes Slint exceptions, and bans `libpq-sys` and `pq-sys`.
+- `crates/decisions/ledgerdesk/clippy.toml` forbids `std::fs`, `std::net`, `std::process`, `std::time::SystemTime`, and `std::env::var`.
+
+## 4. Live Axiom Falsification Matrix (A1-A8)
+
+| Axiom | Test Target | Live Proof and Negative Control |
+| --- | --- | --- |
+| `A1` | `tier1_axioms::a1_temporal_without_overlaps_rejects_overlap_with_23p01` | Inserts overlapping `tstzrange` into `desk.resource_reservation` (`WITHOUT OVERLAPS`) and verifies SQLSTATE `23P01`. |
+| `A2` | `tier1_axioms::a2_rls_force_zero_worker_tables_pinned_search_path_and_spoof_blocked` | Verifies `FORCE RLS`, 0 worker-owned tables, pinned `search_path = pg_catalog, pg_temp`, tenant isolation, and blocked `set_config` spoof by `pgaaf_direct_operator` (`42501`). |
+| `A3` | `tier1_axioms::a3_ledger_immutability_replica_role_not_null_and_negative_control` | Verifies 0 nullable columns, proves a nullable negative-control table triggers detection, verifies per-leaf `ENABLE ALWAYS` triggers, and proves `P0007` under `session_replication_role = replica`. |
+| `A4` | `static_dag_and_purity` + `tier1_axioms::a4_*` + `tier2_distributed::a4_*` | Verifies pure deterministic `Decide`, `ON CONFLICT DO SELECT FOR UPDATE` replay, `P0010` payload conflict, `EXECUTE`-only outbox worker, concurrent `SKIP LOCKED` leases, `ack`, and 3-attempt `dlq`. |
+| `A5` | `tier1_axioms::a5_pg_depend_plpgsql_check_discover_surface_and_pruned_error_catalog` | Verifies `pg_depend` on `BEGIN ATOMIC`, 0 `plpgsql_check` errors, `discover_surface('mcp', 3, 'core') <= 4,000` tokens, and `23514` rejection of pruned `P0008` and `P0014`. |
+| `A6` | `tier2_distributed::a6_*` | Verifies `LISTEN/NOTIFY` on `pgaaf_policy_epoch`, `WAIT FOR LSN` returning `'success'` on standby and `'not in recovery'` on primary, `PgLsn` SQLi rejection, and failover `timeline_id` fencing. |
+| `A7` | `static_dag_and_purity::a7_*` + `negative_controls_*` | Verifies zero PG drivers in surfaces and `bin/cli` via `cargo metadata`, plus a mutated-graph negative control. |
+| `A8` | `static_dag_and_purity::a8_*` + `.github/workflows/ci.yml` | Verifies `pgaaf-surface-desktop-slint` is excluded from `default-members`, plus a mutated-partition negative control and isolated `gui-slint-lane`. |
+| PG 19 Ops | `tier2_distributed::pg19_online_repack_concurrently` | Executes native `REPACK (CONCURRENTLY) desk.work_item USING INDEX work_item_pkey` and verifies row preservation. |
+
+## 5. PostgreSQL 19.0 Live Findings
+
+Running the harness against live PostgreSQL 19.0 surfaced three real runtime behaviors that static review would miss:
+
+1. **Parent-targeted DML on partitioned ledgers requires `FOR EACH ROW` leaf triggers.** Statement-level `BEFORE DELETE` triggers on leaf partitions do not fire when a query targets the parent partitioned table. `runtime.ensure_ledger_partition()` attaches `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS` on every leaf.
+2. **`FORCE ROW LEVEL SECURITY` applies to `pgaaf_migration_owner` during seeding.** `runtime.contract_metadata` requires an explicit `FOR ALL TO pgaaf_migration_owner` policy so migration scripts can register operations under `FORCE RLS`.
+3. **`plpgsql_check_function(oid)` returns `SETOF text`.** Conformance queries join `LATERAL plpgsql_check_function(p.oid) AS msg` directly rather than selecting a composite field.
+
+## 6. Local Execution and CI Lanes
+
+Run the full harness locally from the `main` worktree:
+
+```bash
+docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+cargo clippy --all-targets -- -D warnings
+cargo test --package pgaaf-conformance --test static_dag_and_purity
+cargo test --package pgaaf-conformance --test tier1_axioms -- --nocapture
+cargo test --package pgaaf-conformance --test tier2_distributed -- --test-threads=1 --nocapture
+docker compose -f infra/pg19-harness/docker-compose.yml down -v
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs two jobs:
+
+- `a8-headless-ci`: runs clippy, static DAG/purity tests, `cargo-deny`, two-node PG 19 Compose boot, Tier 1, and Tier 2.
+- `gui-slint-lane`: runs `cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings` in isolation.
+
+## 7. Navigation
+
+- Up: [Architecture Documentation Contents](0501-contents.md)
+- Previous: [Wave 2 Server-Driven Hypermedia Web UI and Ratatui TUI](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md)
+- Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -1,0 +1,14 @@
+# Reproducible PostgreSQL 19.0 + plpgsql_check 2.11.1 harness image
+# Build: docker build -f infra/pg19-harness/Dockerfile.pg19 -t pgaaf/postgres19-plpgsql-check:19.0-2.11.1 infra/pg19-harness
+FROM postgres:19
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        postgresql-server-dev-19 \
+    && curl -fsSL https://github.com/okbob/plpgsql_check/archive/refs/tags/v2.11.1.tar.gz \
+        | tar -xz -C /tmp \
+    && make -C /tmp/plpgsql_check-2.11.1 USE_PGXS=1 install \
+    && rm -rf /tmp/plpgsql_check-2.11.1 /var/lib/apt/lists/*

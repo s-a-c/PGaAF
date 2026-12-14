@@ -1,0 +1,44 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-axioms",
+    "crates/decisions/ledgerdesk",
+    "crates/forma",
+    "crates/strata",
+    "crates/foundation",
+    "crates/surfaces/cli",
+    "crates/surfaces/http",
+    "crates/surfaces/mcp",
+    "crates/surfaces/tui",
+    "crates/surfaces/web",
+    "crates/surfaces/a2ui",
+    "crates/surfaces/rex",
+    "crates/surfaces/desktop-slint",
+    "crates/bin/gateway",
+    "crates/bin/cli",
+    "crates/bin/dba-ops",
+    "crates/conformance",
+]
+default-members = [
+    "crates/core-axioms",
+    "crates/decisions/ledgerdesk",
+    "crates/forma",
+    "crates/strata",
+    "crates/foundation",
+    "crates/surfaces/cli",
+    "crates/surfaces/http",
+    "crates/surfaces/mcp",
+    "crates/surfaces/tui",
+    "crates/surfaces/web",
+    "crates/surfaces/a2ui",
+    "crates/surfaces/rex",
+    "crates/bin/gateway",
+    "crates/bin/cli",
+    "crates/bin/dba-ops",
+    "crates/conformance",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"

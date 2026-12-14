@@ -4,5 +4,8 @@
 .claude/settings.local.json
 build/
 
+# Rust build artifacts
+/target
+
 # OS metadata
 .DS_Store

@@ -1,0 +1,8 @@
+[package]
+name = "pgaaf-surface-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pgaaf-foundation = { path = "../../foundation" }

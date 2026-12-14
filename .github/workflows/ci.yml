@@ -1,0 +1,66 @@
+name: PGaAF Axiom Falsification CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  a8-headless-ci:
+    name: Headless A1-A8 Axiom Falsification (Two-Node PG 19)
+    runs-on: ubuntu-latest
+    env:
+      PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+      PGAAF_PRIMARY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55432/postgres
+      PGAAF_STANDBY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55433/postgres
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Static DAG, Purity, and Clippy (A4, A7, A8)
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test --package pgaaf-conformance --test static_dag_and_purity
+
+      - name: Supply-chain and License Audit (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+      - name: Build PG 19 + plpgsql_check image
+        run: |
+          docker build -f infra/pg19-harness/Dockerfile.pg19 \
+            -t "${PGAAF_PG19_IMAGE}" \
+            infra/pg19-harness
+
+      - name: Start Two-Node PG 19 Primary + Streaming Standby
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+
+      - name: Run Tier 1 Axiom Falsification (A1-A5)
+        run: |
+          cargo test --package pgaaf-conformance --test tier1_axioms -- --nocapture
+
+      - name: Run Tier 2 Distributed Axiom Falsification (A4, A6, REPACK)
+        run: |
+          cargo test --package pgaaf-conformance --test tier2_distributed -- --test-threads=1 --nocapture
+
+      - name: Tear down PG 19 Harness
+        if: always()
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.yml down -v
+
+  gui-slint-lane:
+    name: Isolated GUI Surface Build (A8 Partition)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Check Slint surface crate in isolation
+        run: cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings
