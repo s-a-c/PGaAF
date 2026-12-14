@@ -12,3 +12,4 @@ pgaaf-surface-http = { path = "../../surfaces/http" }
 pgaaf-surface-mcp = { path = "../../surfaces/mcp" }
 pgaaf-surface-rex = { path = "../../surfaces/rex" }
 pgaaf-surface-web = { path = "../../surfaces/web" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

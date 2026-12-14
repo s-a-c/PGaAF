@@ -7,3 +7,5 @@ license.workspace = true
 [dependencies]
 pgaaf-forma = { path = "../../forma" }
 pgaaf-strata = { path = "../../strata" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

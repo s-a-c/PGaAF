@@ -7,3 +7,4 @@ license.workspace = true
 [dependencies]
 deadpool-postgres = "0.14"
 pgaaf-core-axioms = { path = "../core-axioms" }
+tokio = { version = "1", features = ["rt"] }

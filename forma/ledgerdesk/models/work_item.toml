@@ -1,0 +1,128 @@
+[entities.work_item]
+aggregate_head = true
+columns = [
+  { name = "title", domain = "desk.work_title" },
+  { name = "status", type = "text", default = "'open'" },
+  { name = "assignee", type = "text", default = "''" },
+]
+
+[[entities.work_item.sidecars]]
+attribute = "priority"
+pg_type = "smallint"
+default = "2"
+check = "priority BETWEEN 0 AND 4"
+convergence = "vertical_extension"
+live_in_base = true
+
+[[entities.work_item.sidecars]]
+attribute = "category"
+pg_type = "text"
+default = "'general'"
+check = "pg_catalog.char_length(pg_catalog.btrim(category)) > 0"
+convergence = "shadow_swap"
+live_in_base = false
+
+[entities.work_item.ledger]
+table_name = "work_item_fact"
+partition_interval = "yearly"
+partitions = [
+  { suffix = "2025", from = "2025-01-01 00:00:00+00", to = "2026-01-01 00:00:00+00" },
+  { suffix = "2026", from = "2026-01-01 00:00:00+00", to = "2027-01-01 00:00:00+00" },
+  { suffix = "2027", from = "2027-01-01 00:00:00+00", to = "2028-01-01 00:00:00+00" },
+]
+
+[entities.resource_reservation]
+aggregate_head = false
+columns = [
+  { name = "resource_id", type = "uuid" },
+  { name = "valid_during", type = "tstzrange" },
+  { name = "holder", type = "text" },
+]
+
+[entities.resource_reservation.temporal_key]
+key_columns = ["resource_id"]
+range_column = "valid_during"
+
+[queries.list_work_items]
+summary = "List work items in the active tenant and app instance with priority."
+required_roles = []
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "core"
+resource_key_columns = ["work_item_id"]
+params = []
+returns = [
+  { name = "work_item_id", pg_type = "uuid" },
+  { name = "title", pg_type = "text" },
+  { name = "status", pg_type = "text" },
+  { name = "assignee", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+  { name = "priority", pg_type = "smallint" },
+]
+sql_body = """
+SELECT
+    wi.public_id,
+    wi.title::text,
+    wi.status,
+    wi.assignee,
+    wi.ledger_seq,
+    wp.priority
+FROM desk.work_item wi
+INNER JOIN migration_staging.work_item__priority wp
+    ON wp.tenant_id = wi.tenant_id
+   AND wp.app_instance_id = wi.app_instance_id
+   AND wp.id = wi.id
+ORDER BY wi.created_at DESC
+"""
+
+[events.work_item_created]
+summary = "Emitted when a work item is created."
+entity = "work_item"
+required_roles = []
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "extended"
+
+[events.work_item_assigned]
+summary = "Emitted when a work item is assigned."
+entity = "work_item"
+required_roles = []
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "extended"
+
+[commands.create_work_item]
+summary = "Create a dual-key work item with strict NOT NULL invariants."
+required_roles = []
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "core"
+idempotent = true
+task_event = "work_item_created"
+entity = "work_item"
+kind = "create_work_item"
+outbox_intent_type = "ledgerdesk.work_item.created"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "title", pg_type = "text" },
+  { name = "priority", pg_type = "smallint", default = "2" },
+]
+
+[commands.assign_work_item]
+summary = "Assign an existing work item under ledger_seq optimistic concurrency."
+required_roles = []
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "core"
+idempotent = true
+task_event = "work_item_assigned"
+entity = "work_item"
+kind = "assign_work_item"
+outbox_intent_type = "ledgerdesk.work_item.assigned"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "work_item_id", pg_type = "uuid" },
+  { name = "assignee", pg_type = "text" },
+  { name = "expected_ledger_seq", pg_type = "bigint" },
+]
+
+[commands.assign_work_item.precondition]
+entity = "work_item"
+lock = "for_update"

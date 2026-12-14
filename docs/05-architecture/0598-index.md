@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -44,6 +44,7 @@ None
 - **Headless CI Partition (`default-members`)**: [A8 Headless CI Partitioning and cargo-deny Governance (q4)](0502-axiom-core-rejection-gate-and-workspace-dag.md#44-a8-headless-ci-partitioning-and-cargo-deny-governance-q4)
 - **HTTP/OpenAPI 3.1 and Causal Headers**: [HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#62-httpopenapi-31-routes-causal-headers-and-cli-persistence)
 - **LedgerDesk Reference Domain (`A1`–`A8`)**: [LedgerDesk Minimal Reference Domain Schema](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#64-ledgerdesk-minimal-reference-domain-schema)
+- **Milestone M2 Implementation Seams (`q1`–`q5`)**: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)

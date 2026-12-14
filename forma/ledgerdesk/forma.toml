@@ -1,0 +1,9 @@
+[package]
+name = "ledgerdesk"
+schema = "desk"
+forma_ir_version = "3.0"
+rust_crate = "crates/decisions/ledgerdesk"
+
+[domains.work_title]
+pg_type = "text"
+check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 200"

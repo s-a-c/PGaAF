@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
+pub use deadpool_postgres::tokio_postgres;
 use deadpool_postgres::{ManagerConfig, PoolConfig, RecyclingMethod};
 use pgaaf_core_axioms::PgLsn;
+use std::fmt;
 
 /// Returns a `deadpool-postgres` recycling policy that always resets session state (`RESET ALL`).
 pub fn clean_recycling_method() -> RecyclingMethod {
@@ -42,4 +44,99 @@ pub fn format_application_name(traceparent: &str) -> String {
         .map(char::from)
         .collect();
     format!("{prefix}{sanitized}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaHashError {
+    QueryFailed(String),
+    MissingMigration {
+        schema: String,
+    },
+    HashMismatch {
+        schema: String,
+        expected: String,
+        actual: String,
+    },
+}
+
+impl fmt::Display for SchemaHashError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::QueryFailed(msg) => write!(f, "schema hash query failed: {msg}"),
+            Self::MissingMigration { schema } => {
+                write!(
+                    f,
+                    "no applied FormaPackage recorded in runtime.schema_migrations for schema `{schema}`"
+                )
+            }
+            Self::HashMismatch {
+                schema,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "FORMA_IR_SHA256 mismatch for schema `{schema}`: binary expects {expected}, database has {actual}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SchemaHashError {}
+
+/// Connects to PostgreSQL 19 through `crates/strata`, enforcing `sslmode=verify-full` on all
+/// non-loopback hosts while permitting `NoTls` on local loopback (`127.0.0.1` / `localhost`) harnesses (`0502` §4.2).
+pub async fn connect_checked(dsn: &str) -> Result<tokio_postgres::Client, String> {
+    let is_loopback = dsn.contains("@127.0.0.1:")
+        || dsn.contains("@localhost:")
+        || dsn.contains("@[::1]:");
+    if !is_loopback && !dsn.contains("sslmode=verify-full") {
+        return Err(
+            "non-loopback PostgreSQL DSN must enforce sslmode=verify-full (A2 / 0502 §4.2)"
+                .to_string(),
+        );
+    }
+    let (client, connection) = tokio_postgres::connect(dsn, tokio_postgres::NoTls)
+        .await
+        .map_err(|e| format!("connect failed: {e}"))?;
+    tokio::spawn(async move {
+        let _ = connection.await;
+    });
+    Ok(client)
+}
+
+/// Gateway startup hash handshake (`0508` §4.2): fails closed if `runtime.schema_migrations`
+/// does not match the compiled `FORMA_IR_SHA256` embedded in the Rust decision crate.
+pub async fn verify_schema_hash(
+    client: &tokio_postgres::Client,
+    schema_name: &str,
+    expected_sha256: &str,
+) -> Result<(), SchemaHashError> {
+    let row = client
+        .query_opt(
+            "SELECT pg_catalog.btrim(package_sha256) \
+             FROM runtime.schema_migrations \
+             WHERE schema_name = $1 \
+             ORDER BY migration_seq DESC \
+             LIMIT 1",
+            &[&schema_name],
+        )
+        .await
+        .map_err(|e| SchemaHashError::QueryFailed(e.to_string()))?;
+
+    let Some(row) = row else {
+        return Err(SchemaHashError::MissingMigration {
+            schema: schema_name.to_string(),
+        });
+    };
+
+    let actual: String = row.get(0);
+    if actual != expected_sha256 {
+        return Err(SchemaHashError::HashMismatch {
+            schema: schema_name.to_string(),
+            expected: expected_sha256.to_string(),
+            actual,
+        });
+    }
+
+    Ok(())
 }

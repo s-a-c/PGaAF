@@ -1,8 +1,18 @@
 #![forbid(unsafe_code)]
 
+pub mod codegen_rust;
+pub mod codegen_sql;
+pub mod ir;
+pub mod linter;
+pub mod package;
+
+pub use ir::{COMPILER_VERSION, FormaError, FormaIR, forma_ir_json_schema};
+pub use linter::{LintViolation, LintViolationKind, lint_check_expr, lint_sql};
+pub use package::{FormaManifest, FormaPackage, sha256_hex};
+
 use pgaaf_core_axioms::TenantId;
 
-/// Minimal Forma IR contract descriptor anchored to `pgaaf-core-axioms`.
+/// Legacy minimal contract descriptor kept for backward compatibility with M1 smoke assertions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaArtifact {
     pub schema_name: String,
@@ -19,5 +29,289 @@ impl SchemaArtifact {
             tenant_scoped: true,
             sample_tenant: None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::{
+        ColumnDef, CommandDef, CommandKind, DomainDef, EntityDef, EventDef, LedgerDef, PackageMeta,
+        ParamDef, PartitionWindowDef, QueryDef, SidecarConvergence, SidecarDef,
+    };
+    use std::collections::BTreeMap;
+
+    fn sample_ir() -> FormaIR {
+        let mut domains = BTreeMap::new();
+        domains.insert(
+            "work_title".to_string(),
+            DomainDef {
+                pg_type: "text".to_string(),
+                check: "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 200"
+                    .to_string(),
+            },
+        );
+
+        let mut entities = BTreeMap::new();
+        entities.insert(
+            "work_item".to_string(),
+            EntityDef {
+                aggregate_head: true,
+                temporal_key: None,
+                ledger: Some(LedgerDef {
+                    table_name: "work_item_fact".to_string(),
+                    partition_interval: "yearly".to_string(),
+                    partitions: vec![PartitionWindowDef {
+                        suffix: "2026".to_string(),
+                        from: "2026-01-01 00:00:00+00".to_string(),
+                        to: "2027-01-01 00:00:00+00".to_string(),
+                    }],
+                }),
+                columns: vec![
+                    ColumnDef {
+                        name: "title".to_string(),
+                        pg_type: None,
+                        domain: Some("desk.work_title".to_string()),
+                        default: None,
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                    ColumnDef {
+                        name: "status".to_string(),
+                        pg_type: Some("text".to_string()),
+                        domain: None,
+                        default: Some("'open'".to_string()),
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                    ColumnDef {
+                        name: "title_upper".to_string(),
+                        pg_type: Some("text".to_string()),
+                        domain: None,
+                        default: None,
+                        check: None,
+                        generated_virtual: Some("pg_catalog.upper(title::text)".to_string()),
+                        nullable: false,
+                    },
+                ],
+                sidecars: vec![
+                    SidecarDef {
+                        attribute: "priority".to_string(),
+                        pg_type: "smallint".to_string(),
+                        default: "2".to_string(),
+                        check: Some("priority BETWEEN 0 AND 4".to_string()),
+                        convergence: SidecarConvergence::ShadowSwap,
+                        live_in_base: true,
+                    },
+                    SidecarDef {
+                        attribute: "notes_ext".to_string(),
+                        pg_type: "text".to_string(),
+                        default: "''".to_string(),
+                        check: None,
+                        convergence: SidecarConvergence::VerticalExtension,
+                        live_in_base: false,
+                    },
+                ],
+            },
+        );
+
+        let mut queries = BTreeMap::new();
+        queries.insert(
+            "list_work_items".to_string(),
+            QueryDef {
+                summary: "List work items in the active tenant and app instance.".to_string(),
+                required_roles: vec![],
+                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                mcp_tier: "core".to_string(),
+                resource_key_columns: vec!["public_id".to_string()],
+                params: vec![],
+                returns: vec![ParamDef {
+                    name: "work_item_id".to_string(),
+                    pg_type: "uuid".to_string(),
+                    default: None,
+                }],
+                sql_body: "SELECT wi.public_id FROM desk.work_item wi INNER JOIN migration_staging.work_item__priority wp ON wp.tenant_id = wi.tenant_id AND wp.app_instance_id = wi.app_instance_id AND wp.id = wi.id".to_string(),
+            },
+        );
+
+        let mut events = BTreeMap::new();
+        events.insert(
+            "work_item_created".to_string(),
+            EventDef {
+                summary: "Work item created event.".to_string(),
+                entity: "work_item".to_string(),
+                required_roles: vec![],
+                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                mcp_tier: "extended".to_string(),
+            },
+        );
+
+        let mut commands = BTreeMap::new();
+        commands.insert(
+            "create_work_item".to_string(),
+            CommandDef {
+                summary: "Create a work item.".to_string(),
+                required_roles: vec![],
+                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                mcp_tier: "core".to_string(),
+                idempotent: true,
+                precondition: None,
+                task_event: Some("work_item_created".to_string()),
+                entity: "work_item".to_string(),
+                kind: CommandKind::CreateWorkItem,
+                params: vec![
+                    ParamDef {
+                        name: "idempotency_key".into(),
+                        pg_type: "text".into(),
+                        default: None,
+                    },
+                    ParamDef {
+                        name: "title".into(),
+                        pg_type: "text".into(),
+                        default: None,
+                    },
+                    ParamDef {
+                        name: "priority".into(),
+                        pg_type: "smallint".into(),
+                        default: Some("2".into()),
+                    },
+                ],
+                outbox_intent_type: "ledgerdesk.work_item.created".to_string(),
+                outbox_ordering: "strict_fifo".to_string(),
+            },
+        );
+
+        FormaIR {
+            package: PackageMeta {
+                name: "ledgerdesk".to_string(),
+                schema: "desk".to_string(),
+                forma_ir_version: "3.0".to_string(),
+                rust_crate: "crates/decisions/ledgerdesk".to_string(),
+            },
+            domains,
+            entities,
+            queries,
+            commands,
+            events,
+            policies: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn compile_is_byte_deterministic_and_emits_dual_targets() {
+        let ir = sample_ir();
+        let p1 = FormaPackage::compile_ir(&ir).expect("compile 1");
+        let p2 = FormaPackage::compile_ir(&ir).expect("compile 2");
+        assert_eq!(p1, p2);
+        assert_eq!(p1.manifest.package_sha256.len(), 64);
+        assert!(p1.rust_module.contains(&p1.manifest.package_sha256));
+        assert!(p1.rust_module.contains("pub struct WorkItemSlice"));
+        assert!(p1.rust_module.contains("pub internal_id: i64"));
+        assert!(p1.rust_module.contains("pub public_id: Uuid"));
+        assert!(p1.core_sql_bundle.contains("GENERATED ALWAYS AS IDENTITY"));
+        assert!(
+            p1.core_sql_bundle
+                .contains("GENERATED ALWAYS AS (pg_catalog.upper(title::text)) VIRTUAL NOT NULL")
+        );
+        assert!(p1.core_sql_bundle.contains("pg_catalog.uuidv7()"));
+        assert!(p1.core_sql_bundle.contains("ensure_tenant_instance_rls"));
+        assert!(p1.core_sql_bundle.contains("ON CONFLICT (tenant_id, app_instance_id"));
+        assert!(p1.core_sql_bundle.contains("DO SELECT FOR UPDATE"));
+        // 3 core units + 4 phases * 2 sidecars = 11 SQL units
+        assert_eq!(p1.sql_units.len(), 11);
+        assert!(
+            p1.sql_units
+                .iter()
+                .any(|u| u.path.ends_with("priority_03_converge.sql")
+                    && u.content.contains("lock_timeout = '2s'"))
+        );
+        assert!(
+            p1.sql_units
+                .iter()
+                .any(|u| u.path.ends_with("notes_ext_03_converge.sql")
+                    && u.content.contains("CREATE OR REPLACE VIEW desk.v_work_item_notes_ext"))
+        );
+    }
+
+    #[test]
+    fn sql_linter_rejects_3vl_dynamic_execute_and_reverted_beta4_constructs() {
+        let cases = [
+            (
+                "SELECT id FROM desk.work_item WHERE status NOT IN ('closed')",
+                LintViolationKind::NotInForbidden,
+            ),
+            (
+                "SELECT id FROM desk.work_item WHERE id NOT IN (SELECT id FROM desk.other)",
+                LintViolationKind::NotInForbidden,
+            ),
+            (
+                "SELECT a.id FROM desk.work_item a LEFT JOIN desk.other b ON b.id = a.id",
+                LintViolationKind::OuterJoinForbidden,
+            ),
+            (
+                "SELECT a.id FROM desk.work_item a FULL OUTER JOIN desk.other b ON b.id = a.id",
+                LintViolationKind::OuterJoinForbidden,
+            ),
+            (
+                "SELECT CASE WHEN status = 'open' THEN 1 END FROM desk.work_item",
+                LintViolationKind::CaseWithoutElse,
+            ),
+            (
+                "EXECUTE 'DROP TABLE desk.work_item'",
+                LintViolationKind::DynamicExecuteForbidden,
+            ),
+            (
+                "SELECT * FROM GRAPH_TABLE (my_graph MATCH (a) COLUMNS (a.id))",
+                LintViolationKind::RevertedBeta4Construct,
+            ),
+            (
+                "UPDATE desk.work_item FOR PORTION OF valid_during FROM '2026-01-01' TO '2026-02-01' SET status = 'x'",
+                LintViolationKind::RevertedBeta4Construct,
+            ),
+            (
+                "ALTER TABLE desk.work_item_fact MERGE PARTITIONS (p1, p2) INTO p12",
+                LintViolationKind::RevertedBeta4Construct,
+            ),
+            (
+                "SELECT pg_get_table_ddl('desk.work_item')",
+                LintViolationKind::RevertedBeta4Construct,
+            ),
+            (
+                "SELECT pg_enable_data_checksums()",
+                LintViolationKind::RevertedBeta4Construct,
+            ),
+        ];
+
+        for (sql, expected_kind) in cases {
+            let vs = lint_sql("fixture", sql);
+            assert!(
+                vs.iter().any(|v| v.kind == expected_kind),
+                "expected {:?} for `{sql}`, got {vs:?}",
+                expected_kind
+            );
+        }
+
+        // Positive control: clean INNER JOIN + CASE WITH ELSE + NOT EXISTS passes
+        let clean = lint_sql(
+            "clean",
+            "SELECT wi.id, CASE WHEN wi.status = 'open' THEN 1 ELSE 0 END \
+             FROM desk.work_item wi \
+             INNER JOIN migration_staging.work_item__priority wp ON wp.id = wi.id \
+             WHERE NOT EXISTS (SELECT 1 FROM desk.other o WHERE o.id = wi.id)",
+        );
+        assert!(clean.is_empty(), "expected clean SQL, got {clean:?}");
+    }
+
+    #[test]
+    fn json_schema_export_contains_core_sections() {
+        let schema = forma_ir_json_schema();
+        assert_eq!(
+            schema["$schema"],
+            "https://json-schema.org/draft/2020-12/schema"
+        );
+        assert!(schema["properties"]["package"].is_object());
+        assert!(schema["properties"]["entities"].is_object());
     }
 }

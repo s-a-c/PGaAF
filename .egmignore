@@ -1,6 +1,5 @@
 build/
 docs/
 crates/bin/
-crates/forma/
 crates/foundation/
 crates/surfaces/

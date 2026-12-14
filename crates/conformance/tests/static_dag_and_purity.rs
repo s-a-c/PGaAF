@@ -1,13 +1,17 @@
 #![forbid(unsafe_code)]
 
 use pgaaf_core_axioms::{
-    DecisionContext, IdempotencyKey, PreconditionProof, PrincipalId, PureDecide, TenantId,
+    AggregateKey, AppInstanceId, DecisionContext, IdempotencyKey, OutboxOrdering,
+    PreconditionProof, PrincipalId, PureDecide, TenantId,
+};
+use pgaaf_decision_ledgerdesk::generated::{
+    AssignWorkItemCommand, CreateWorkItemCommand, FORMA_IR_SHA256, WorkItemSlice,
 };
 use pgaaf_decision_ledgerdesk::{
-    AssignWorkItem, AssignWorkItemInput, CreateWorkItem, CreateWorkItemInput,
+    AssignWorkItem, CreateWorkItem, CreateWorkItemSlice, LedgerDeskError,
 };
-use pgaaf_forma::SchemaArtifact;
-use pgaaf_foundation::fallback_redacted_error;
+use pgaaf_forma::{FormaPackage, LintViolationKind, SchemaArtifact, lint_sql};
+use pgaaf_foundation::{ErrorCatalogEntry, fallback_redacted_error, resolve_sqlstate};
 use pgaaf_strata::{clean_recycling_method, format_application_name};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -35,6 +39,14 @@ const FORBIDDEN_DECISION_IO_CRATES: &[&str] = &[
     "smol",
 ];
 
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("workspace root")
+        .to_path_buf()
+}
+
 struct WorkspaceGraph {
     id_to_name: BTreeMap<String, String>,
     name_to_id: BTreeMap<String, String>,
@@ -45,17 +57,11 @@ struct WorkspaceGraph {
 
 impl WorkspaceGraph {
     fn load() -> Self {
-        let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let workspace_root = manifest_dir
-            .parent()
-            .and_then(|p| p.parent())
-            .expect("workspace root");
-
         let output = Command::new("cargo")
             .arg("metadata")
             .arg("--format-version")
             .arg("1")
-            .current_dir(workspace_root)
+            .current_dir(workspace_root())
             .output()
             .expect("run cargo metadata");
         assert!(
@@ -195,57 +201,130 @@ fn check_a8_headless_partition(graph: &WorkspaceGraph) -> Result<(), String> {
 }
 
 #[test]
-fn a7_surfaces_and_cli_have_zero_pg_driver_dependencies() {
+fn a7_surfaces_forma_and_cli_have_zero_pg_driver_dependencies() {
     let graph = WorkspaceGraph::load();
     check_a7_zero_pg_drivers(&graph).expect("A7 DAG must hold");
 }
 
 #[test]
-fn a4_decision_crate_is_pure_and_deterministic() {
+fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
     let graph = WorkspaceGraph::load();
     check_a4_decision_purity(&graph).expect("A4 decision purity must hold");
 
+    let tenant = TenantId(Uuid::now_v7());
+    let instance = AppInstanceId(Uuid::now_v7());
+    let principal = PrincipalId(Uuid::now_v7());
+    let item_id = Uuid::now_v7();
+
     let ctx = DecisionContext {
-        tenant_id: TenantId(Uuid::now_v7()),
-        principal_id: PrincipalId("alice".to_string()),
+        tenant_id: tenant,
+        app_instance_id: instance,
+        principal_id: principal,
         idempotency_key: IdempotencyKey("idem-1".to_string()),
+        request_sha256: [0xAB; 32],
+        logical_clock_ms: 1_765_735_000_000,
         policy_epoch: 1,
     };
-    let input = CreateWorkItemInput {
-        title: "  Verify PG 19 Harness  ".to_string(),
-        priority: 1,
+    let slice = CreateWorkItemSlice {
+        proposed_public_id: item_id,
         proofs: vec![
             PreconditionProof {
-                entity: "z_entity".to_string(),
-                key: "k2".to_string(),
-                expected_version: 2,
+                aggregate_key: AggregateKey("z_entity:2".to_string()),
+                expected_ledger_seq: 2,
             },
             PreconditionProof {
-                entity: "a_entity".to_string(),
-                key: "k1".to_string(),
-                expected_version: 1,
+                aggregate_key: AggregateKey("a_entity:1".to_string()),
+                expected_ledger_seq: 1,
             },
         ],
     };
+    let cmd = CreateWorkItemCommand {
+        title: "  Verify PG 19 Harness  ".to_string(),
+        priority: 1,
+    };
 
-    let out1 = CreateWorkItem::decide(&ctx, &input).expect("decide 1");
-    let out2 = CreateWorkItem::decide(&ctx, &input).expect("decide 2");
+    let out1 = CreateWorkItem::decide(&slice, cmd.clone(), &ctx).expect("decide 1");
+    let out2 = CreateWorkItem::decide(&slice, cmd, &ctx).expect("decide 2");
     assert_eq!(out1, out2, "pure decision must be deterministic");
     assert_eq!(
-        out1.proofs[0].entity, "a_entity",
-        "proofs must be canonically sorted"
+        out1.proofs[0].aggregate_key.0, "a_entity:1",
+        "proofs must be canonically sorted by aggregate_key"
     );
+    assert_eq!(out1.facts.len(), 1);
+    assert_eq!(out1.facts[0].logical_clock_ms, ctx.logical_clock_ms);
+    assert_eq!(out1.intents[0].ordering, OutboxOrdering::StrictFifo);
 
-    let assign = AssignWorkItem::decide(
-        &ctx,
-        &AssignWorkItemInput {
-            work_item_id: Uuid::now_v7().to_string(),
+    let wi_slice = WorkItemSlice {
+        tenant_id: tenant,
+        app_instance_id: instance,
+        internal_id: 42,
+        public_id: item_id,
+        title: "Verify PG 19 Harness".to_string(),
+        status: "open".to_string(),
+        assignee: String::new(),
+        priority: 1,
+        ledger_seq: 1,
+        created_by: principal,
+    };
+
+    let assign_out = AssignWorkItem::decide(
+        &wi_slice,
+        AssignWorkItemCommand {
+            work_item_id: item_id,
             assignee: "bob".to_string(),
-            expected_version: 1,
+            expected_ledger_seq: 1,
         },
+        &ctx,
     )
     .expect("assign decide");
-    assert_eq!(assign.command_name, "desk.assign_work_item");
+    assert_eq!(assign_out.facts[0].ledger_seq, 2);
+    assert_eq!(assign_out.proofs[0].expected_ledger_seq, 1);
+
+    let conflict = AssignWorkItem::decide(
+        &wi_slice,
+        AssignWorkItemCommand {
+            work_item_id: item_id,
+            assignee: "bob".to_string(),
+            expected_ledger_seq: 99,
+        },
+        &ctx,
+    )
+    .expect_err("stale ledger_seq must fail");
+    assert_eq!(
+        conflict,
+        LedgerDeskError::PreconditionMismatch {
+            expected: 99,
+            actual: 1
+        }
+    );
+}
+
+#[test]
+fn forma_dual_projection_drift_and_3vl_linter_gates() {
+    let root = workspace_root();
+    let manifest = root.join("forma/ledgerdesk/forma.toml");
+    let dist = root.join("forma/dist");
+    let rust_out = root.join("crates/decisions/ledgerdesk/src/generated/mod.rs");
+    let sql_bundle = root.join("sql/kernel/03_ledgerdesk_reference.sql");
+
+    let pkg = FormaPackage::compile_from_manifest(&manifest).expect("compile LedgerDesk FormaIR");
+    assert_eq!(
+        pkg.manifest.package_sha256, FORMA_IR_SHA256,
+        "committed FORMA_IR_SHA256 must match compiled FormaPackage"
+    );
+    pkg.check_drift(&dist, &rust_out, Some(&sql_bundle))
+        .expect("Forma dual projection must have zero byte drift");
+
+    let bad_3vl = lint_sql(
+        "neg",
+        "SELECT id FROM desk.work_item WHERE status NOT IN ('closed')",
+    );
+    assert!(
+        bad_3vl
+            .iter()
+            .any(|v| v.kind == LintViolationKind::NotInForbidden),
+        "3VL linter must reject NOT IN"
+    );
 }
 
 #[test]
@@ -296,6 +375,24 @@ fn foundation_strata_and_forma_helpers_match_ratified_contracts() {
     assert_eq!(err.status, 500);
     assert_eq!(err.cli_exit_code, 70);
     assert!(err.mcp_is_error);
+    assert_eq!(err.r#type, "urn:pgaaf:error:internal");
+
+    let catalog = vec![ErrorCatalogEntry {
+        sqlstate: "P0009".to_string(),
+        error_code: "PRECONDITION_CONFLICT".to_string(),
+        http_status: 409,
+        cli_exit_code: 75,
+        mcp_is_error: true,
+        retryable: true,
+        problem_type_uri: "urn:pgaaf:error:precondition-conflict".to_string(),
+        title: "Precondition Conflict".to_string(),
+    }];
+    let mapped = resolve_sqlstate(&catalog, "P0009", "corr-1");
+    assert_eq!(mapped.status, 409);
+    assert!(mapped.retryable);
+    let fallback = resolve_sqlstate(&catalog, "99999", "corr-2");
+    assert_eq!(fallback.status, 500);
+    assert_eq!(fallback.cli_exit_code, 70);
 
     let app_name = format_application_name(
         "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra-long-suffix-to-truncate",

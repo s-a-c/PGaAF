@@ -48,6 +48,19 @@ async fn connect(dsn: &str) -> Client {
     client
 }
 
+async fn set_pooled_ctx(client: &Client, tenant: Uuid, instance: Uuid, principal: Uuid) {
+    client
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'desk_operator', true)",
+            &[&tenant.to_string(), &instance.to_string(), &principal.to_string()],
+        )
+        .await
+        .expect("set pooled ctx");
+}
+
 async fn create_ephemeral_db() -> String {
     let suffix = &Uuid::now_v7().simple().to_string()[..12];
     let db_name = format!("pgaaf_t2_{suffix}");
@@ -89,8 +102,191 @@ async fn drop_ephemeral_db(db_name: &str) {
 }
 
 #[tokio::test]
-async fn a4_outbox_skip_locked_concurrent_lease_ack_and_dlq() {
+async fn a4_outbox_seq_strict_fifo_relaxed_lease_fencing_dlq_and_operator_skip() {
     let db = create_ephemeral_db().await;
+    let admin = connect(&dsn_for_db(&primary_dsn(), &db)).await;
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+
+    // Seed 2 strict_fifo rows + 1 relaxed row for agg:A, and 1 strict_fifo row for agg:B
+    let seq_a1: i64 = admin
+        .query_one(
+            "INSERT INTO runtime.outbox (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json, max_attempts)
+             VALUES ($1, $2, 'agg:A', 'evt.1', 'strict_fifo', '{}'::jsonb, 2)
+             RETURNING outbox_seq",
+            &[&tenant, &instance],
+        )
+        .await
+        .expect("seed a1")
+        .get(0);
+    let seq_a2: i64 = admin
+        .query_one(
+            "INSERT INTO runtime.outbox (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json, max_attempts)
+             VALUES ($1, $2, 'agg:A', 'evt.2', 'strict_fifo', '{}'::jsonb, 2)
+             RETURNING outbox_seq",
+            &[&tenant, &instance],
+        )
+        .await
+        .expect("seed a2")
+        .get(0);
+    let seq_a_relaxed: i64 = admin
+        .query_one(
+            "INSERT INTO runtime.outbox (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json, max_attempts)
+             VALUES ($1, $2, 'agg:A', 'evt.relaxed', 'relaxed', '{}'::jsonb, 2)
+             RETURNING outbox_seq",
+            &[&tenant, &instance],
+        )
+        .await
+        .expect("seed a_relaxed")
+        .get(0);
+    let seq_b1: i64 = admin
+        .query_one(
+            "INSERT INTO runtime.outbox (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json, max_attempts)
+             VALUES ($1, $2, 'agg:B', 'evt.b1', 'strict_fifo', '{}'::jsonb, 2)
+             RETURNING outbox_seq",
+            &[&tenant, &instance],
+        )
+        .await
+        .expect("seed b1")
+        .get(0);
+
+    let worker_dsn = dsn_for_role(
+        &primary_dsn(),
+        "pgaaf_outbox_worker",
+        &worker_password(),
+        &db,
+    );
+    let w1 = connect(&worker_dsn).await;
+
+    // Outbox worker must have EXECUTE-only access (direct SELECT fails with 42501)
+    let direct_err = w1
+        .query("SELECT * FROM runtime.outbox", &[])
+        .await
+        .expect_err("outbox worker must not SELECT directly from runtime.outbox");
+    assert_eq!(direct_err.code().map(|c| c.code()), Some("42501"));
+
+    // Claim batch: must return a1, a_relaxed, b1, and HOLD BACK a2 (strict FIFO head-of-line!)
+    let claimed = w1
+        .query(
+            "SELECT outbox_seq, lease_token FROM runtime.outbox_claim(10, 30000)",
+            &[],
+        )
+        .await
+        .expect("claim batch");
+    let claimed_seqs: Vec<i64> = claimed.iter().map(|r| r.get(0)).collect();
+    assert_eq!(
+        claimed_seqs,
+        vec![seq_a1, seq_a_relaxed, seq_b1],
+        "strict_fifo seq_a2 must be blocked behind seq_a1 while relaxed and agg:B proceed"
+    );
+
+    let token_a1: Uuid = claimed[0].get(1);
+    let token_relaxed: Uuid = claimed[1].get(1);
+    let token_b1: Uuid = claimed[2].get(1);
+
+    // Stale/wrong lease_token must be fenced on ack
+    let wrong_ack: bool = w1
+        .query_one("SELECT runtime.outbox_ack($1, $2)", &[&seq_b1, &Uuid::now_v7()])
+        .await
+        .expect("fenced ack")
+        .get(0);
+    assert!(!wrong_ack, "wrong lease_token must not ack row");
+
+    let good_ack: bool = w1
+        .query_one("SELECT runtime.outbox_ack($1, $2)", &[&seq_b1, &token_b1])
+        .await
+        .expect("valid ack b1")
+        .get(0);
+    assert!(good_ack);
+    let _: bool = w1
+        .query_one(
+            "SELECT runtime.outbox_ack($1, $2)",
+            &[&seq_a_relaxed, &token_relaxed],
+        )
+        .await
+        .expect("valid ack relaxed")
+        .get(0);
+
+    // Nack a1 twice -> transitions to dead_letter (max_attempts = 2)
+    let st1: String = w1
+        .query_one(
+            "SELECT runtime.outbox_nack($1, $2, 'transient-1')::text",
+            &[&seq_a1, &token_a1],
+        )
+        .await
+        .expect("nack 1")
+        .get(0);
+    assert_eq!(st1, "pending");
+
+    // Fast-forward available_at so attempt 2 is immediately claimable
+    admin
+        .execute(
+            "UPDATE runtime.outbox SET available_at = clock_timestamp() - interval '1 second' WHERE outbox_seq = $1",
+            &[&seq_a1],
+        )
+        .await
+        .expect("rewind available_at");
+
+    let row_a1_2 = w1
+        .query_one(
+            "SELECT outbox_seq, lease_token FROM runtime.outbox_claim(10, 30000)",
+            &[],
+        )
+        .await
+        .expect("reclaim a1");
+    assert_eq!(row_a1_2.get::<_, i64>(0), seq_a1);
+    let token_a1_2: Uuid = row_a1_2.get(1);
+
+    let st2: String = w1
+        .query_one(
+            "SELECT runtime.outbox_nack($1, $2, 'fatal-2')::text",
+            &[&seq_a1, &token_a1_2],
+        )
+        .await
+        .expect("nack 2 -> dead_letter")
+        .get(0);
+    assert_eq!(st2, "dead_letter");
+
+    // While a1 is dead_letter, strict_fifo a2 MUST remain paused
+    let blocked = w1
+        .query("SELECT outbox_seq FROM runtime.outbox_claim(10, 30000)", &[])
+        .await
+        .expect("claim while paused");
+    assert!(
+        blocked.is_empty(),
+        "strict_fifo seq_a2 must stay paused behind dead_letter seq_a1"
+    );
+
+    // Operator skip unblocks seq_a2 (0504 §6.3)
+    admin
+        .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
+        .await
+        .expect("begin op skip");
+    let skipped: bool = admin
+        .query_one("SELECT runtime.outbox_operator_skip($1)", &[&seq_a1])
+        .await
+        .expect("operator skip")
+        .get(0);
+    assert!(skipped);
+    admin.batch_execute("COMMIT;").await.expect("commit skip");
+
+    let unblocked = w1
+        .query("SELECT outbox_seq FROM runtime.outbox_claim(10, 30000)", &[])
+        .await
+        .expect("claim unblocked a2");
+    assert_eq!(unblocked.len(), 1);
+    assert_eq!(unblocked[0].get::<_, i64>(0), seq_a2);
+
+    drop(w1);
+    drop(admin);
+    drop_ephemeral_db(&db).await;
+}
+
+#[tokio::test]
+async fn a4_midnight_cross_partition_command_idempotency_7day_probe() {
+    let db = create_ephemeral_db().await;
+    let admin = connect(&dsn_for_db(&primary_dsn(), &db)).await;
     let gw = connect(&dsn_for_role(
         &primary_dsn(),
         "pgaaf_gateway_role",
@@ -100,116 +296,70 @@ async fn a4_outbox_skip_locked_concurrent_lease_ack_and_dlq() {
     .await;
 
     let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+    let orig_id = Uuid::now_v7();
+    let idem_key = "midnight-boundary-key";
+
+    // Seed yesterday's UTC partition directly (simulating a command executed at 23:59:58Z yesterday)
+    admin
+        .execute(
+            "INSERT INTO runtime.command_idempotency (
+                 tenant_id, app_instance_id, aggregate_key, idempotency_key,
+                 bucket_day, request_sha256, receipt_json
+             ) VALUES (
+                 $1, $2, 'desk.work_item:create', $3,
+                 ((clock_timestamp() AT TIME ZONE 'UTC')::date - 1),
+                 pg_catalog.sha256(pg_catalog.convert_to('Midnight Item:2', 'UTF8')),
+                 pg_catalog.jsonb_build_object(
+                     'work_item_id', $4::uuid,
+                     'title', 'Midnight Item',
+                     'priority', 2,
+                     'ledger_seq', 1,
+                     'replayed', false
+                 )
+             )",
+            &[&tenant, &instance, &idem_key, &orig_id],
+        )
+        .await
+        .expect("seed yesterday partition");
+
+    // Replay today across the UTC midnight partition boundary
     gw.batch_execute("BEGIN;").await.expect("begin");
-    gw.execute(
-        "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",
-        &[&tenant.to_string()],
-    )
-    .await
-    .expect("ctx");
-    let _: serde_json::Value = gw
+    set_pooled_ctx(&gw, tenant, instance, principal).await;
+
+    let replayed: serde_json::Value = gw
         .query_one(
-            "SELECT desk.create_work_item('outbox-1', 'Item 1', 1::smallint)",
-            &[],
+            "SELECT desk.create_work_item($1, 'Midnight Item', 2::smallint)",
+            &[&idem_key],
         )
         .await
-        .expect("item 1")
+        .expect("cross-midnight replay must succeed")
         .get(0);
-    let _: serde_json::Value = gw
+    assert_eq!(replayed["replayed"], true);
+    assert_eq!(replayed["work_item_id"].as_str(), Some(orig_id.to_string().as_str()));
+
+    let rows = gw
+        .query("SELECT * FROM desk.list_work_items()", &[])
+        .await
+        .expect("list work items");
+    assert_eq!(rows.len(), 0, "cross-midnight replay must not create duplicate rows");
+
+    gw.batch_execute("SAVEPOINT sp_mid_p0010;").await.expect("sp");
+    let err = gw
         .query_one(
-            "SELECT desk.create_work_item('outbox-2', 'Item 2', 2::smallint)",
-            &[],
+            "SELECT desk.create_work_item($1, 'Different Payload', 2::smallint)",
+            &[&idem_key],
         )
         .await
-        .expect("item 2")
-        .get(0);
-    gw.batch_execute("COMMIT;").await.expect("commit");
-
-    let worker_dsn = dsn_for_role(
-        &primary_dsn(),
-        "pgaaf_outbox_worker",
-        &worker_password(),
-        &db,
-    );
-    let w1 = connect(&worker_dsn).await;
-    let w2 = connect(&worker_dsn).await;
-
-    // Outbox worker must have EXECUTE-only access (direct SELECT fails with 42501)
-    let direct_err = w1
-        .query("SELECT * FROM runtime.outbox", &[])
+        .expect_err("cross-midnight payload mismatch must raise P0010");
+    assert_eq!(err.code().map(|c| c.code()), Some("P0010"));
+    gw.batch_execute("ROLLBACK TO SAVEPOINT sp_mid_p0010; COMMIT;")
         .await
-        .expect_err("outbox worker must not SELECT directly from runtime.outbox");
-    assert_eq!(direct_err.code().map(|c| c.code()), Some("42501"));
-
-    // Concurrent FOR UPDATE SKIP LOCKED lease claims return disjoint outbox_ids
-    w1.batch_execute("BEGIN;").await.expect("w1 begin");
-    let row1 = w1
-        .query_one("SELECT outbox_id FROM runtime.outbox_claim('worker-1', 1, 30)", &[])
-        .await
-        .expect("w1 claim");
-    let id1: Uuid = row1.get(0);
-
-    let row2 = w2
-        .query_one("SELECT outbox_id FROM runtime.outbox_claim('worker-2', 1, 30)", &[])
-        .await
-        .expect("w2 claim via SKIP LOCKED");
-    let id2: Uuid = row2.get(0);
-    assert_ne!(id1, id2, "SKIP LOCKED must lease distinct outbox rows concurrently");
-
-    w1.batch_execute("COMMIT;").await.expect("w1 commit");
-
-    // Ack id1
-    let acked: bool = w1
-        .query_one("SELECT runtime.outbox_ack($1, 'worker-1')", &[&id1])
-        .await
-        .expect("ack")
-        .get(0);
-    assert!(acked, "worker-1 ack must succeed");
-
-    // Nack id2 until DLQ (max_attempts = 3: already at attempt 1)
-    let s1: String = w2
-        .query_one(
-            "SELECT runtime.outbox_nack($1, 'worker-2', 'err-1')",
-            &[&id2],
-        )
-        .await
-        .expect("nack 1")
-        .get(0);
-    assert_eq!(s1, "pending");
-
-    let _: Uuid = w2
-        .query_one("SELECT outbox_id FROM runtime.outbox_claim('worker-2', 1, 30)", &[])
-        .await
-        .expect("re-claim 2")
-        .get(0);
-    let s2: String = w2
-        .query_one(
-            "SELECT runtime.outbox_nack($1, 'worker-2', 'err-2')",
-            &[&id2],
-        )
-        .await
-        .expect("nack 2")
-        .get(0);
-    assert_eq!(s2, "pending");
-
-    let _: Uuid = w2
-        .query_one("SELECT outbox_id FROM runtime.outbox_claim('worker-2', 1, 30)", &[])
-        .await
-        .expect("re-claim 3")
-        .get(0);
-    let s3: String = w2
-        .query_one(
-            "SELECT runtime.outbox_nack($1, 'worker-2', 'err-3')",
-            &[&id2],
-        )
-        .await
-        .expect("nack 3 -> dlq")
-        .get(0);
-    assert_eq!(s3, "dlq", "3rd failed attempt must transition row to dlq");
+        .expect("commit");
 
     drop(gw);
-    drop(w1);
-    drop(w2);
+    drop(admin);
     drop_ephemeral_db(&db).await;
 }
 
@@ -222,12 +372,12 @@ async fn a6_listen_notify_policy_epoch_invalidation() {
         .await
         .expect("connect listener");
 
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<(String, String)>();
     tokio::spawn(async move {
         loop {
             match poll_fn(|cx| conn.poll_message(cx)).await {
                 Some(Ok(AsyncMessage::Notification(n))) => {
-                    let _ = tx.send(n.channel().to_string());
+                    let _ = tx.send((n.channel().to_string(), n.payload().to_string()));
                 }
                 Some(Ok(_)) => {}
                 _ => break,
@@ -242,20 +392,31 @@ async fn a6_listen_notify_policy_epoch_invalidation() {
 
     let writer = connect(&listen_dsn).await;
     let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
     writer
         .execute(
-            "INSERT INTO runtime.principal_bindings (tenant_id, principal_id, db_role, role_name)
-             VALUES ($1, 'alice', 'pgaaf_gateway_role', 'editor')",
-            &[&tenant],
+            "INSERT INTO runtime.principal_bindings (tenant_id, app_instance_id, principal_id, system_user_dn, role_grants)
+             VALUES ($1, $2, $3, 'cn=alice,o=pgaaf', ARRAY['desk_operator']::text[])",
+            &[&tenant, &instance, &principal],
         )
         .await
         .expect("insert principal binding");
+    writer
+        .execute(
+            "UPDATE runtime.principal_bindings SET policy_epoch = policy_epoch + 1 WHERE principal_id = $1",
+            &[&principal],
+        )
+        .await
+        .expect("bump policy_epoch");
 
-    let channel = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+    let (channel, payload) = tokio::time::timeout(Duration::from_secs(5), rx.recv())
         .await
         .expect("timed out waiting for pgaaf_policy_epoch NOTIFY")
         .expect("notification channel closed");
     assert_eq!(channel, "pgaaf_policy_epoch");
+    let parsed: serde_json::Value = serde_json::from_str(&payload).expect("json payload");
+    assert_eq!(parsed["policy_epoch"], 2);
 
     drop(listener);
     drop(writer);
@@ -264,7 +425,6 @@ async fn a6_listen_notify_policy_epoch_invalidation() {
 
 #[tokio::test]
 async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
-    // 1. SQLi negative control on PgLsn
     assert!(
         PgLsn::parse("0/1234ABCD'; DROP TABLE desk.work_item; --").is_err(),
         "PgLsn must reject SQL injection payloads"
@@ -281,14 +441,10 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     .await;
 
     let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
     gw_primary.batch_execute("BEGIN;").await.expect("begin");
-    gw_primary
-        .execute(
-            "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",
-            &[&tenant.to_string()],
-        )
-        .await
-        .expect("ctx");
+    set_pooled_ctx(&gw_primary, tenant, instance, principal).await;
     let created: serde_json::Value = gw_primary
         .query_one(
             "SELECT desk.create_work_item('causal-1', 'Causal Read Proof', 0::smallint)",
@@ -310,7 +466,6 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     let server_tli: i32 = lsn_row.get(1);
     let lsn = PgLsn::parse(&lsn_str).expect("parse pg_current_wal_lsn");
 
-    // 2. Failover timeline fence
     let token = CausalToken {
         timeline_id: server_tli as u32,
         lsn,
@@ -321,11 +476,9 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     );
     assert_eq!(
         token.route_standby_or_primary((server_tli as u32) + 1),
-        ReadRoute::PrimaryFailoverFallback,
-        "mismatched timeline_id must fence reads back to primary"
+        ReadRoute::PrimaryFailoverFallback
     );
 
-    // 3. Top-level WAIT FOR LSN on primary returns 'not in recovery'
     let wait_sql = format_wait_for_lsn(lsn, 5000);
     let primary_msgs = gw_primary
         .simple_query(&wait_sql)
@@ -338,12 +491,8 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
             _ => None,
         })
         .expect("status row from WAIT FOR LSN on primary");
-    assert_eq!(
-        primary_status, "not in recovery",
-        "primary must report 'not in recovery'"
-    );
+    assert_eq!(primary_status, "not in recovery");
 
-    // 4. Connect to streaming standby (wait briefly for CREATE DATABASE replay on postgres db first)
     let standby_postgres = connect(&standby_dsn()).await;
     let _ = standby_postgres
         .simple_query(&wait_sql)
@@ -369,20 +518,10 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
             _ => None,
         })
         .expect("status row from WAIT FOR LSN on standby");
-    assert_eq!(
-        standby_status, "success",
-        "standby WAIT FOR LSN must return 'success'"
-    );
+    assert_eq!(standby_status, "success");
 
-    // Read-your-writes on standby immediately after WAIT FOR LSN
     gw_standby.batch_execute("BEGIN READ ONLY;").await.expect("ro begin");
-    gw_standby
-        .execute(
-            "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",
-            &[&tenant.to_string()],
-        )
-        .await
-        .expect("standby ctx");
+    set_pooled_ctx(&gw_standby, tenant, instance, principal).await;
     let rows = gw_standby
         .query("SELECT work_item_id, title FROM desk.list_work_items()", &[])
         .await
@@ -410,13 +549,10 @@ async fn pg19_online_repack_concurrently() {
     .await;
 
     let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
     gw.batch_execute("BEGIN;").await.expect("begin");
-    gw.execute(
-        "SELECT set_config('app.tenant_id', $1, true), set_config('app.principal_id', 'alice', true)",
-        &[&tenant.to_string()],
-    )
-    .await
-    .expect("ctx");
+    set_pooled_ctx(&gw, tenant, instance, principal).await;
     for i in 0..5 {
         let _: serde_json::Value = gw
             .query_one(

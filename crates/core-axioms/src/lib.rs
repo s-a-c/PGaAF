@@ -3,16 +3,45 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
-use uuid::Uuid;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct TenantId(pub Uuid);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct PrincipalId(pub String);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AppInstanceId(pub Uuid);
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct PrincipalId(pub Uuid);
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct IdempotencyKey(pub String);
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct AggregateKey(pub String);
+
+impl fmt::Display for AggregateKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct IntentType(pub String);
+
+impl fmt::Display for IntentType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxOrdering {
+    StrictFifo,
+    Relaxed,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LsnError {
@@ -24,7 +53,9 @@ impl fmt::Display for LsnError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidFormat => write!(f, "LSN must be formatted as <HEX>/<HEX>"),
-            Self::InvalidHex => write!(f, "LSN components must be valid 32-bit uppercase/lowercase hex"),
+            Self::InvalidHex => {
+                write!(f, "LSN components must be valid 32-bit uppercase/lowercase hex")
+            }
         }
     }
 }
@@ -44,10 +75,16 @@ impl PgLsn {
         let mut parts = raw.split('/');
         let hi = parts.next().ok_or(LsnError::InvalidFormat)?;
         let lo = parts.next().ok_or(LsnError::InvalidFormat)?;
-        if parts.next().is_some() || hi.is_empty() || lo.is_empty() || hi.len() > 8 || lo.len() > 8 {
+        if parts.next().is_some()
+            || hi.is_empty()
+            || lo.is_empty()
+            || hi.len() > 8
+            || lo.len() > 8
+        {
             return Err(LsnError::InvalidFormat);
         }
-        if !hi.bytes().all(|b| b.is_ascii_hexdigit()) || !lo.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !hi.bytes().all(|b| b.is_ascii_hexdigit()) || !lo.bytes().all(|b| b.is_ascii_hexdigit())
+        {
             return Err(LsnError::InvalidHex);
         }
         let upper = u32::from_str_radix(hi, 16).map_err(|_| LsnError::InvalidHex)?;
@@ -93,32 +130,61 @@ impl CausalToken {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DecisionContext {
     pub tenant_id: TenantId,
+    pub app_instance_id: AppInstanceId,
     pub principal_id: PrincipalId,
     pub idempotency_key: IdempotencyKey,
+    pub request_sha256: [u8; 32],
+    pub logical_clock_ms: i64,
     pub policy_epoch: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PreconditionProof {
-    pub entity: String,
-    pub key: String,
-    pub expected_version: i64,
+    pub aggregate_key: AggregateKey,
+    pub expected_ledger_seq: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboxIntent {
-    pub topic: String,
-    pub payload: Value,
+    pub aggregate_key: AggregateKey,
+    pub intent_type: IntentType,
+    pub ordering: OutboxOrdering,
+    pub payload_json: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DecisionOutput {
-    pub command_name: String,
-    pub canonical_payload: Value,
+pub struct DecisionOutput<F> {
+    pub facts: Vec<F>,
+    pub intents: Vec<OutboxIntent>,
     pub proofs: Vec<PreconditionProof>,
-    pub outbox_intents: Vec<OutboxIntent>,
 }
 
-pub trait PureDecide<Input, Err> {
-    fn decide(ctx: &DecisionContext, input: &Input) -> Result<DecisionOutput, Err>;
+impl<F> DecisionOutput<F> {
+    /// Constructs a `DecisionOutput` with `proofs` canonically sorted by `aggregate_key`
+    /// so multi-aggregate `FOR UPDATE` locking cannot deadlock (`0504` §4.2).
+    pub fn new(
+        facts: Vec<F>,
+        intents: Vec<OutboxIntent>,
+        mut proofs: Vec<PreconditionProof>,
+    ) -> Self {
+        proofs.sort();
+        Self {
+            facts,
+            intents,
+            proofs,
+        }
+    }
+}
+
+pub trait PureDecide {
+    type Slice;
+    type Command;
+    type Fact;
+    type Error;
+
+    fn decide(
+        slice: &Self::Slice,
+        cmd: Self::Command,
+        ctx: &DecisionContext,
+    ) -> Result<DecisionOutput<Self::Fact>, Self::Error>;
 }
