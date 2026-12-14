@@ -3,10 +3,10 @@ type: index
 title: PGaAF Documentation Index
 description: Root semantic topic index and glossary for the PGaAF documentation tree.
 tags: [documentation, index, glossary]
-timestamp: 2026-12-13
+timestamp: 2026-12-14
 provenance: agent
 status: draft
-related: [docs/01, docs/0398]
+related: [docs/01, docs/0398, docs/0598]
 ---
 
 # PGaAF Documentation Index
@@ -27,6 +27,7 @@ related: [docs/01, docs/0398]
 ## 1. Subfolder Indexes
 
 - [Research Index](03-research/0398-index.md) — Alphabetical topic index and glossary for all Stage 1 adversarial research documents.
+- [Architecture Index](05-architecture/0598-index.md) — Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 
 ## 2. Topic Index
 

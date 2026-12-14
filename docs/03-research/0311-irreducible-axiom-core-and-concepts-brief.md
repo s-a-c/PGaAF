@@ -5,8 +5,8 @@ description: Candidate eight-axiom core, mechanical unproved-extension rejection
 tags: [research, axioms, egm, architecture, postgresql, rust]
 timestamp: 2026-12-13
 provenance: agent
-status: draft
-related: [docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0313, docs/0314, docs/0316]
+status: archived
+related: [docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0313, docs/0314, docs/0316, docs/0502]
 ---
 
 # Irreducible Axiom Core and EGM Concepts Brief
@@ -35,7 +35,7 @@ related: [docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0313, docs
 
 - **Author:** `s-a-c`
 - **Date:** `2026-12-13`
-- **Status:** Anchored hypothesis updated with locked Stage 2 grill decisions (`q1`–`q9`) and seven-lens EGM Goldfish synthesis ([0316-stage2-egm-goldfish-synthesis.md](0316-stage2-egm-goldfish-synthesis.md)).
+- **Status:** Historical Stage 1–2 hypothesis. Ratified normative wording, falsification tiers, Rejection Gate 3, and Cargo workspace DAG now live in [0502-axiom-core-rejection-gate-and-workspace-dag.md](../05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md).
 
 PGaAF v3 is an axiomatically strict application platform built exclusively on server-only PostgreSQL 19 and Rust. PostgreSQL 19 enforces every relational and security invariant directly inside ACID transactions. One Rust Cargo workspace owns compilation, runtime coordination, causal observation, and wire-protocol projection across all seven UI surfaces.
 

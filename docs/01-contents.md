@@ -3,10 +3,10 @@ type: contents
 title: PGaAF Documentation Contents
 description: Root structural contents page for the PGaAF documentation tree.
 tags: [documentation, contents, navigation]
-timestamp: 2026-12-13
+timestamp: 2026-12-14
 provenance: agent
 status: draft
-related: [docs/98, docs/0301]
+related: [docs/98, docs/0301, docs/0501]
 ---
 
 # PGaAF Documentation Contents
@@ -30,4 +30,5 @@ This folder holds the normative and research documentation for the strict Postgr
 ## 2. Direct Children
 
 1. [Research Contents](03-research/0301-contents.md) — Adversarial review of `PGaAF-v2-archive`, 58-ADR triage, PG 19 invariants, Rust-only surface audit, axiom core brief, and Stage 2/3 seeds.
-2. [Documentation Index](98-index.md) — Root semantic index and glossary.
+2. [Architecture Contents](05-architecture/0501-contents.md) — Ratified normative specifications for the PGaAF v3 Axiom Core, Rejection Gate, and Cargo workspace DAG.
+3. [Documentation Index](98-index.md) — Root semantic index and glossary.

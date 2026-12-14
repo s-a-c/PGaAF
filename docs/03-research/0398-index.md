@@ -3,10 +3,10 @@ type: index
 title: Research Semantic Index and Glossary
 description: Alphabetical topic index and normative glossary for the PGaAF v2 adversarial review research suite.
 tags: [research, index, glossary]
-timestamp: 2026-12-13
+timestamp: 2026-12-14
 provenance: agent
 status: draft
-related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317]
+related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319]
 ---
 
 # Research Semantic Index and Glossary
@@ -31,6 +31,8 @@ related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0
 - **Dual-Kernel WASM Verdict:** [Verdict on the wasm32-wasip2 Dual-Kernel](0308-rust-only-all-surfaces-contradiction-analysis.md#2-verdict-on-the-wasm32-wasip2-dual-kernel)
 - **EGM Readiness Protocol:** [Stage 2 EGM Brainstorm Readiness Protocol](0313-stage2-grill-and-wayfinder-seed.md#3-stage-2-egm-brainstorm-readiness-protocol)
 - **Failure Modes in v2:** [Six Recurring Failure Modes in v2](0302-v2-archive-adversarial-audit.md#3-six-recurring-failure-modes-in-v2)
+- **Gateway Connection Semaphore (`S-1002`):** [Gateway Connection Semaphore and Recycling Safety](0319-gateway-semaphore-listen-and-causal-routing.md#2-gateway-connection-semaphore-and-recycling-safety), [Sharded Rust Listener Coordinator](0319-gateway-semaphore-listen-and-causal-routing.md#3-sharded-rust-listener-coordinator)
+- **Gateway Causal Routing & Telemetry (`S-1002`):** [Failover-Safe (TLI, LSN) Causal Routing](0319-gateway-semaphore-listen-and-causal-routing.md#4-failover-safe-tli-lsn-causal-routing), [Observability Contract and A3 Fact-Ledger Partitioning](0319-gateway-semaphore-listen-and-causal-routing.md#5-observability-contract-and-a3-fact-ledger-partitioning)
 - **Linear Initiative Blueprint:** [Linear Hierarchy Replacing v2 Split Trackers](0313-stage2-grill-and-wayfinder-seed.md#41-linear-hierarchy-replacing-v2-split-trackers)
 - **PG 19 Hazards:** [Operational and Security Hazards Remaining on Server-Only PG 19](0307-pg19-server-only-relational-invariants.md#4-operational-and-security-hazards-remaining-on-server-only-pg-19)
 - **PG 19 Verified vs Reverted Features:** [Verified PG 19.0 Capabilities vs Reverted Beta 4 Features](0307-pg19-server-only-relational-invariants.md#2-verified-pg-190-capabilities-vs-reverted-beta-4-features)

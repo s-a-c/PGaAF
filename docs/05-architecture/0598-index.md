@@ -1,0 +1,65 @@
+---
+type: index
+title: Architecture Semantic Index and Glossary
+description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
+tags: [architecture, documentation, index, glossary]
+timestamp: 2026-12-14
+provenance: agent
+status: ratified
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507]
+---
+
+# Architecture Semantic Index and Glossary
+
+<details>
+  <summary style="font-size: 1.25em; font-weight: bold; margin: 0.83em 0; cursor: pointer;">
+    Expand for Table of Contents
+  </summary>
+
+- [1. Subfolder Indexes](#1-subfolder-indexes)
+- [2. Topic Index](#2-topic-index)
+- [3. Glossary](#3-glossary)
+
+</details>
+
+---
+
+## 1. Subfolder Indexes
+
+None
+
+## 2. Topic Index
+
+- **Axiom Core (`A1`–`A8`)**: [Normative Eight-Axiom Core (A1-A8)](0502-axiom-core-rejection-gate-and-workspace-dag.md#61-normative-eight-axiom-core-a1-a8)
+- **Cargo Workspace Crate DAG**: [Single Cargo Workspace Crate DAG and CI Partition](0502-axiom-core-rejection-gate-and-workspace-dag.md#63-single-cargo-workspace-crate-dag-and-ci-partition)
+- **Command Idempotency (`ON CONFLICT DO SELECT`)**: [Commit Precondition Check and Command Idempotency DDL](0504-gather-decide-commit-abi-and-outbox-rls.md#62-commit-precondition-check-and-command-idempotency-ddl)
+- **Contract Metadata and Derived Projections**: [Contract Metadata Table and FORCE RLS](0507-contract-metadata-discover-surface-and-error-catalog.md#52-contract-metadata-table-and-force-rls)
+- **Error Catalog (Pruned v3 `RFC 9457`)**: [Pruned v3 Error Catalog DDL and Mapping Table](0507-contract-metadata-discover-surface-and-error-catalog.md#54-pruned-v3-error-catalog-ddl-and-mapping-table)
+- **Gather-Decide-Commit ABI**: [Rust Gather-Decide-Commit ABI](0504-gather-decide-commit-abi-and-outbox-rls.md#61-rust-gather-decide-commit-abi)
+- **Headless CI Partition (`default-members`)**: [A8 Headless CI Partitioning and cargo-deny Governance (q4)](0502-axiom-core-rejection-gate-and-workspace-dag.md#44-a8-headless-ci-partitioning-and-cargo-deny-governance-q4)
+- **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
+- **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)
+- **Rejection Gate (Gates 1–5)**: [Five-Gate Mechanical Rejection Gate](0502-axiom-core-rejection-gate-and-workspace-dag.md#62-five-gate-mechanical-rejection-gate)
+- **Session Context Binding (`is_trusted_pooled_session`)**: [Dual-Path is_trusted_pooled_session() Contract](0504-gather-decide-commit-abi-and-outbox-rls.md#64-dual-path-istrustedpooledsession-contract)
+- **Sidecar Migration Table (`migration_staging`)**: [A3 Trigger Boundary and attnotnull Sidecar Scope (q1)](0502-axiom-core-rejection-gate-and-workspace-dag.md#41-a3-trigger-boundary-and-attnotnull-sidecar-scope-q1)
+- **Surface Discovery (`discover_surface`)**: [Contract Realization View and Discovery Function](0507-contract-metadata-discover-surface-and-error-catalog.md#53-contract-realization-view-and-discovery-function)
+
+## 3. Glossary
+
+- **Axiom Core**: The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants governing every kernel and workspace crate ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Command Idempotency Receipt**: Stored commit outcome keyed by `(tenant_id, aggregate_key, idempotency_key)` and `request_sha256` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **Composition Binary**: A runnable binary crate under `crates/bin/*` connecting library crates and surface adapters ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Contract Realization View**: The read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc` and `pg_type` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **Derived Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event`) declared via typed columns on `runtime.contract_metadata` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Leaf Surface Crate**: A library crate under `crates/surfaces/*` depending only on `crates/foundation` with zero PG drivers ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Null-Impossible Domain**: A domain attribute forbidding `NULL` at type and column level so absence projects through Rust `Option<T>` and `Result<T, E>` ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Outbox Lease**: A time-bounded ownership token granted to `pgaaf_outbox_worker` that expires automatically on worker crash ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **OutboxIntent**: A pure post-commit side-effect descriptor persisted atomically to `runtime.outbox` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **PreconditionProof**: The typed optimistic concurrency token pairing an aggregate key with its expected `ledger_seq` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **Principal Policy Epoch**: A monotonic `bigint` counter per principal in `runtime.principal_bindings` that triggers `pgaaf_policy_epoch` on revocation ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Rejection Gate**: The five-step mechanical gate blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Sidecar Migration Table**: A 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Surface Discovery Envelope**: The versioned `jsonb` document returned by `runtime.discover_surface()` for Wave 1-3 surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
