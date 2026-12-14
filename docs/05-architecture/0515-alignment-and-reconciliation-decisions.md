@@ -40,7 +40,7 @@ related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs
 
 ## 1. Summary
 
-This record locks eight reconciliation decisions (`q1` through `q8`). They resolve divergences across Linear Initiative `I-2`, `docs/05-architecture/`, live M1 code, and EGM `README.md` contracts. It keeps EGM contracts on root and deep modules only, and back-ports proven PostgreSQL 19 findings into `0502`, `0507`, and `0508`. It restores honest Linear tracking across `M0`–`M5`, and pairs local Postgres.app (`:5445`) Tier 1 runs with Docker Compose for Tier 2 and CI. It also deepens `strata`, `foundation`, and `sql/kernel`, locks dual `BIGINT` identity PKs plus universal `uuidv7()` external IDs, and adds composite `(tenant_id, app_instance_id)` `FORCE RLS` with subscription quotas.
+This record locks eight reconciliation decisions (`q1` through `q8`). They resolve divergences across Linear Initiative `I-2`, `docs/05-architecture/`, live M1 code, and EGM `README.md` contracts. It keeps EGM contracts on root and deep modules only, and back-ports proven PostgreSQL 19 findings into `0502`, `0507`, and `0508`. It restores honest Linear tracking across `M0`–`M5`, and pairs local Homebrew `postgresql@19` (`:5432`) Tier 1 runs with Docker Compose for Tier 2 and CI. It also deepens `strata`, `foundation`, and `sql/kernel`, locks dual `BIGINT` identity PKs plus universal `uuidv7()` external IDs, and adds composite `(tenant_id, app_instance_id)` `FORCE RLS` with subscription quotas.
 
 ## 2. Terms
 
@@ -52,7 +52,7 @@ This record locks eight reconciliation decisions (`q1` through `q8`). They resol
 
 ## 3. Why
 
-A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_artefacts/2026-12-14_DRIFT_REPORT.md`, `build/egm_artefacts/goldfish_review_report.md`, and live code. It uncovered tracker progress distortions, seven spec-vs-code divergences, five M1 standards breaches, and shallow stub modules. It also surfaced missing contracts for local Postgres.app ergonomics, universal `uuidv7()` dual keys, and multi-instance tenancy. Locking these decisions establishes one consistent execution plan before Milestone `M2` (`Forma`) implementation begins.
+A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_artefacts/2026-12-14_DRIFT_REPORT.md`, `build/egm_artefacts/goldfish_review_report.md`, and live code. It uncovered tracker progress distortions, seven spec-vs-code divergences, five M1 standards breaches, and shallow stub modules. It also surfaced missing contracts for local Homebrew `postgresql@19` ergonomics, universal `uuidv7()` dual keys, and multi-instance tenancy. Locking these decisions establishes one consistent execution plan before Milestone `M2` (`Forma`) implementation begins.
 
 ## 4. Locked Decisions
 
@@ -100,15 +100,15 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ### 4.4. Local PostgreSQL 19 Development Topology (q4)
 
-**Decision:** **Option A — Use local Postgres.app (`:5445`) via `PGAAF_PRIMARY_DSN` for fast Tier 1 runs, and keep Docker Compose (`infra/pg19-harness`) for two-node Tier 2 replication tests and CI.**
+**Decision:** **Option A — Use local Homebrew `postgresql@19` (`:5432`) via `PGAAF_PRIMARY_DSN` for fast Tier 1 runs, and keep Docker Compose (`infra/pg19-harness`) for two-node Tier 2 replication tests and CI.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
-| **A: Local Postgres.app (`:5445`) for Tier 1 + Docker Compose (`infra/pg19-harness`) for Tier 2 and CI** | good | good | mixed | good |
+| **A: Local Homebrew `postgresql@19` (`:5432`) for Tier 1 + Docker Compose (`infra/pg19-harness`) for Tier 2 and CI** | good | good | mixed | good |
 | B: Docker Compose (`infra/pg19-harness`) exclusively for both Tier 1 and Tier 2 locally and in CI | mixed | good | good | mixed |
-| C: Two local-native Postgres.app clusters (primary `:5445` + streaming standby) locally, Docker Compose for CI only | mixed | good | mixed | good |
+| C: Two local-native Homebrew `postgresql@19` clusters (primary `:5432` + streaming standby) locally, Docker Compose for CI only | mixed | good | mixed | good |
 
-- **Why A won (and weakest axis):** Eliminates Docker startup overhead on the Tier 1 inner loop by reusing local Postgres.app. It keeps `infra/pg19-harness` for two-node Tier 2 replication parity with CI. Its weakest axis is risk: local Postgres.app must have `plpgsql_check` and `btree_gist` installed for Axiom A5, and local minor versions can drift from the CI container image.
+- **Why A won (and weakest axis):** Eliminates Docker startup overhead on the Tier 1 inner loop by reusing local Homebrew `postgresql@19`. That server is the sole native PostgreSQL instance on the host after retiring Postgres.app and Laravel Herd PG 18. It keeps `infra/pg19-harness` for two-node Tier 2 replication parity with CI. Its weakest axis is risk: local Homebrew `postgresql@19` must have `plpgsql_check` and `btree_gist` installed for Axiom A5, and local minor versions can drift from the CI container image.
 - **Why B lost:** Requires running Docker containers for every local Tier 1 test cycle.
 - **Why C lost:** Maintaining a local native streaming standby cluster adds host setup fragility for a problem Docker Compose already solves deterministically.
 
@@ -166,7 +166,7 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ## 7. Risks
 
-- **Local Postgres.app extension parity:** Running Tier 1 against local Postgres.app on `:5445` requires `plpgsql_check` and `btree_gist` compiled for PostgreSQL 19 on the host. Missing `plpgsql_check` will fail `A5` locally even when CI passes.
+- **Local Homebrew `postgresql@19` extension parity:** Running Tier 1 against local Homebrew `postgresql@19` on `:5432` requires `plpgsql_check` and `btree_gist` compiled for PostgreSQL 19 on the host. Missing `plpgsql_check` will fail `A5` locally even when CI passes.
 - **Dual-key and `app_instance_id` schema width:** Adding `BIGINT` identity PKs, `uuidv7()` unique external IDs, and `app_instance_id` to every domain table and `migration_staging` sidecar increases `Forma` codegen complexity in M2.
 - **Unresolved M1-to-M2 ABI gap:** Deferring the full `0504`/`0507` Rust and SQL alignment to M2/M3 leaves M1 tests validating a simplified contract until those implementation tickets close.
 
@@ -176,7 +176,7 @@ None.
 
 ## 9. Open Threads
 
-None. We promoted all user discussion threads (`q3` local Postgres.app, `q6` universal `uuidv7()` + `BIGINT` PK, and `q7` multi-tenant multi-instance architecture) into locked decisions `q4`, `q7`, and `q8`.
+None. We promoted all user discussion threads (`q3` local Homebrew `postgresql@19`, `q6` universal `uuidv7()` + `BIGINT` PK, and `q7` multi-tenant multi-instance architecture) into locked decisions `q4`, `q7`, and `q8`.
 
 ## 10. Navigation
 

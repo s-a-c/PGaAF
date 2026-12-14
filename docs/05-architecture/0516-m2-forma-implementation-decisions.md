@@ -114,7 +114,7 @@ Auditing `0504`, `0507`, `0508`, and `0515` against live PostgreSQL 19 rules and
 
 ## 5. Verified Facts
 
-- Local Postgres.app (`:5445`) runs PostgreSQL 19.0 with `btree_gist 1.9` but lacks `plpgsql_check`. The cached Docker image `pgaaf/postgres19-plpgsql-check:19.0-2.11.1` provides both `btree_gist 1.9` and `plpgsql_check v2.11.1` for full Tier 1 and Tier 2 verification.
+- Local Homebrew `postgresql@19` (`:5432`, sole native PostgreSQL server on the host after retiring Postgres.app and Laravel Herd PG 18) runs PostgreSQL 19.0 with `btree_gist 1.9` available but lacks `plpgsql_check`. The cached Docker image `pgaaf/postgres19-plpgsql-check:19.0-2.11.1` provides both `btree_gist 1.9` and `plpgsql_check v2.11.1` for full Tier 1 and Tier 2 verification.
 - `crates/core-axioms` carries `uuid` with `serde` only (no `v4` or `v7`), preserving Axiom `A4` determinism across pure decision crates.
 
 ## 6. Risks
