@@ -66,8 +66,28 @@ Every operation routine in `pg_catalog.pg_proc` pairs with one row in `runtime.c
 config:
   theme: redux-dark-color
   themeVariables:
-    fontSize: 16px
     background: "#1e1e2e"
+    primaryColor: "#313244"
+    primaryTextColor: "#cdd6f4"
+    primaryBorderColor: "#89b4fa"
+    lineColor: "#74c7ec"
+    secondaryColor: "#45475a"
+    secondaryTextColor: "#cdd6f4"
+    secondaryBorderColor: "#cba6f7"
+    tertiaryColor: "#181825"
+    tertiaryTextColor: "#cdd6f4"
+    tertiaryBorderColor: "#94e2d5"
+    mainBkg: "#313244"
+    secondBkg: "#45475a"
+    tertiaryBkg: "#181825"
+    textColor: "#cdd6f4"
+    nodeTextColor: "#cdd6f4"
+    nodeBorder: "#89b4fa"
+    clusterBkg: "#181825"
+    clusterBorder: "#b4befe"
+    edgeLabelBackground: "#1e1e2e"
+    titleColor: "#cdd6f4"
+    fontSize: 16px
 ---
 flowchart LR
     PG["pg_catalog.pg_proc + pg_type"] --> VIEW["runtime.v_contract_realization (INNER JOIN)"]
@@ -124,8 +144,28 @@ Both `runtime.contract_metadata` and `runtime.principal_bindings` enforce `ENABL
 config:
   theme: redux-dark-color
   themeVariables:
-    fontSize: 16px
     background: "#1e1e2e"
+    primaryColor: "#313244"
+    primaryTextColor: "#cdd6f4"
+    primaryBorderColor: "#89b4fa"
+    lineColor: "#74c7ec"
+    secondaryColor: "#45475a"
+    secondaryTextColor: "#cdd6f4"
+    secondaryBorderColor: "#cba6f7"
+    tertiaryColor: "#181825"
+    tertiaryTextColor: "#cdd6f4"
+    tertiaryBorderColor: "#94e2d5"
+    mainBkg: "#313244"
+    secondBkg: "#45475a"
+    tertiaryBkg: "#181825"
+    textColor: "#cdd6f4"
+    nodeTextColor: "#cdd6f4"
+    nodeBorder: "#89b4fa"
+    clusterBkg: "#181825"
+    clusterBorder: "#b4befe"
+    edgeLabelBackground: "#1e1e2e"
+    titleColor: "#cdd6f4"
+    fontSize: 16px
 ---
 sequenceDiagram
     participant Admin as Role Admin Transaction
@@ -204,8 +244,28 @@ Any PostgreSQL `SQLSTATE` absent from `runtime.error_catalog` maps to a fail-clo
 config:
   theme: redux-dark-color
   themeVariables:
-    fontSize: 16px
     background: "#1e1e2e"
+    primaryColor: "#313244"
+    primaryTextColor: "#cdd6f4"
+    primaryBorderColor: "#89b4fa"
+    lineColor: "#74c7ec"
+    secondaryColor: "#45475a"
+    secondaryTextColor: "#cdd6f4"
+    secondaryBorderColor: "#cba6f7"
+    tertiaryColor: "#181825"
+    tertiaryTextColor: "#cdd6f4"
+    tertiaryBorderColor: "#94e2d5"
+    mainBkg: "#313244"
+    secondBkg: "#45475a"
+    tertiaryBkg: "#181825"
+    textColor: "#cdd6f4"
+    nodeTextColor: "#cdd6f4"
+    nodeBorder: "#89b4fa"
+    clusterBkg: "#181825"
+    clusterBorder: "#b4befe"
+    edgeLabelBackground: "#1e1e2e"
+    titleColor: "#cdd6f4"
+    fontSize: 16px
 ---
 flowchart TD
     PGERR["PG 19 Error (SQLSTATE + DETAIL + HINT)"] --> LOOKUP{"In runtime.error_catalog?"}
