@@ -3,7 +3,7 @@
 use pgaaf_core_axioms::{AppInstanceId, PrincipalId, TenantId, Uuid};
 use serde::{Deserialize, Serialize};
 
-pub const FORMA_IR_SHA256: &str = "4d1d8ea02ac16cafe8d05f8c92ba94cec0a8fea62fe19d0fc467806cd649ce6d";
+pub const FORMA_IR_SHA256: &str = "b2f0753d8f399f0e937a28896f5bc48cf25e62cc203e1700ac627d1b563c20d9";
 pub const FORMA_SCHEMA_NAME: &str = "desk";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

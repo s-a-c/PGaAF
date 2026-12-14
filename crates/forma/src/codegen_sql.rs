@@ -589,6 +589,18 @@ BEGIN
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
+    PERFORM pg_catalog.pg_notify(
+        'pgaaf_work_item_created',
+        pg_catalog.jsonb_build_object(
+            'tenant_id', v_tenant_id,
+            'app_instance_id', v_app_instance_id,
+            'contract_id', '{schema}.event_work_item_created',
+            'work_item_id', v_public_id,
+            'title', v_title,
+            'priority', p_priority,
+            'ledger_seq', 1
+        )::text
+    );
 
     RETURN v_new_receipt;
 END;

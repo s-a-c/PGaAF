@@ -1,23 +1,23 @@
 {
   "forma_ir_version": "3.0",
   "compiler_version": "0.1.0",
-  "package_sha256": "4d1d8ea02ac16cafe8d05f8c92ba94cec0a8fea62fe19d0fc467806cd649ce6d",
+  "package_sha256": "b2f0753d8f399f0e937a28896f5bc48cf25e62cc203e1700ac627d1b563c20d9",
   "schema": "desk",
   "sql_units": [
     {
       "order": 1,
       "path": "01_domains.sql",
-      "sha256": "d2f9f55ac86179728f7c7289bba352fb5ea9cae2b88800338e7d753cb04623a2"
+      "sha256": "12b65924a488da6b45b04690f3aa4bc6ecf96c2fafa27be2641309d577e950d9"
     },
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "06a22ec2d2819646ca55c1a3bb3d2915c48267453e2e74ecc9e1f3d51d519ea0"
+      "sha256": "a23990472bb31bf767fc642bc832816df622da13b81d8efe9771cd1b78bb30e0"
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "ea9a1695f48ee76a5802d3490733775283da2f8adc6109e9a45e0b558cd4a63a"
+      "sha256": "78d70e43d31997706293786ecc086fdaca54035cf4bdb61bed3169058f9fcf6c"
     },
     {
       "order": 4,
@@ -52,19 +52,19 @@
     {
       "order": 10,
       "path": "04_migrations/work_item__category_03_converge.sql",
-      "sha256": "bbb2b7b66fa5994b417a94064a91930c5fb98b85fb3a37e5a1f8b1ce86ad4fd9"
+      "sha256": "ea118a14c9c6776f4b85f30530007a58c8ac4287824267d40b317a49f6b247ec"
     },
     {
       "order": 11,
       "path": "04_migrations/work_item__category_04_contract.sql",
-      "sha256": "f1c56a7baced984f13218a68c06d6831418dd49e14e99c2bfc807e54b567481f"
+      "sha256": "69290207ee54ad373c9774c074c3ffc55d76dc8dba67b34020c13bfa2167e770"
     }
   ],
   "rust_units": [
     {
       "crate": "crates/decisions/ledgerdesk",
       "path": "src/generated/mod.rs",
-      "sha256": "5ff47e27ed7105b5fe3e6315299a4cf85584f5f6fe4eacb4998b78f5d625e08b"
+      "sha256": "607fe92cadb5c6fe246425b89c3b9b201689fe9d9eefb6f86ee95b24ff4a015f"
     }
   ]
 }

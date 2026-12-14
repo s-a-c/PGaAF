@@ -6,12 +6,13 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::stream;
+use futures_util::StreamExt;
 use pgaaf_core_axioms::IdempotencyKey;
 use pgaaf_foundation::{
-    AFTER_TOKEN_HEADER, AuthContext, COMMIT_TOKEN_HEADER, CommandRequest, IDEMPOTENCY_KEY_HEADER,
-    OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails, QueryRequest, READ_ROUTE_HEADER,
-    SurfaceBackend, SurfaceError, format_causal_token_header, parse_causal_token_header,
+    AFTER_TOKEN_HEADER, AuthContext, COMMIT_TOKEN_HEADER, CoalescedEvent, CommandRequest,
+    IDEMPOTENCY_KEY_HEADER, OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails,
+    QueryRequest, READ_ROUTE_HEADER, SurfaceBackend, SurfaceError, coalesce_event_stream,
+    format_causal_token_header, parse_causal_token_header,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -267,60 +268,58 @@ async fn handle_events(
     let principal_id = auth.principal_id;
     let auth_epoch = auth.policy_epoch;
 
-    let stream = stream::unfold(
-        (rx, evict_rx, true, false),
-        move |(mut ev_rx, mut pol_rx, mut pol_open, done)| {
-            let contract_id = contract_id.clone();
-            async move {
-                if done {
-                    return None;
-                }
-                loop {
-                    tokio::select! {
-                        biased;
-                        pol = pol_rx.recv(), if pol_open => {
-                            match pol {
-                                Ok((evicted_principal, new_epoch))
-                                    if evicted_principal == principal_id && new_epoch > auth_epoch =>
-                                {
-                                    return None;
-                                }
-                                Ok(_) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                                    pol_open = false;
-                                    continue;
-                                }
-                            }
-                        }
-                        ev = ev_rx.recv() => {
-                            match ev {
-                                Ok(ev)
-                                    if ev.tenant_id == tenant_id
-                                        && ev.app_instance_id == instance_id
-                                        && (ev.contract_id == contract_id || ev.channel == contract_id) =>
-                                {
-                                    let data = json!({
-                                        "channel": ev.channel,
-                                        "contract_id": ev.contract_id,
-                                        "payload": ev.payload,
-                                        "causal_token": ev.causal_token.map(format_causal_token_header),
-                                    });
-                                    let item = Ok::<Event, Infallible>(
-                                        Event::default().event(ev.contract_id).data(data.to_string()),
-                                    );
-                                    return Some((item, (ev_rx, pol_rx, pol_open, false)));
-                                }
-                                Ok(_) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-                            }
-                        }
+    let coalesced = coalesce_event_stream(
+        principal_id,
+        auth_epoch,
+        rx,
+        evict_rx,
+        Duration::from_millis(50),
+    );
+
+    let stream = coalesced.filter_map(move |item| {
+        let contract_id = contract_id.clone();
+        async move {
+            match item {
+                CoalescedEvent::Delta(batch) => {
+                    let matched: Vec<Value> = batch
+                        .into_iter()
+                        .filter(|ev| {
+                            ev.tenant_id == tenant_id
+                                && ev.app_instance_id == instance_id
+                                && (contract_id == "all"
+                                    || ev.contract_id == contract_id
+                                    || ev.channel == contract_id)
+                        })
+                        .map(|ev| {
+                            json!({
+                                "channel": ev.channel,
+                                "contract_id": ev.contract_id,
+                                "payload": ev.payload,
+                                "causal_token": ev.causal_token.map(format_causal_token_header),
+                            })
+                        })
+                        .collect();
+                    if matched.is_empty() {
+                        return None;
                     }
+                    let data = json!({
+                        "contract_id": contract_id,
+                        "count": matched.len(),
+                        "events": matched,
+                    });
+                    Some(Ok::<Event, Infallible>(
+                        Event::default().event("delta").data(data.to_string()),
+                    ))
+                }
+                CoalescedEvent::Revoked { policy_epoch } => {
+                    let data = json!({ "policy_epoch": policy_epoch });
+                    Some(Ok::<Event, Infallible>(
+                        Event::default().event("revoked").data(data.to_string()),
+                    ))
                 }
             }
-        },
-    );
+        }
+    });
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response()

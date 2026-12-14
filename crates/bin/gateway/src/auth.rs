@@ -4,10 +4,12 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use pgaaf_core_axioms::{AppInstanceId, PrincipalId, TenantId, Uuid};
-use pgaaf_foundation::{AuthContext, SurfaceError};
+use pgaaf_foundation::{AuthContext, BearerTokenVerifier, SurfaceError};
 use pgaaf_strata::PolicyEpochCoordinator;
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
@@ -163,6 +165,134 @@ impl Ed25519JwksAuthenticator {
         guard.fetched_at = Some(Instant::now());
         Ok(())
     }
+    async fn verify_token(
+        &self,
+        token: &str,
+        traceparent: Option<String>,
+    ) -> Result<AuthContext, Box<SurfaceError>> {
+        let parts: Vec<&str> = token.split('.').collect();
+        if parts.len() != 3 {
+            return Err(Box::new(SurfaceError::unauthorized(
+                "Malformed JWT compact serialization",
+                "auth-jwt",
+            )));
+        }
+
+        let header_bytes = URL_SAFE_NO_PAD.decode(parts[0]).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT header encoding",
+                "auth-jwt",
+            ))
+        })?;
+        let jwt_header: JwtHeader = serde_json::from_slice(&header_bytes).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT header JSON",
+                "auth-jwt",
+            ))
+        })?;
+        if jwt_header.alg != "EdDSA" {
+            return Err(Box::new(SurfaceError::unauthorized(
+                "Unsupported JWT algorithm; EdDSA required",
+                "auth-alg",
+            )));
+        }
+
+        let key = self.get_key(&jwt_header.kid).await?;
+        let sig_bytes = URL_SAFE_NO_PAD.decode(parts[2]).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT signature encoding",
+                "auth-sig",
+            ))
+        })?;
+        let sig = Signature::from_slice(&sig_bytes).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid Ed25519 signature bytes",
+                "auth-sig",
+            ))
+        })?;
+
+        let signing_input = format!("{}.{}", parts[0], parts[1]);
+        key.verify(signing_input.as_bytes(), &sig).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT signature",
+                "auth-sig",
+            ))
+        })?;
+
+        let payload_bytes = URL_SAFE_NO_PAD.decode(parts[1]).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT payload encoding",
+                "auth-jwt",
+            ))
+        })?;
+        let claims: JwtClaims = serde_json::from_slice(&payload_bytes).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid JWT claims JSON",
+                "auth-jwt",
+            ))
+        })?;
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if claims.exp <= now {
+            return Err(Box::new(SurfaceError::unauthorized(
+                "JWT expired",
+                "auth-exp",
+            )));
+        }
+        if claims.iss != self.expected_issuer || claims.aud != self.expected_audience {
+            return Err(Box::new(SurfaceError::unauthorized(
+                "JWT issuer or audience mismatch",
+                "auth-aud",
+            )));
+        }
+
+        let principal_id = Uuid::parse_str(&claims.sub).map_err(|_| {
+            Box::new(SurfaceError::unauthorized("Invalid sub UUID", "auth-claims"))
+        })?;
+        let tenant_id = Uuid::parse_str(&claims.tenant_id).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid tenant_id UUID",
+                "auth-claims",
+            ))
+        })?;
+        let app_instance_id = Uuid::parse_str(&claims.app_instance_id).map_err(|_| {
+            Box::new(SurfaceError::unauthorized(
+                "Invalid app_instance_id UUID",
+                "auth-claims",
+            ))
+        })?;
+
+        // Fail closed with P0004 (409 Conflict) if a policy_epoch bump was observed via LISTEN pgaaf_policy_epoch.
+        if let Some(latest_epoch) = self.coordinator.latest_epoch(principal_id).await
+            && latest_epoch > claims.policy_epoch
+        {
+            return Err(Box::new(SurfaceError::policy_epoch_stale(
+                "Token policy_epoch stale; re-authenticate",
+                "auth-epoch",
+            )));
+        }
+
+        Ok(AuthContext {
+            tenant_id: TenantId(tenant_id),
+            app_instance_id: AppInstanceId(app_instance_id),
+            principal_id: PrincipalId(principal_id),
+            roles: claims.roles,
+            policy_epoch: claims.policy_epoch,
+            traceparent,
+        })
+    }
+}
+
+impl BearerTokenVerifier for Ed25519JwksAuthenticator {
+    fn verify_bearer_token<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<AuthContext, SurfaceError>> + Send + 'a>> {
+        Box::pin(async move { self.verify_token(token, None).await.map_err(|e| *e) })
+    }
 }
 
 #[async_trait]
@@ -178,86 +308,11 @@ impl pgaaf_surface_http::RequestAuthenticator for Ed25519JwksAuthenticator {
             SurfaceError::unauthorized("Authorization header must use Bearer scheme", "auth-scheme")
         })?;
 
-        let parts: Vec<&str> = token.split('.').collect();
-        if parts.len() != 3 {
-            return Err(SurfaceError::unauthorized(
-                "Malformed JWT compact serialization",
-                "auth-jwt",
-            ));
-        }
-
-        let header_bytes = URL_SAFE_NO_PAD
-            .decode(parts[0])
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT header encoding", "auth-jwt"))?;
-        let jwt_header: JwtHeader = serde_json::from_slice(&header_bytes)
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT header JSON", "auth-jwt"))?;
-        if jwt_header.alg != "EdDSA" {
-            return Err(SurfaceError::unauthorized(
-                "Unsupported JWT algorithm; EdDSA required",
-                "auth-alg",
-            ));
-        }
-
-        let key = self.get_key(&jwt_header.kid).await.map_err(|e| *e)?;
-        let sig_bytes = URL_SAFE_NO_PAD
-            .decode(parts[2])
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT signature encoding", "auth-sig"))?;
-        let sig = Signature::from_slice(&sig_bytes)
-            .map_err(|_| SurfaceError::unauthorized("Invalid Ed25519 signature bytes", "auth-sig"))?;
-
-        let signing_input = format!("{}.{}", parts[0], parts[1]);
-        key.verify(signing_input.as_bytes(), &sig)
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT signature", "auth-sig"))?;
-
-        let payload_bytes = URL_SAFE_NO_PAD
-            .decode(parts[1])
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT payload encoding", "auth-jwt"))?;
-        let claims: JwtClaims = serde_json::from_slice(&payload_bytes)
-            .map_err(|_| SurfaceError::unauthorized("Invalid JWT claims JSON", "auth-jwt"))?;
-
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        if claims.exp <= now {
-            return Err(SurfaceError::unauthorized("JWT expired", "auth-exp"));
-        }
-        if claims.iss != self.expected_issuer || claims.aud != self.expected_audience {
-            return Err(SurfaceError::unauthorized(
-                "JWT issuer or audience mismatch",
-                "auth-aud",
-            ));
-        }
-
-        let principal_id = Uuid::parse_str(&claims.sub)
-            .map_err(|_| SurfaceError::unauthorized("Invalid sub UUID", "auth-claims"))?;
-        let tenant_id = Uuid::parse_str(&claims.tenant_id)
-            .map_err(|_| SurfaceError::unauthorized("Invalid tenant_id UUID", "auth-claims"))?;
-        let app_instance_id = Uuid::parse_str(&claims.app_instance_id)
-            .map_err(|_| SurfaceError::unauthorized("Invalid app_instance_id UUID", "auth-claims"))?;
-
-        // Fail closed with P0004 (409 Conflict) if a policy_epoch bump was observed via LISTEN pgaaf_policy_epoch.
-        if let Some(latest_epoch) = self.coordinator.latest_epoch(principal_id).await
-            && latest_epoch > claims.policy_epoch
-        {
-            return Err(SurfaceError::policy_epoch_stale(
-                "Token policy_epoch stale; re-authenticate",
-                "auth-epoch",
-            ));
-        }
-
         let traceparent = headers
             .get("traceparent")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
 
-        Ok(AuthContext {
-            tenant_id: TenantId(tenant_id),
-            app_instance_id: AppInstanceId(app_instance_id),
-            principal_id: PrincipalId(principal_id),
-            roles: claims.roles,
-            policy_epoch: claims.policy_epoch,
-            traceparent,
-        })
+        self.verify_token(token, traceparent).await.map_err(|e| *e)
     }
 }

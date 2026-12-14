@@ -1,0 +1,311 @@
+use maud::{DOCTYPE, Markup, PreEscaped, html};
+use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::{DiscoveryEnvelope, format_causal_token_header};
+use serde_json::Value;
+
+/// Hard CI byte cap for the inline `<script type="module">` block (`0513` §2.2, §5).
+pub const INLINE_SCRIPT_MAX_BYTES: usize = 2_048;
+
+/// Minimal inline SSE fragment swapper + conditional invokers polyfill (~680 UTF-8 bytes).
+pub const INLINE_JS: &str = r#"if(!('commandForElement' in HTMLButtonElement.prototype)){import('https://esm.run/invokers-polyfill');}
+const es=new EventSource('/web/events');
+es.addEventListener('board',e=>{const el=document.getElementById('board-region');if(el)el.innerHTML=e.data;});
+es.addEventListener('state',e=>{const el=document.getElementById('state-strip');if(el)el.innerHTML=e.data;});
+es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});"#;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkItemRow {
+    pub work_item_id: String,
+    pub title: String,
+    pub status: String,
+    pub assignee: String,
+    pub priority: i64,
+    pub ledger_seq: i64,
+}
+
+impl WorkItemRow {
+    pub fn from_json_list(payload: &Value) -> Vec<Self> {
+        let Some(items) = payload.as_array() else {
+            return Vec::new();
+        };
+        items
+            .iter()
+            .filter_map(|v| {
+                let obj = v.as_object()?;
+                let work_item_id = obj
+                    .get("work_item_id")
+                    .or_else(|| obj.get("id"))
+                    .and_then(Value::as_str)?
+                    .to_string();
+                let title = obj
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let status = obj
+                    .get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("open")
+                    .to_string();
+                let assignee = obj
+                    .get("assignee")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("unassigned")
+                    .to_string();
+                let priority = obj.get("priority").and_then(Value::as_i64).unwrap_or(2);
+                let ledger_seq = obj.get("ledger_seq").and_then(Value::as_i64).unwrap_or(1);
+                Some(Self {
+                    work_item_id,
+                    title,
+                    status,
+                    assignee,
+                    priority,
+                    ledger_seq,
+                })
+            })
+            .collect()
+    }
+}
+
+pub fn render_state_strip(
+    envelope: &DiscoveryEnvelope,
+    items: &[WorkItemRow],
+    causal_token: Option<CausalToken>,
+    last_event: &str,
+) -> Markup {
+    let token_str = causal_token
+        .map(format_causal_token_header)
+        .unwrap_or_else(|| "none".to_string());
+    let js_bytes = INLINE_JS.len();
+
+    html! {
+        div class="state-strip" {
+            span class="pill ok" { "PGaAF v3 · Variant A" }
+            span class="pill" { "schema: " (envelope.schema_version) }
+            span class="pill accent" { "Causal Token: " (token_str) }
+            span class="pill" { "policy_epoch: " (envelope.policy_epoch) }
+            span class="pill" { "items: " (items.len()) }
+            span class="pill muted" { "inline JS: " (js_bytes) " B · 0 bundler" }
+            span class="last-event" { (last_event) }
+        }
+    }
+}
+
+pub fn render_board(items: &[WorkItemRow]) -> Markup {
+    html! {
+        section class="table-panel" aria-label="LedgerDesk Work Items" {
+            div class="panel-head" {
+                h2 { "LedgerDesk Work Items" }
+                button type="button" class="btn primary" commandfor="create-modal" command="show-modal" {
+                    "+ New Work Item"
+                }
+            }
+            @if items.is_empty() {
+                p class="empty-state" { "No work items yet. Create one using the modal above." }
+            } @else {
+                table {
+                    thead {
+                        tr {
+                            th { "Title" }
+                            th { "Status" }
+                            th { "Assignee" }
+                            th { "Priority" }
+                            th { "ledger_seq" }
+                            th { "Action" }
+                        }
+                    }
+                    tbody {
+                        @for item in items {
+                            tr {
+                                td { strong { (item.title) } }
+                                td { span class="badge" { (item.status) } }
+                                td { (item.assignee) }
+                                td { code { (item.priority) } }
+                                td { code { (item.ledger_seq) } }
+                                td {
+                                    form method="post" action="/web/commands/desk.assign_work_item" class="inline-assign" {
+                                        input type="hidden" name="work_item_id" value=(item.work_item_id);
+                                        input type="hidden" name="expected_ledger_seq" value=(item.ledger_seq);
+                                        input type="hidden" name="assignee" value="operator";
+                                        button type="submit" class="btn small" { "Assign -> operator" }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn render_revoked_fragment(policy_epoch: i64) -> Markup {
+    html! {
+        strong { "Session revoked: " }
+        "policy_epoch advanced to " code { (policy_epoch) }
+        ". Reload or re-authenticate to re-discover the surface."
+    }
+}
+
+pub fn render_variant_a_page(
+    envelope: &DiscoveryEnvelope,
+    items: &[WorkItemRow],
+    causal_token: Option<CausalToken>,
+) -> Markup {
+    let token_str = causal_token
+        .map(format_causal_token_header)
+        .unwrap_or_else(|| "none".to_string());
+    let surface_json = serde_json::to_string_pretty(envelope).unwrap_or_default();
+
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="color-scheme" content="light dark";
+                title { "PGaAF v3 · LedgerDesk (Wave 2 Hypermedia)" }
+                style { (PreEscaped(CSS)) }
+            }
+            body {
+                header class="topbar" {
+                    div class="brand" {
+                        h1 { "PGaAF v3 · LedgerDesk" }
+                        p class="sub" { "axum + maud + native <dialog>/<popover>/<form> + 50ms coalesced SSE · zero JS bundler · zero PG drivers" }
+                    }
+                    div class="actions" {
+                        button type="button" class="btn" commandfor="surface-popover" command="toggle-popover" {
+                            "Surface & Causal Inspector"
+                        }
+                    }
+                }
+
+                div id="revoked-banner" class="revoked-banner" hidden {}
+
+                div id="state-strip" {
+                    (render_state_strip(envelope, items, causal_token, "Connected — live 50ms coalesced SSE"))
+                }
+
+                main id="board-region" {
+                    (render_board(items))
+                }
+
+                div id="surface-popover" popover {
+                    h2 { "discover_surface('web', 3, 'all')" }
+                    dl class="kv" {
+                        dt { "schema_version" } dd { code { (envelope.schema_version) } }
+                        dt { "policy_epoch" } dd { code { (envelope.policy_epoch) } }
+                        dt { "Causal Token" } dd { code { (token_str) } }
+                        dt { "operations" } dd { code { (envelope.operations.len()) } }
+                    }
+                    pre { (surface_json) }
+                    button type="button" class="btn small" commandfor="surface-popover" command="hide-popover" { "Close" }
+                }
+
+                dialog id="create-modal" aria-labelledby="create-modal-title" {
+                    h2 id="create-modal-title" { "Create Work Item (desk.create_work_item)" }
+                    form method="post" action="/web/commands/desk.create_work_item" class="modal-form" {
+                        label for="modal-title-input" { "Title (3–120 characters)" }
+                        input id="modal-title-input" name="title" type="text" required autofocus
+                              minlength="3" maxlength="120" placeholder="e.g. Verify standby failover";
+                        div class="error-msg" { "Error: Title must be 3 to 120 characters." }
+
+                        label for="modal-priority-input" { "Priority (1–5)" }
+                        input id="modal-priority-input" name="priority" type="number" required
+                              min="1" max="5" value="2";
+                        div class="error-msg" { "Error: Priority must be between 1 and 5." }
+
+                        div class="modal-actions" {
+                            button type="button" class="btn" commandfor="create-modal" command="close" { "Cancel" }
+                            button type="submit" class="btn primary" { "Commit Command" }
+                        }
+                    }
+                }
+
+                script type="module" { (PreEscaped(INLINE_JS)) }
+            }
+        }
+    }
+}
+
+pub fn render_login_page(detail: &str) -> Markup {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="color-scheme" content="light dark";
+                title { "PGaAF v3 · Authenticate Web Session" }
+                style { (PreEscaped(CSS)) }
+            }
+            body {
+                main class="auth-panel" {
+                    h1 { "PGaAF v3 · Web Session Bootstrap" }
+                    p class="sub" { (detail) }
+                    form method="post" action="/web/session" class="modal-form" {
+                        label for="session-token-input" { "OAuth 2.1 Bearer JWT" }
+                        input id="session-token-input" name="token" type="password" required minlength="10"
+                              placeholder="Paste signed Ed25519 JWT...";
+                        div class="error-msg" { "Error: Enter a valid bearer JWT." }
+                        div class="modal-actions" {
+                            button type="submit" class="btn primary" { "Start Session" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const CSS: &str = r#"
+:root {
+  color-scheme: light dark;
+  /* Catppuccin Latte (Light) */
+  --bg: #eff1f5; --surface: #e6e9ef; --card: #ffffff; --text: #4c4f69; --muted: #5c5f77;
+  --accent: #1e66f5; --accent-fg: #ffffff; --danger: #d20f39; --ok: #40a02b; --border: #bcc0cc;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    /* Catppuccin Mocha (Dark) */
+    --bg: #1e1e2e; --surface: #181825; --card: #313244; --text: #cdd6f4; --muted: #a6adc8;
+    --accent: #89b4fa; --accent-fg: #1e1e2e; --danger: #f38ba8; --ok: #a6e3a1; --border: #45475a;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 1.25rem 1.5rem 3rem; }
+.topbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: .75rem; }
+.topbar h1 { margin: 0; font-size: 1.25rem; }
+.sub { margin: .2rem 0 0; color: var(--muted); font-size: .85rem; }
+.actions { display: flex; gap: .5rem; align-items: center; }
+.state-strip { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .9rem 0 1.2rem; padding: .6rem .8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: .85rem; }
+.pill { padding: .15rem .55rem; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-family: ui-monospace, monospace; }
+.pill.accent { border-color: var(--accent); color: var(--accent); }
+.pill.ok { border-color: var(--ok); color: var(--ok); }
+.pill.muted { color: var(--muted); }
+.last-event { margin-left: auto; color: var(--muted); }
+.revoked-banner { margin: .75rem 0; padding: .75rem 1rem; border-radius: 8px; border: 2px solid var(--danger); background: var(--surface); color: var(--danger); font-weight: 600; }
+.panel-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: .75rem; }
+.empty-state { padding: 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; color: var(--muted); }
+table { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+th, td { text-align: left; padding: .65rem .8rem; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); font-size: .8rem; text-transform: uppercase; }
+.badge { padding: .15rem .5rem; border-radius: 6px; background: var(--card); border: 1px solid var(--border); font-family: ui-monospace, monospace; font-size: .8rem; }
+.btn { padding: .45rem .85rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; font: inherit; }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); font-weight: 600; }
+.btn.small { padding: .25rem .6rem; font-size: .85rem; }
+.kv { display: grid; grid-template-columns: 140px 1fr; gap: .35rem .8rem; margin: .5rem 0 1rem; }
+.kv dt { color: var(--muted); }
+.modal-form { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
+.auth-panel { max-width: 480px; margin: 3rem auto; padding: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
+input[type="text"], input[type="number"], input[type="password"] { padding: .5rem .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+input:user-invalid { border-color: var(--danger); }
+.error-msg { display: none; color: var(--danger); font-size: .85rem; }
+input:user-invalid + .error-msg { display: block; }
+dialog:modal { overscroll-behavior: contain; background: var(--surface); color: var(--text); border: 1px solid var(--accent); border-radius: 10px; padding: 1.25rem; width: min(460px, 92vw); }
+dialog::backdrop { overflow: hidden; overscroll-behavior: contain; background: rgba(17, 17, 27, 0.72); }
+.modal-actions { display: flex; justify-content: flex-end; gap: .5rem; margin-top: .5rem; }
+[popover] { background: var(--surface); color: var(--text); border: 1px solid var(--accent); border-radius: 10px; padding: 1rem; max-width: min(640px, 92vw); max-height: 75vh; overflow: auto; }
+[popover] pre { background: var(--card); padding: .75rem; border-radius: 6px; overflow: auto; font-size: .8rem; }
+"#;

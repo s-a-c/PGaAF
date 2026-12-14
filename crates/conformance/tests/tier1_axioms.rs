@@ -834,7 +834,7 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_h
         .get(0);
     let envelope: DiscoveryEnvelope =
         serde_json::from_value(payload.clone()).expect("deserialize DiscoveryEnvelope");
-    assert_eq!(envelope.schema_version, "3.0");
+    assert_eq!(envelope.schema_version, "3.1");
     assert!(envelope.operations.iter().any(|op| op.proc == "list_work_items" && op.read_only));
     assert!(envelope.operations.iter().any(|op| op.proc == "get_work_item" && op.is_resource));
     assert!(envelope.operations.iter().any(|op| op.proc == "create_work_item" && op.is_task));

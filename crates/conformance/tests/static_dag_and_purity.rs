@@ -327,10 +327,55 @@ fn forma_dual_projection_drift_and_3vl_linter_gates() {
     );
 }
 
+const FORBIDDEN_JS_TOOLCHAIN_ARTIFACTS: &[&str] = &[
+    "package.json",
+    "pnpm-lock.yaml",
+    "bun.lock",
+    "node_modules",
+];
+
+fn check_a8_zero_js_toolchain_in_dir(dir: &std::path::Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Err(format!(
+            "A8 violation: expected web surface directory {} to exist",
+            dir.display()
+        ));
+    }
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(curr) = stack.pop() {
+        let entries = std::fs::read_dir(&curr)
+            .map_err(|e| format!("failed to read {}: {e}", curr.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|e| format!("dir entry error in {}: {e}", curr.display()))?;
+            let path = entry.path();
+            let file_name = entry.file_name();
+            let name = file_name.to_string_lossy();
+            if FORBIDDEN_JS_TOOLCHAIN_ARTIFACTS.contains(&name.as_ref()) {
+                return Err(format!(
+                    "A8 violation: forbidden JS toolchain artifact `{}` found under {}",
+                    name,
+                    path.display()
+                ));
+            }
+            if path.is_dir() {
+                stack.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn a8_default_members_excludes_gui_slint_surface() {
     let graph = WorkspaceGraph::load();
     check_a8_headless_partition(&graph).expect("A8 headless partition must hold");
+}
+
+#[test]
+fn a8_web_surface_has_zero_js_toolchain_artifacts() {
+    let web_dir = workspace_root().join("crates/surfaces/web");
+    check_a8_zero_js_toolchain_in_dir(&web_dir)
+        .expect("A8 zero-JS-toolchain check under crates/surfaces/web must hold");
 }
 
 #[test]

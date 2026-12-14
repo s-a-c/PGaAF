@@ -28,6 +28,8 @@ jobs:
         run: |
           cargo clippy --all-targets -- -D warnings
           cargo test --package pgaaf-forma
+          cargo test --package pgaaf-surface-web
+          cargo test --package pgaaf-surface-tui
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/ledgerdesk/forma.toml --out forma/dist --rust-out crates/decisions/ledgerdesk/src/generated/mod.rs --sql-bundle-out sql/kernel/03_ledgerdesk_reference.sql
           cargo test --package pgaaf-conformance --test static_dag_and_purity
 
@@ -58,6 +60,10 @@ jobs:
       - name: Run Wave 1 Surface Conformance Matrix (0511 §8)
         run: |
           cargo test --package pgaaf-conformance --test wave1_surfaces -- --test-threads=1 --nocapture
+
+      - name: Run Wave 2 Surface Conformance Matrix (0513 + 0518)
+        run: |
+          cargo test --package pgaaf-conformance --test wave2_surfaces -- --test-threads=1 --nocapture
 
       - name: Tear down PG 19 Harness
         if: always()

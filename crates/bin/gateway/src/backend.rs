@@ -87,10 +87,19 @@ impl PgGatewayBackend {
                             .and_then(|s| Uuid::parse_str(s).ok())
                             .map(AppInstanceId);
                         if let (Some(tenant_id), Some(app_instance_id)) = (tenant_id, instance_id) {
-                            let contract_id = if msg.channel == "pgaaf_work_item_assigned" {
-                                "desk.event_work_item_assigned".to_string()
-                            } else {
-                                msg.channel.clone()
+                            let contract_id = match msg.channel.as_str() {
+                                "pgaaf_work_item_assigned" => {
+                                    "desk.event_work_item_assigned".to_string()
+                                }
+                                "pgaaf_work_item_created" => {
+                                    "desk.event_work_item_created".to_string()
+                                }
+                                _ => msg
+                                    .payload
+                                    .get("contract_id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_string)
+                                    .unwrap_or_else(|| msg.channel.clone()),
                             };
                             let _ = event_tx_bg.send(EventNotification {
                                 channel: msg.channel,
@@ -485,7 +494,9 @@ impl SurfaceBackend for PgGatewayBackend {
         match contract_id {
             "desk.event_work_item_assigned"
             | "desk.event_work_item_created"
-            | "pgaaf_work_item_assigned" => Ok(self.event_tx.subscribe()),
+            | "pgaaf_work_item_assigned"
+            | "pgaaf_work_item_created"
+            | "all" => Ok(self.event_tx.subscribe()),
             other => Err(SurfaceError::not_found(
                 format!("Unknown event contract '{other}'"),
                 &cid,

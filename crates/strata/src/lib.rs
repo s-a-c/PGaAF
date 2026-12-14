@@ -403,6 +403,7 @@ impl PolicyEpochCoordinator {
             .batch_execute(
                 "SET SESSION idle_in_transaction_session_timeout = '5s'; \
                  LISTEN pgaaf_policy_epoch; \
+                 LISTEN pgaaf_work_item_created; \
                  LISTEN pgaaf_work_item_assigned; \
                  LISTEN pgaaf_outbox_ready;",
             )

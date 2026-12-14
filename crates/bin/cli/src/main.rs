@@ -87,6 +87,15 @@ enum Commands {
         #[command(subcommand)]
         action: McpAction,
     },
+    /// Launch the Ratatui TUI (or run headless --smoke verification)
+    Tui {
+        /// Run headless smoke check exercising discover, command, query, and SSE
+        #[arg(long)]
+        smoke: bool,
+        /// Custom work item title for --smoke mode
+        #[arg(long)]
+        title: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -324,6 +333,53 @@ async fn main() -> ExitCode {
                 }
             }
             ExitCode::SUCCESS
+        }
+        Commands::Tui { smoke, title } => {
+            let initial_causal_token = match &cli.causal_token {
+                Some(raw) => match parse_causal_token_header(raw) {
+                    Ok(tok) => Some(tok),
+                    Err(err) => {
+                        eprintln!("invalid --causal-token: {err}");
+                        return ExitCode::from(64);
+                    }
+                },
+                None => CausalTokenCache::load(&cache_path)
+                    .ok()
+                    .and_then(|c| c.get(&cli.profile)),
+            };
+            let mut config = pgaaf_surface_tui::TuiConfig::new(base, bearer);
+            config.initial_causal_token = initial_causal_token;
+            config.smoke_title = title;
+
+            if smoke {
+                match pgaaf_surface_tui::run_smoke(config).await {
+                    Ok(report) => {
+                        let newest_token = report
+                            .observed_token
+                            .as_deref()
+                            .or(report.commit_token.as_deref())
+                            .and_then(|raw| parse_causal_token_header(raw).ok());
+                        if let Some(tok) = newest_token {
+                            let mut cache = CausalTokenCache::load(&cache_path).unwrap_or_default();
+                            cache.update(&cli.profile, tok);
+                            let _ = cache.save(&cache_path);
+                        }
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("tui smoke failed: {err}");
+                        ExitCode::from(70)
+                    }
+                }
+            } else {
+                match pgaaf_surface_tui::run_interactive(config).await {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(err) => {
+                        eprintln!("tui error: {err}");
+                        ExitCode::from(70)
+                    }
+                }
+            }
         }
     }
 }

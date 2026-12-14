@@ -1,10 +1,14 @@
 #![forbid(unsafe_code)]
 
 use async_trait::async_trait;
+use futures_util::Stream;
 use pgaaf_core_axioms::{AppInstanceId, CausalToken, IdempotencyKey, PgLsn, PrincipalId, TenantId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Duration;
 
 pub const COMMIT_TOKEN_HEADER: &str = "x-pg-commit-token";
 pub const AFTER_TOKEN_HEADER: &str = "x-pg-after-token";
@@ -363,9 +367,151 @@ pub trait SurfaceBackend: Send + Sync {
     }
 }
 
+/// Framework-agnostic bearer token verifier (`0518` q4).
+/// Leaf surfaces (such as `crates/surfaces/web`) verify JWT strings extracted from cookies or
+/// `Authorization: Bearer` headers through this trait without pulling `axum` or `http` into
+/// `crates/foundation`.
+pub trait BearerTokenVerifier: Send + Sync {
+    fn verify_bearer_token<'a>(
+        &'a self,
+        token: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<AuthContext, SurfaceError>> + Send + 'a>>;
+}
+
+/// Output item yielded by [`coalesce_event_stream`] (`0518` q3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CoalescedEvent {
+    Delta(Vec<EventNotification>),
+    Revoked { policy_epoch: i64 },
+}
+
+struct CoalesceStreamState {
+    principal_id: PrincipalId,
+    initial_policy_epoch: i64,
+    events: tokio::sync::broadcast::Receiver<EventNotification>,
+    evictions: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
+    evictions_closed: bool,
+    window: Duration,
+    terminated: bool,
+}
+
+/// Shared coalesced SSE and instant revocation stream (`0518` q3).
+///
+/// Buffers burst `EventNotification` wakeups for `window` (50ms in production) and yields
+/// [`CoalescedEvent::Delta`]. On receiving a `policy_epoch` eviction for `principal_id` with
+/// `new_epoch > initial_policy_epoch`, immediately short-circuits any pending coalescing timer,
+/// drops buffered deltas, yields [`CoalescedEvent::Revoked`], and terminates the stream.
+pub fn coalesce_event_stream(
+    principal_id: PrincipalId,
+    initial_policy_epoch: i64,
+    events: tokio::sync::broadcast::Receiver<EventNotification>,
+    evictions: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
+    window: Duration,
+) -> impl Stream<Item = CoalescedEvent> + Send + 'static {
+    let state = CoalesceStreamState {
+        principal_id,
+        initial_policy_epoch,
+        events,
+        evictions,
+        evictions_closed: false,
+        window,
+        terminated: false,
+    };
+
+    futures_util::stream::unfold(state, |mut state| async move {
+        if state.terminated {
+            return None;
+        }
+
+        // Phase 1: wait for the first domain notification or a policy eviction.
+        let mut batch = loop {
+            tokio::select! {
+                biased;
+                ev = state.evictions.recv(), if !state.evictions_closed => {
+                    match ev {
+                        Ok((ev_principal, new_epoch))
+                            if ev_principal == state.principal_id
+                                && new_epoch > state.initial_policy_epoch =>
+                        {
+                            state.terminated = true;
+                            return Some((CoalescedEvent::Revoked { policy_epoch: new_epoch }, state));
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            state.evictions_closed = true;
+                        }
+                    }
+                }
+                msg = state.events.recv() => {
+                    match msg {
+                        Ok(notification) => break vec![notification],
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            return None;
+                        }
+                    }
+                }
+            }
+        };
+
+        // Phase 2: buffer burst wakeups for `window`, short-circuiting immediately on revocation.
+        let deadline = tokio::time::Instant::now() + state.window;
+        let sleep = tokio::time::sleep_until(deadline);
+        tokio::pin!(sleep);
+
+        loop {
+            tokio::select! {
+                biased;
+                ev = state.evictions.recv(), if !state.evictions_closed => {
+                    match ev {
+                        Ok((ev_principal, new_epoch))
+                            if ev_principal == state.principal_id
+                                && new_epoch > state.initial_policy_epoch =>
+                        {
+                            state.terminated = true;
+                            return Some((CoalescedEvent::Revoked { policy_epoch: new_epoch }, state));
+                        }
+                        Ok(_) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            state.evictions_closed = true;
+                        }
+                    }
+                }
+                () = &mut sleep => {
+                    return Some((CoalescedEvent::Delta(batch), state));
+                }
+                msg = state.events.recv() => {
+                    match msg {
+                        Ok(notification) => batch.push(notification),
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                            state.terminated = true;
+                            return Some((CoalescedEvent::Delta(batch), state));
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures_util::StreamExt;
+
+    fn sample_notification(seq: u64) -> EventNotification {
+        EventNotification {
+            channel: "pgaaf_work_item_created".to_string(),
+            contract_id: "desk.create_work_item".to_string(),
+            tenant_id: TenantId(pgaaf_core_axioms::Uuid::from_u128(1)),
+            app_instance_id: AppInstanceId(pgaaf_core_axioms::Uuid::from_u128(2)),
+            payload: json!({ "seq": seq }),
+            causal_token: None,
+        }
+    }
 
     #[test]
     fn causal_token_header_round_trips_and_rejects_malformed() {
@@ -392,5 +538,77 @@ mod tests {
         assert_eq!(problem.cli_exit_code, 70);
         assert_eq!(problem.r#type, "urn:pgaaf:error:internal");
         assert_eq!(problem.correlation_id, "corr-1");
+    }
+
+    #[tokio::test]
+    async fn coalesce_event_stream_batches_burst_within_50ms_window() {
+        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(16);
+        let (_rev_tx, rev_rx) = tokio::sync::broadcast::channel(16);
+        let principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(10));
+
+        let stream = coalesce_event_stream(principal, 1, ev_rx, rev_rx, Duration::from_millis(50));
+        tokio::pin!(stream);
+
+        let start = tokio::time::Instant::now();
+        ev_tx.send(sample_notification(1)).unwrap();
+        ev_tx.send(sample_notification(2)).unwrap();
+        ev_tx.send(sample_notification(3)).unwrap();
+
+        let item = stream.next().await.expect("coalesced delta");
+        let elapsed = start.elapsed();
+
+        match item {
+            CoalescedEvent::Delta(batch) => {
+                assert_eq!(batch.len(), 3);
+                assert_eq!(batch[0].payload["seq"], 1);
+                assert_eq!(batch[1].payload["seq"], 2);
+                assert_eq!(batch[2].payload["seq"], 3);
+            }
+            other => panic!("expected CoalescedEvent::Delta, got {other:?}"),
+        }
+        assert!(
+            elapsed >= Duration::from_millis(40),
+            "expected ~50ms coalescing window, elapsed={elapsed:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn coalesce_event_stream_short_circuits_pending_window_on_revocation() {
+        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(16);
+        let (rev_tx, rev_rx) = tokio::sync::broadcast::channel(16);
+        let principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(10));
+        let other_principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(11));
+
+        // Long 5s window proves revocation short-circuits the pending timer immediately.
+        let stream = coalesce_event_stream(
+            principal,
+            2,
+            ev_rx,
+            rev_rx,
+            Duration::from_secs(5),
+        );
+        tokio::pin!(stream);
+
+        let start = tokio::time::Instant::now();
+        ev_tx.send(sample_notification(1)).unwrap();
+        // Unrelated principal and stale epoch must be ignored.
+        rev_tx.send((other_principal, 99)).unwrap();
+        rev_tx.send((principal, 2)).unwrap();
+        // Spawn revocation shortly after the first event enters the coalescing window.
+        let rev_tx_clone = rev_tx.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            let _ = rev_tx_clone.send((principal, 3));
+        });
+
+        let first = stream.next().await.expect("revoked event");
+        let elapsed = start.elapsed();
+        assert_eq!(first, CoalescedEvent::Revoked { policy_epoch: 3 });
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "revocation must short-circuit 5s window immediately, elapsed={elapsed:?}"
+        );
+        // Stream must terminate right after Revoked.
+        assert!(stream.next().await.is_none());
     }
 }

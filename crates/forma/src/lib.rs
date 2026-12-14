@@ -123,7 +123,13 @@ mod tests {
             QueryDef {
                 summary: "List work items in the active tenant and app instance.".to_string(),
                 required_roles: vec![],
-                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                surface_visibility: vec![
+                    "cli".into(),
+                    "http".into(),
+                    "mcp".into(),
+                    "web".into(),
+                    "tui".into(),
+                ],
                 mcp_tier: "core".to_string(),
                 resource_key_columns: vec!["public_id".to_string()],
                 params: vec![],
@@ -143,7 +149,13 @@ mod tests {
                 summary: "Work item created event.".to_string(),
                 entity: "work_item".to_string(),
                 required_roles: vec![],
-                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                surface_visibility: vec![
+                    "cli".into(),
+                    "http".into(),
+                    "mcp".into(),
+                    "web".into(),
+                    "tui".into(),
+                ],
                 mcp_tier: "extended".to_string(),
             },
         );
@@ -154,7 +166,13 @@ mod tests {
             CommandDef {
                 summary: "Create a work item.".to_string(),
                 required_roles: vec![],
-                surface_visibility: vec!["cli".into(), "http".into(), "mcp".into()],
+                surface_visibility: vec![
+                    "cli".into(),
+                    "http".into(),
+                    "mcp".into(),
+                    "web".into(),
+                    "tui".into(),
+                ],
                 mcp_tier: "core".to_string(),
                 idempotent: true,
                 precondition: None,

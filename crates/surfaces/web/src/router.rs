@@ -1,0 +1,449 @@
+use crate::auth::{AuthSource, build_session_cookie_header, extract_token, verify_same_origin};
+use crate::views::{
+    WorkItemRow, render_board, render_login_page, render_revoked_fragment, render_state_strip,
+    render_variant_a_page,
+};
+use axum::extract::{Form, FromRequest, Json, Path, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::Router;
+use futures_util::{StreamExt, stream};
+use pgaaf_core_axioms::IdempotencyKey;
+use pgaaf_foundation::{
+    AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, ProblemDetails, QueryRequest,
+    SurfaceBackend, SurfaceError, coalesce_event_stream,
+};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, VecDeque};
+use std::convert::Infallible;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
+
+const COALESCE_WINDOW: Duration = Duration::from_millis(50);
+const DEFAULT_EVENTS_CONTRACT: &str = "all";
+const LIST_WORK_ITEMS_CONTRACT: &str = "desk.list_work_items";
+
+/// Deep-module state for `crates/surfaces/web` (`0518` q4).
+#[derive(Clone)]
+pub struct WebSurfaceState {
+    pub backend: Arc<dyn SurfaceBackend>,
+    pub verifier: Arc<dyn BearerTokenVerifier>,
+}
+
+/// Builds the Wave 2 Server-Driven Hypermedia Axum router mounted under `/web/*`.
+pub fn build_web_router(state: WebSurfaceState) -> Router {
+    Router::new()
+        .route("/web", get(handle_web_index))
+        .route("/web/", get(handle_web_index))
+        .route("/web/session", post(handle_session_bootstrap))
+        .route("/web/commands/{contract_id}", post(handle_web_command))
+        .route("/web/events", get(handle_web_events))
+        .with_state(state)
+}
+
+#[derive(Debug, Deserialize)]
+struct SessionBootstrapPayload {
+    token: String,
+}
+
+fn problem_response(problem: &ProblemDetails) -> Response {
+    let status = StatusCode::from_u16(problem.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let body = serde_json::to_string(problem).unwrap_or_else(|_| {
+        r#"{"type":"urn:pgaaf:error:internal","title":"Internal Error","status":500}"#.to_string()
+    });
+    (
+        status,
+        [(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/problem+json"),
+        )],
+        body,
+    )
+        .into_response()
+}
+
+async fn authenticate_request(
+    state: &WebSurfaceState,
+    headers: &HeaderMap,
+) -> Result<(AuthContext, AuthSource), Box<SurfaceError>> {
+    let Some((token, source)) = extract_token(headers) else {
+        return Err(Box::new(SurfaceError::unauthorized(
+            "Missing pgaaf_session cookie or Authorization Bearer token",
+            "web-auth",
+        )));
+    };
+    let auth = state
+        .verifier
+        .verify_bearer_token(&token)
+        .await
+        .map_err(Box::new)?;
+    Ok((auth, source))
+}
+
+async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderMap) -> Response {
+    let (auth, _) = match authenticate_request(&state, &headers).await {
+        Ok(res) => res,
+        Err(err) if err.problem.status == StatusCode::UNAUTHORIZED.as_u16() => {
+            return (StatusCode::UNAUTHORIZED, render_login_page(&err.problem.detail))
+                .into_response();
+        }
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let envelope = match state.backend.discover(&auth, "web", 3, "all").await {
+        Ok(env) => env,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let query_res = match state
+        .backend
+        .execute_query(
+            &auth,
+            QueryRequest {
+                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                params: json!({}),
+                causal_token: None,
+                resource_key: None,
+            },
+        )
+        .await
+    {
+        Ok(res) => res,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let items = WorkItemRow::from_json_list(&query_res.payload);
+    (
+        StatusCode::OK,
+        render_variant_a_page(&envelope, &items, query_res.causal_token),
+    )
+        .into_response()
+}
+
+async fn handle_session_bootstrap(
+    State(state): State<WebSurfaceState>,
+    req: Request,
+) -> Response {
+    let is_json = req
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/json"));
+
+    let payload = if is_json {
+        match Json::<SessionBootstrapPayload>::from_request(req, &state).await {
+            Ok(Json(p)) => p,
+            Err(rej) => {
+                let err = SurfaceError::bad_request(
+                    format!("Invalid JSON session payload: {rej}"),
+                    "web-session",
+                );
+                return problem_response(&err.problem);
+            }
+        }
+    } else {
+        match Form::<SessionBootstrapPayload>::from_request(req, &state).await {
+            Ok(Form(p)) => p,
+            Err(rej) => {
+                let err = SurfaceError::bad_request(
+                    format!("Invalid form session payload: {rej}"),
+                    "web-session",
+                );
+                return problem_response(&err.problem);
+            }
+        }
+    };
+
+    let token = payload.token.trim().to_string();
+    if token.is_empty() {
+        let err = SurfaceError::bad_request("Session token must not be empty", "web-session");
+        return problem_response(&err.problem);
+    }
+
+    if let Err(err) = state.verifier.verify_bearer_token(&token).await {
+        return problem_response(&err.problem);
+    }
+
+    let cookie_val = match build_session_cookie_header(&token) {
+        Ok(val) => val,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let mut resp = if is_json {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        Redirect::to("/web").into_response()
+    };
+    resp.headers_mut().insert(header::SET_COOKIE, cookie_val);
+    resp
+}
+
+async fn handle_web_command(
+    State(state): State<WebSurfaceState>,
+    Path(contract_id): Path<String>,
+    req: Request,
+) -> Response {
+    let headers = req.headers().clone();
+    let (auth, source) = match authenticate_request(&state, &headers).await {
+        Ok(res) => res,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    // Cookie-authenticated POST requests MUST pass strict Origin/Host validation (`0518` q1).
+    if source == AuthSource::SessionCookie
+        && let Err(err) = verify_same_origin(&headers)
+    {
+        return problem_response(&err.problem);
+    }
+
+    let is_json = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/json"));
+
+    let payload = if is_json {
+        match Json::<Value>::from_request(req, &state).await {
+            Ok(Json(v)) => v,
+            Err(rej) => {
+                let err = SurfaceError::bad_request(
+                    format!("Invalid JSON command payload: {rej}"),
+                    "web-cmd",
+                );
+                return problem_response(&err.problem);
+            }
+        }
+    } else {
+        let form = match Form::<HashMap<String, String>>::from_request(req, &state).await {
+            Ok(Form(f)) => f,
+            Err(rej) => {
+                let err = SurfaceError::bad_request(
+                    format!("Invalid form command payload: {rej}"),
+                    "web-cmd",
+                );
+                return problem_response(&err.problem);
+            }
+        };
+        match form_to_command_payload(&contract_id, form) {
+            Ok(v) => v,
+            Err(err) => return problem_response(&err.problem),
+        }
+    };
+
+    let cmd_req = CommandRequest {
+        contract_id,
+        idempotency_key: IdempotencyKey(Uuid::now_v7().to_string()),
+        payload,
+    };
+
+    match state.backend.execute_command(&auth, cmd_req).await {
+        Ok(_) => Redirect::to("/web").into_response(),
+        Err(err) => problem_response(&err.problem),
+    }
+}
+
+fn form_to_command_payload(
+    contract_id: &str,
+    form: HashMap<String, String>,
+) -> Result<Value, Box<SurfaceError>> {
+    match contract_id {
+        "desk.create_work_item" => {
+            let title = form
+                .get("title")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Box::new(SurfaceError::bad_request(
+                        "Missing required form field 'title'",
+                        "web-cmd",
+                    ))
+                })?;
+            let priority = match form.get("priority").map(|s| s.trim()).filter(|s| !s.is_empty()) {
+                Some(raw) => raw.parse::<i16>().map_err(|_| {
+                    Box::new(SurfaceError::bad_request(
+                        "Invalid integer for 'priority'",
+                        "web-cmd",
+                    ))
+                })?,
+                None => 2,
+            };
+            Ok(json!({
+                "title": title,
+                "priority": priority,
+            }))
+        }
+        "desk.assign_work_item" => {
+            let work_item_id = form
+                .get("work_item_id")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Box::new(SurfaceError::bad_request(
+                        "Missing required form field 'work_item_id'",
+                        "web-cmd",
+                    ))
+                })?;
+            let assignee = form
+                .get("assignee")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    Box::new(SurfaceError::bad_request(
+                        "Missing required form field 'assignee'",
+                        "web-cmd",
+                    ))
+                })?;
+            let expected_ledger_seq = match form
+                .get("expected_ledger_seq")
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+            {
+                Some(raw) => raw.parse::<i64>().map_err(|_| {
+                    Box::new(SurfaceError::bad_request(
+                        "Invalid integer for 'expected_ledger_seq'",
+                        "web-cmd",
+                    ))
+                })?,
+                None => 1,
+            };
+            Ok(json!({
+                "work_item_id": work_item_id,
+                "assignee": assignee,
+                "expected_ledger_seq": expected_ledger_seq,
+            }))
+        }
+        _ => {
+            let mut map = Map::new();
+            for (k, v) in form {
+                map.insert(k, Value::String(v));
+            }
+            Ok(Value::Object(map))
+        }
+    }
+}
+
+struct WebSseState {
+    backend: Arc<dyn SurfaceBackend>,
+    auth: AuthContext,
+    coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
+    pending: VecDeque<Event>,
+    terminated: bool,
+}
+
+async fn handle_web_events(State(state): State<WebSurfaceState>, headers: HeaderMap) -> Response {
+    let (auth, _) = match authenticate_request(&state, &headers).await {
+        Ok(res) => res,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let events_rx = match state
+        .backend
+        .subscribe_events(&auth, DEFAULT_EVENTS_CONTRACT)
+        .await
+    {
+        Ok(rx) => rx,
+        Err(err) => return problem_response(&err.problem),
+    };
+    let evictions_rx = state.backend.subscribe_policy_evictions();
+
+    let coalesced = Box::pin(coalesce_event_stream(
+        auth.principal_id,
+        auth.policy_epoch,
+        events_rx,
+        evictions_rx,
+        COALESCE_WINDOW,
+    ));
+
+    let init = WebSseState {
+        backend: state.backend,
+        auth,
+        coalesced,
+        pending: VecDeque::new(),
+        terminated: false,
+    };
+
+    let sse_stream = stream::unfold(init, |mut st| async move {
+        if let Some(ev) = st.pending.pop_front() {
+            return Some((Ok::<Event, Infallible>(ev), st));
+        }
+        if st.terminated {
+            return None;
+        }
+
+        loop {
+            match st.coalesced.next().await {
+                Some(CoalescedEvent::Revoked { policy_epoch }) => {
+                    st.terminated = true;
+                    let html = render_revoked_fragment(policy_epoch).into_string();
+                    let ev = Event::default().event("revoked").data(html);
+                    return Some((Ok(ev), st));
+                }
+                Some(CoalescedEvent::Delta(batch)) => {
+                    let matched: Vec<_> = batch
+                        .into_iter()
+                        .filter(|ev| {
+                            ev.tenant_id == st.auth.tenant_id
+                                && ev.app_instance_id == st.auth.app_instance_id
+                        })
+                        .collect();
+                    if matched.is_empty() {
+                        continue;
+                    }
+
+                    let after_token = matched.iter().rev().find_map(|e| e.causal_token);
+                    let summary = format!(
+                        "Coalesced {} event(s): {}",
+                        matched.len(),
+                        matched
+                            .last()
+                            .map(|e| e.contract_id.as_str())
+                            .unwrap_or("update")
+                    );
+
+                    let Ok(envelope) = st.backend.discover(&st.auth, "web", 3, "all").await else {
+                        continue;
+                    };
+                    let Ok(query_res) = st
+                        .backend
+                        .execute_query(
+                            &st.auth,
+                            QueryRequest {
+                                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                params: json!({}),
+                                causal_token: after_token,
+                                resource_key: None,
+                            },
+                        )
+                        .await
+                    else {
+                        continue;
+                    };
+
+                    let items = WorkItemRow::from_json_list(&query_res.payload);
+                    let board_html = render_board(&items).into_string();
+                    let strip_html = render_state_strip(
+                        &envelope,
+                        &items,
+                        query_res.causal_token.or(after_token),
+                        &summary,
+                    )
+                    .into_string();
+
+                    let board_ev = Event::default().event("board").data(board_html);
+                    let state_ev = Event::default().event("state").data(strip_html);
+                    st.pending.push_back(state_ev);
+                    return Some((Ok(board_ev), st));
+                }
+                None => return None,
+            }
+        }
+    });
+
+    Sse::new(sse_stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
+}

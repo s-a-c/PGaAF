@@ -13,12 +13,13 @@ use axum::{Json, Router};
 use backend::PgGatewayBackend;
 use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
-use pgaaf_foundation::{MCP_SESSION_ID_HEADER, SurfaceBackend};
+use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{CausalReadRouter, PolicyEpochCoordinator, connect_checked, verify_schema_hash};
 use pgaaf_surface_http::{
     HttpSurfaceState, RequestAuthenticator, build_http_router, problem_response,
 };
 use pgaaf_surface_mcp::McpServer;
+use pgaaf_surface_web::{WebSurfaceState, build_web_router};
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -83,12 +84,14 @@ impl GatewayServer {
 
         let backend: Arc<dyn SurfaceBackend> =
             Arc::new(PgGatewayBackend::new(router, coordinator.clone(), cfg.oauth_issuer.clone()).await?);
-        let authenticator: Arc<dyn RequestAuthenticator> = Arc::new(Ed25519JwksAuthenticator::new(
+        let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,
             cfg.oauth_issuer,
             cfg.oauth_audience,
             coordinator.clone(),
         ));
+        let authenticator: Arc<dyn RequestAuthenticator> = jwks_auth.clone();
+        let bearer_verifier: Arc<dyn BearerTokenVerifier> = jwks_auth;
 
         let mcp_server = Arc::new(McpServer::new(backend.clone()));
 
@@ -118,9 +121,14 @@ impl GatewayServer {
         let public_base_url = format!("http://{addr}");
 
         let http_router = build_http_router(HttpSurfaceState {
-            backend,
+            backend: backend.clone(),
             authenticator: authenticator.clone(),
             public_base_url: public_base_url.clone(),
+        });
+
+        let web_router = build_web_router(WebSurfaceState {
+            backend,
+            verifier: bearer_verifier,
         });
 
         let mcp_router = Router::new()
@@ -136,7 +144,7 @@ impl GatewayServer {
                 public_base_url: public_base_url.clone(),
             });
 
-        let app = http_router.merge(mcp_router);
+        let app = http_router.merge(mcp_router).merge(web_router);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
         tokio::spawn(async move {

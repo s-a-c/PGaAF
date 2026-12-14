@@ -14,7 +14,7 @@ $$;
 
 SET LOCAL ROLE pgaaf_migration_owner;
 
-CREATE TABLE desk.work_item__next_4d1d8ea0 (
+CREATE TABLE desk.work_item__next_b2f0753d (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     tenant_id uuid NOT NULL,
     app_instance_id uuid NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE desk.work_item__next_4d1d8ea0 (
     UNIQUE (tenant_id, app_instance_id, public_id)
 );
 
-INSERT INTO desk.work_item__next_4d1d8ea0 (id, tenant_id, app_instance_id, public_id, title, status, assignee, ledger_seq, created_by, created_at, category)
+INSERT INTO desk.work_item__next_b2f0753d (id, tenant_id, app_instance_id, public_id, title, status, assignee, ledger_seq, created_by, created_at, category)
 OVERRIDING SYSTEM VALUE
 SELECT b.id, b.tenant_id, b.app_instance_id, b.public_id, b.title, b.status, b.assignee, b.ledger_seq, b.created_by, b.created_at, s.category
 FROM desk.work_item b
@@ -39,14 +39,14 @@ INNER JOIN migration_staging.work_item__category s
    AND s.app_instance_id = b.app_instance_id
    AND s.id = b.id;
 
-SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_4d1d8ea0'::regclass, 'work_item_tenant_instance_isolation');
+SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_b2f0753d'::regclass, 'work_item_tenant_instance_isolation');
 
-GRANT SELECT ON TABLE desk.work_item__next_4d1d8ea0 TO pgaaf_gateway_role, pgaaf_direct_operator;
-GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_4d1d8ea0 TO pgaaf_kernel_exec;
+GRANT SELECT ON TABLE desk.work_item__next_b2f0753d TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_b2f0753d TO pgaaf_kernel_exec;
 
 SET LOCAL lock_timeout = '2s';
-ALTER TABLE desk.work_item RENAME TO work_item__prev_4d1d8ea0;
-ALTER TABLE desk.work_item__next_4d1d8ea0 RENAME TO work_item;
+ALTER TABLE desk.work_item RENAME TO work_item__prev_b2f0753d;
+ALTER TABLE desk.work_item__next_b2f0753d RENAME TO work_item;
 
 DO $$
 DECLARE
