@@ -6,7 +6,7 @@ tags: [research, documentation, contents]
 timestamp: 2026-12-14
 provenance: agent
 status: draft
-related: [docs/01, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0398]
+related: [docs/01, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0398]
 ---
 
 # Research Documentation Contents
@@ -41,4 +41,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 8. [Stage 2 EGM Seven-Lens Goldfish Synthesis](0316-stage2-egm-goldfish-synthesis.md) — Deduplicated seven-lens Goldfish objections, severity matrix, and TRIZ inventive transforms.
 9. [Stage 3 Linear Initiative and Wayfinder Map Report](0317-stage3-linear-initiative-and-wayfinder-map.md) — Live Linear Initiative `I-2`, Projects `P-S-11`–`P-S-13`, `wayfinder:map` `S-998`, and verified blocking DAG `S-999`–`S-1007`.
 10. [Gateway Connection Semaphore, Sharded LISTEN Coordinator, and Causal Routing](0319-gateway-semaphore-listen-and-causal-routing.md) — Primary-source design for `deadpool-postgres` recycling, global connection semaphore, sharded `LISTEN` coordinator, `(TLI, LSN)` causal routing, telemetry, and `A3` ledger partitioning (`S-1002`).
-11. [Research Semantic Index and Glossary](0398-index.md) — Alphabetical topic index and normative definitions for this folder.
+11. [Wave 3 Foreign-Host Wire Contracts for Slint Desktop, A2UI v1.0, and Rex](0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md) — Primary-source `cargo-deny` Slint license/target isolation, `A2UI v1.0` wire schema and golden-byte checks, and Rex `OSC 7501`/`7577` hygiene and `init.lua` emission (`S-1007`).
+12. [Research Semantic Index and Glossary](0398-index.md) — Alphabetical topic index and normative definitions for this folder.

@@ -6,7 +6,7 @@ tags: [research, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: draft
-related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319]
+related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322]
 ---
 
 # Research Semantic Index and Glossary
@@ -26,6 +26,7 @@ related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0
 ## 1. Topic Index
 
 - **58-ADR Triage Matrix:** [Complete 58-ADR Triage Matrix](0304-v2-adr-survival-and-elimination-matrix.md#3-complete-58-adr-triage-matrix)
+- **A2UI v1.0 Wire Contract (`S-1007`):** [Google A2UI v1.0 Wire Contract and Golden-Byte Falsifiers](0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md#3-google-a2ui-v10-wire-contract-and-golden-byte-falsifiers)
 - **Axiom Core (A1–A8):** [The Eight Falsifiable Axioms](0311-irreducible-axiom-core-and-concepts-brief.md#21-the-eight-falsifiable-axioms)
 - **Cargo Workspace DAG:** [Excising the 7-Monad SDK and Ten-Repo Layout](0308-rust-only-all-surfaces-contradiction-analysis.md#5-excising-the-7-monad-sdk-and-ten-repo-layout)
 - **Dual-Kernel WASM Verdict:** [Verdict on the wasm32-wasip2 Dual-Kernel](0308-rust-only-all-surfaces-contradiction-analysis.md#2-verdict-on-the-wasm32-wasip2-dual-kernel)
@@ -39,7 +40,9 @@ related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0
 - **PGlite Excision:** [Ten PGlite Compromises Eliminated on Server-Only PG 19](0307-pg19-server-only-relational-invariants.md#1-ten-pglite-compromises-eliminated-on-server-only-pg-19)
 - **Polyglot Excision:** [Polyglot Excision Inventory](0308-rust-only-all-surfaces-contradiction-analysis.md#1-polyglot-excision-inventory)
 - **Rejection Gate:** [Mechanical Unproved-Extension Rejection Gate](0311-irreducible-axiom-core-and-concepts-brief.md#22-mechanical-unproved-extension-rejection-gate)
+- **Rex OSC 7501/7577 & `init.lua` (`S-1007`):** [Rex Terminal OSC 7501/7577, Token Scrubbing, and Foreign init.lua Emission](0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md#4-rex-terminal-osc-75017577-token-scrubbing-and-foreign-initlua-emission)
 - **Seven-Surface Contradictions:** [Surface-by-Surface Audit Across All Seven Surfaces](0308-rust-only-all-surfaces-contradiction-analysis.md#3-surface-by-surface-audit-across-all-seven-surfaces)
+- **Slint Desktop `cargo-deny` & GUI CI (`S-1007`):** [Slint Desktop Licensing, cargo-deny Isolation, and GUI CI Lane](0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md#2-slint-desktop-licensing-cargo-deny-isolation-and-gui-ci-lane)
 - **Stage 2 EGM Goldfish Synthesis:** [Deduplicated Blocker Objections](0316-stage2-egm-goldfish-synthesis.md#2-deduplicated-blocker-objections)
 - **Stage 2 Grill Questions:** [Full Nine-Question Frontier Table](0313-stage2-grill-and-wayfinder-seed.md#22-full-nine-question-frontier-table)
 - **Stage 2 Locked Decisions (q1–q9):** [Locked Decisions](0314-stage2-architecture-grill-decisions.md#4-locked-decisions)
