@@ -821,6 +821,12 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_h
     // 4. discover_surface('mcp', 3, 'core') deserializes into DiscoveryEnvelope <= 4,000 tokens
     let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
     let gw = connect(&gw_dsn).await;
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+
+    gw.batch_execute("BEGIN;").await.expect("begin discover");
+    set_pooled_ctx(&gw, tenant, instance, principal).await;
     let payload: serde_json::Value = gw
         .query_one("SELECT runtime.discover_surface('mcp', 3, 'core')", &[])
         .await
@@ -829,9 +835,14 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_h
     let envelope: DiscoveryEnvelope =
         serde_json::from_value(payload.clone()).expect("deserialize DiscoveryEnvelope");
     assert_eq!(envelope.schema_version, "3.0");
-    assert!(envelope.operations.iter().any(|op| op.proc == "list_work_items" && op.is_resource));
+    assert!(envelope.operations.iter().any(|op| op.proc == "list_work_items" && op.read_only));
+    assert!(envelope.operations.iter().any(|op| op.proc == "get_work_item" && op.is_resource));
     assert!(envelope.operations.iter().any(|op| op.proc == "create_work_item" && op.is_task));
     assert!(envelope.operations.iter().any(|op| op.proc == "assign_work_item" && op.is_task));
+    assert!(
+        !envelope.operations.iter().any(|op| op.proc == "reserve_slot"),
+        "extended-tier reserve_slot must not appear in core MCP discovery"
+    );
     assert!(envelope.error_catalog.len() >= 18, "expected full pruned v3 error_catalog");
 
     let serialized = serde_json::to_string(&payload).expect("serialize discovery");
@@ -840,6 +851,29 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_h
         approx_tokens <= 4000,
         "MCP core discovery payload exceeded 4,000 token budget: {approx_tokens}"
     );
+
+    // 4b. desk_viewer role sees read-only queries and 0 mutating commands
+    gw.execute("SELECT set_config('app.roles', 'desk_viewer', true)", &[])
+        .await
+        .expect("switch to desk_viewer");
+    let viewer_payload: serde_json::Value = gw
+        .query_one("SELECT runtime.discover_surface('mcp', 3, 'all')", &[])
+        .await
+        .expect("viewer discover_surface")
+        .get(0);
+    let viewer_envelope: DiscoveryEnvelope =
+        serde_json::from_value(viewer_payload).expect("deserialize viewer DiscoveryEnvelope");
+    assert!(
+        viewer_envelope.operations.iter().all(|op| op.primitive != "command"),
+        "desk_viewer must see zero mutating commands, got: {:?}",
+        viewer_envelope.operations
+    );
+    assert!(
+        viewer_envelope.operations.iter().any(|op| op.proc == "list_work_items")
+            && viewer_envelope.operations.iter().any(|op| op.proc == "get_work_item"),
+        "desk_viewer must see list_work_items and get_work_item"
+    );
+    gw.batch_execute("ROLLBACK;").await.expect("rollback discover");
 
     // 5. Unsupported major version raises P0012
     let major_err = gw

@@ -45,10 +45,10 @@ range_column = "valid_during"
 
 [queries.list_work_items]
 summary = "List work items in the active tenant and app instance with priority."
-required_roles = []
+required_roles = ["desk_viewer", "desk_operator"]
 surface_visibility = ["cli", "http", "mcp"]
 mcp_tier = "core"
-resource_key_columns = ["work_item_id"]
+resource_key_columns = []
 params = []
 returns = [
   { name = "work_item_id", pg_type = "uuid" },
@@ -74,23 +74,56 @@ INNER JOIN migration_staging.work_item__priority wp
 ORDER BY wi.created_at DESC
 """
 
+[queries.get_work_item]
+summary = "Fetch a single work item resource by public UUID."
+required_roles = ["desk_viewer", "desk_operator"]
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "core"
+resource_key_columns = ["work_item_id"]
+params = [
+  { name = "work_item_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "work_item_id", pg_type = "uuid" },
+  { name = "title", pg_type = "text" },
+  { name = "status", pg_type = "text" },
+  { name = "assignee", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+  { name = "priority", pg_type = "smallint" },
+]
+sql_body = """
+SELECT
+    wi.public_id,
+    wi.title::text,
+    wi.status,
+    wi.assignee,
+    wi.ledger_seq,
+    wp.priority
+FROM desk.work_item wi
+INNER JOIN migration_staging.work_item__priority wp
+    ON wp.tenant_id = wi.tenant_id
+   AND wp.app_instance_id = wi.app_instance_id
+   AND wp.id = wi.id
+WHERE wi.public_id = p_work_item_id
+"""
+
 [events.work_item_created]
 summary = "Emitted when a work item is created."
 entity = "work_item"
-required_roles = []
+required_roles = ["desk_viewer", "desk_operator"]
 surface_visibility = ["cli", "http", "mcp"]
 mcp_tier = "extended"
 
 [events.work_item_assigned]
 summary = "Emitted when a work item is assigned."
 entity = "work_item"
-required_roles = []
+required_roles = ["desk_viewer", "desk_operator"]
 surface_visibility = ["cli", "http", "mcp"]
 mcp_tier = "extended"
 
 [commands.create_work_item]
 summary = "Create a dual-key work item with strict NOT NULL invariants."
-required_roles = []
+required_roles = ["desk_operator"]
 surface_visibility = ["cli", "http", "mcp"]
 mcp_tier = "core"
 idempotent = true
@@ -107,7 +140,7 @@ params = [
 
 [commands.assign_work_item]
 summary = "Assign an existing work item under ledger_seq optimistic concurrency."
-required_roles = []
+required_roles = ["desk_operator"]
 surface_visibility = ["cli", "http", "mcp"]
 mcp_tier = "core"
 idempotent = true
@@ -126,3 +159,20 @@ params = [
 [commands.assign_work_item.precondition]
 entity = "work_item"
 lock = "for_update"
+
+[commands.reserve_slot]
+summary = "Reserve a non-overlapping temporal slot for a resource."
+required_roles = ["desk_operator"]
+surface_visibility = ["cli", "http", "mcp"]
+mcp_tier = "extended"
+idempotent = true
+entity = "resource_reservation"
+kind = "reserve_slot"
+outbox_intent_type = "ledgerdesk.slot.reserved"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "resource_id", pg_type = "uuid" },
+  { name = "valid_during", pg_type = "tstzrange" },
+  { name = "holder", pg_type = "text" },
+]

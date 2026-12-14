@@ -14,7 +14,7 @@ $$;
 
 SET LOCAL ROLE pgaaf_migration_owner;
 
-CREATE TABLE desk.work_item__next_a11448fc (
+CREATE TABLE desk.work_item__next_4d1d8ea0 (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     tenant_id uuid NOT NULL,
     app_instance_id uuid NOT NULL,
@@ -30,7 +30,7 @@ CREATE TABLE desk.work_item__next_a11448fc (
     UNIQUE (tenant_id, app_instance_id, public_id)
 );
 
-INSERT INTO desk.work_item__next_a11448fc (id, tenant_id, app_instance_id, public_id, title, status, assignee, ledger_seq, created_by, created_at, category)
+INSERT INTO desk.work_item__next_4d1d8ea0 (id, tenant_id, app_instance_id, public_id, title, status, assignee, ledger_seq, created_by, created_at, category)
 OVERRIDING SYSTEM VALUE
 SELECT b.id, b.tenant_id, b.app_instance_id, b.public_id, b.title, b.status, b.assignee, b.ledger_seq, b.created_by, b.created_at, s.category
 FROM desk.work_item b
@@ -39,14 +39,14 @@ INNER JOIN migration_staging.work_item__category s
    AND s.app_instance_id = b.app_instance_id
    AND s.id = b.id;
 
-SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_a11448fc'::regclass, 'work_item_tenant_instance_isolation');
+SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_4d1d8ea0'::regclass, 'work_item_tenant_instance_isolation');
 
-GRANT SELECT ON TABLE desk.work_item__next_a11448fc TO pgaaf_gateway_role, pgaaf_direct_operator;
-GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_a11448fc TO pgaaf_kernel_exec;
+GRANT SELECT ON TABLE desk.work_item__next_4d1d8ea0 TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_4d1d8ea0 TO pgaaf_kernel_exec;
 
 SET LOCAL lock_timeout = '2s';
-ALTER TABLE desk.work_item RENAME TO work_item__prev_a11448fc;
-ALTER TABLE desk.work_item__next_a11448fc RENAME TO work_item;
+ALTER TABLE desk.work_item RENAME TO work_item__prev_4d1d8ea0;
+ALTER TABLE desk.work_item__next_4d1d8ea0 RENAME TO work_item;
 
 DO $$
 DECLARE
@@ -66,6 +66,37 @@ ALTER TABLE migration_staging.work_item__priority ADD CONSTRAINT work_item__prio
     FOREIGN KEY (tenant_id, app_instance_id, id)
     REFERENCES desk.work_item (tenant_id, app_instance_id, id)
     ON DELETE RESTRICT;
+
+CREATE OR REPLACE FUNCTION desk.get_work_item(p_work_item_id uuid)
+RETURNS TABLE (
+    work_item_id uuid,
+    title text,
+    status text,
+    assignee text,
+    ledger_seq bigint,
+    priority smallint
+)
+LANGUAGE sql
+STABLE
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+BEGIN ATOMIC
+    SELECT
+    wi.public_id,
+    wi.title::text,
+    wi.status,
+    wi.assignee,
+    wi.ledger_seq,
+    wp.priority
+FROM desk.work_item wi
+INNER JOIN migration_staging.work_item__priority wp
+    ON wp.tenant_id = wi.tenant_id
+   AND wp.app_instance_id = wi.app_instance_id
+   AND wp.id = wi.id
+WHERE wi.public_id = p_work_item_id;
+END;
+
+GRANT EXECUTE ON FUNCTION desk.get_work_item(uuid) TO pgaaf_gateway_role, pgaaf_direct_operator;
 
 CREATE OR REPLACE FUNCTION desk.list_work_items()
 RETURNS TABLE (

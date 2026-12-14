@@ -761,6 +761,151 @@ BEGIN
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
+    PERFORM pg_catalog.pg_notify(
+        'pgaaf_work_item_assigned',
+        pg_catalog.jsonb_build_object(
+            'tenant_id', v_tenant_id,
+            'app_instance_id', v_app_instance_id,
+            'work_item_id', p_work_item_id,
+            'assignee', v_assignee,
+            'ledger_seq', v_next_seq
+        )::text
+    );
+
+    RETURN v_new_receipt;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION {schema}.{name}({arg_types}) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
+"#,
+                cmd.outbox_intent_type, cmd.outbox_ordering
+            )
+            .unwrap();
+        }
+        CommandKind::ReserveSlot => {
+            writeln!(
+                sql,
+                r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
+    p_idempotency_key text,
+    p_resource_id uuid,
+    p_valid_during tstzrange,
+    p_holder text
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_tenant_id uuid;
+    v_app_instance_id uuid;
+    v_holder text;
+    v_aggregate_key text;
+    v_today date;
+    v_request_sha256 bytea;
+    v_receipt_digest text;
+    v_attempt_id uuid;
+    v_existing_hash bytea;
+    v_existing_receipt jsonb;
+    v_public_id uuid;
+    v_new_receipt jsonb;
+BEGIN
+    IF NOT runtime.is_trusted_pooled_session() THEN
+        RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
+            USING ERRCODE = '42501';
+    END IF;
+
+    v_tenant_id := pg_catalog.error_on_null(runtime.current_tenant_id());
+    v_app_instance_id := pg_catalog.error_on_null(runtime.current_app_instance_id());
+    v_holder := pg_catalog.btrim(p_holder);
+    IF pg_catalog.char_length(v_holder) = 0 THEN
+        RAISE EXCEPTION 'Reservation holder must not be empty'
+            USING ERRCODE = 'P0001';
+    END IF;
+
+    v_aggregate_key := '{schema}.resource_reservation:' || p_resource_id::text;
+    v_today := (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date;
+    v_request_sha256 := pg_catalog.sha256(
+        pg_catalog.convert_to(p_resource_id::text || ':' || p_valid_during::text || ':' || v_holder, 'UTF8')
+    );
+    v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
+
+    SELECT ci.request_sha256, ci.receipt_json
+      INTO v_existing_hash, v_existing_receipt
+      FROM runtime.command_idempotency ci
+     WHERE ci.tenant_id = v_tenant_id
+       AND ci.app_instance_id = v_app_instance_id
+       AND ci.aggregate_key = v_aggregate_key
+       AND ci.idempotency_key = p_idempotency_key
+       AND ci.bucket_day >= v_today - 7
+     ORDER BY ci.bucket_day DESC
+     LIMIT 1;
+
+    IF FOUND THEN
+        IF v_existing_hash <> v_request_sha256 THEN
+            RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
+                USING ERRCODE = 'P0010';
+        END IF;
+        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    END IF;
+
+    v_attempt_id := pg_catalog.uuidv7();
+    INSERT INTO runtime.command_idempotency (
+        tenant_id, app_instance_id, aggregate_key, idempotency_key,
+        bucket_day, request_sha256, receipt_json
+    ) VALUES (
+        v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
+        v_today, v_request_sha256,
+        pg_catalog.jsonb_build_object('attempt_id', v_attempt_id)
+    )
+    ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
+    DO SELECT FOR UPDATE
+    RETURNING request_sha256, receipt_json
+    INTO v_existing_hash, v_existing_receipt;
+
+    IF v_existing_hash <> v_request_sha256 THEN
+        RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
+            USING ERRCODE = 'P0010';
+    END IF;
+
+    IF (v_existing_receipt->>'attempt_id')::uuid IS DISTINCT FROM v_attempt_id THEN
+        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    END IF;
+
+    INSERT INTO {schema}.resource_reservation (
+        tenant_id, app_instance_id, resource_id, valid_during, holder
+    ) VALUES (
+        v_tenant_id, v_app_instance_id, p_resource_id, p_valid_during, v_holder
+    )
+    RETURNING public_id INTO v_public_id;
+
+    v_new_receipt := pg_catalog.jsonb_build_object(
+        'reservation_id', v_public_id,
+        'resource_id', p_resource_id,
+        'valid_during', p_valid_during::text,
+        'holder', v_holder,
+        'receipt_digest', v_receipt_digest,
+        'replayed', false
+    );
+
+    UPDATE runtime.command_idempotency
+       SET receipt_json = v_new_receipt
+     WHERE tenant_id = v_tenant_id
+       AND app_instance_id = v_app_instance_id
+       AND aggregate_key = v_aggregate_key
+       AND idempotency_key = p_idempotency_key
+       AND bucket_day = v_today;
+
+    INSERT INTO runtime.outbox (
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+    ) VALUES (
+        v_tenant_id, v_app_instance_id, v_aggregate_key,
+        '{}', '{}'::runtime.outbox_ordering,
+        pg_catalog.jsonb_build_object('reservation_id', v_public_id, 'resource_id', p_resource_id, 'holder', v_holder)
+    );
+
+    PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
 
     RETURN v_new_receipt;
 END;

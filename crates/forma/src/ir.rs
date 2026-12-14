@@ -174,6 +174,7 @@ pub struct PreconditionDef {
 pub enum CommandKind {
     CreateWorkItem,
     AssignWorkItem,
+    ReserveSlot,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

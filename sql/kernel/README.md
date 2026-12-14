@@ -22,8 +22,9 @@ Ordered PostgreSQL 19.0 DDL scripts defining the PGaAF database kernel: least-pr
 ### LedgerDesk Reference Schema (`03_ledgerdesk_reference.sql`)
 - Generated from `forma/ledgerdesk/forma.toml` + `forma/ledgerdesk/models/work_item.toml` via `forma build`.
 - Dual-key entities (`id BIGINT GENERATED ALWAYS AS IDENTITY` + `public_id UUID DEFAULT pg_catalog.uuidv7()`): `desk.work_item`, `migration_staging.work_item__priority` (`ON DELETE RESTRICT`), `desk.resource_reservation` (`WITHOUT OVERLAPS`), `desk.work_item_fact` (partitioned append-only ledger with per-leaf `ENABLE ALWAYS` triggers).
-- Routines: `desk.list_work_items()` (`BEGIN ATOMIC`), `desk.create_work_item(...)` (7-day probe + `ON CONFLICT DO SELECT FOR UPDATE` + `P0010`), `desk.assign_work_item(...)` (`FOR UPDATE` `ledger_seq` check + `P0009`), and event markers registered in `runtime.contract_metadata` + `runtime.contract_task_bindings`.
+- Routines: `desk.list_work_items()` and `desk.get_work_item(uuid)` (`BEGIN ATOMIC`, `is_resource = true`), `desk.create_work_item(...)` (7-day probe + `ON CONFLICT DO SELECT FOR UPDATE` + `P0010`), `desk.assign_work_item(...)` (`FOR UPDATE` `ledger_seq` check + `P0009` + `pg_notify('pgaaf_work_item_assigned', ...)`), `desk.reserve_slot(...)` (`extended` tier, `WITHOUT OVERLAPS` `23P01`), and event markers registered in `runtime.contract_metadata` + `runtime.contract_task_bindings` with `desk_viewer`/`desk_operator` roles.
 
 ## Verification
 - Run: `cargo test --package pgaaf-conformance --test tier1_axioms -- --nocapture`
 - Run: `cargo test --package pgaaf-conformance --test tier2_distributed -- --test-threads=1 --nocapture`
+- Run: `cargo test --package pgaaf-conformance --test wave1_surfaces -- --test-threads=1 --nocapture`

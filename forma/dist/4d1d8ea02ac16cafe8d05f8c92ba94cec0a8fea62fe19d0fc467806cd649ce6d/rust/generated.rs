@@ -3,7 +3,7 @@
 use pgaaf_core_axioms::{AppInstanceId, PrincipalId, TenantId, Uuid};
 use serde::{Deserialize, Serialize};
 
-pub const FORMA_IR_SHA256: &str = "a11448fcd3cf151ce1dd67481945f7e3e94b05ff3a31e958a3b3c485fb7b15d5";
+pub const FORMA_IR_SHA256: &str = "4d1d8ea02ac16cafe8d05f8c92ba94cec0a8fea62fe19d0fc467806cd649ce6d";
 pub const FORMA_SCHEMA_NAME: &str = "desk";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,5 +53,12 @@ pub struct AssignWorkItemCommand {
 pub struct CreateWorkItemCommand {
     pub title: String,
     pub priority: i16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReserveSlotCommand {
+    pub resource_id: Uuid,
+    pub valid_during: String,
+    pub holder: String,
 }
 
