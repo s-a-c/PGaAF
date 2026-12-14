@@ -1,0 +1,7 @@
+# Local agent and gate ledgers
+.unlazy/
+.unlazy-hook-state.json
+.claude/settings.local.json
+
+# OS metadata
+.DS_Store
