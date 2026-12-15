@@ -1,5 +1,4 @@
-# Local agent and gate ledgers
-.unlazy/
+# Local agent state
 .unlazy-hook-state.json
 .claude/settings.local.json
 build/*

@@ -6,7 +6,10 @@ pub mod ir;
 pub mod linter;
 pub mod package;
 
-pub use ir::{COMPILER_VERSION, FormaError, FormaIR, forma_ir_json_schema};
+pub use ir::{
+    COMPILER_VERSION, FormaError, FormaIR, TemporalForeignKeyDef, TemporalKeyDef,
+    forma_ir_json_schema,
+};
 pub use linter::{LintViolation, LintViolationKind, lint_check_expr, lint_sql};
 pub use package::{FormaManifest, FormaPackage, sha256_hex};
 
@@ -58,6 +61,7 @@ mod tests {
             EntityDef {
                 aggregate_head: true,
                 temporal_key: None,
+                temporal_foreign_keys: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "work_item_fact".to_string(),
                     partition_interval: "yearly".to_string(),
@@ -340,5 +344,134 @@ mod tests {
         );
         assert!(schema["properties"]["package"].is_object());
         assert!(schema["properties"]["entities"].is_object());
+        assert!(
+            schema["properties"]["entities"]["additionalProperties"]["properties"]
+                ["temporal_foreign_keys"]
+                .is_object()
+        );
+    }
+
+    #[test]
+    fn temporal_foreign_key_validation_and_sql_codegen_work() {
+        let mut ir = sample_ir();
+        ir.entities.insert(
+            "resource_window".to_string(),
+            EntityDef {
+                aggregate_head: false,
+                temporal_key: Some(TemporalKeyDef {
+                    key_columns: vec!["resource_id".to_string()],
+                    range_column: "valid_during".to_string(),
+                }),
+                temporal_foreign_keys: vec![],
+                ledger: None,
+                columns: vec![
+                    ColumnDef {
+                        name: "resource_id".to_string(),
+                        pg_type: Some("uuid".to_string()),
+                        domain: None,
+                        default: None,
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                    ColumnDef {
+                        name: "valid_during".to_string(),
+                        pg_type: Some("tstzrange".to_string()),
+                        domain: None,
+                        default: None,
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                ],
+                sidecars: vec![],
+            },
+        );
+        // Child name sorts before parent (`allocation` < `resource_window`) to verify order independence.
+        ir.entities.insert(
+            "allocation".to_string(),
+            EntityDef {
+                aggregate_head: false,
+                temporal_key: Some(TemporalKeyDef {
+                    key_columns: vec!["resource_id".to_string()],
+                    range_column: "valid_during".to_string(),
+                }),
+                temporal_foreign_keys: vec![TemporalForeignKeyDef {
+                    columns: vec!["resource_id".to_string()],
+                    range_column: "valid_during".to_string(),
+                    references_entity: "resource_window".to_string(),
+                    references_columns: vec!["resource_id".to_string()],
+                    references_range_column: "valid_during".to_string(),
+                    on_delete: Some("NO ACTION".to_string()),
+                    on_update: Some("NO ACTION".to_string()),
+                }],
+                ledger: None,
+                columns: vec![
+                    ColumnDef {
+                        name: "resource_id".to_string(),
+                        pg_type: Some("uuid".to_string()),
+                        domain: None,
+                        default: None,
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                    ColumnDef {
+                        name: "valid_during".to_string(),
+                        pg_type: Some("tstzrange".to_string()),
+                        domain: None,
+                        default: None,
+                        check: None,
+                        generated_virtual: None,
+                        nullable: false,
+                    },
+                ],
+                sidecars: vec![],
+            },
+        );
+
+        ir.validate().expect("valid temporal FK IR");
+        let sha = ir.ir_sha256(COMPILER_VERSION).expect("sha256");
+        let units = crate::codegen_sql::generate_sql_units(&ir, &sha);
+        let tables_sql = &units[1].content;
+        assert!(
+            tables_sql.contains(
+                "FOREIGN KEY (tenant_id, app_instance_id, resource_id, PERIOD valid_during)"
+            ),
+            "expected FOREIGN KEY ... PERIOD in generated SQL:\n{tables_sql}"
+        );
+        assert!(
+            tables_sql.contains(
+                "REFERENCES desk.resource_window (tenant_id, app_instance_id, resource_id, PERIOD valid_during)"
+            ),
+            "expected REFERENCES ... PERIOD in generated SQL:\n{tables_sql}"
+        );
+        assert!(tables_sql.contains("ON DELETE NO ACTION"));
+        assert!(tables_sql.contains("ON UPDATE NO ACTION"));
+
+        // Negative control: unsupported PG 19 PERIOD ON DELETE action must fail validation.
+        let mut bad_action = ir.clone();
+        bad_action
+            .entities
+            .get_mut("allocation")
+            .unwrap()
+            .temporal_foreign_keys[0]
+            .on_delete = Some("RESTRICT".to_string());
+        assert!(
+            matches!(bad_action.validate(), Err(FormaError::Validation(msg)) if msg.contains("NO ACTION")),
+            "expected validation error for unsupported PG 19 PERIOD ON DELETE RESTRICT"
+        );
+
+        // Negative control: targeting an entity without a temporal_key must fail validation.
+        let mut bad = ir.clone();
+        bad.entities
+            .get_mut("allocation")
+            .unwrap()
+            .temporal_foreign_keys[0]
+            .references_entity = "work_item".to_string();
+        assert!(
+            matches!(bad.validate(), Err(FormaError::Validation(msg)) if msg.contains("temporal_key")),
+            "expected validation error when target lacks temporal_key"
+        );
     }
 }

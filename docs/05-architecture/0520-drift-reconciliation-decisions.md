@@ -151,4 +151,5 @@ None. All six decisions (`q1`–`q6`) settled cleanly.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md)
+- Next: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

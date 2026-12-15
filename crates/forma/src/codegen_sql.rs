@@ -129,6 +129,31 @@ fn emit_tables_rls_sql(ir: &FormaIR, sha: &str) -> String {
         }
     }
 
+    for (entity_name, entity) in &ir.entities {
+        for (idx, fk) in entity.temporal_foreign_keys.iter().enumerate() {
+            let cols = fk.columns.join(", ");
+            let ref_cols = fk.references_columns.join(", ");
+            let constraint = if idx == 0 {
+                format!("{entity_name}__{}_period_fk", fk.references_entity)
+            } else {
+                format!("{entity_name}__{}_period_fk_{idx}", fk.references_entity)
+            };
+            write!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+                fk.range_column, fk.references_entity, fk.references_range_column
+            )
+            .unwrap();
+            if let Some(on_delete) = &fk.on_delete {
+                write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+            }
+            if let Some(on_update) = &fk.on_update {
+                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+            }
+            writeln!(sql, ";\n").unwrap();
+        }
+    }
+
     writeln!(sql, "RESET ROLE;").unwrap();
     sql
 }

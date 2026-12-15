@@ -1038,3 +1038,155 @@ async fn a8_core_contrib_extensions_and_operator_only_introspection() {
         );
     }
 }
+
+#[tokio::test]
+async fn temporal_foreign_key_period_enforced_by_live_pg19() {
+    let work_dsn = ensure_tier1_work_db().await;
+    let mut admin = connect(&work_dsn).await;
+
+    let mut entities = std::collections::BTreeMap::new();
+    entities.insert(
+        "temp_parent_window".to_string(),
+        pgaaf_forma::ir::EntityDef {
+            aggregate_head: false,
+            temporal_key: Some(pgaaf_forma::TemporalKeyDef {
+                key_columns: vec!["resource_id".to_string()],
+                range_column: "valid_during".to_string(),
+            }),
+            temporal_foreign_keys: vec![],
+            ledger: None,
+            columns: vec![
+                pgaaf_forma::ir::ColumnDef {
+                    name: "resource_id".to_string(),
+                    pg_type: Some("uuid".to_string()),
+                    domain: None,
+                    default: None,
+                    check: None,
+                    generated_virtual: None,
+                    nullable: false,
+                },
+                pgaaf_forma::ir::ColumnDef {
+                    name: "valid_during".to_string(),
+                    pg_type: Some("tstzrange".to_string()),
+                    domain: None,
+                    default: None,
+                    check: None,
+                    generated_virtual: None,
+                    nullable: false,
+                },
+            ],
+            sidecars: vec![],
+        },
+    );
+    entities.insert(
+        "temp_child_alloc".to_string(),
+        pgaaf_forma::ir::EntityDef {
+            aggregate_head: false,
+            temporal_key: Some(pgaaf_forma::TemporalKeyDef {
+                key_columns: vec!["resource_id".to_string()],
+                range_column: "valid_during".to_string(),
+            }),
+            temporal_foreign_keys: vec![pgaaf_forma::TemporalForeignKeyDef {
+                columns: vec!["resource_id".to_string()],
+                range_column: "valid_during".to_string(),
+                references_entity: "temp_parent_window".to_string(),
+                references_columns: vec!["resource_id".to_string()],
+                references_range_column: "valid_during".to_string(),
+                on_delete: Some("NO ACTION".to_string()),
+                on_update: None,
+            }],
+            ledger: None,
+            columns: vec![
+                pgaaf_forma::ir::ColumnDef {
+                    name: "resource_id".to_string(),
+                    pg_type: Some("uuid".to_string()),
+                    domain: None,
+                    default: None,
+                    check: None,
+                    generated_virtual: None,
+                    nullable: false,
+                },
+                pgaaf_forma::ir::ColumnDef {
+                    name: "valid_during".to_string(),
+                    pg_type: Some("tstzrange".to_string()),
+                    domain: None,
+                    default: None,
+                    check: None,
+                    generated_virtual: None,
+                    nullable: false,
+                },
+            ],
+            sidecars: vec![],
+        },
+    );
+
+    let ir = pgaaf_forma::FormaIR {
+        package: pgaaf_forma::ir::PackageMeta {
+            name: "temporal_fk_fixture".to_string(),
+            schema: "desk".to_string(),
+            forma_ir_version: "3.0".to_string(),
+            rust_crate: "pgaaf-decision-ledgerdesk".to_string(),
+        },
+        domains: std::collections::BTreeMap::new(),
+        entities,
+        queries: std::collections::BTreeMap::new(),
+        commands: std::collections::BTreeMap::new(),
+        events: std::collections::BTreeMap::new(),
+        policies: std::collections::BTreeMap::new(),
+    };
+    ir.validate().expect("synthetic temporal FK IR must validate");
+    let sha = ir
+        .ir_sha256(pgaaf_forma::COMPILER_VERSION)
+        .expect("sha256");
+    let units = pgaaf_forma::codegen_sql::generate_sql_units(&ir, &sha);
+    let tables_sql = &units[1].content;
+
+    let tx = admin.transaction().await.expect("begin tx");
+    tx.batch_execute(tables_sql)
+        .await
+        .expect("PG 19 must execute Forma FOREIGN KEY ... PERIOD DDL");
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let resource = Uuid::now_v7();
+    tx.execute(
+        "SELECT set_config('app.tenant_id', $1, true), set_config('app.instance_id', $2, true)",
+        &[&tenant.to_string(), &instance.to_string()],
+    )
+    .await
+    .expect("set tenant/instance GUC");
+
+    tx.execute(
+        "INSERT INTO desk.temp_parent_window (tenant_id, app_instance_id, resource_id, valid_during) \
+         VALUES ($1, $2, $3, '[2026-01-01 00:00:00+00, 2026-01-10 00:00:00+00)'::tstzrange)",
+        &[&tenant, &instance, &resource],
+    )
+    .await
+    .expect("parent temporal window insert");
+
+    // Valid contained child range succeeds
+    tx.execute(
+        "INSERT INTO desk.temp_child_alloc (tenant_id, app_instance_id, resource_id, valid_during) \
+         VALUES ($1, $2, $3, '[2026-01-02 00:00:00+00, 2026-01-05 00:00:00+00)'::tstzrange)",
+        &[&tenant, &instance, &resource],
+    )
+    .await
+    .expect("contained child temporal range must succeed");
+
+    // Out-of-range child must be rejected by PG 19 FOREIGN KEY ... PERIOD with SQLSTATE 23503
+    let err = tx
+        .execute(
+            "INSERT INTO desk.temp_child_alloc (tenant_id, app_instance_id, resource_id, valid_during) \
+             VALUES ($1, $2, $3, '[2026-01-08 00:00:00+00, 2026-01-15 00:00:00+00)'::tstzrange)",
+            &[&tenant, &instance, &resource],
+        )
+        .await
+        .expect_err("out-of-range child temporal FK must fail");
+    assert_eq!(
+        err.code().map(|c| c.code()),
+        Some("23503"),
+        "expected SQLSTATE 23503 foreign_key_violation, got {err:?}"
+    );
+
+    tx.rollback().await.expect("rollback synthetic fixture");
+}

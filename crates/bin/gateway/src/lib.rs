@@ -219,8 +219,21 @@ async fn handle_mcp_get_sse(State(state): State<McpRouteState>, headers: HeaderM
         Ok(a) => a,
         Err(err) => return problem_response(&err.problem, &state.public_base_url),
     };
-    let stream = futures_util::stream::pending::<Result<Event, std::convert::Infallible>>();
-    let _ = auth.principal_id;
+    let rx = state.mcp.subscribe_task_notifications();
+    let stream = futures_util::stream::unfold((rx, auth), |(mut rx, auth)| async move {
+        loop {
+            match rx.recv().await {
+                Ok(notif) if notif.matches_auth(&auth) => {
+                    let ev = Event::default()
+                        .event("message")
+                        .data(notif.payload.to_string());
+                    return Some((Ok::<Event, std::convert::Infallible>(ev), (rx, auth)));
+                }
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
         .into_response()
