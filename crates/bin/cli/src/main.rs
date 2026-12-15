@@ -15,7 +15,8 @@ use pgaaf_foundation::{
 use pgaaf_surface_cli::{
     CausalTokenCache, CliConfig, DynamicInvocation, MemoryTokenStore, OutputFormat,
     STATIC_RESERVED_SUBCOMMANDS, StoredCredentials, TokenStore, augment_with_dynamic_subcommands,
-    exit_code_for_error, extract_dynamic_invocation, render_output, resolve_bearer_token,
+    coerce_arg_value, exit_code_for_error, extract_dynamic_invocation, render_output,
+    resolve_bearer_token,
 };
 use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
 use serde_json::{Map, Value, json};
@@ -372,7 +373,13 @@ async fn async_main(
         .clone()
         .unwrap_or_else(|| PathBuf::from(".pgaaf-state"));
     let config_path = state_dir.join("config.json");
-    let mut cli_config = CliConfig::load(&config_path).unwrap_or_default();
+    let mut cli_config = match CliConfig::load(&config_path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(65);
+        }
+    };
     let profile = globals
         .profile
         .clone()
@@ -411,13 +418,20 @@ async fn async_main(
                         &client,
                         base,
                         &profile_cfg,
-                        OAuthEndpoints::default(),
+                        OAuthEndpoints {
+                            token_endpoint: creds.token_endpoint.clone(),
+                            ..OAuthEndpoints::default()
+                        },
                     )
                     .await
                     && let Ok(refreshed) = run_refresh_token_grant(
                         &client,
                         &ep,
-                        profile_cfg.client_id.as_deref().unwrap_or("pgaaf-cli"),
+                        creds
+                            .client_id
+                            .as_deref()
+                            .or(profile_cfg.client_id.as_deref())
+                            .unwrap_or("pgaaf-cli"),
                         rt,
                     )
                     .await
@@ -783,58 +797,72 @@ async fn async_main(
         }) => {
             let stdin = BufReader::new(tokio::io::stdin());
             let mut lines = stdin.lines();
-            let mut stdout = tokio::io::stdout();
-            let mut session_id: Option<String> = None;
+            let stdout = std::sync::Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
+            let session_id = std::sync::Arc::new(tokio::sync::RwLock::new(None::<String>));
+            let mut in_flight = tokio::task::JoinSet::new();
 
             while let Ok(Some(line)) = lines.next_line().await {
-                let trimmed = line.trim();
+                let trimmed = line.trim().to_string();
                 if trimmed.is_empty() {
                     continue;
                 }
-                let body: Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        let err_json = json!({
-                            "jsonrpc": "2.0",
-                            "id": null,
-                            "error": { "code": -32700, "message": format!("Parse error: {err}") }
-                        });
-                        let _ = stdout.write_all(format!("{err_json}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
-                        continue;
-                    }
-                };
-                let mut req = client.post(format!("{base}/v3/mcp")).json(&body);
-                if let Some(tok) = &bearer {
-                    req = req.bearer_auth(tok);
-                }
-                if let Some(sid) = &session_id {
-                    req = req.header(MCP_SESSION_ID_HEADER, sid);
-                }
-                match req.send().await {
-                    Ok(resp) => {
-                        if let Some(new_sid) = resp
-                            .headers()
-                            .get(MCP_SESSION_ID_HEADER)
-                            .and_then(|v| v.to_str().ok())
-                        {
-                            session_id = Some(new_sid.to_string());
+                let client = client.clone();
+                let url = format!("{base}/v3/mcp");
+                let bearer = bearer.clone();
+                let stdout = std::sync::Arc::clone(&stdout);
+                let session_id = std::sync::Arc::clone(&session_id);
+
+                // Dispatch each JSON-RPC request concurrently so `tasks/cancel` never stalls behind `tasks/result`.
+                in_flight.spawn(async move {
+                    let body: Value = match serde_json::from_str(&trimmed) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            let err_json = json!({
+                                "jsonrpc": "2.0",
+                                "id": null,
+                                "error": { "code": -32700, "message": format!("Parse error: {err}") }
+                            });
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{err_json}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                            return;
                         }
-                        let text = resp.text().await.unwrap_or_default();
-                        let _ = stdout.write_all(format!("{text}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
+                    };
+                    let mut req = client.post(&url).json(&body);
+                    if let Some(tok) = &bearer {
+                        req = req.bearer_auth(tok);
                     }
-                    Err(err) => {
-                        let err_json = json!({
-                            "jsonrpc": "2.0",
-                            "id": body.get("id").cloned().unwrap_or(Value::Null),
-                            "error": { "code": -32000, "message": format!("Gateway MCP proxy error: {err}") }
-                        });
-                        let _ = stdout.write_all(format!("{err_json}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
+                    if let Some(sid) = session_id.read().await.as_deref() {
+                        req = req.header(MCP_SESSION_ID_HEADER, sid);
                     }
-                }
+                    match req.send().await {
+                        Ok(resp) => {
+                            if let Some(new_sid) = resp
+                                .headers()
+                                .get(MCP_SESSION_ID_HEADER)
+                                .and_then(|v| v.to_str().ok())
+                            {
+                                *session_id.write().await = Some(new_sid.to_string());
+                            }
+                            let text = resp.text().await.unwrap_or_default();
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{text}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                        }
+                        Err(err) => {
+                            let err_json = json!({
+                                "jsonrpc": "2.0",
+                                "id": body.get("id").cloned().unwrap_or(Value::Null),
+                                "error": { "code": -32000, "message": format!("Gateway MCP proxy error: {err}") }
+                            });
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{err_json}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                        }
+                    }
+                });
             }
+            while in_flight.join_next().await.is_some() {}
             ExitCode::SUCCESS
         }
         DispatchTarget::Static(Commands::Tui { smoke, title }) => {
@@ -1040,8 +1068,7 @@ async fn run_contract(
                 eprintln!("invalid --arg '{kv}': expected key=value");
                 return (ExitCode::from(64), Some("INVALID_ARGUMENT".to_string()));
             };
-            let parsed = serde_json::from_str::<Value>(v)
-                .unwrap_or_else(|_| Value::String(v.to_string()));
+            let parsed = coerce_arg_value(op, k, v);
             obj.insert(k.to_string(), parsed);
         }
     }

@@ -473,5 +473,19 @@ mod tests {
             matches!(bad.validate(), Err(FormaError::Validation(msg)) if msg.contains("temporal_key")),
             "expected validation error when target lacks temporal_key"
         );
+
+        // Long table names sharing a 63-byte prefix must produce distinct <=63-byte constraint names
+        let n1 = crate::codegen_sql::temporal_fk_constraint_name(
+            "very_long_organization_resource_allocation_schedule_entry_alpha",
+            "very_long_organization_resource_availability_window_parent",
+            0,
+        );
+        let n2 = crate::codegen_sql::temporal_fk_constraint_name(
+            "very_long_organization_resource_allocation_schedule_entry_beta",
+            "very_long_organization_resource_availability_window_parent",
+            0,
+        );
+        assert!(n1.len() <= 63 && n2.len() <= 63);
+        assert_ne!(n1, n2);
     }
 }

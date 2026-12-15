@@ -220,20 +220,43 @@ async fn handle_mcp_get_sse(State(state): State<McpRouteState>, headers: HeaderM
         Err(err) => return problem_response(&err.problem, &state.public_base_url),
     };
     let rx = state.mcp.subscribe_task_notifications();
-    let stream = futures_util::stream::unfold((rx, auth), |(mut rx, auth)| async move {
-        loop {
-            match rx.recv().await {
-                Ok(notif) if notif.matches_auth(&auth) => {
-                    let ev = Event::default()
-                        .event("message")
-                        .data(notif.payload.to_string());
-                    return Some((Ok::<Event, std::convert::Infallible>(ev), (rx, auth)));
+    let evict_rx = state.mcp.subscribe_policy_evictions();
+    let stream = futures_util::stream::unfold(
+        (rx, evict_rx, auth),
+        |(mut rx, mut evict_rx, auth)| async move {
+            loop {
+                tokio::select! {
+                    evict = evict_rx.recv() => {
+                        match evict {
+                            Ok((principal_id, min_epoch))
+                                if principal_id == auth.principal_id && auth.policy_epoch < min_epoch =>
+                            {
+                                // Close SSE stream immediately when caller's policy_epoch is revoked.
+                                return None;
+                            }
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                        }
+                    }
+                    msg = rx.recv() => {
+                        match msg {
+                            Ok(notif) if notif.matches_auth(&auth) => {
+                                let ev = Event::default()
+                                    .event("message")
+                                    .data(notif.payload.to_string());
+                                return Some((
+                                    Ok::<Event, std::convert::Infallible>(ev),
+                                    (rx, evict_rx, auth),
+                                ));
+                            }
+                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                        }
+                    }
                 }
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
             }
-        }
-    });
+        },
+    );
     Sse::new(stream)
         .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
         .into_response()

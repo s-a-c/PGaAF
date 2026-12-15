@@ -87,7 +87,7 @@ impl ScopedTaskNotification {
         self.tenant_id == auth.tenant_id
             && self.app_instance_id == auth.app_instance_id
             && self.principal_id == auth.principal_id
-            && self.policy_epoch >= auth.policy_epoch
+            && self.policy_epoch == auth.policy_epoch
     }
 }
 
@@ -164,22 +164,30 @@ pub struct McpServer {
     sessions: Arc<RwLock<HashMap<String, McpSession>>>,
     tasks: Arc<RwLock<HashMap<String, McpTaskRecord>>>,
     task_notifications: broadcast::Sender<ScopedTaskNotification>,
+    policy_evictions: broadcast::Sender<(PrincipalId, i64)>,
 }
 
 impl McpServer {
     pub fn new(backend: Arc<dyn SurfaceBackend>) -> Self {
         let (tx, _) = broadcast::channel(128);
+        let (evict_tx, _) = broadcast::channel(64);
         Self {
             backend,
             sessions: Arc::new(RwLock::new(HashMap::new())),
             tasks: Arc::new(RwLock::new(HashMap::new())),
             task_notifications: tx,
+            policy_evictions: evict_tx,
         }
     }
 
     /// Subscribes to caller-scoped `notifications/tasks/status` JSON-RPC 2.0 notifications.
     pub fn subscribe_task_notifications(&self) -> broadcast::Receiver<ScopedTaskNotification> {
         self.task_notifications.subscribe()
+    }
+
+    /// Subscribes to `(principal_id, min_epoch)` eviction events so active SSE streams close immediately.
+    pub fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+        self.policy_evictions.subscribe()
     }
 
     async fn prune_expired_tasks(&self) {
@@ -208,10 +216,12 @@ impl McpServer {
                 if let Some(handle) = task.abort_handle.take() {
                     handle.abort();
                 }
-                let _ = task.status_tx.send(McpTaskStatus::Cancelled);
+                task.status = McpTaskStatus::Cancelled;
+                task.status_tx.send_replace(McpTaskStatus::Cancelled);
             }
             !should_evict
         });
+        let _ = self.policy_evictions.send((principal_id, min_epoch));
         evicted_sessions
     }
 
@@ -859,7 +869,7 @@ impl McpServer {
             }
             let updated_wire = rec.to_wire_json();
             let scoped = rec.scoped_notification(task_status_notification(&updated_wire));
-            let _ = rec.status_tx.send(rec.status);
+            rec.status_tx.send_replace(rec.status);
             drop(guard);
             let _ = tx.send(scoped);
         });
@@ -946,6 +956,7 @@ impl McpServer {
         };
 
         // Subscribe to watch::Receiver while holding the read lock so zero wakeups can be lost.
+        // Also short-circuit immediately if the task is already terminal.
         let mut status_rx = {
             let guard = self.tasks.read().await;
             let Some(rec) = guard.get(task_id).filter(|r| r.owned_by(auth)) else {
@@ -955,6 +966,25 @@ impl McpServer {
                     http_status: 404,
                 };
             };
+            if rec.status.is_terminal() {
+                return match rec.status {
+                    McpTaskStatus::Cancelled => McpDispatchResult {
+                        response: jsonrpc_error(
+                            id,
+                            -32000,
+                            format!("Task {task_id} was cancelled"),
+                        ),
+                        session_id: session_id.map(str::to_string),
+                        http_status: 409,
+                    },
+                    McpTaskStatus::Completed | McpTaskStatus::Failed => McpDispatchResult {
+                        response: jsonrpc_ok(id, rec.result.clone().unwrap_or_else(|| json!({}))),
+                        session_id: session_id.map(str::to_string),
+                        http_status: 200,
+                    },
+                    McpTaskStatus::Working => unreachable!(),
+                };
+            }
             rec.status_tx.subscribe()
         };
 
@@ -1039,7 +1069,7 @@ impl McpServer {
             rec.status_message = Some("Cancelled by caller".to_string());
             rec.last_updated_at = iso_utc_now();
             rec.expires_at = Instant::now() + Duration::from_millis(rec.ttl_ms);
-            let _ = rec.status_tx.send(McpTaskStatus::Cancelled);
+            rec.status_tx.send_replace(McpTaskStatus::Cancelled);
             let wire = rec.to_wire_json();
             let scoped = rec.scoped_notification(task_status_notification(&wire));
             (wire, scoped)
@@ -1525,10 +1555,14 @@ mod tests {
             .await;
         assert_eq!(listed.response["result"]["tasks"].as_array().unwrap().len(), 1);
 
-        // Notifications emitted for working -> completed, scoped to caller, with valid RFC 3339 timestamps
+        // Notifications emitted for working -> completed, scoped strictly to caller epoch, with valid RFC 3339 timestamps
         let n1 = notif_rx.recv().await.expect("working notification");
         let n2 = notif_rx.recv().await.expect("completed notification");
         assert!(n1.matches_auth(&a));
+        assert!(
+            !n1.matches_auth(&auth(0)),
+            "stale-epoch SSE connection must not receive newer-epoch task notifications"
+        );
         assert_eq!(n1.payload["method"], "notifications/tasks/status");
         assert_eq!(n1.payload["params"]["status"], "working");
         let created_at = n1.payload["params"]["createdAt"].as_str().unwrap();
@@ -1537,6 +1571,45 @@ mod tests {
             "expected valid RFC 3339 UTC timestamp, got {created_at}"
         );
         assert_eq!(n2.payload["params"]["status"], "completed");
+
+        // Regression test: task completing BEFORE tasks/result is called must return immediately (send_replace)
+        let pre_done = server
+            .handle_jsonrpc(
+                &a,
+                Some(&sid),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 19,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "desk.create_work_item",
+                        "arguments": { "title": "Already finished", "priority": 1 },
+                        "task": {}
+                    }
+                }),
+            )
+            .await;
+        let pre_done_id = pre_done.response["result"]["task"]["taskId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Wait until completion notification arrives BEFORE calling tasks/result
+        let _ = notif_rx.recv().await.unwrap();
+        let _ = notif_rx.recv().await.unwrap();
+        let immediate = server
+            .handle_jsonrpc(
+                &a,
+                Some(&sid),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 191,
+                    "method": "tasks/result",
+                    "params": { "taskId": pre_done_id }
+                }),
+            )
+            .await;
+        assert_eq!(immediate.http_status, 200);
+        assert_eq!(immediate.response["result"]["isError"], false);
 
         // Task-augmented tools/call on is_task = false fails with -32602
         let rejected = server

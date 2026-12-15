@@ -85,6 +85,10 @@ pub struct StoredCredentials {
     pub token_type: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_epoch_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
 }
 
 impl StoredCredentials {
@@ -98,6 +102,8 @@ impl StoredCredentials {
             refresh_token: None,
             token_type: default_token_type(),
             expires_at_epoch_secs: None,
+            client_id: None,
+            token_endpoint: None,
         })
     }
 }
@@ -408,6 +414,36 @@ pub fn build_dynamic_cli(envelope: &DiscoveryEnvelope) -> Command {
     augment_with_dynamic_subcommands(root, envelope, STATIC_RESERVED_SUBCOMMANDS)
 }
 
+/// Coerces a CLI string argument value to JSON according to the operation's declared SQL type.
+/// String-like SQL types (`text`, `varchar`, `uuid`, domains, ranges) stay JSON strings so numeric
+/// titles like `"12345"` are never coerced into JSON numbers.
+pub fn coerce_arg_value(op: Option<&DiscoveredOperation>, key: &str, raw: &str) -> Value {
+    if let Some(op) = op {
+        for raw_arg in op.args.split(',') {
+            let trimmed = raw_arg.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let mut parts = trimmed.splitn(2, char::is_whitespace);
+            let raw_name = parts.next().unwrap_or_default().trim();
+            let param_name = raw_name.strip_prefix("p_").unwrap_or(raw_name);
+            if param_name == key {
+                let sql_type = parts.next().unwrap_or("text").trim().to_ascii_lowercase();
+                return match sql_type.as_str() {
+                    "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
+                    | "numeric" | "real" | "double precision" | "float4" | "float8"
+                    | "boolean" | "bool" | "json" | "jsonb" => {
+                        serde_json::from_str::<Value>(raw)
+                            .unwrap_or_else(|_| Value::String(raw.to_string()))
+                    }
+                    _ => Value::String(raw.to_string()),
+                };
+            }
+        }
+    }
+    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+}
+
 /// Extracts a dynamic `<schema> <proc>` invocation from parsed `clap::ArgMatches`, if matched.
 pub fn extract_dynamic_invocation(
     matches: &ArgMatches,
@@ -581,6 +617,8 @@ mod tests {
             refresh_token: Some("refresh-456".into()),
             token_type: "Bearer".into(),
             expires_at_epoch_secs: Some(1_900_000_000),
+            client_id: Some("custom-client".into()),
+            token_endpoint: Some("https://idp.example.com/token".into()),
         };
         store.set("work", &creds.encode().unwrap()).unwrap();
         let decoded = StoredCredentials::decode(&store.get("work").unwrap().unwrap());
@@ -671,6 +709,11 @@ mod tests {
         assert!(inv.is_command);
         assert_eq!(inv.input_source.as_deref(), Some("-"));
         assert_eq!(inv.args, vec!["title=Hello", "priority=2"]);
+
+        // Numeric string passed to a `text` parameter must stay Value::String (not JSON number)
+        let op = &env.operations[0];
+        assert_eq!(coerce_arg_value(Some(op), "title", "12345"), json!("12345"));
+        assert_eq!(coerce_arg_value(Some(op), "priority", "2"), json!(2));
 
         let table = render_output(
             &json!([{"title": "Hello", "priority": 2}]),

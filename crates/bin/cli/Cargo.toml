@@ -11,10 +11,10 @@ pgaaf-foundation = { path = "../../foundation" }
 pgaaf-surface-cli = { path = "../../surfaces/cli" }
 pgaaf-surface-rex = { path = "../../surfaces/rex" }
 pgaaf-surface-tui = { path = "../../surfaces/tui" }
-reqwest = { version = "0.12", default-features = false, features = ["json"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls-native-roots"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "io-std", "io-util", "net", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "io-std", "io-util", "net", "sync", "time"] }
 url = "2"
 uuid = { version = "1", features = ["v7"] }
 

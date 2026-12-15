@@ -281,7 +281,7 @@ where
         ("redirect_uri", redirect_uri.as_str()),
         ("code_verifier", pkce.verifier.as_str()),
     ];
-    exchange_token_form(client, token_endpoint, &form).await
+    exchange_token_form(client, token_endpoint, client_id, &form).await
 }
 
 /// Executes OAuth 2.1 Device Authorization Grant (`RFC 8628`) for headless SSH sessions.
@@ -367,7 +367,7 @@ where
                 .json()
                 .await
                 .map_err(|e| format!("invalid token response: {e}"))?;
-            return Ok(to_stored_credentials(tok));
+            return Ok(to_stored_credentials(tok, client_id, token_endpoint));
         }
 
         let body = resp.text().await.unwrap_or_default();
@@ -410,7 +410,7 @@ pub async fn run_client_credentials_login(
     {
         form.push(("scope", s.trim()));
     }
-    exchange_token_form(client, token_endpoint, &form).await
+    exchange_token_form(client, token_endpoint, client_id, &form).await
 }
 
 /// Exchanges a stored `refresh_token` for a fresh access token (`0511` §6.1).
@@ -429,7 +429,7 @@ pub async fn run_refresh_token_grant(
         ("client_id", client_id),
         ("refresh_token", refresh_token),
     ];
-    let mut refreshed = exchange_token_form(client, token_endpoint, &form).await?;
+    let mut refreshed = exchange_token_form(client, token_endpoint, client_id, &form).await?;
     if refreshed.refresh_token.is_none() {
         refreshed.refresh_token = Some(refresh_token.to_string());
     }
@@ -439,6 +439,7 @@ pub async fn run_refresh_token_grant(
 async fn exchange_token_form(
     client: &reqwest::Client,
     token_endpoint: &str,
+    client_id: &str,
     form: &[(&str, &str)],
 ) -> Result<StoredCredentials, String> {
     let resp = client
@@ -456,10 +457,14 @@ async fn exchange_token_form(
         .json()
         .await
         .map_err(|e| format!("invalid token response JSON: {e}"))?;
-    Ok(to_stored_credentials(tok))
+    Ok(to_stored_credentials(tok, client_id, token_endpoint))
 }
 
-fn to_stored_credentials(tok: TokenEndpointResponse) -> StoredCredentials {
+fn to_stored_credentials(
+    tok: TokenEndpointResponse,
+    client_id: &str,
+    token_endpoint: &str,
+) -> StoredCredentials {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -469,6 +474,8 @@ fn to_stored_credentials(tok: TokenEndpointResponse) -> StoredCredentials {
         refresh_token: tok.refresh_token,
         token_type: tok.token_type.unwrap_or_else(|| "Bearer".to_string()),
         expires_at_epoch_secs: tok.expires_in.map(|ttl| now.saturating_add(ttl)),
+        client_id: Some(client_id.to_string()),
+        token_endpoint: Some(token_endpoint.to_string()),
     }
 }
 
