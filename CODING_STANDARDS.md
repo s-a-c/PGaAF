@@ -1,0 +1,21 @@
+# PGaAF Coding Standards (Review-Time Judgement Calls)
+
+Mechanical invariants (`A1`–`A8`, `#![forbid(unsafe_code)]`, `cargo-deny`, `clippy -D warnings`, Forma drift) are enforced by CI and `crates/conformance`. Reviewers check the judgement-call rules below on every diff.
+
+## 1. Async & Stream Correctness
+
+- **`watch::Sender::send_replace` over `send`:** Whenever a `tokio::sync::watch` channel drops its initial receiver, use `send_replace` and short-circuit terminal states before awaiting so late subscribers never hang.
+- **Exact `policy_epoch` on long-lived streams:** SSE and WebSocket handlers must match `event.policy_epoch == auth.policy_epoch` (never `>=`) and subscribe to policy-eviction signals to close revoked connections immediately.
+- **Concurrent multiplexed proxies:** Any `stdio` or stream JSON-RPC proxy (such as `pgaaf mcp serve --stdio`) must dispatch requests concurrently so cancellation or status calls never stall behind long-running awaits.
+
+## 2. CLI & Transport Hygiene
+
+- **HTTPS-capable pure-Rust TLS:** Any CLI or gateway HTTP client (`reqwest`) that contacts external IdPs or remote gateways must enable `rustls-tls-native-roots` (never `default-features = false` with `json` only, and never `openssl-sys`).
+- **Fail closed on malformed local config:** Never swallow parse errors on user config files (`config.json`) with `.unwrap_or_default()`; exit `65` so subsequent writes cannot wipe existing profiles.
+- **Type-aware CLI coercion:** Coerce `--arg` and dynamic flag values using the declared SQL parameter type in `DiscoveryEnvelope`; keep `text`/domain/UUID parameters as JSON strings so numeric titles stay strings.
+- **Preserve login client metadata for refresh:** Store non-secret `client_id` and `token_endpoint` alongside refreshable credentials so automatic refresh uses the exact client and endpoint used at login.
+
+## 3. PostgreSQL 19 Identifier & DDL Hygiene
+
+- **63-byte identifier budget (`NAMEDATALEN - 1`):** Generated constraint and index names exceeding 63 bytes must append a deterministic SHA-256 hash suffix so long table names cannot collide.
+- **`FOREIGN KEY ... PERIOD` actions:** PostgreSQL 19 supports only `NO ACTION` on `PERIOD` foreign keys; validate and reject other actions in `FormaIR`.

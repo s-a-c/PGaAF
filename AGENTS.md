@@ -1,0 +1,10 @@
+# PGaAF Agent Router
+
+Context pointers for `PGaAF` v3 (Rust 2024 17-crate workspace + PostgreSQL 19):
+
+- **Issue tracker (`linear` only, Initiative `I-2`):** [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) — read before filing, moving, or closing issues.
+- **Axioms (`A1`–`A8`), Rejection Gate, Workspace DAG:** [docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md](docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md) — read before adding crates, dependencies, or DDL.
+- **Architecture index:** [docs/05-architecture/0501-contents.md](docs/05-architecture/0501-contents.md) and [GLOSSARY.md](GLOSSARY.md).
+- **Review standards:** [CODING_STANDARDS.md](CODING_STANDARDS.md) — read during `/code-review`.
+- **CI & license guardrails:** [.github/workflows/ci.yml](.github/workflows/ci.yml) and [deny.toml](deny.toml).
+- **Local PG 19 harness:** Homebrew `postgresql@19` on `127.0.0.1:5432` for Tier 1; Docker Compose in `infra/pg19-harness/` for two-node Tier 2.

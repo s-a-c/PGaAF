@@ -27,11 +27,7 @@ jobs:
       - name: Static DAG, Purity, Forma Drift, and Clippy (A4, A7, A8)
         run: |
           cargo clippy --all-targets -- -D warnings
-          cargo test --package pgaaf-forma
-          cargo test --package pgaaf-surface-web
-          cargo test --package pgaaf-surface-tui
-          cargo test --package pgaaf-surface-a2ui
-          cargo test --package pgaaf-surface-rex
+          cargo test --lib --bins
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/ledgerdesk/forma.toml --out forma/dist --rust-out crates/decisions/ledgerdesk/src/generated/mod.rs --sql-bundle-out sql/kernel/03_ledgerdesk_reference.sql
           cargo test --package pgaaf-conformance --test static_dag_and_purity
 

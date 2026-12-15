@@ -62,8 +62,7 @@ async fn set_pooled_ctx(client: &Client, tenant: Uuid, instance: Uuid, principal
 }
 
 async fn create_ephemeral_db() -> String {
-    let suffix = &Uuid::now_v7().simple().to_string()[..12];
-    let db_name = format!("pgaaf_t2_{suffix}");
+    let db_name = format!("pgaaf_t2_{}", Uuid::now_v7().simple());
     let admin = connect(&primary_dsn()).await;
     admin
         .batch_execute(&format!("CREATE DATABASE {db_name};"))

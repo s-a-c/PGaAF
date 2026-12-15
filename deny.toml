@@ -1,6 +1,6 @@
 # PGaAF v3 workspace-wide cargo-deny policy (0502 §4.4, 0322 §2.1).
-# Headless A8 CI runs: cargo deny check --exclude pgaaf-surface-desktop-slint
-# GUI CI lane runs:    cargo deny check --workspace
+# Headless A8 CI runs: cargo deny --exclude pgaaf-surface-desktop-slint check
+# GUI CI lane runs:    cargo deny check
 
 [licenses]
 allow = [
@@ -74,6 +74,8 @@ multiple-versions = "allow"
 deny = [
     { name = "libpq-sys" },
     { name = "pq-sys" },
+    { name = "libdbus-sys" },
+    { name = "openssl-sys" },
 ]
 
 [sources]
