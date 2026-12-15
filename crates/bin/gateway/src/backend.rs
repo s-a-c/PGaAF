@@ -1,13 +1,7 @@
+use crate::registry::DomainRegistry;
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
-    DecisionContext, IdempotencyKey, PrincipalId, PureDecide, TenantId, AppInstanceId, Uuid,
-};
-use pgaaf_decision_ledgerdesk::generated::{
-    AssignWorkItemCommand, CreateWorkItemCommand, ReserveSlotCommand, WorkItemSlice,
-};
-use pgaaf_decision_ledgerdesk::{
-    AssignWorkItem, CreateWorkItem, CreateWorkItemSlice, LedgerDeskError, ReserveSlot,
-    ReserveSlotSlice,
+    AppInstanceId, DecisionContext, IdempotencyKey, PrincipalId, TenantId, Uuid,
 };
 use pgaaf_foundation::{
     AuthContext, CommandRequest, CommandResponse, DiscoveryEnvelope, ErrorCatalogEntry,
@@ -21,13 +15,16 @@ use pgaaf_strata::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
-/// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`.
+/// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`
+/// and a pluggable `DomainRegistry` (`0522` q3).
 pub struct PgGatewayBackend {
     router: CausalReadRouter,
+    registry: Arc<DomainRegistry>,
     error_catalog: Arc<Vec<ErrorCatalogEntry>>,
     issuer_url: String,
     event_tx: broadcast::Sender<EventNotification>,
@@ -39,6 +36,21 @@ impl PgGatewayBackend {
         router: CausalReadRouter,
         coordinator: PolicyEpochCoordinator,
         issuer_url: impl Into<String>,
+    ) -> Result<Self, String> {
+        Self::new_with_registry(
+            router,
+            coordinator,
+            issuer_url,
+            Arc::new(DomainRegistry::default_registry()),
+        )
+        .await
+    }
+
+    pub async fn new_with_registry(
+        router: CausalReadRouter,
+        coordinator: PolicyEpochCoordinator,
+        issuer_url: impl Into<String>,
+        registry: Arc<DomainRegistry>,
     ) -> Result<Self, String> {
         let client = router.primary().await?;
         let rows = client
@@ -133,6 +145,7 @@ impl PgGatewayBackend {
 
         Ok(Self {
             router,
+            registry,
             error_catalog: Arc::new(catalog),
             issuer_url: issuer_url.into(),
             event_tx,
@@ -145,21 +158,14 @@ impl PgGatewayBackend {
         SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, sqlstate, correlation_id))
     }
 
-    fn map_decide_err(&self, err: LedgerDeskError, correlation_id: &str) -> SurfaceError {
-        let sqlstate = match err {
-            LedgerDeskError::PreconditionMismatch { .. } => "P0009",
-            _ => "P0001",
-        };
-        SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, sqlstate, correlation_id))
-    }
-
     async fn set_pooled_ctx(
         tx: &tokio_postgres::Transaction<'_>,
         auth: &AuthContext,
         correlation_id: &str,
     ) -> Result<(), tokio_postgres::Error> {
         let roles_csv = auth.roles.join(",");
-        let app_name = format_application_name(auth.traceparent.as_deref().unwrap_or(correlation_id));
+        let app_name =
+            format_application_name(auth.traceparent.as_deref().unwrap_or(correlation_id));
         tx.execute(
             "SELECT set_config('app.tenant_id', $1, true), \
                     set_config('app.instance_id', $2, true), \
@@ -178,7 +184,57 @@ impl PgGatewayBackend {
         Ok(())
     }
 
-    fn build_decision_ctx(auth: &AuthContext, idem: &IdempotencyKey, payload: &Value) -> DecisionContext {
+    /// Dynamic RBAC check against `runtime.contract_metadata.required_roles` (`0522` q3).
+    /// Because `runtime.contract_metadata` enforces `FORCE ROW LEVEL SECURITY` via
+    /// `required_roles && runtime.caller_roles()`, a missing row for a known `DomainRegistry`
+    /// contract fails closed with `403 Forbidden`.
+    #[allow(clippy::result_large_err)]
+    async fn verify_contract_roles(
+        &self,
+        tx: &tokio_postgres::Transaction<'_>,
+        auth: &AuthContext,
+        contract_id: &str,
+        primitive_kind: &str,
+        cid: &str,
+    ) -> Result<(), SurfaceError> {
+        let row = tx
+            .query_opt(
+                "SELECT required_roles \
+                 FROM runtime.contract_metadata \
+                 WHERE contract_id = $1 \
+                   AND primitive_kind = $2::text::runtime.primitive_kind",
+                &[&contract_id, &primitive_kind],
+            )
+            .await
+            .map_err(|e| self.map_pg_err(&e, cid))?;
+
+        let Some(row) = row else {
+            return Err(SurfaceError::forbidden(
+                format!(
+                    "Caller lacks required role for {primitive_kind} contract '{contract_id}'"
+                ),
+                cid,
+            ));
+        };
+
+        let required_roles: Vec<String> = row.get(0);
+        if !required_roles.is_empty() && !required_roles.iter().any(|r| auth.roles.contains(r)) {
+            return Err(SurfaceError::forbidden(
+                format!(
+                    "Caller lacks required role for {primitive_kind} contract '{contract_id}'"
+                ),
+                cid,
+            ));
+        }
+
+        Ok(())
+    }
+
+    fn build_decision_ctx(
+        auth: &AuthContext,
+        idem: &IdempotencyKey,
+        payload: &Value,
+    ) -> DecisionContext {
         let mut hasher = Sha256::new();
         hasher.update(payload.to_string().as_bytes());
         let digest: [u8; 32] = hasher.finalize().into();
@@ -196,6 +252,72 @@ impl PgGatewayBackend {
             policy_epoch: auth.policy_epoch,
         }
     }
+
+    /// Returns a per-subscriber broadcast receiver that forwards only events matching
+    /// `(tenant_id, app_instance_id)` and the caller's authorized `allowed_contracts`.
+    fn spawn_scoped_event_receiver(
+        &self,
+        auth: &AuthContext,
+        allowed_contracts: HashSet<String>,
+    ) -> broadcast::Receiver<EventNotification> {
+        let (scoped_tx, scoped_rx) = broadcast::channel(128);
+        let mut raw_rx = self.event_tx.subscribe();
+        let mut evict_rx = self.eviction_tx.subscribe();
+        let tenant_id = auth.tenant_id;
+        let instance_id = auth.app_instance_id;
+        let principal_id = auth.principal_id;
+        let auth_epoch = auth.policy_epoch;
+
+        tokio::spawn(async move {
+            let mut liveness = tokio::time::interval(Duration::from_secs(30));
+            liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    msg = raw_rx.recv() => {
+                        match msg {
+                            Ok(ev) => {
+                                if ev.tenant_id == tenant_id
+                                    && ev.app_instance_id == instance_id
+                                    && allowed_contracts.contains(&ev.contract_id)
+                                    && scoped_tx.send(ev).is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if scoped_tx.receiver_count() == 0 {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                    evict = evict_rx.recv() => {
+                        match evict {
+                            Ok((pid, epoch)) => {
+                                if pid == principal_id && epoch > auth_epoch {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if scoped_tx.receiver_count() == 0 {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                    _ = liveness.tick() => {
+                        if scoped_tx.receiver_count() == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        scoped_rx
+    }
 }
 
 #[async_trait]
@@ -208,11 +330,9 @@ impl SurfaceBackend for PgGatewayBackend {
         tier: &str,
     ) -> Result<DiscoveryEnvelope, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        let mut client = self
-            .router
-            .primary()
-            .await
-            .map_err(|_| SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid)))?;
+        let mut client = self.router.primary().await.map_err(|_| {
+            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
+        })?;
         let tx = client
             .build_transaction()
             .read_only(true)
@@ -244,20 +364,18 @@ impl SurfaceBackend for PgGatewayBackend {
         req: CommandRequest,
     ) -> Result<CommandResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        if !auth.roles.iter().any(|r| r == "desk_operator") {
-            return Err(SurfaceError::forbidden(
-                "Caller lacks desk_operator role for mutating command",
+        let Some(module) = self.registry.find_command(&req.contract_id) else {
+            return Err(SurfaceError::not_found(
+                format!("Unknown command contract '{}'", req.contract_id),
                 &cid,
             ));
-        }
+        };
 
         let decision_ctx = Self::build_decision_ctx(auth, &req.idempotency_key, &req.payload);
 
-        let mut client = self
-            .router
-            .primary()
-            .await
-            .map_err(|_| SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid)))?;
+        let mut client = self.router.primary().await.map_err(|_| {
+            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
+        })?;
         let tx = client
             .transaction()
             .await
@@ -266,83 +384,12 @@ impl SurfaceBackend for PgGatewayBackend {
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
 
-        let receipt: Value = match req.contract_id.as_str() {
-            "desk.create_work_item" => {
-                let cmd: CreateWorkItemCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), &cid))?;
-                let slice = CreateWorkItemSlice {
-                    proposed_public_id: Uuid::now_v7(),
-                    proofs: vec![],
-                };
-                CreateWorkItem::decide(&slice, cmd.clone(), &decision_ctx)
-                    .map_err(|e| self.map_decide_err(e, &cid))?;
-                tx.query_one(
-                    "SELECT desk.create_work_item($1, $2, $3)",
-                    &[&req.idempotency_key.0, &cmd.title, &cmd.priority],
-                )
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?
-                .get(0)
-            }
-            "desk.assign_work_item" => {
-                let cmd: AssignWorkItemCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), &cid))?;
-                let slice = WorkItemSlice {
-                    tenant_id: auth.tenant_id,
-                    app_instance_id: auth.app_instance_id,
-                    internal_id: 0,
-                    public_id: cmd.work_item_id,
-                    title: String::new(),
-                    status: "open".into(),
-                    assignee: String::new(),
-                    priority: 0,
-                    ledger_seq: cmd.expected_ledger_seq,
-                    created_by: auth.principal_id,
-                };
-                AssignWorkItem::decide(&slice, cmd.clone(), &decision_ctx)
-                    .map_err(|e| self.map_decide_err(e, &cid))?;
-                tx.query_one(
-                    "SELECT desk.assign_work_item($1, $2, $3, $4)",
-                    &[
-                        &req.idempotency_key.0,
-                        &cmd.work_item_id,
-                        &cmd.assignee,
-                        &cmd.expected_ledger_seq,
-                    ],
-                )
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?
-                .get(0)
-            }
-            "desk.reserve_slot" => {
-                let cmd: ReserveSlotCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), &cid))?;
-                let slice = ReserveSlotSlice {
-                    proposed_public_id: Uuid::now_v7(),
-                    proofs: vec![],
-                };
-                ReserveSlot::decide(&slice, cmd.clone(), &decision_ctx)
-                    .map_err(|e| self.map_decide_err(e, &cid))?;
-                tx.query_one(
-                    "SELECT desk.reserve_slot($1, $2, $3::text::tstzrange, $4)",
-                    &[
-                        &req.idempotency_key.0,
-                        &cmd.resource_id,
-                        &cmd.valid_during,
-                        &cmd.holder,
-                    ],
-                )
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?
-                .get(0)
-            }
-            other => {
-                return Err(SurfaceError::not_found(
-                    format!("Unknown command contract '{other}'"),
-                    &cid,
-                ));
-            }
-        };
+        self.verify_contract_roles(&tx, auth, &req.contract_id, "command", &cid)
+            .await?;
+
+        let receipt = module
+            .execute_command(&tx, auth, &req, &decision_ctx, &self.error_catalog, &cid)
+            .await?;
 
         tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
 
@@ -368,16 +415,12 @@ impl SurfaceBackend for PgGatewayBackend {
         req: QueryRequest,
     ) -> Result<QueryResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        if !auth
-            .roles
-            .iter()
-            .any(|r| r == "desk_viewer" || r == "desk_operator")
-        {
-            return Err(SurfaceError::forbidden(
-                "Caller lacks read role for query contract",
+        let Some(module) = self.registry.find_query(&req.contract_id) else {
+            return Err(SurfaceError::not_found(
+                format!("Unknown query contract '{}'", req.contract_id),
                 &cid,
             ));
-        }
+        };
 
         let (mut client, read_route) = self
             .router
@@ -397,72 +440,12 @@ impl SurfaceBackend for PgGatewayBackend {
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
 
-        let payload = match req.contract_id.as_str() {
-            "desk.list_work_items" => {
-                let rows = tx
-                    .query(
-                        "SELECT work_item_id, title, status, assignee, priority, ledger_seq \
-                         FROM desk.list_work_items()",
-                        &[],
-                    )
-                    .await
-                    .map_err(|e| self.map_pg_err(&e, &cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "work_item_id": r.get::<_, Uuid>(0),
-                            "title": r.get::<_, String>(1),
-                            "status": r.get::<_, String>(2),
-                            "assignee": r.get::<_, String>(3),
-                            "priority": r.get::<_, i16>(4),
-                            "ledger_seq": r.get::<_, i64>(5),
-                        })
-                    })
-                    .collect();
-                Value::Array(items)
-            }
-            "desk.get_work_item" => {
-                let id_str = req
-                    .resource_key
-                    .as_deref()
-                    .or_else(|| req.params.get("work_item_id").and_then(Value::as_str))
-                    .or_else(|| req.params.get("public_id").and_then(Value::as_str))
-                    .ok_or_else(|| {
-                        SurfaceError::bad_request("Missing work_item_id parameter", &cid)
-                    })?;
-                let id = Uuid::parse_str(id_str)
-                    .map_err(|_| SurfaceError::bad_request("Invalid work_item_id UUID", &cid))?;
-                let row = tx
-                    .query_opt(
-                        "SELECT work_item_id, title, status, assignee, priority, ledger_seq \
-                         FROM desk.get_work_item($1)",
-                        &[&id],
-                    )
-                    .await
-                    .map_err(|e| self.map_pg_err(&e, &cid))?;
-                let Some(r) = row else {
-                    return Err(SurfaceError::not_found(
-                        format!("Work item {id} not found"),
-                        &cid,
-                    ));
-                };
-                json!({
-                    "work_item_id": r.get::<_, Uuid>(0),
-                    "title": r.get::<_, String>(1),
-                    "status": r.get::<_, String>(2),
-                    "assignee": r.get::<_, String>(3),
-                    "priority": r.get::<_, i16>(4),
-                    "ledger_seq": r.get::<_, i64>(5),
-                })
-            }
-            other => {
-                return Err(SurfaceError::not_found(
-                    format!("Unknown query contract '{other}'"),
-                    &cid,
-                ));
-            }
-        };
+        self.verify_contract_roles(&tx, auth, &req.contract_id, "query", &cid)
+            .await?;
+
+        let payload = module
+            .execute_query(&tx, auth, &req, &self.error_catalog, &cid)
+            .await?;
 
         tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
         let observed = current_observed_token(&client).await.ok();
@@ -481,27 +464,85 @@ impl SurfaceBackend for PgGatewayBackend {
         contract_id: &str,
     ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        if !auth
-            .roles
-            .iter()
-            .any(|r| r == "desk_viewer" || r == "desk_operator")
-        {
-            return Err(SurfaceError::forbidden(
-                "Caller lacks read role for event stream",
+        if contract_id == "all" {
+            let mut client = self.router.primary().await.map_err(|_| {
+                SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
+            })?;
+            let tx = client
+                .build_transaction()
+                .read_only(true)
+                .start()
+                .await
+                .map_err(|e| self.map_pg_err(&e, &cid))?;
+            Self::set_pooled_ctx(&tx, auth, &cid)
+                .await
+                .map_err(|e| self.map_pg_err(&e, &cid))?;
+            let rows = tx
+                .query(
+                    "SELECT contract_id, required_roles \
+                     FROM runtime.contract_metadata \
+                     WHERE primitive_kind = 'event'",
+                    &[],
+                )
+                .await
+                .map_err(|e| self.map_pg_err(&e, &cid))?;
+            tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+
+            let allowed_contracts: HashSet<String> = rows
+                .into_iter()
+                .filter_map(|row| {
+                    let cid_val: String = row.get(0);
+                    let required_roles: Vec<String> = row.get(1);
+                    if required_roles.is_empty()
+                        || required_roles.iter().any(|r| auth.roles.contains(r))
+                    {
+                        Some(cid_val)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            if allowed_contracts.is_empty() {
+                return Err(SurfaceError::forbidden(
+                    "Caller lacks read role for event stream",
+                    &cid,
+                ));
+            }
+            return Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts));
+        }
+
+        let canonical_id = match contract_id {
+            "pgaaf_work_item_assigned" => "desk.event_work_item_assigned",
+            "pgaaf_work_item_created" => "desk.event_work_item_created",
+            other => other,
+        };
+
+        if self.registry.find_event(canonical_id).is_none() {
+            return Err(SurfaceError::not_found(
+                format!("Unknown event contract '{contract_id}'"),
                 &cid,
             ));
         }
-        match contract_id {
-            "desk.event_work_item_assigned"
-            | "desk.event_work_item_created"
-            | "pgaaf_work_item_assigned"
-            | "pgaaf_work_item_created"
-            | "all" => Ok(self.event_tx.subscribe()),
-            other => Err(SurfaceError::not_found(
-                format!("Unknown event contract '{other}'"),
-                &cid,
-            )),
-        }
+
+        let mut client = self.router.primary().await.map_err(|_| {
+            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
+        })?;
+        let tx = client
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await
+            .map_err(|e| self.map_pg_err(&e, &cid))?;
+        Self::set_pooled_ctx(&tx, auth, &cid)
+            .await
+            .map_err(|e| self.map_pg_err(&e, &cid))?;
+        self.verify_contract_roles(&tx, auth, canonical_id, "event", &cid)
+            .await?;
+        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+
+        let allowed_contracts = HashSet::from([canonical_id.to_string()]);
+        Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts))
     }
 
     fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
@@ -513,7 +554,7 @@ impl SurfaceBackend for PgGatewayBackend {
             "resource": resource_url,
             "authorization_servers": [self.issuer_url],
             "bearer_methods_supported": ["header"],
-            "scopes_supported": ["desk_viewer", "desk_operator"]
+            "scopes_supported": self.registry.all_scopes()
         })
     }
 }

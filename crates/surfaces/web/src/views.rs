@@ -1,7 +1,8 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pgaaf_foundation::CausalToken;
-use pgaaf_foundation::{DiscoveryEnvelope, format_causal_token_header};
+use pgaaf_foundation::{DiscoveredOperation, DiscoveryEnvelope, format_causal_token_header};
 use serde_json::Value;
+use std::collections::BTreeSet;
 
 /// Hard CI byte cap for the inline `<script type="module">` block (`0513` §2.2, §5).
 pub const INLINE_SCRIPT_MAX_BYTES: usize = 2_048;
@@ -183,6 +184,8 @@ pub fn render_variant_a_page(
 
                 div id="revoked-banner" class="revoked-banner" hidden {}
 
+                (render_schema_switcher(envelope, "desk"))
+
                 div id="state-strip" {
                     (render_state_strip(envelope, items, causal_token, "Connected — live 50ms coalesced SSE"))
                 }
@@ -219,6 +222,309 @@ pub fn render_variant_a_page(
                         div class="modal-actions" {
                             button type="button" class="btn" commandfor="create-modal" command="close" { "Cancel" }
                             button type="submit" class="btn primary" { "Commit Command" }
+                        }
+                    }
+                }
+
+                script type="module" { (PreEscaped(INLINE_JS)) }
+            }
+        }
+    }
+}
+
+/// Parsed SQL parameter metadata extracted from `DiscoveredOperation::args`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandArgSpec {
+    pub name: String,
+    pub sql_type: String,
+}
+
+/// Parses a `DiscoveredOperation::args` signature (with or without outer parentheses)
+/// into `(param_name, sql_type)` pairs, stripping `p_` prefixes and skipping `idempotency_key`.
+pub fn parse_operation_args(args: &str) -> Vec<CommandArgSpec> {
+    let inner = args
+        .trim()
+        .strip_prefix('(')
+        .unwrap_or(args.trim());
+    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
+    if inner.is_empty() {
+        return Vec::new();
+    }
+
+    let mut specs = Vec::new();
+    for raw_arg in inner.split(',') {
+        let trimmed = raw_arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let raw_name = parts.next().unwrap_or_default().trim();
+        if raw_name.is_empty() || raw_name == "p_idempotency_key" || raw_name == "idempotency_key" {
+            continue;
+        }
+        let name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
+        let raw_type = parts.next().unwrap_or("text").trim();
+        let sql_type = raw_type
+            .split_once(" DEFAULT ")
+            .or_else(|| raw_type.split_once(" default "))
+            .map(|(ty, _)| ty.trim())
+            .unwrap_or(raw_type)
+            .to_ascii_lowercase();
+        specs.push(CommandArgSpec {
+            name,
+            sql_type: if sql_type.is_empty() {
+                "text".to_string()
+            } else {
+                sql_type
+            },
+        });
+    }
+    specs
+}
+
+/// Returns the sorted list of unique schemas discovered in `envelope`.
+pub fn discovered_schemas(envelope: &DiscoveryEnvelope) -> Vec<String> {
+    let set: BTreeSet<String> = envelope
+        .operations
+        .iter()
+        .map(|op| op.schema.clone())
+        .filter(|s| !s.is_empty())
+        .collect();
+    set.into_iter().collect()
+}
+
+/// Renders a schema-switcher navigation bar when more than one schema is discovered.
+pub fn render_schema_switcher(envelope: &DiscoveryEnvelope, active_schema: &str) -> Markup {
+    let schemas = discovered_schemas(envelope);
+    if schemas.len() <= 1 {
+        return html! {};
+    }
+
+    html! {
+        nav class="schema-nav" aria-label="Application Schemas" {
+            span class="pill muted" { "Apps:" }
+            @for schema in &schemas {
+                @let href = if schema == "desk" {
+                    "/web".to_string()
+                } else {
+                    format!("/web/apps/{schema}")
+                };
+                @let cls = if schema == active_schema {
+                    "btn small primary"
+                } else {
+                    "btn small"
+                };
+                a class=(cls) href=(href) { (schema) }
+            }
+        }
+    }
+}
+
+fn extract_dynamic_rows(payload: &Value) -> (Vec<String>, Vec<Vec<String>>) {
+    let items = match payload {
+        Value::Array(arr) => arr.as_slice(),
+        Value::Object(map) => map
+            .get("items")
+            .or_else(|| map.get("rows"))
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[]),
+        _ => &[],
+    };
+
+    let mut columns: Vec<String> = Vec::new();
+    for item in items {
+        if let Some(obj) = item.as_object() {
+            for key in obj.keys() {
+                if !columns.iter().any(|c| c == key) {
+                    columns.push(key.clone());
+                }
+            }
+        }
+    }
+
+    let rows = items
+        .iter()
+        .filter_map(|item| {
+            let obj = item.as_object()?;
+            let cells = columns
+                .iter()
+                .map(|col| format_json_cell(obj.get(col)))
+                .collect();
+            Some(cells)
+        })
+        .collect();
+
+    (columns, rows)
+}
+
+fn format_json_cell(val: Option<&Value>) -> String {
+    match val {
+        None | Some(Value::Null) => "-".to_string(),
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Bool(b)) => b.to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn is_integer_sql_type(sql_type: &str) -> bool {
+    matches!(
+        sql_type,
+        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
+    )
+}
+
+fn is_boolean_sql_type(sql_type: &str) -> bool {
+    matches!(sql_type, "boolean" | "bool")
+}
+
+/// Renders a generic Variant A page for any discovered application schema (`/web/apps/{schema}`).
+pub fn render_generic_app_page(
+    envelope: &DiscoveryEnvelope,
+    schema: &str,
+    list_contract_id: Option<&str>,
+    payload: &Value,
+    causal_token: Option<CausalToken>,
+) -> Markup {
+    let token_str = causal_token
+        .map(format_causal_token_header)
+        .unwrap_or_else(|| "none".to_string());
+    let surface_json = serde_json::to_string_pretty(envelope).unwrap_or_default();
+    let (columns, rows) = extract_dynamic_rows(payload);
+
+    let mut commands: Vec<&DiscoveredOperation> = envelope
+        .operations
+        .iter()
+        .filter(|op| op.schema == schema && op.primitive == "command")
+        .collect();
+    commands.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
+
+    let js_bytes = INLINE_JS.len();
+
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1";
+                meta name="color-scheme" content="light dark";
+                title { "PGaAF v3 · " (schema) " (Wave 4 Hypermedia)" }
+                style { (PreEscaped(CSS)) }
+            }
+            body {
+                header class="topbar" {
+                    div class="brand" {
+                        h1 { "PGaAF v3 · " (schema) }
+                        p class="sub" { "Generic schema-driven Variant A hypermedia · zero JS bundler · zero PG drivers" }
+                    }
+                    div class="actions" {
+                        button type="button" class="btn" commandfor="surface-popover" command="toggle-popover" {
+                            "Surface & Causal Inspector"
+                        }
+                    }
+                }
+
+                div id="revoked-banner" class="revoked-banner" hidden {}
+
+                (render_schema_switcher(envelope, schema))
+
+                div id="state-strip" {
+                    div class="state-strip" {
+                        span class="pill ok" { "PGaAF v3 · Variant A" }
+                        span class="pill" { "app: " (schema) }
+                        span class="pill" { "schema: " (envelope.schema_version) }
+                        span class="pill accent" { "Causal Token: " (token_str) }
+                        span class="pill" { "policy_epoch: " (envelope.policy_epoch) }
+                        span class="pill" { "rows: " (rows.len()) }
+                        span class="pill muted" { "inline JS: " (js_bytes) " B · 0 bundler" }
+                    }
+                }
+
+                main id="app-region" {
+                    section class="table-panel" aria-label=(format!("{schema} Records")) {
+                        div class="panel-head" {
+                            h2 {
+                                (schema)
+                                @if let Some(cid) = list_contract_id {
+                                    " · " code { (cid) }
+                                }
+                            }
+                            div class="actions" {
+                                @for (idx, op) in commands.iter().enumerate() {
+                                    @let modal_id = format!("cmd-modal-{idx}");
+                                    button type="button" class="btn primary" commandfor=(modal_id) command="show-modal" {
+                                        "+ " (op.proc)
+                                    }
+                                }
+                            }
+                        }
+                        @if rows.is_empty() {
+                            p class="empty-state" { "No records yet. Use one of the discovered commands above." }
+                        } @else {
+                            table {
+                                thead {
+                                    tr {
+                                        @for col in &columns {
+                                            th { (col) }
+                                        }
+                                    }
+                                }
+                                tbody {
+                                    @for row in &rows {
+                                        tr {
+                                            @for cell in row {
+                                                td { (cell) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                div id="surface-popover" popover {
+                    h2 { "discover_surface('web', 3, 'all')" }
+                    dl class="kv" {
+                        dt { "app_schema" } dd { code { (schema) } }
+                        dt { "schema_version" } dd { code { (envelope.schema_version) } }
+                        dt { "policy_epoch" } dd { code { (envelope.policy_epoch) } }
+                        dt { "Causal Token" } dd { code { (token_str) } }
+                        dt { "operations" } dd { code { (envelope.operations.len()) } }
+                    }
+                    pre { (surface_json) }
+                    button type="button" class="btn small" commandfor="surface-popover" command="hide-popover" { "Close" }
+                }
+
+                @for (idx, op) in commands.iter().enumerate() {
+                    @let modal_id = format!("cmd-modal-{idx}");
+                    @let title_id = format!("cmd-modal-title-{idx}");
+                    @let action_url = format!("/web/commands/{}", op.contract_id);
+                    @let arg_specs = parse_operation_args(&op.args);
+                    dialog id=(modal_id) aria-labelledby=(title_id) {
+                        h2 id=(title_id) { (op.summary) " (" (op.contract_id) ")" }
+                        form method="post" action=(action_url) class="modal-form" {
+                            @for arg in &arg_specs {
+                                @let input_id = format!("cmd-{idx}-{}", arg.name);
+                                label for=(input_id) { (arg.name) " (" (arg.sql_type) ")" }
+                                @if is_boolean_sql_type(&arg.sql_type) {
+                                    select id=(input_id) name=(arg.name) {
+                                        option value="false" { "false" }
+                                        option value="true" { "true" }
+                                    }
+                                } @else if is_integer_sql_type(&arg.sql_type) {
+                                    input id=(input_id) name=(arg.name) type="number" required;
+                                    div class="error-msg" { "Error: Enter a valid integer for " (arg.name) "." }
+                                } @else {
+                                    input id=(input_id) name=(arg.name) type="text" required;
+                                    div class="error-msg" { "Error: Enter a value for " (arg.name) "." }
+                                }
+                            }
+                            div class="modal-actions" {
+                                button type="button" class="btn" commandfor=(modal_id) command="close" { "Cancel" }
+                                button type="submit" class="btn primary" { "Commit Command" }
+                            }
                         }
                     }
                 }
@@ -278,7 +584,9 @@ body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); c
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: .75rem; }
 .topbar h1 { margin: 0; font-size: 1.25rem; }
 .sub { margin: .2rem 0 0; color: var(--muted); font-size: .85rem; }
-.actions { display: flex; gap: .5rem; align-items: center; }
+.actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.schema-nav { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .75rem 0 0; }
+.schema-nav a { text-decoration: none; }
 .state-strip { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: .9rem 0 1.2rem; padding: .6rem .8rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; font-size: .85rem; }
 .pill { padding: .15rem .55rem; border-radius: 999px; background: var(--card); border: 1px solid var(--border); font-family: ui-monospace, monospace; }
 .pill.accent { border-color: var(--accent); color: var(--accent); }
@@ -299,7 +607,7 @@ th { color: var(--muted); font-size: .8rem; text-transform: uppercase; }
 .kv dt { color: var(--muted); }
 .modal-form { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
 .auth-panel { max-width: 480px; margin: 3rem auto; padding: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-input[type="text"], input[type="number"], input[type="password"] { padding: .5rem .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+input[type="text"], input[type="number"], input[type="password"], select { padding: .5rem .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
 input:user-invalid { border-color: var(--danger); }
 .error-msg { display: none; color: var(--danger); font-size: .85rem; }
 input:user-invalid + .error-msg { display: block; }

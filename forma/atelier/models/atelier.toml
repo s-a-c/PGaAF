@@ -1,0 +1,256 @@
+[entities.model_project]
+aggregate_head = true
+columns = [
+  { name = "slug", domain = "atelier.project_slug" },
+  { name = "title", type = "text" },
+  { name = "target_schema", type = "text" },
+  { name = "status", type = "text", default = "'draft'" },
+  { name = "latest_ir_sha256", type = "text", default = "''" },
+]
+
+[entities.model_project.ledger]
+table_name = "model_project_fact"
+partition_interval = "yearly"
+partitions = [
+  { suffix = "2025", from = "2025-01-01 00:00:00+00", to = "2026-01-01 00:00:00+00" },
+  { suffix = "2026", from = "2026-01-01 00:00:00+00", to = "2027-01-01 00:00:00+00" },
+  { suffix = "2027", from = "2027-01-01 00:00:00+00", to = "2028-01-01 00:00:00+00" },
+]
+
+[entities.model_revision]
+aggregate_head = false
+columns = [
+  { name = "project_id", type = "uuid" },
+  { name = "version_label", type = "text" },
+  { name = "manifest_toml", type = "text" },
+  { name = "models_toml", type = "text" },
+  { name = "forma_ir_sha256", domain = "atelier.sha256_hex" },
+]
+
+[entities.release_window]
+aggregate_head = false
+columns = [
+  { name = "project_id", type = "uuid" },
+  { name = "revision_id", type = "uuid" },
+  { name = "active_during", type = "tstzrange" },
+  { name = "channel", type = "text" },
+]
+
+[entities.release_window.temporal_key]
+key_columns = ["project_id"]
+range_column = "active_during"
+
+[queries.list_projects]
+summary = "List Atelier model projects in the active tenant and app instance."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "slug", pg_type = "text" },
+  { name = "title", pg_type = "text" },
+  { name = "target_schema", pg_type = "text" },
+  { name = "status", pg_type = "text" },
+  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+]
+sql_body = """
+SELECT
+    mp.public_id,
+    mp.slug::text,
+    mp.title,
+    mp.target_schema,
+    mp.status,
+    mp.latest_ir_sha256,
+    mp.ledger_seq
+FROM atelier.model_project mp
+ORDER BY mp.created_at DESC
+"""
+
+[queries.get_project]
+summary = "Fetch a single Atelier model project by public UUID."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+resource_key_columns = ["project_id"]
+params = [
+  { name = "project_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "slug", pg_type = "text" },
+  { name = "title", pg_type = "text" },
+  { name = "target_schema", pg_type = "text" },
+  { name = "status", pg_type = "text" },
+  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+]
+sql_body = """
+SELECT
+    mp.public_id,
+    mp.slug::text,
+    mp.title,
+    mp.target_schema,
+    mp.status,
+    mp.latest_ir_sha256,
+    mp.ledger_seq
+FROM atelier.model_project mp
+WHERE mp.public_id = p_project_id
+"""
+
+[queries.list_revisions]
+summary = "List content-addressed Forma revisions for a model project."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = [
+  { name = "project_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "project_id", pg_type = "uuid" },
+  { name = "version_label", pg_type = "text" },
+  { name = "forma_ir_sha256", pg_type = "text" },
+  { name = "manifest_toml", pg_type = "text" },
+  { name = "models_toml", pg_type = "text" },
+]
+sql_body = """
+SELECT
+    mr.public_id,
+    mr.project_id,
+    mr.version_label,
+    mr.forma_ir_sha256::text,
+    mr.manifest_toml,
+    mr.models_toml
+FROM atelier.model_revision mr
+WHERE mr.project_id = p_project_id
+ORDER BY mr.id DESC
+"""
+
+[queries.list_releases]
+summary = "List published temporal release windows across model projects."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "release_id", pg_type = "uuid" },
+  { name = "project_id", pg_type = "uuid" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "active_during", pg_type = "tstzrange" },
+  { name = "channel", pg_type = "text" },
+]
+sql_body = """
+SELECT
+    rw.public_id,
+    rw.project_id,
+    rw.revision_id,
+    rw.active_during,
+    rw.channel
+FROM atelier.release_window rw
+ORDER BY rw.id DESC
+"""
+
+[events.project_created]
+summary = "Emitted when an Atelier model project is created."
+entity = "model_project"
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[events.revision_registered]
+summary = "Emitted when a verified Forma model revision is registered."
+entity = "model_revision"
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[events.release_published]
+summary = "Emitted when a non-overlapping temporal release window is published."
+entity = "release_window"
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[commands.create_project]
+summary = "Create an Atelier model project aggregate head."
+required_roles = ["atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+task_event = "project_created"
+entity = "model_project"
+kind = "create_entity"
+outbox_intent_type = "atelier.project.created"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "slug", pg_type = "text" },
+  { name = "title", pg_type = "text" },
+  { name = "target_schema", pg_type = "text" },
+]
+
+[commands.update_project_status]
+summary = "Update a model project's status and latest verified IR digest under ledger_seq concurrency."
+required_roles = ["atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+idempotent = true
+entity = "model_project"
+kind = "update_entity"
+outbox_intent_type = "atelier.project.updated"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "model_project_id", pg_type = "uuid" },
+  { name = "status", pg_type = "text" },
+  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "expected_ledger_seq", pg_type = "bigint" },
+]
+
+[commands.update_project_status.precondition]
+entity = "model_project"
+lock = "for_update"
+
+[commands.register_revision]
+summary = "Register a verified content-addressed Forma revision for a model project."
+required_roles = ["atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+task_event = "revision_registered"
+entity = "model_revision"
+kind = "create_entity"
+outbox_intent_type = "atelier.revision.registered"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "project_id", pg_type = "uuid" },
+  { name = "version_label", pg_type = "text" },
+  { name = "manifest_toml", pg_type = "text" },
+  { name = "models_toml", pg_type = "text" },
+  { name = "forma_ir_sha256", pg_type = "text" },
+]
+
+[commands.publish_release]
+summary = "Publish a non-overlapping temporal release window for a model project revision."
+required_roles = ["atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+idempotent = true
+task_event = "release_published"
+entity = "release_window"
+kind = "insert_temporal"
+outbox_intent_type = "atelier.release.published"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "project_id", pg_type = "uuid" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "active_during", pg_type = "tstzrange" },
+  { name = "channel", pg_type = "text" },
+]

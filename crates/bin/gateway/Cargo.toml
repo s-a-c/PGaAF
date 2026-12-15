@@ -11,7 +11,10 @@ base64 = "0.22"
 ed25519-dalek = "3"
 futures-util = "0.3"
 pgaaf-core-axioms = { path = "../../core-axioms" }
+pgaaf-decision-atelier = { path = "../../decisions/atelier" }
+pgaaf-decision-b3zl = { path = "../../decisions/b3zl" }
 pgaaf-decision-ledgerdesk = { path = "../../decisions/ledgerdesk" }
+pgaaf-forma = { path = "../../forma" }
 pgaaf-foundation = { path = "../../foundation" }
 pgaaf-strata = { path = "../../strata" }
 pgaaf-surface-a2ui = { path = "../../surfaces/a2ui" }

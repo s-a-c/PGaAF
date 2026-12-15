@@ -1,7 +1,7 @@
 use crate::auth::{AuthSource, build_session_cookie_header, extract_token, verify_same_origin};
 use crate::views::{
-    WorkItemRow, render_board, render_login_page, render_revoked_fragment, render_state_strip,
-    render_variant_a_page,
+    WorkItemRow, parse_operation_args, render_board, render_generic_app_page, render_login_page,
+    render_revoked_fragment, render_state_strip, render_variant_a_page,
 };
 use axum::extract::{Form, FromRequest, Json, Path, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -12,8 +12,9 @@ use axum::Router;
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
-    AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, ProblemDetails, QueryRequest,
-    SurfaceBackend, SurfaceError, coalesce_event_stream,
+    AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, DiscoveredOperation,
+    DiscoveryEnvelope, ProblemDetails, QueryRequest, SurfaceBackend, SurfaceError,
+    coalesce_event_stream,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -40,6 +41,7 @@ pub fn build_web_router(state: WebSurfaceState) -> Router {
     Router::new()
         .route("/web", get(handle_web_index))
         .route("/web/", get(handle_web_index))
+        .route("/web/apps/{schema}", get(handle_web_app))
         .route("/web/session", post(handle_session_bootstrap))
         .route("/web/commands/{contract_id}", post(handle_web_command))
         .route("/web/events", get(handle_web_events))
@@ -121,6 +123,95 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
     (
         StatusCode::OK,
         render_variant_a_page(&envelope, &items, query_res.causal_token),
+    )
+        .into_response()
+}
+
+fn has_no_required_args(args: &str) -> bool {
+    parse_operation_args(args).is_empty()
+}
+
+fn find_default_list_query<'a>(
+    envelope: &'a DiscoveryEnvelope,
+    schema: &str,
+) -> Option<&'a DiscoveredOperation> {
+    envelope
+        .operations
+        .iter()
+        .find(|op| {
+            op.schema == schema
+                && op.primitive == "query"
+                && (!op.is_resource || op.resource_key_columns.is_empty())
+                && has_no_required_args(&op.args)
+        })
+        .or_else(|| {
+            envelope.operations.iter().find(|op| {
+                op.schema == schema
+                    && op.primitive == "query"
+                    && has_no_required_args(&op.args)
+            })
+        })
+        .or_else(|| {
+            envelope.operations.iter().find(|op| {
+                op.schema == schema
+                    && op.primitive == "query"
+                    && (!op.is_resource || op.resource_key_columns.is_empty())
+            })
+        })
+}
+
+async fn handle_web_app(
+    State(state): State<WebSurfaceState>,
+    Path(schema): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (auth, _) = match authenticate_request(&state, &headers).await {
+        Ok(res) => res,
+        Err(err) if err.problem.status == StatusCode::UNAUTHORIZED.as_u16() => {
+            return (StatusCode::UNAUTHORIZED, render_login_page(&err.problem.detail))
+                .into_response();
+        }
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let envelope = match state.backend.discover(&auth, "web", 3, "all").await {
+        Ok(env) => env,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    if !envelope.operations.iter().any(|op| op.schema == schema) {
+        let err = SurfaceError::not_found(
+            format!("No discovered operations for schema '{schema}'"),
+            "web-app",
+        );
+        return problem_response(&err.problem);
+    }
+
+    let list_op = find_default_list_query(&envelope, &schema);
+    let (list_contract_id, payload, causal_token) = if let Some(op) = list_op {
+        match state
+            .backend
+            .execute_query(
+                &auth,
+                QueryRequest {
+                    contract_id: op.contract_id.clone(),
+                    params: json!({}),
+                    causal_token: None,
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(res) => (Some(op.contract_id.as_str()), res.payload, res.causal_token),
+            Err(err) => return problem_response(&err.problem),
+        }
+    } else {
+        (None, json!([]), None)
+    };
+
+    (
+        StatusCode::OK,
+        render_generic_app_page(&envelope, &schema, list_contract_id, &payload, causal_token),
     )
         .into_response()
 }
@@ -228,10 +319,28 @@ async fn handle_web_command(
                 return problem_response(&err.problem);
             }
         };
-        match form_to_command_payload(&contract_id, form) {
+        let discovered_op = if contract_id.starts_with("desk.") {
+            None
+        } else {
+            match state.backend.discover(&auth, "web", 3, "all").await {
+                Ok(env) => env
+                    .operations
+                    .into_iter()
+                    .find(|op| op.contract_id == contract_id),
+                Err(err) => return problem_response(&err.problem),
+            }
+        };
+        match form_to_command_payload(&contract_id, discovered_op.as_ref(), form) {
             Ok(v) => v,
             Err(err) => return problem_response(&err.problem),
         }
+    };
+
+    let redirect_target = match contract_id.split_once('.') {
+        Some((schema, _)) if schema != "desk" && !schema.is_empty() => {
+            format!("/web/apps/{schema}")
+        }
+        _ => "/web".to_string(),
     };
 
     let cmd_req = CommandRequest {
@@ -241,13 +350,59 @@ async fn handle_web_command(
     };
 
     match state.backend.execute_command(&auth, cmd_req).await {
-        Ok(_) => Redirect::to("/web").into_response(),
+        Ok(_) => Redirect::to(&redirect_target).into_response(),
         Err(err) => problem_response(&err.problem),
+    }
+}
+
+fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<SurfaceError>> {
+    match sql_type {
+        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => {
+            let parsed = raw.trim().parse::<i64>().map_err(|_| {
+                Box::new(SurfaceError::bad_request(
+                    format!("Invalid integer for '{key}'"),
+                    "web-cmd",
+                ))
+            })?;
+            Ok(Value::Number(parsed.into()))
+        }
+        "numeric" | "real" | "double precision" | "float4" | "float8" => {
+            let parsed = raw.trim().parse::<f64>().map_err(|_| {
+                Box::new(SurfaceError::bad_request(
+                    format!("Invalid number for '{key}'"),
+                    "web-cmd",
+                ))
+            })?;
+            let num = serde_json::Number::from_f64(parsed).ok_or_else(|| {
+                Box::new(SurfaceError::bad_request(
+                    format!("Invalid finite number for '{key}'"),
+                    "web-cmd",
+                ))
+            })?;
+            Ok(Value::Number(num))
+        }
+        "boolean" | "bool" => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" | "yes" => Ok(Value::Bool(true)),
+            "false" | "0" | "off" | "no" => Ok(Value::Bool(false)),
+            _ => Err(Box::new(SurfaceError::bad_request(
+                format!("Invalid boolean for '{key}'"),
+                "web-cmd",
+            ))),
+        },
+        "json" | "jsonb" => serde_json::from_str::<Value>(raw.trim()).map_err(|_| {
+            Box::new(SurfaceError::bad_request(
+                format!("Invalid JSON for '{key}'"),
+                "web-cmd",
+            ))
+        }),
+        // Keep text, varchar, uuid, domains, ranges, etc. as JSON strings so numeric titles stay strings.
+        _ => Ok(Value::String(raw.to_string())),
     }
 }
 
 fn form_to_command_payload(
     contract_id: &str,
+    discovered_op: Option<&DiscoveredOperation>,
     form: HashMap<String, String>,
 ) -> Result<Value, Box<SurfaceError>> {
     match contract_id {
@@ -317,9 +472,20 @@ fn form_to_command_payload(
             }))
         }
         _ => {
+            let arg_types: HashMap<String, String> = discovered_op
+                .map(|op| {
+                    parse_operation_args(&op.args)
+                        .into_iter()
+                        .map(|spec| (spec.name, spec.sql_type))
+                        .collect()
+                })
+                .unwrap_or_default();
+
             let mut map = Map::new();
             for (k, v) in form {
-                map.insert(k, Value::String(v));
+                let sql_type = arg_types.get(&k).map(String::as_str).unwrap_or("text");
+                let coerced = coerce_form_value(&k, &v, sql_type)?;
+                map.insert(k, coerced);
             }
             Ok(Value::Object(map))
         }

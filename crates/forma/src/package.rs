@@ -87,6 +87,14 @@ impl FormaPackage {
         for (query_name, query) in &ir.queries {
             all_violations.extend(lint_sql(&format!("query.{query_name}"), &query.sql_body));
         }
+        for (cmd_name, cmd) in &ir.commands {
+            for (col_name, expr) in &cmd.set_columns {
+                all_violations.extend(lint_check_expr(
+                    &format!("command.{cmd_name}.set_columns.{col_name}"),
+                    expr,
+                ));
+            }
+        }
         if !all_violations.is_empty() {
             return Err(FormaError::SqlLint(all_violations));
         }

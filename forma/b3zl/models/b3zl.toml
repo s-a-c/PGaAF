@@ -1,0 +1,207 @@
+[entities.bead]
+aggregate_head = true
+columns = [
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "state", type = "text", default = "'open'" },
+  { name = "owner", type = "text", default = "''" },
+]
+
+[entities.bead.ledger]
+table_name = "bead_fact"
+partition_interval = "yearly"
+partitions = [
+  { suffix = "2025", from = "2025-01-01 00:00:00+00", to = "2026-01-01 00:00:00+00" },
+  { suffix = "2026", from = "2026-01-01 00:00:00+00", to = "2027-01-01 00:00:00+00" },
+  { suffix = "2027", from = "2027-01-01 00:00:00+00", to = "2028-01-01 00:00:00+00" },
+]
+
+[entities.lattice_link]
+aggregate_head = false
+columns = [
+  { name = "source_bead_id", type = "uuid" },
+  { name = "target_bead_id", type = "uuid" },
+  { name = "relation", domain = "b3zl.relation_kind" },
+]
+
+[entities.warp_window]
+aggregate_head = false
+columns = [
+  { name = "bead_id", type = "uuid" },
+  { name = "scheduled_during", type = "tstzrange" },
+  { name = "strand", type = "text" },
+]
+
+[entities.warp_window.temporal_key]
+key_columns = ["bead_id"]
+range_column = "scheduled_during"
+
+[queries.list_beads]
+summary = "List beads in the active tenant and app instance."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "label", pg_type = "text" },
+  { name = "state", pg_type = "text" },
+  { name = "owner", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+]
+sql_body = """
+SELECT
+    b.public_id,
+    b.label::text,
+    b.state,
+    b.owner,
+    b.ledger_seq
+FROM b3zl.bead b
+ORDER BY b.created_at DESC
+"""
+
+[queries.get_bead]
+summary = "Fetch a single bead resource by public UUID."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+resource_key_columns = ["bead_id"]
+params = [
+  { name = "bead_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "label", pg_type = "text" },
+  { name = "state", pg_type = "text" },
+  { name = "owner", pg_type = "text" },
+  { name = "ledger_seq", pg_type = "bigint" },
+]
+sql_body = """
+SELECT
+    b.public_id,
+    b.label::text,
+    b.state,
+    b.owner,
+    b.ledger_seq
+FROM b3zl.bead b
+WHERE b.public_id = p_bead_id
+"""
+
+[queries.list_links]
+summary = "List lattice links connecting beads in the active tenant and app instance."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "link_id", pg_type = "uuid" },
+  { name = "source_bead_id", pg_type = "uuid" },
+  { name = "target_bead_id", pg_type = "uuid" },
+  { name = "relation", pg_type = "text" },
+]
+sql_body = """
+SELECT
+    l.public_id,
+    l.source_bead_id,
+    l.target_bead_id,
+    l.relation::text
+FROM b3zl.lattice_link l
+ORDER BY l.id DESC
+"""
+
+[events.bead_created]
+summary = "Emitted when a bead is created."
+entity = "bead"
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[events.bead_transitioned]
+summary = "Emitted when a bead changes state or owner."
+entity = "bead"
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[events.beads_linked]
+summary = "Emitted when two beads are connected by a lattice link."
+entity = "lattice_link"
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+
+[commands.create_bead]
+summary = "Create a new bead aggregate head with an initial ledger fact."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+task_event = "bead_created"
+entity = "bead"
+kind = "create_entity"
+outbox_intent_type = "b3zl.bead.created"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "label", pg_type = "text" },
+  { name = "owner", pg_type = "text" },
+]
+
+[commands.transition_bead]
+summary = "Transition an existing bead state and owner under ledger_seq optimistic concurrency."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+task_event = "bead_transitioned"
+entity = "bead"
+kind = "update_entity"
+outbox_intent_type = "b3zl.bead.transitioned"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "state", pg_type = "text" },
+  { name = "owner", pg_type = "text" },
+  { name = "expected_ledger_seq", pg_type = "bigint" },
+]
+
+[commands.transition_bead.precondition]
+entity = "bead"
+lock = "for_update"
+
+[commands.link_beads]
+summary = "Create a typed lattice link between two distinct beads."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+idempotent = true
+task_event = "beads_linked"
+entity = "lattice_link"
+kind = "create_entity"
+outbox_intent_type = "b3zl.beads.linked"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "source_bead_id", pg_type = "uuid" },
+  { name = "target_bead_id", pg_type = "uuid" },
+  { name = "relation", pg_type = "text" },
+]
+
+[commands.schedule_warp]
+summary = "Schedule a non-overlapping temporal warp window for a bead on a strand."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+idempotent = true
+entity = "warp_window"
+kind = "insert_temporal"
+outbox_intent_type = "b3zl.warp.scheduled"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "scheduled_during", pg_type = "tstzrange" },
+  { name = "strand", pg_type = "text" },
+]

@@ -11,9 +11,12 @@ axum = "0.8"
 base64 = "0.22"
 ed25519-dalek = "3"
 futures-util = "0.3"
+jsonschema = { version = "0.29", default-features = false }
 luaparse-rs = { version = "0.1", default-features = false, features = ["std", "lua54"] }
 pgaaf-bin-gateway = { path = "../bin/gateway" }
 pgaaf-core-axioms = { path = "../core-axioms" }
+pgaaf-decision-atelier = { path = "../decisions/atelier" }
+pgaaf-decision-b3zl = { path = "../decisions/b3zl" }
 pgaaf-decision-ledgerdesk = { path = "../decisions/ledgerdesk" }
 pgaaf-forma = { path = "../forma" }
 pgaaf-foundation = { path = "../foundation" }
