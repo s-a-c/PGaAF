@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/schemas/v1_0/common_types.json",
+  "title": "A2UI v1.0 Common Types",
+  "description": "Shared wire primitives for Google A2UI v1.0 envelopes in PGaAF.",
+  "$defs": {
+    "version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "surfaceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "componentId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "jsonPointerPath": {
+      "type": "string",
+      "pattern": "^(/[^/]*)*$"
+    },
+    "pathBinding": {
+      "type": "object",
+      "required": ["@path"],
+      "additionalProperties": false,
+      "properties": {
+        "@path": {
+          "$ref": "#/$defs/jsonPointerPath"
+        }
+      }
+    },
+    "callBinding": {
+      "type": "object",
+      "required": ["@call"],
+      "additionalProperties": false,
+      "properties": {
+        "@call": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "type": "object"
+        }
+      }
+    },
+    "stringOrPath": {
+      "oneOf": [
+        {
+          "type": "string"
+        },
+        {
+          "$ref": "#/$defs/pathBinding"
+        }
+      ]
+    },
+    "optionalWrapper": {
+      "type": "object",
+      "required": ["is_some"],
+      "additionalProperties": false,
+      "properties": {
+        "is_some": {
+          "type": "boolean"
+        },
+        "value": {
+          "not": {
+            "type": "null"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "is_some": { "const": true }
+        }
+      },
+      "then": {
+        "required": ["is_some", "value"]
+      },
+      "else": {
+        "not": {
+          "required": ["value"]
+        }
+      }
+    },
+    "causalToken": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]*:[0-9A-Fa-f]{1,8}/[0-9A-Fa-f]{1,8}$"
+    },
+    "uuidV7": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-7[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "portableClientRegex": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    }
+  }
+}

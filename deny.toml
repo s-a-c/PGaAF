@@ -25,6 +25,50 @@ allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
 crate = "i-slint-core"
 allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
 
+[[licenses.exceptions]]
+crate = "slint-macros"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-selector"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-testing"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-winit"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-common"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-compiler"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-core-macros"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "i-slint-renderer-skia"
+allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
+
+[[licenses.exceptions]]
+crate = "clipboard-win"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "error-code"
+allow = ["BSL-1.0"]
+
+[[licenses.exceptions]]
+crate = "libfuzzer-sys"
+allow = ["MIT", "Apache-2.0", "NCSA"]
+
 [bans]
 multiple-versions = "allow"
 deny = [

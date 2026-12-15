@@ -11,13 +11,16 @@ axum = "0.8"
 base64 = "0.22"
 ed25519-dalek = "3"
 futures-util = "0.3"
+luaparse-rs = { version = "0.1", default-features = false, features = ["std", "lua54"] }
 pgaaf-bin-gateway = { path = "../bin/gateway" }
 pgaaf-core-axioms = { path = "../core-axioms" }
 pgaaf-decision-ledgerdesk = { path = "../decisions/ledgerdesk" }
 pgaaf-forma = { path = "../forma" }
 pgaaf-foundation = { path = "../foundation" }
 pgaaf-strata = { path = "../strata" }
+pgaaf-surface-a2ui = { path = "../surfaces/a2ui" }
 pgaaf-surface-mcp = { path = "../surfaces/mcp" }
+pgaaf-surface-rex = { path = "../surfaces/rex" }
 pgaaf-surface-tui = { path = "../surfaces/tui" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 serde_json = "1"

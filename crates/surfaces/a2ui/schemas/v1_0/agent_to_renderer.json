@@ -1,0 +1,165 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/schemas/v1_0/agent_to_renderer.json",
+  "title": "A2UI v1.0 Agent-to-Renderer Wire Envelope",
+  "description": "Validates A2UI v1.0 agent_to_renderer frames emitted by PGaAF.",
+  "type": "object",
+  "required": ["version", "agent_to_renderer"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/version"
+    },
+    "agent_to_renderer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["createSurface"],
+          "additionalProperties": false,
+          "properties": {
+            "createSurface": {
+              "$ref": "#/$defs/createSurface"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["updateComponents"],
+          "additionalProperties": false,
+          "properties": {
+            "updateComponents": {
+              "$ref": "#/$defs/updateComponents"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["updateDataModel"],
+          "additionalProperties": false,
+          "properties": {
+            "updateDataModel": {
+              "$ref": "#/$defs/updateDataModel"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["deleteSurface"],
+          "additionalProperties": false,
+          "properties": {
+            "deleteSurface": {
+              "$ref": "#/$defs/deleteSurface"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["callRendererFunction"],
+          "additionalProperties": false,
+          "properties": {
+            "callRendererFunction": {
+              "$ref": "#/$defs/callRendererFunction"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "createSurface": {
+      "type": "object",
+      "required": ["surfaceId", "catalogId"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "catalogId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "title": {
+          "type": "string"
+        },
+        "schemaVersion": {
+          "type": "string"
+        },
+        "policyEpoch": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sendDataModel": {
+          "type": "boolean"
+        }
+      }
+    },
+    "updateComponents": {
+      "type": "object",
+      "required": ["surfaceId", "components"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "components": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "https://a2ui.org/schemas/v1_0/catalog.json#/$defs/component"
+          }
+        }
+      }
+    },
+    "updateDataModel": {
+      "type": "object",
+      "required": ["surfaceId", "path", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "path": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/jsonPointerPath"
+        },
+        "value": {}
+      }
+    },
+    "deleteSurface": {
+      "type": "object",
+      "required": ["surfaceId"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "reason": {
+          "type": "string"
+        }
+      }
+    },
+    "callRendererFunction": {
+      "type": "object",
+      "required": ["surfaceId", "function"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "function": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "args": {
+          "type": "object"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/schemas/v1_0/renderer_to_agent.json",
+  "title": "A2UI v1.0 Renderer-to-Agent Wire Envelope",
+  "description": "Validates A2UI v1.0 renderer_to_agent @call actions and function invocations received by PGaAF.",
+  "type": "object",
+  "required": ["version", "renderer_to_agent"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/version"
+    },
+    "renderer_to_agent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["userAction"],
+          "additionalProperties": false,
+          "properties": {
+            "userAction": {
+              "$ref": "#/$defs/userAction"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["callAgentFunction"],
+          "additionalProperties": false,
+          "properties": {
+            "callAgentFunction": {
+              "$ref": "#/$defs/callAgentFunction"
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "userAction": {
+      "type": "object",
+      "required": ["surfaceId", "call"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "call": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "type": "object"
+        },
+        "sourceComponentId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/componentId"
+        },
+        "idempotencyKey": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/uuidV7"
+        },
+        "causalToken": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/causalToken"
+        }
+      }
+    },
+    "callAgentFunction": {
+      "type": "object",
+      "required": ["surfaceId", "function"],
+      "additionalProperties": false,
+      "properties": {
+        "surfaceId": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/surfaceId"
+        },
+        "function": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "args": {
+          "type": "object"
+        },
+        "callId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "idempotencyKey": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/uuidV7"
+        },
+        "causalToken": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/causalToken"
+        }
+      }
+    }
+  }
+}

@@ -266,7 +266,7 @@ CREATE TABLE runtime.contract_metadata (
     primitive_kind       runtime.primitive_kind NOT NULL,
     summary              text                   NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(summary)) > 0),
     required_roles       text[]                 NOT NULL DEFAULT '{}'::text[],
-    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp,web,tui}'::text[],
+    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}'::text[],
     mcp_tier             runtime.mcp_tier       NOT NULL DEFAULT 'extended',
     idempotent           boolean                NOT NULL DEFAULT false,
     read_only            boolean                NOT NULL DEFAULT false,
@@ -507,7 +507,7 @@ BEGIN
       FROM runtime.error_catalog e;
 
     RETURN pg_catalog.jsonb_build_object(
-        'schema_version', '3.1',
+        'schema_version', '3.2',
         'surface', p_surface,
         'policy_epoch', v_epoch,
         'operations', v_ops,

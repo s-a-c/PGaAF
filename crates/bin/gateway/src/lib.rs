@@ -15,6 +15,7 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{CausalReadRouter, PolicyEpochCoordinator, connect_checked, verify_schema_hash};
+use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
     HttpSurfaceState, RequestAuthenticator, build_http_router, problem_response,
 };
@@ -127,6 +128,11 @@ impl GatewayServer {
         });
 
         let web_router = build_web_router(WebSurfaceState {
+            backend: backend.clone(),
+            verifier: bearer_verifier.clone(),
+        });
+
+        let a2ui_router = build_a2ui_router(A2uiSurfaceState {
             backend,
             verifier: bearer_verifier,
         });
@@ -144,7 +150,10 @@ impl GatewayServer {
                 public_base_url: public_base_url.clone(),
             });
 
-        let app = http_router.merge(mcp_router).merge(web_router);
+        let app = http_router
+            .merge(mcp_router)
+            .merge(web_router)
+            .merge(a2ui_router);
         let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
 
         tokio::spawn(async move {

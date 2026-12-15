@@ -203,7 +203,7 @@ impl TestEnv {
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
-                 VALUES ($1, $2, '3.1')",
+                 VALUES ($1, $2, '3.2')",
                 &[&FORMA_IR_SHA256, &FORMA_SCHEMA_NAME],
             )
             .await
@@ -383,7 +383,7 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         .expect("cookie name=value")
         .to_string();
 
-    // 2. GET /web with cookie -> 200 OK, 3.1, Variant A <dialog id="create-modal">, [popover],
+    // 2. GET /web with cookie -> 200 OK, 3.2, Variant A <dialog id="create-modal">, [popover],
     //    inline <script> <= 2,048 UTF-8 bytes, zero role="dialog" / aria-modal
     let index_resp = http
         .get(format!("{base}/web"))
@@ -393,7 +393,7 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         .expect("GET /web");
     assert_eq!(index_resp.status().as_u16(), 200);
     let html = index_resp.text().await.expect("GET /web body");
-    assert!(html.contains("3.1"), "expected schema_version 3.1 in /web");
+    assert!(html.contains("3.2"), "expected schema_version 3.2 in /web");
     assert!(
         html.contains(r#"<dialog id="create-modal""#),
         "expected Variant A native <dialog id=\"create-modal\">"
@@ -539,7 +539,7 @@ async fn tui_smoke_pushes_coalesced_html_sse_to_web_under_200ms() {
 
     let report = run_smoke(cfg).await.expect("pgaaf_surface_tui::run_smoke");
     assert_eq!(report.marker, "PGAAF_TUI_SMOKE_OK");
-    assert_eq!(report.schema_version, "3.1");
+    assert_eq!(report.schema_version, "3.2");
     assert!(report.sse_event_received);
 
     // Confirm /web/events received the coalesced `event: board` HTML fragment containing smoke_title

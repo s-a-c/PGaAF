@@ -197,6 +197,13 @@ fn check_a8_headless_partition(graph: &WorkspaceGraph) -> Result<(), String> {
                 .into(),
         );
     }
+    for headless_surface in ["pgaaf-surface-a2ui", "pgaaf-surface-rex"] {
+        if !graph.default_members.contains(headless_surface) {
+            return Err(format!(
+                "A8 violation: headless surface `{headless_surface}` must remain in workspace default-members"
+            ));
+        }
+    }
     Ok(())
 }
 

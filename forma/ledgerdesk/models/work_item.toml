@@ -46,7 +46,7 @@ range_column = "valid_during"
 [queries.list_work_items]
 summary = "List work items in the active tenant and app instance with priority."
 required_roles = ["desk_viewer", "desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "core"
 resource_key_columns = []
 params = []
@@ -77,7 +77,7 @@ ORDER BY wi.created_at DESC
 [queries.get_work_item]
 summary = "Fetch a single work item resource by public UUID."
 required_roles = ["desk_viewer", "desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "core"
 resource_key_columns = ["work_item_id"]
 params = [
@@ -111,20 +111,20 @@ WHERE wi.public_id = p_work_item_id
 summary = "Emitted when a work item is created."
 entity = "work_item"
 required_roles = ["desk_viewer", "desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "extended"
 
 [events.work_item_assigned]
 summary = "Emitted when a work item is assigned."
 entity = "work_item"
 required_roles = ["desk_viewer", "desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "extended"
 
 [commands.create_work_item]
 summary = "Create a dual-key work item with strict NOT NULL invariants."
 required_roles = ["desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "core"
 idempotent = true
 task_event = "work_item_created"
@@ -141,7 +141,7 @@ params = [
 [commands.assign_work_item]
 summary = "Assign an existing work item under ledger_seq optimistic concurrency."
 required_roles = ["desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "core"
 idempotent = true
 task_event = "work_item_assigned"
@@ -163,7 +163,7 @@ lock = "for_update"
 [commands.reserve_slot]
 summary = "Reserve a non-overlapping temporal slot for a resource."
 required_roles = ["desk_operator"]
-surface_visibility = ["cli", "http", "mcp", "web", "tui"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "extended"
 idempotent = true
 entity = "resource_reservation"

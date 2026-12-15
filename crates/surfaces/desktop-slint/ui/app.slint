@@ -1,0 +1,182 @@
+import { AboutSlint, Button, HorizontalBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
+
+export struct WorkItemView {
+    id: string,
+    title: string,
+    status: string,
+    priority: int,
+    assignee: string,
+    ledger-seq: int,
+}
+
+export component LedgerDeskWindow inherits Window {
+    title: "PGaAF LedgerDesk (Slint Desktop)";
+    preferred-width: 920px;
+    preferred-height: 640px;
+
+    in-out property <string> schema-version: "3.2";
+    in-out property <int> policy-epoch: 0;
+    in-out property <string> causal-token: "none";
+    in-out property <string> status-message: "Ready";
+    in-out property <bool> revoked: false;
+    in-out property <string> revoked-banner-text: "";
+    in-out property <[WorkItemView]> work-items: [];
+    in-out property <string> draft-title: "";
+    in-out property <int> draft-priority: 2;
+
+    callback create-item(string, int);
+    callback refresh-requested();
+
+    VerticalBox {
+        padding: 12px;
+        spacing: 10px;
+
+        // Status strip: schema_version, policy_epoch, causal_token
+        Rectangle {
+            background: #1e1e2e;
+            border-radius: 6px;
+            height: 44px;
+
+            HorizontalBox {
+                padding: 8px;
+                spacing: 16px;
+                alignment: space-between;
+
+                Text {
+                    text: "LedgerDesk v" + root.schema-version;
+                    color: #cdd6f4;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "policy_epoch=" + root.policy-epoch;
+                    color: #89b4fa;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: "causal_token=" + root.causal-token;
+                    color: #94e2d5;
+                    vertical-alignment: center;
+                }
+
+                Text {
+                    text: root.status-message;
+                    color: #bac2de;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Revoked banner (shown when policy_epoch eviction is received over SSE or HTTP 409)
+        if root.revoked: Rectangle {
+            background: #f38ba8;
+            border-radius: 6px;
+            height: 40px;
+            accessible-role: text;
+            accessible-label: "Session Revoked Banner";
+
+            HorizontalBox {
+                padding: 8px;
+                Text {
+                    text: "REVOKED: " + root.revoked-banner-text;
+                    color: #11111b;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Create work-item controls + Refresh action
+        HorizontalBox {
+            spacing: 8px;
+
+            LineEdit {
+                placeholder-text: "New work item title...";
+                text <=> root.draft-title;
+                enabled: !root.revoked;
+                horizontal-stretch: 1;
+            }
+
+            Button {
+                text: "Create Item";
+                enabled: !root.revoked && root.draft-title != "";
+                clicked => {
+                    root.create-item(root.draft-title, root.draft-priority);
+                }
+            }
+
+            Button {
+                text: "Refresh";
+                enabled: !root.revoked;
+                clicked => {
+                    root.refresh-requested();
+                }
+            }
+        }
+
+        // Work items table/list
+        Rectangle {
+            background: #181825;
+            border-radius: 6px;
+            vertical-stretch: 1;
+
+            ListView {
+                for item in root.work-items: Rectangle {
+                    height: 36px;
+                    background: #313244;
+                    border-radius: 4px;
+
+                    HorizontalBox {
+                        padding: 6px;
+                        spacing: 12px;
+
+                        Text {
+                            text: "[" + item.status + "]";
+                            color: #a6e3a1;
+                            width: 90px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "P" + item.priority;
+                            color: #f9e2af;
+                            width: 36px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: item.title;
+                            color: #cdd6f4;
+                            horizontal-stretch: 1;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: item.assignee == "" ? "unassigned" : item.assignee;
+                            color: #cba6f7;
+                            width: 140px;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            text: "seq=" + item.ledger-seq;
+                            color: #9399b2;
+                            width: 72px;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Mandatory Slint attribution (0322 §2.1: LicenseRef-Slint-Royalty-free-2.0)
+        HorizontalBox {
+            alignment: end;
+            AboutSlint {
+                preferred-height: 56px;
+            }
+        }
+    }
+}

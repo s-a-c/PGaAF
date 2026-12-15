@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://a2ui.org/schemas/v1_0/catalog.json",
+  "title": "A2UI v1.0 Standard Component Catalog",
+  "description": "Flat adjacency-list component definitions with @path and @call bindings for A2UI v1.0.",
+  "$defs": {
+    "componentType": {
+      "type": "string",
+      "enum": [
+        "Column",
+        "Row",
+        "Card",
+        "Text",
+        "Button",
+        "Badge",
+        "List",
+        "TextField"
+      ]
+    },
+    "component": {
+      "type": "object",
+      "required": ["id", "component"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/componentId"
+        },
+        "component": {
+          "$ref": "#/$defs/componentType"
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/componentId"
+          }
+        },
+        "text": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/stringOrPath"
+        },
+        "label": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/stringOrPath"
+        },
+        "onClick": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/callBinding"
+        },
+        "itemsPath": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/jsonPointerPath"
+        },
+        "placeholder": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/stringOrPath"
+        },
+        "validationPattern": {
+          "$ref": "https://a2ui.org/schemas/v1_0/common_types.json#/$defs/portableClientRegex"
+        },
+        "variant": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    }
+  }
+}

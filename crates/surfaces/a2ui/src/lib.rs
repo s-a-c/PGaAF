@@ -1,5 +1,27 @@
 #![forbid(unsafe_code)]
 
+mod codec;
+mod optional;
+mod regex;
+mod router;
+
+pub use codec::{
+    A2UI_VERSION, AgentToRendererEnvelope, AgentToRendererMessage, CallAgentFunctionPayload,
+    CallBinding, CallRendererFunctionPayload, ComponentNode, ComponentType, CreateSurfacePayload,
+    DataModelOp, DeleteSurfacePayload, LEDGERDESK_CATALOG_ID, LEDGERDESK_SURFACE_ID, PathBinding,
+    RendererToAgentEnvelope, RendererToAgentMessage, StringOrPath, UpdateComponentsPayload,
+    UpdateDataModelPayload, UserActionPayload, ValidatedAction, WorkItemDataModel,
+    canonical_json_and_sha256, decode_and_validate_action, parse_uuid_v7_idempotency_key,
+    project_components, project_create_surface, project_delete_surface,
+    project_work_items_data_model, sha256_hex, to_canonical_json,
+};
+pub use optional::{A2uiOptional, assert_no_raw_null};
+pub use regex::{
+    PORTABLE_CLIENT_REGEX_MAX_CODE_POINTS, PortableClientRegex, RegexValidationError,
+    validate_portable_client_regex,
+};
+pub use router::{A2uiSurfaceState, build_a2ui_router};
+
 use pgaaf_foundation::SurfaceEnvelope;
 
 pub fn surface_id() -> &'static str {
@@ -8,4 +30,679 @@ pub fn surface_id() -> &'static str {
 
 pub fn accepts_envelope(env: &SurfaceEnvelope) -> bool {
     env.targets(surface_id())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use axum::Router;
+    use axum::body::{Body, Bytes, to_bytes};
+    use axum::http::{Method, Request, StatusCode, header};
+    use futures_util::StreamExt;
+    use pgaaf_core_axioms::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId};
+    use pgaaf_foundation::{
+        AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CommandRequest, CommandResponse,
+        DiscoveredOperation, DiscoveryEnvelope, EventNotification, IDEMPOTENCY_KEY_HEADER,
+        QueryRequest, QueryResponse, SurfaceBackend, SurfaceError,
+    };
+    use serde_json::{Value, json};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+    use tokio::sync::broadcast;
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    const VALID_TOKEN: &str = "eyJhbGciOiJFZERTQSJ9.a2ui-valid-jwt.sig";
+
+    const COMMON_TYPES_SCHEMA: &str = include_str!("../schemas/v1_0/common_types.json");
+    const CATALOG_SCHEMA: &str = include_str!("../schemas/v1_0/catalog.json");
+    const AGENT_TO_RENDERER_SCHEMA: &str = include_str!("../schemas/v1_0/agent_to_renderer.json");
+    const RENDERER_TO_AGENT_SCHEMA: &str = include_str!("../schemas/v1_0/renderer_to_agent.json");
+
+    fn build_validator(root_schema_str: &str) -> jsonschema::Validator {
+        let common: Value = serde_json::from_str(COMMON_TYPES_SCHEMA).expect("common_types.json");
+        let catalog: Value = serde_json::from_str(CATALOG_SCHEMA).expect("catalog.json");
+        let root: Value = serde_json::from_str(root_schema_str).expect("root schema json");
+
+        jsonschema::draft202012::options()
+            .with_resource(
+                "https://a2ui.org/schemas/v1_0/common_types.json",
+                jsonschema::Resource::from_contents(common).expect("common_types resource"),
+            )
+            .with_resource(
+                "https://a2ui.org/schemas/v1_0/catalog.json",
+                jsonschema::Resource::from_contents(catalog).expect("catalog resource"),
+            )
+            .build(&root)
+            .expect("compile Draft 2020-12 validator")
+    }
+
+    fn agent_to_renderer_validator() -> jsonschema::Validator {
+        build_validator(AGENT_TO_RENDERER_SCHEMA)
+    }
+
+    fn renderer_to_agent_validator() -> jsonschema::Validator {
+        build_validator(RENDERER_TO_AGENT_SCHEMA)
+    }
+
+    fn sample_discovery(policy_epoch: i64) -> DiscoveryEnvelope {
+        DiscoveryEnvelope {
+            schema_version: "3.2".to_string(),
+            surface: "a2ui".to_string(),
+            policy_epoch,
+            operations: vec![
+                DiscoveredOperation {
+                    contract_id: "desk.assign_work_item".to_string(),
+                    schema: "desk".to_string(),
+                    proc: "assign_work_item".to_string(),
+                    primitive: "command".to_string(),
+                    summary: "Assign work item".to_string(),
+                    args: "(work_item_id uuid, assignee text, expected_ledger_seq bigint)"
+                        .to_string(),
+                    returns: "jsonb".to_string(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: false,
+                    mcp_tier: "core".to_string(),
+                },
+                DiscoveredOperation {
+                    contract_id: "desk.create_work_item".to_string(),
+                    schema: "desk".to_string(),
+                    proc: "create_work_item".to_string(),
+                    primitive: "command".to_string(),
+                    summary: "Create work item".to_string(),
+                    args: "(title text, priority smallint)".to_string(),
+                    returns: "jsonb".to_string(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: false,
+                    mcp_tier: "core".to_string(),
+                },
+                DiscoveredOperation {
+                    contract_id: "desk.list_work_items".to_string(),
+                    schema: "desk".to_string(),
+                    proc: "list_work_items".to_string(),
+                    primitive: "query".to_string(),
+                    summary: "List work items".to_string(),
+                    args: "()".to_string(),
+                    returns: "jsonb".to_string(),
+                    idempotent: true,
+                    read_only: true,
+                    is_resource: true,
+                    resource_key_columns: vec!["work_item_id".to_string()],
+                    is_task: false,
+                    mcp_tier: "core".to_string(),
+                },
+            ],
+            error_catalog: vec![],
+        }
+    }
+
+    struct FakeVerifier {
+        auth: AuthContext,
+    }
+
+    impl BearerTokenVerifier for FakeVerifier {
+        fn verify_bearer_token<'a>(
+            &'a self,
+            token: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<AuthContext, SurfaceError>> + Send + 'a>> {
+            let ok = token == VALID_TOKEN;
+            let auth = self.auth.clone();
+            Box::pin(async move {
+                if ok {
+                    Ok(auth)
+                } else {
+                    Err(SurfaceError::unauthorized(
+                        "Invalid test bearer token",
+                        "test-auth",
+                    ))
+                }
+            })
+        }
+    }
+
+    struct FakeBackend {
+        items: Mutex<Vec<Value>>,
+        commands: Mutex<Vec<CommandRequest>>,
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+    }
+
+    impl FakeBackend {
+        fn new() -> Self {
+            let (event_tx, _) = broadcast::channel(32);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                items: Mutex::new(vec![json!({
+                    "work_item_id": "01950000-0000-7000-8000-000000000001",
+                    "title": "Audit A2UI wire schema",
+                    "status": "open",
+                    "assignee": "unassigned",
+                    "priority": 1,
+                    "ledger_seq": 1
+                })]),
+                commands: Mutex::new(Vec::new()),
+                event_tx,
+                eviction_tx,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for FakeBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            _surface: &str,
+            _major_version: i32,
+            _tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            Ok(sample_discovery(auth.policy_epoch))
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            self.commands.lock().unwrap().push(req.clone());
+            if req.contract_id == "desk.create_work_item" {
+                let title = req.payload["title"].as_str().unwrap_or("Untitled");
+                let priority = req.payload["priority"].as_i64().unwrap_or(2);
+                self.items.lock().unwrap().push(json!({
+                    "work_item_id": "01950000-0000-7000-8000-000000000002",
+                    "title": title,
+                    "status": "open",
+                    "assignee": "alice",
+                    "note": "Created via A2UI",
+                    "priority": priority,
+                    "ledger_seq": 2
+                }));
+            }
+            Ok(CommandResponse {
+                payload: json!({ "status": "ok" }),
+                causal_token: CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3748").unwrap(),
+                },
+                replayed: false,
+                policy_epoch: auth.policy_epoch,
+            })
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            _req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            let items = self.items.lock().unwrap().clone();
+            Ok(QueryResponse {
+                payload: Value::Array(items),
+                causal_token: Some(CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3748").unwrap(),
+                }),
+                policy_epoch: auth.policy_epoch,
+                read_route: "primary".to_string(),
+            })
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+    }
+
+    fn test_auth() -> AuthContext {
+        AuthContext {
+            tenant_id: TenantId(Uuid::now_v7()),
+            app_instance_id: AppInstanceId(Uuid::now_v7()),
+            principal_id: PrincipalId(Uuid::now_v7()),
+            roles: vec!["desk_operator".to_string()],
+            policy_epoch: 1,
+            traceparent: None,
+        }
+    }
+
+    fn build_test_app() -> (Router, Arc<FakeBackend>, AuthContext) {
+        let auth = test_auth();
+        let backend = Arc::new(FakeBackend::new());
+        let verifier = Arc::new(FakeVerifier { auth: auth.clone() });
+        let router = build_a2ui_router(A2uiSurfaceState {
+            backend: backend.clone(),
+            verifier,
+        });
+        (router, backend, auth)
+    }
+
+    #[test]
+    fn optional_wrapper_emits_zero_raw_null_and_delete_key_emits_explicit_null() {
+        let none_val = serde_json::to_value(A2uiOptional::<String>::none()).unwrap();
+        assert_eq!(none_val, json!({ "is_some": false }));
+        assert!(!none_val.to_string().contains("null"));
+
+        let some_val = serde_json::to_value(A2uiOptional::some("note".to_string())).unwrap();
+        assert_eq!(some_val, json!({ "is_some": true, "value": "note" }));
+
+        let rt_none: A2uiOptional<String> = serde_json::from_value(none_val).unwrap();
+        assert_eq!(rt_none, A2uiOptional::none());
+        let rt_some: A2uiOptional<String> = serde_json::from_value(some_val).unwrap();
+        assert_eq!(rt_some, A2uiOptional::some("note".to_string()));
+
+        // DataModelOp::Set MUST reject raw null anywhere in the payload
+        let err = AgentToRendererEnvelope::update_data_model(
+            LEDGERDESK_SURFACE_ID,
+            DataModelOp::Set {
+                path: "/workItem".to_string(),
+                value: json!({ "optionalNote": null }),
+            },
+        )
+        .expect_err("DataModelOp::Set must reject raw null");
+        assert_eq!(err.problem.status, 400);
+
+        // DataModelOp::DeleteKey is the ONLY path that emits `"value": null`
+        let eviction = AgentToRendererEnvelope::update_data_model(
+            LEDGERDESK_SURFACE_ID,
+            DataModelOp::DeleteKey {
+                path: "/workItem/optionalNote".to_string(),
+            },
+        )
+        .expect("DeleteKey succeeds");
+        let eviction_val = serde_json::to_value(&eviction).unwrap();
+        assert_eq!(
+            eviction_val["agent_to_renderer"]["updateDataModel"]["value"],
+            Value::Null
+        );
+
+        let validator = agent_to_renderer_validator();
+        validator
+            .validate(&eviction_val)
+            .expect("DeleteKey frame must validate against agent_to_renderer.json");
+    }
+
+    #[test]
+    fn portable_client_regex_enforces_re2_safety_and_256_code_point_cap() {
+        assert!(PortableClientRegex::parse(r"^[A-Za-z0-9 _.-]{1,120}$").is_ok());
+        assert!(PortableClientRegex::parse(&"a".repeat(256)).is_ok());
+        assert_eq!(
+            PortableClientRegex::parse(&"a".repeat(257)),
+            Err(RegexValidationError::TooLong { len: 257, max: 256 })
+        );
+        assert_eq!(
+            PortableClientRegex::parse(""),
+            Err(RegexValidationError::Empty)
+        );
+        assert_eq!(
+            PortableClientRegex::parse("foo\0bar"),
+            Err(RegexValidationError::ContainsNul)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"(foo)\1"),
+            Err(RegexValidationError::UnsupportedBackreference)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"(?=foo)bar"),
+            Err(RegexValidationError::UnsupportedLookaround)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"(?<=foo)bar"),
+            Err(RegexValidationError::UnsupportedLookaround)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"(?>foo)"),
+            Err(RegexValidationError::UnsupportedAtomicGroup)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"a++"),
+            Err(RegexValidationError::UnsupportedPossessiveQuantifier)
+        );
+        assert_eq!(
+            PortableClientRegex::parse(r"(unclosed"),
+            Err(RegexValidationError::UnbalancedDelimiters)
+        );
+    }
+
+    #[test]
+    fn all_ledgerdesk_frames_validate_against_draft_2020_12_schemas_and_match_golden_sha256() {
+        let a2r = agent_to_renderer_validator();
+        let r2a = renderer_to_agent_validator();
+
+        let discovery = sample_discovery(1);
+        let create = project_create_surface(&discovery);
+        let components = project_components(&discovery);
+        let items = json!([
+            {
+                "work_item_id": "01950000-0000-7000-8000-000000000001",
+                "title": "Audit A2UI wire schema",
+                "status": "open",
+                "assignee": "unassigned",
+                "priority": 1,
+                "ledger_seq": 1
+            }
+        ]);
+        let token = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/016B3748").unwrap(),
+        };
+        let data_model = project_work_items_data_model(&items, Some(token), 1).unwrap();
+        let delete = project_delete_surface("policy_epoch advanced to 2");
+        let call_fn = AgentToRendererEnvelope::call_renderer_function(CallRendererFunctionPayload {
+            surface_id: LEDGERDESK_SURFACE_ID.to_string(),
+            function: "focusComponent".to_string(),
+            args: Some(
+                serde_json::from_value(json!({ "componentId": "titleInput" })).unwrap(),
+            ),
+            call_id: Some("call-1".to_string()),
+        });
+
+        for frame in [&create, &components, &data_model, &delete, &call_fn] {
+            let val = serde_json::to_value(frame).unwrap();
+            a2r.validate(&val)
+                .unwrap_or_else(|e| panic!("agent_to_renderer schema failed: {e}\nframe={val}"));
+        }
+
+        // Verify zero raw null in data_model canonical JSON
+        let (data_json, data_sha) = canonical_json_and_sha256(&data_model).unwrap();
+        assert!(
+            !data_json.contains("null"),
+            "updateDataModel for optional fields must contain zero raw null: {data_json}"
+        );
+        assert!(data_json.contains(r#""optionalNote":{"is_some":false}"#));
+        assert!(data_json.contains(r#""assignee":{"is_some":false}"#));
+
+        // Golden-byte determinism + exact SHA-256 assertions
+        let (create_json, create_sha) = canonical_json_and_sha256(&create).unwrap();
+        let (components_json, components_sha) = canonical_json_and_sha256(&components).unwrap();
+        let (delete_json, delete_sha) = canonical_json_and_sha256(&delete).unwrap();
+
+        // Re-running canonical serialization must produce byte-identical output and SHA-256
+        assert_eq!(canonical_json_and_sha256(&create).unwrap(), (create_json.clone(), create_sha.clone()));
+        assert_eq!(canonical_json_and_sha256(&components).unwrap(), (components_json.clone(), components_sha.clone()));
+        assert_eq!(canonical_json_and_sha256(&data_model).unwrap(), (data_json.clone(), data_sha.clone()));
+        assert_eq!(canonical_json_and_sha256(&delete).unwrap(), (delete_json.clone(), delete_sha.clone()));
+
+        // Exact golden canonical bytes & sha256 snapshots for createSurface and deleteSurface
+        let expected_create = r#"{"agent_to_renderer":{"createSurface":{"catalogId":"https://a2ui.org/schemas/v1_0/catalog.json","policyEpoch":1,"schemaVersion":"3.2","sendDataModel":true,"surfaceId":"ledgerdesk-work-item","title":"LedgerDesk Work Items"}},"version":"1.0"}"#;
+        assert_eq!(create_json, expected_create);
+        assert_eq!(create_sha, sha256_hex(expected_create.as_bytes()));
+
+        let expected_delete = r#"{"agent_to_renderer":{"deleteSurface":{"reason":"policy_epoch advanced to 2","surfaceId":"ledgerdesk-work-item"}},"version":"1.0"}"#;
+        assert_eq!(delete_json, expected_delete);
+        assert_eq!(delete_sha, sha256_hex(expected_delete.as_bytes()));
+
+        // Verify renderer_to_agent frame against renderer_to_agent.json
+        let action_env = RendererToAgentEnvelope {
+            version: A2UI_VERSION.to_string(),
+            renderer_to_agent: RendererToAgentMessage::UserAction(UserActionPayload {
+                surface_id: LEDGERDESK_SURFACE_ID.to_string(),
+                call: "desk.assign_work_item".to_string(),
+                args: Some(json!({
+                    "work_item_id": "01950000-0000-7000-8000-000000000001",
+                    "assignee": "alice",
+                    "expected_ledger_seq": 1
+                })),
+                source_component_id: Some("action_desk_assign_work_item".to_string()),
+                idempotency_key: Some("01950000-0000-7000-8000-000000000099".to_string()),
+                causal_token: Some("1:0/16B3748".to_string()),
+            }),
+        };
+        let action_val = serde_json::to_value(&action_env).unwrap();
+        r2a.validate(&action_val)
+            .unwrap_or_else(|e| panic!("renderer_to_agent schema failed: {e}"));
+
+        let validated = decode_and_validate_action(&action_env, &discovery, None, None)
+            .expect("valid renderer_to_agent action");
+        assert_eq!(validated.contract_id, "desk.assign_work_item");
+        assert_eq!(
+            validated.causal_token,
+            Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/016B3748").unwrap(),
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn action_endpoint_rejects_uncataloged_contract_and_missing_idempotency_key() {
+        let (app, backend, _auth) = build_test_app();
+        let valid_v7 = Uuid::now_v7().to_string();
+
+        // 1. Uncataloged contract_id -> 404 Not Found
+        let uncataloged_body = json!({
+            "version": "1.0",
+            "renderer_to_agent": {
+                "userAction": {
+                    "surfaceId": LEDGERDESK_SURFACE_ID,
+                    "call": "desk.drop_everything",
+                    "args": {}
+                }
+            }
+        });
+        let resp_404 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v3/a2ui/action")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(IDEMPOTENCY_KEY_HEADER, &valid_v7)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(uncataloged_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_404.status(), StatusCode::NOT_FOUND);
+
+        // 2. Missing Idempotency-Key -> 400 Bad Request
+        let valid_body = json!({
+            "version": "1.0",
+            "renderer_to_agent": {
+                "userAction": {
+                    "surfaceId": LEDGERDESK_SURFACE_ID,
+                    "call": "desk.create_work_item",
+                    "args": { "title": "Ship A2UI v1.0", "priority": 1 }
+                }
+            }
+        });
+        let resp_missing_idem = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v3/a2ui/action")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(valid_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_missing_idem.status(), StatusCode::BAD_REQUEST);
+
+        // 3. Non-v7 UUID Idempotency-Key -> 400 Bad Request
+        let resp_bad_idem = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v3/a2ui/action")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(
+                        IDEMPOTENCY_KEY_HEADER,
+                        "550e8400-e29b-41d4-a716-446655440000",
+                    )
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(valid_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_bad_idem.status(), StatusCode::BAD_REQUEST);
+
+        // 4. Valid request -> 200 OK + X-Pg-Commit-Token + schema-valid updateDataModel frame
+        let resp_ok = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/v3/a2ui/action")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(IDEMPOTENCY_KEY_HEADER, &valid_v7)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(valid_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_ok.status(), StatusCode::OK);
+        assert_eq!(
+            resp_ok.headers().get(COMMIT_TOKEN_HEADER).unwrap(),
+            "1:0/16B3748"
+        );
+
+        let bytes = to_bytes(resp_ok.into_body(), 1024 * 1024).await.unwrap();
+        let frame_json: Value = serde_json::from_slice(&bytes).unwrap();
+        agent_to_renderer_validator()
+            .validate(&frame_json)
+            .expect("POST /v3/a2ui/action response must validate against agent_to_renderer.json");
+        assert!(frame_json["agent_to_renderer"]["updateDataModel"].is_object());
+        assert_eq!(backend.commands.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stream_emits_initial_frames_coalesces_deltas_and_revokes_on_epoch_bump() {
+        let (app, backend, auth) = build_test_app();
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body_stream = resp.into_body().into_data_stream();
+
+        // Collect initial 3 A2UI v1.0 frames: createSurface, updateComponents, updateDataModel
+        let mut initial_buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+                let chunk: Bytes = chunk;
+                initial_buf.push_str(&String::from_utf8_lossy(&chunk));
+                if initial_buf.contains("createSurface")
+                    && initial_buf.contains("updateComponents")
+                    && initial_buf.contains("updateDataModel")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for initial A2UI v1.0 frames");
+
+        let validator = agent_to_renderer_validator();
+        let initial_frames: Vec<Value> = initial_buf
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .map(|raw| serde_json::from_str::<Value>(raw.trim()).expect("valid JSON frame"))
+            .collect();
+        assert_eq!(initial_frames.len(), 3);
+        for frame in &initial_frames {
+            validator
+                .validate(frame)
+                .unwrap_or_else(|e| panic!("initial stream frame invalid: {e}\n{frame}"));
+        }
+
+        // Send a cross-tenant notification -> MUST be ignored
+        let other_tenant = EventNotification {
+            channel: "pgaaf_work_item_created".to_string(),
+            contract_id: "desk.secret_other_tenant".to_string(),
+            tenant_id: TenantId(Uuid::now_v7()),
+            app_instance_id: AppInstanceId(Uuid::now_v7()),
+            payload: json!({ "title": "Other tenant secret" }),
+            causal_token: None,
+        };
+        let _ = backend.event_tx.send(other_tenant);
+        let unexpected =
+            tokio::time::timeout(Duration::from_millis(150), StreamExt::next(&mut body_stream))
+                .await;
+        assert!(
+            unexpected.is_err(),
+            "cross-tenant notification must not wake /v3/a2ui/stream"
+        );
+
+        // Send two rapid same-tenant burst notifications -> coalesced into updateDataModel
+        let own_notif = EventNotification {
+            channel: "pgaaf_work_item_created".to_string(),
+            contract_id: "desk.create_work_item".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({ "title": "Own tenant burst" }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/016B3790").unwrap(),
+            }),
+        };
+        let _ = backend.event_tx.send(own_notif.clone());
+        let _ = backend.event_tx.send(own_notif);
+
+        let mut delta_buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+                let chunk: Bytes = chunk;
+                delta_buf.push_str(&String::from_utf8_lossy(&chunk));
+                if delta_buf.contains("updateDataModel") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for coalesced updateDataModel");
+        assert!(!delta_buf.contains("desk.secret_other_tenant"));
+
+        // Bump policy_epoch -> MUST emit deleteSurface + event: revoked and close stream
+        let _ = backend.eviction_tx.send((auth.principal_id, 2));
+
+        let mut revoked_buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(chunk) = StreamExt::next(&mut body_stream).await {
+                match chunk {
+                    Ok(bytes) => {
+                        let bytes: Bytes = bytes;
+                        revoked_buf.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for deleteSurface + event: revoked + stream close");
+
+        assert!(
+            revoked_buf.contains("deleteSurface"),
+            "expected deleteSurface on revocation, got: {revoked_buf}"
+        );
+        assert!(
+            revoked_buf.contains("event: revoked"),
+            "expected event: revoked on policy_epoch bump, got: {revoked_buf}"
+        );
+    }
 }

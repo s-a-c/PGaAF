@@ -7,9 +7,10 @@ use pgaaf_foundation::{
     parse_causal_token_header,
 };
 use pgaaf_surface_cli::{
-    CausalTokenCache, MemoryTokenStore, OutputFormat, exit_code_for_error, render_output,
-    resolve_bearer_token,
+    CausalTokenCache, MemoryTokenStore, OutputFormat, TokenStore, exit_code_for_error,
+    render_output, resolve_bearer_token,
 };
+use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -36,8 +37,12 @@ struct Cli {
     causal_token: Option<String>,
 
     /// Output format
-    #[arg(long, value_enum, default_value_t = CliFormat::Json)]
+    #[arg(long, alias = "format", global = true, value_enum, default_value_t = CliFormat::Json)]
     output: CliFormat,
+
+    /// Emit Rex OSC 7501 status frames to stderr (also enabled when REX_TERM is set)
+    #[arg(long, global = true)]
+    rex_osc: bool,
 
     #[command(subcommand)]
     command: Commands,
@@ -96,6 +101,21 @@ enum Commands {
         #[arg(long)]
         title: Option<String>,
     },
+    /// Rex terminal host integration (init.lua emission and OSC 7501/7577)
+    Rex {
+        #[command(subcommand)]
+        action: RexAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum RexAction {
+    /// Emit deterministic Rex init.lua from gateway /v3/surface?surface=rex&tier=all or --surface-json fixture
+    EmitLua {
+        /// Optional local DiscoveryEnvelope JSON fixture path (skips gateway HTTP call)
+        #[arg(long)]
+        surface_json: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -114,11 +134,44 @@ enum McpAction {
     },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    // 0519 q3: capture secrets into Zeroizing buffers and scrub process env strictly
+    // single-threaded BEFORE constructing the multi-threaded Tokio runtime.
+    let hygiene = RexSecretHygiene::capture_and_scrub();
     let cli = Cli::parse();
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(err) => {
+            eprintln!("failed to build tokio runtime: {err}");
+            return ExitCode::from(70);
+        }
+    };
+    rt.block_on(async_main(cli, hygiene))
+}
+
+fn rex_osc_enabled(flag: bool) -> bool {
+    flag || std::env::var_os("REX_TERM").is_some_and(|v| !v.is_empty())
+}
+
+fn emit_rex_osc(enabled: bool, frame: &Osc7501Frame) {
+    if enabled && let Ok(seq) = frame.encode() {
+        use std::io::Write;
+        let _ = write!(std::io::stderr(), "{seq}");
+        let _ = std::io::stderr().flush();
+    }
+}
+
+async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
     let _tui_surface = pgaaf_surface_tui::surface_id();
+    let _rex_surface = pgaaf_surface_rex::surface_id();
     let store = MemoryTokenStore::new();
+    if let Some(tok) = hygiene.oauth_bearer() {
+        let _ = store.set(&cli.profile, tok);
+    }
     let bearer = match resolve_bearer_token(&store, &cli.profile) {
         Ok(tok) => tok,
         Err(err) => {
@@ -126,6 +179,7 @@ async fn main() -> ExitCode {
             return ExitCode::from(77);
         }
     };
+    let rex_osc = rex_osc_enabled(cli.rex_osc);
 
     let client = reqwest::Client::new();
     let base = cli.gateway.trim_end_matches('/');
@@ -159,121 +213,31 @@ async fn main() -> ExitCode {
             idempotency_key,
             resource_key,
         } => {
-            // Discover contract primitive via /v3/surface
-            let disc_url = format!("{base}/v3/surface?surface=cli&tier=all");
-            let mut disc_req = client.get(&disc_url);
-            if let Some(tok) = &bearer {
-                disc_req = disc_req.bearer_auth(tok);
-            }
-            let disc_resp = match disc_req.send().await {
-                Ok(r) => r,
-                Err(err) => {
-                    eprintln!("discovery request failed: {err}");
-                    return ExitCode::from(69);
-                }
-            };
-            if !disc_resp.status().is_success() {
-                return handle_problem_response(disc_resp).await;
-            }
-            let envelope: DiscoveryEnvelope = match disc_resp.json().await {
-                Ok(env) => env,
-                Err(err) => {
-                    eprintln!("invalid discovery envelope: {err}");
-                    return ExitCode::from(70);
-                }
-            };
-            let op = envelope
-                .operations
-                .iter()
-                .find(|o| o.contract_id == contract_id);
-            let is_command = op.map(|o| o.primitive == "command").unwrap_or(false);
-
-            let mut payload = match json_payload {
-                Some(raw) => match serde_json::from_str::<Value>(&raw) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        eprintln!("invalid --json payload: {err}");
-                        return ExitCode::from(64);
-                    }
-                },
-                None => Value::Object(Map::new()),
-            };
-            if let Some(obj) = payload.as_object_mut() {
-                for kv in args {
-                    let Some((k, v)) = kv.split_once('=') else {
-                        eprintln!("invalid --arg '{kv}': expected key=value");
-                        return ExitCode::from(64);
-                    };
-                    let parsed = serde_json::from_str::<Value>(v)
-                        .unwrap_or_else(|_| Value::String(v.to_string()));
-                    obj.insert(k.to_string(), parsed);
-                }
-            }
-
-            if is_command {
-                let url = format!("{base}/v3/commands/{contract_id}");
-                let idem = idempotency_key.unwrap_or_else(|| Uuid::now_v7().to_string());
-                let mut req = client
-                    .post(&url)
-                    .header(IDEMPOTENCY_KEY_HEADER, idem)
-                    .json(&payload);
-                if let Some(tok) = &bearer {
-                    req = req.bearer_auth(tok);
-                }
-                match req.send().await {
-                    Ok(resp) => {
-                        handle_json_response(resp, cli.output.into(), Some(&cache_path), &cli.profile)
-                            .await
-                    }
-                    Err(err) => {
-                        eprintln!("command request failed: {err}");
-                        ExitCode::from(69)
-                    }
-                }
+            emit_rex_osc(rex_osc, &Osc7501Frame::working(&contract_id));
+            let (code, err_code) = run_contract(
+                &client,
+                base,
+                bearer.as_deref(),
+                cli.output.into(),
+                &cli.profile,
+                cli.causal_token.as_deref(),
+                &cache_path,
+                &contract_id,
+                args,
+                json_payload,
+                idempotency_key,
+                resource_key,
+            )
+            .await;
+            if code == ExitCode::SUCCESS {
+                emit_rex_osc(rex_osc, &Osc7501Frame::done());
             } else {
-                let url = match resource_key {
-                    Some(key) => format!("{base}/v3/resources/{contract_id}/{key}"),
-                    None => format!("{base}/v3/queries/{contract_id}"),
-                };
-                let mut req = client.get(&url);
-                if let Some(tok) = &bearer {
-                    req = req.bearer_auth(tok);
-                }
-                if let Some(obj) = payload.as_object() {
-                    let pairs: Vec<(String, String)> = obj
-                        .iter()
-                        .map(|(k, v)| {
-                            let s = match v {
-                                Value::String(s) => s.clone(),
-                                other => other.to_string(),
-                            };
-                            (k.clone(), s)
-                        })
-                        .collect();
-                    if !pairs.is_empty() {
-                        req = req.query(&pairs);
-                    }
-                }
-                let causal = cli.causal_token.clone().or_else(|| {
-                    CausalTokenCache::load(&cache_path)
-                        .ok()
-                        .and_then(|c| c.get(&cli.profile))
-                        .map(format_causal_token_header)
-                });
-                if let Some(ct) = causal {
-                    req = req.header(AFTER_TOKEN_HEADER, ct);
-                }
-                match req.send().await {
-                    Ok(resp) => {
-                        handle_json_response(resp, cli.output.into(), Some(&cache_path), &cli.profile)
-                            .await
-                    }
-                    Err(err) => {
-                        eprintln!("query request failed: {err}");
-                        ExitCode::from(69)
-                    }
-                }
+                emit_rex_osc(
+                    rex_osc,
+                    &Osc7501Frame::error(err_code.as_deref().unwrap_or("COMMAND_FAILED")),
+                );
             }
+            code
         }
         Commands::Mcp {
             action: McpAction::Serve { stdio: _ },
@@ -381,6 +345,193 @@ async fn main() -> ExitCode {
                 }
             }
         }
+        Commands::Rex {
+            action: RexAction::EmitLua { surface_json },
+        } => {
+            let envelope: DiscoveryEnvelope = match surface_json {
+                Some(path) => {
+                    let raw = match std::fs::read_to_string(&path) {
+                        Ok(s) => s,
+                        Err(err) => {
+                            eprintln!("failed to read {}: {err}", path.display());
+                            return ExitCode::from(66);
+                        }
+                    };
+                    match serde_json::from_str(&raw) {
+                        Ok(env) => env,
+                        Err(err) => {
+                            eprintln!("invalid discovery envelope JSON {}: {err}", path.display());
+                            return ExitCode::from(65);
+                        }
+                    }
+                }
+                None => {
+                    let url = format!("{base}/v3/surface?surface=rex&tier=all");
+                    let mut req = client.get(&url);
+                    if let Some(tok) = &bearer {
+                        req = req.bearer_auth(tok);
+                    }
+                    let resp = match req.send().await {
+                        Ok(r) => r,
+                        Err(err) => {
+                            eprintln!("rex discovery request failed: {err}");
+                            return ExitCode::from(69);
+                        }
+                    };
+                    if !resp.status().is_success() {
+                        return handle_problem_response(resp).await.0;
+                    }
+                    match resp.json().await {
+                        Ok(env) => env,
+                        Err(err) => {
+                            eprintln!("invalid rex discovery envelope: {err}");
+                            return ExitCode::from(70);
+                        }
+                    }
+                }
+            };
+
+            match emit_lua(&envelope) {
+                Ok(lua) => {
+                    print!("{lua}");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("rex emit-lua failed: {err}");
+                    ExitCode::from(70)
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_contract(
+    client: &reqwest::Client,
+    base: &str,
+    bearer: Option<&str>,
+    output_format: OutputFormat,
+    profile: &str,
+    causal_token_override: Option<&str>,
+    cache_path: &PathBuf,
+    contract_id: &str,
+    args: Vec<String>,
+    json_payload: Option<String>,
+    idempotency_key: Option<String>,
+    resource_key: Option<String>,
+) -> (ExitCode, Option<String>) {
+    // Discover contract primitive via /v3/surface
+    let disc_url = format!("{base}/v3/surface?surface=cli&tier=all");
+    let mut disc_req = client.get(&disc_url);
+    if let Some(tok) = bearer {
+        disc_req = disc_req.bearer_auth(tok);
+    }
+    let disc_resp = match disc_req.send().await {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("discovery request failed: {err}");
+            return (ExitCode::from(69), Some("DISCOVERY_REQUEST_FAILED".to_string()));
+        }
+    };
+    if !disc_resp.status().is_success() {
+        return handle_problem_response(disc_resp).await;
+    }
+    let envelope: DiscoveryEnvelope = match disc_resp.json().await {
+        Ok(env) => env,
+        Err(err) => {
+            eprintln!("invalid discovery envelope: {err}");
+            return (ExitCode::from(70), Some("INVALID_DISCOVERY_ENVELOPE".to_string()));
+        }
+    };
+    let op = envelope
+        .operations
+        .iter()
+        .find(|o| o.contract_id == contract_id);
+    let is_command = op.map(|o| o.primitive == "command").unwrap_or(false);
+
+    let mut payload = match json_payload {
+        Some(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(v) => v,
+            Err(err) => {
+                eprintln!("invalid --json payload: {err}");
+                return (ExitCode::from(64), Some("INVALID_JSON_PAYLOAD".to_string()));
+            }
+        },
+        None => Value::Object(Map::new()),
+    };
+    if let Some(obj) = payload.as_object_mut() {
+        for kv in args {
+            let Some((k, v)) = kv.split_once('=') else {
+                eprintln!("invalid --arg '{kv}': expected key=value");
+                return (ExitCode::from(64), Some("INVALID_ARGUMENT".to_string()));
+            };
+            let parsed = serde_json::from_str::<Value>(v)
+                .unwrap_or_else(|_| Value::String(v.to_string()));
+            obj.insert(k.to_string(), parsed);
+        }
+    }
+
+    if is_command {
+        let url = format!("{base}/v3/commands/{contract_id}");
+        let idem = idempotency_key.unwrap_or_else(|| Uuid::now_v7().to_string());
+        let mut req = client
+            .post(&url)
+            .header(IDEMPOTENCY_KEY_HEADER, idem)
+            .json(&payload);
+        if let Some(tok) = bearer {
+            req = req.bearer_auth(tok);
+        }
+        match req.send().await {
+            Ok(resp) => {
+                handle_json_response_with_code(resp, output_format, Some(cache_path), profile).await
+            }
+            Err(err) => {
+                eprintln!("command request failed: {err}");
+                (ExitCode::from(69), Some("COMMAND_REQUEST_FAILED".to_string()))
+            }
+        }
+    } else {
+        let url = match resource_key {
+            Some(key) => format!("{base}/v3/resources/{contract_id}/{key}"),
+            None => format!("{base}/v3/queries/{contract_id}"),
+        };
+        let mut req = client.get(&url);
+        if let Some(tok) = bearer {
+            req = req.bearer_auth(tok);
+        }
+        if let Some(obj) = payload.as_object() {
+            let pairs: Vec<(String, String)> = obj
+                .iter()
+                .map(|(k, v)| {
+                    let s = match v {
+                        Value::String(s) => s.clone(),
+                        other => other.to_string(),
+                    };
+                    (k.clone(), s)
+                })
+                .collect();
+            if !pairs.is_empty() {
+                req = req.query(&pairs);
+            }
+        }
+        let causal = causal_token_override.map(str::to_owned).or_else(|| {
+            CausalTokenCache::load(cache_path)
+                .ok()
+                .and_then(|c| c.get(profile))
+                .map(format_causal_token_header)
+        });
+        if let Some(ct) = causal {
+            req = req.header(AFTER_TOKEN_HEADER, ct);
+        }
+        match req.send().await {
+            Ok(resp) => {
+                handle_json_response_with_code(resp, output_format, Some(cache_path), profile).await
+            }
+            Err(err) => {
+                eprintln!("query request failed: {err}");
+                (ExitCode::from(69), Some("QUERY_REQUEST_FAILED".to_string()))
+            }
+        }
     }
 }
 
@@ -390,6 +541,17 @@ async fn handle_json_response(
     cache_path: Option<&PathBuf>,
     profile: &str,
 ) -> ExitCode {
+    handle_json_response_with_code(resp, format, cache_path, profile)
+        .await
+        .0
+}
+
+async fn handle_json_response_with_code(
+    resp: reqwest::Response,
+    format: OutputFormat,
+    cache_path: Option<&PathBuf>,
+    profile: &str,
+) -> (ExitCode, Option<String>) {
     if !resp.status().is_success() {
         return handle_problem_response(resp).await;
     }
@@ -408,23 +570,61 @@ async fn handle_json_response(
     match resp.json::<Value>().await {
         Ok(val) => {
             println!("{}", render_output(&val, format));
-            ExitCode::SUCCESS
+            (ExitCode::SUCCESS, None)
         }
         Err(err) => {
             eprintln!("failed to decode response JSON: {err}");
-            ExitCode::from(70)
+            (ExitCode::from(70), Some("DECODE_ERROR".to_string()))
         }
     }
 }
 
-async fn handle_problem_response(resp: reqwest::Response) -> ExitCode {
+async fn handle_problem_response(resp: reqwest::Response) -> (ExitCode, Option<String>) {
     let status = resp.status().as_u16();
     let text = resp.text().await.unwrap_or_default();
     if let Ok(problem) = serde_json::from_str::<ProblemDetails>(&text) {
+        let error_code = problem.r#type.clone();
         eprintln!("{}", serde_json::to_string_pretty(&problem).unwrap_or(text));
         let code = exit_code_for_error(&problem).clamp(1, 255) as u8;
-        return ExitCode::from(code);
+        return (ExitCode::from(code), Some(error_code));
     }
     eprintln!("HTTP {status}: {text}");
-    ExitCode::from(70)
+    (ExitCode::from(70), Some(format!("HTTP_{status}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_parses_rex_emit_lua_and_run_format_rex_osc() {
+        let parsed = Cli::try_parse_from([
+            "pgaaf",
+            "rex",
+            "emit-lua",
+            "--surface-json",
+            "fixture.json",
+        ])
+        .expect("parse rex emit-lua");
+        assert!(matches!(
+            parsed.command,
+            Commands::Rex {
+                action: RexAction::EmitLua {
+                    surface_json: Some(_)
+                }
+            }
+        ));
+
+        let run_parsed = Cli::try_parse_from([
+            "pgaaf",
+            "run",
+            "desk.create_work_item",
+            "--format",
+            "json",
+            "--rex-osc",
+        ])
+        .expect("parse run with --format and --rex-osc");
+        assert!(run_parsed.rex_osc);
+        assert!(matches!(run_parsed.command, Commands::Run { .. }));
+    }
 }

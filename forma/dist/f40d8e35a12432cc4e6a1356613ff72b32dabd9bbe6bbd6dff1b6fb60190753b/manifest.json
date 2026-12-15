@@ -1,23 +1,23 @@
 {
   "forma_ir_version": "3.0",
   "compiler_version": "0.1.0",
-  "package_sha256": "b2f0753d8f399f0e937a28896f5bc48cf25e62cc203e1700ac627d1b563c20d9",
+  "package_sha256": "f40d8e35a12432cc4e6a1356613ff72b32dabd9bbe6bbd6dff1b6fb60190753b",
   "schema": "desk",
   "sql_units": [
     {
       "order": 1,
       "path": "01_domains.sql",
-      "sha256": "12b65924a488da6b45b04690f3aa4bc6ecf96c2fafa27be2641309d577e950d9"
+      "sha256": "8c71fdb204151a166e868f4a72998ff9f0a0d9d676b1ba31e4a3596b014968fb"
     },
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "a23990472bb31bf767fc642bc832816df622da13b81d8efe9771cd1b78bb30e0"
+      "sha256": "db57aeee7d04aac38426dba634c5ea6ecd11d8dd45407424eb45ec6b225d2124"
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "78d70e43d31997706293786ecc086fdaca54035cf4bdb61bed3169058f9fcf6c"
+      "sha256": "2220f243e30547b3ee4641ece60a713ffa254fd0423470f52a162f98d12f7377"
     },
     {
       "order": 4,
@@ -52,19 +52,19 @@
     {
       "order": 10,
       "path": "04_migrations/work_item__category_03_converge.sql",
-      "sha256": "ea118a14c9c6776f4b85f30530007a58c8ac4287824267d40b317a49f6b247ec"
+      "sha256": "4511af92207564aed917fed58abf5ca517f589e7dee75f7544530bae951558ab"
     },
     {
       "order": 11,
       "path": "04_migrations/work_item__category_04_contract.sql",
-      "sha256": "69290207ee54ad373c9774c074c3ffc55d76dc8dba67b34020c13bfa2167e770"
+      "sha256": "3d623f65d4c0449489704d8e0b4b5bea88e10e3d251524727efa34312daa9821"
     }
   ],
   "rust_units": [
     {
       "crate": "crates/decisions/ledgerdesk",
       "path": "src/generated/mod.rs",
-      "sha256": "607fe92cadb5c6fe246425b89c3b9b201689fe9d9eefb6f86ee95b24ff4a015f"
+      "sha256": "7c7b28937d032d795ade4faff98e864989ec95f92a6144c486a85d83cc4ad78a"
     }
   ]
 }

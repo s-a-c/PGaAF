@@ -4,5 +4,27 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "pgaaf-desktop"
+path = "src/bin/pgaaf-desktop.rs"
+
 [dependencies]
+futures-util = "0.3"
+pgaaf-core-axioms = { path = "../../core-axioms" }
 pgaaf-foundation = { path = "../../foundation" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Unify `textlayout` with `i-slint-renderer-skia`'s `skia-safe` so prebuilt `rust-skia/skia-binaries`
+# tarballs match on both macOS arm64 (`gl-metal-pdf-textlayout`) and Linux x86_64 (`gl-pdf-textlayout`).
+skia-safe = { version = "0.89", default-features = false, features = ["textlayout"] }
+slint = { version = "~1.14.1", default-features = false, features = ["std", "backend-winit", "renderer-skia", "renderer-software", "accessibility", "compat-1-2"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v7"] }
+
+[build-dependencies]
+slint-build = "~1.14.1"
+
+[dev-dependencies]
+i-slint-backend-testing = "~1.14.1"
+tokio = { version = "1", features = ["net", "io-util"] }
