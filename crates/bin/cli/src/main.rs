@@ -1,18 +1,27 @@
 #![forbid(unsafe_code)]
 
-use clap::{Parser, Subcommand, ValueEnum};
+mod oauth;
+
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
+use oauth::{
+    KeyringTokenStore, OAuthEndpoints, discover_oauth_endpoints, run_client_credentials_login,
+    run_device_login, run_pkce_login, run_refresh_token_grant,
+};
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, COMMIT_TOKEN_HEADER, DiscoveryEnvelope, IDEMPOTENCY_KEY_HEADER,
     MCP_SESSION_ID_HEADER, OBSERVED_TOKEN_HEADER, ProblemDetails, format_causal_token_header,
     parse_causal_token_header,
 };
 use pgaaf_surface_cli::{
-    CausalTokenCache, MemoryTokenStore, OutputFormat, TokenStore, exit_code_for_error,
-    render_output, resolve_bearer_token,
+    CausalTokenCache, CliConfig, DynamicInvocation, MemoryTokenStore, OutputFormat,
+    STATIC_RESERVED_SUBCOMMANDS, StoredCredentials, TokenStore, augment_with_dynamic_subcommands,
+    coerce_arg_value, exit_code_for_error, extract_dynamic_invocation, render_output,
+    resolve_bearer_token,
 };
 use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use uuid::Uuid;
@@ -21,16 +30,20 @@ use uuid::Uuid;
 #[command(name = "pgaaf", version = "3.0", about = "PGaAF v3 Zero-Driver Surface CLI")]
 struct Cli {
     /// Gateway base URL (e.g. http://127.0.0.1:8080)
-    #[arg(long, env = "PGAAF_GATEWAY_URL", default_value = "http://127.0.0.1:8080")]
-    gateway: String,
+    #[arg(long, env = "PGAAF_GATEWAY_URL", global = true)]
+    gateway: Option<String>,
 
-    /// Profile name for causal token cache
-    #[arg(long, default_value = "default")]
-    profile: String,
+    /// Profile name for auth, config, and causal token cache
+    #[arg(long, global = true)]
+    profile: Option<String>,
 
-    /// Directory where causal.json is persisted
-    #[arg(long, env = "PGAAF_STATE_DIR")]
+    /// Directory where config.json, surface.json, and causal.json are persisted
+    #[arg(long, env = "PGAAF_STATE_DIR", global = true)]
     state_dir: Option<PathBuf>,
+
+    /// Disable OS keychain and use in-memory TokenStore (for headless CI)
+    #[arg(long, global = true)]
+    no_keyring: bool,
 
     /// Explicit causal token override (<tli>:<HEX>/<HEX>)
     #[arg(long, alias = "after-token", global = true)]
@@ -67,8 +80,25 @@ impl From<CliFormat> for OutputFormat {
     }
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum AuthFlow {
+    Pkce,
+    Device,
+    ClientCredentials,
+}
+
 #[derive(Subcommand)]
 enum Commands {
+    /// OAuth 2.1 login, logout, and credential status (OS keyring or --no-keyring)
+    Auth {
+        #[command(subcommand)]
+        action: AuthAction,
+    },
+    /// Manage non-secret CLI profiles in <state_dir>/config.json
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Inspect discovered contracts from /v3/surface
     Surface {
         #[command(subcommand)]
@@ -136,6 +166,52 @@ enum SurfaceAction {
 }
 
 #[derive(Subcommand)]
+enum AuthAction {
+    /// Authenticate with an OAuth 2.1 IdP (PKCE S256 loopback, Device Code RFC 8628, or Client Credentials)
+    Login {
+        #[arg(long, value_enum, default_value_t = AuthFlow::Pkce)]
+        flow: AuthFlow,
+        #[arg(long)]
+        client_id: Option<String>,
+        #[arg(long, env = "PGAAF_OAUTH_CLIENT_SECRET")]
+        client_secret: Option<String>,
+        #[arg(long)]
+        issuer: Option<String>,
+        #[arg(long)]
+        auth_url: Option<String>,
+        #[arg(long)]
+        token_url: Option<String>,
+        #[arg(long)]
+        device_auth_url: Option<String>,
+        #[arg(long)]
+        scope: Option<String>,
+    },
+    /// Remove stored credentials for the active profile from the TokenStore
+    Logout,
+    /// Show non-secret authentication status for the active profile
+    Status,
+}
+
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Set a non-secret configuration key on the selected profile
+    Set {
+        key: String,
+        value: String,
+    },
+    /// Get a configuration key from the selected profile
+    Get {
+        key: String,
+    },
+    /// List all configured profiles and active profile
+    List,
+    /// Switch the default active profile
+    Use {
+        profile: String,
+    },
+}
+
+#[derive(Subcommand)]
 enum McpAction {
     Serve {
         #[arg(long, default_value_t = true)]
@@ -143,11 +219,104 @@ enum McpAction {
     },
 }
 
+struct GlobalOpts {
+    gateway: Option<String>,
+    profile: Option<String>,
+    state_dir: Option<PathBuf>,
+    no_keyring: bool,
+    causal_token: Option<String>,
+    no_causal: bool,
+    output: CliFormat,
+    rex_osc: bool,
+}
+
+enum DispatchTarget {
+    Static(Commands),
+    Dynamic(DynamicInvocation),
+}
+
+fn prescan_state_dir(args: &[String]) -> PathBuf {
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if arg == "--state-dir"
+            && let Some(val) = iter.next()
+        {
+            return PathBuf::from(val);
+        }
+        if let Some(val) = arg.strip_prefix("--state-dir=") {
+            return PathBuf::from(val);
+        }
+    }
+    if let Ok(env_dir) = std::env::var("PGAAF_STATE_DIR")
+        && !env_dir.trim().is_empty()
+    {
+        return PathBuf::from(env_dir);
+    }
+    PathBuf::from(".pgaaf-state")
+}
+
+fn load_cached_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
+    let raw = std::fs::read_to_string(state_dir.join("surface.json")).ok()?;
+    serde_json::from_str::<DiscoveryEnvelope>(&raw).ok()
+}
+
+fn parse_cli_with_surface(
+    args: &[String],
+    cached_surface: Option<&DiscoveryEnvelope>,
+) -> Result<(GlobalOpts, DispatchTarget), clap::Error> {
+    let mut cmd = Cli::command();
+    if let Some(env) = cached_surface {
+        cmd = augment_with_dynamic_subcommands(cmd, env, STATIC_RESERVED_SUBCOMMANDS);
+    }
+    let matches = cmd.try_get_matches_from(args)?;
+    if let Some(env) = cached_surface
+        && let Some(dyn_inv) = extract_dynamic_invocation(&matches, env)
+    {
+        let globals = GlobalOpts {
+            gateway: matches.get_one::<String>("gateway").cloned(),
+            profile: matches.get_one::<String>("profile").cloned(),
+            state_dir: matches.get_one::<PathBuf>("state_dir").cloned(),
+            no_keyring: matches.get_flag("no_keyring"),
+            causal_token: matches.get_one::<String>("causal_token").cloned(),
+            no_causal: matches.get_flag("no_causal"),
+            output: matches
+                .get_one::<CliFormat>("output")
+                .copied()
+                .unwrap_or(CliFormat::Json),
+            rex_osc: matches.get_flag("rex_osc"),
+        };
+        return Ok((globals, DispatchTarget::Dynamic(dyn_inv)));
+    }
+    let cli = Cli::from_arg_matches(&matches)?;
+    let globals = GlobalOpts {
+        gateway: cli.gateway,
+        profile: cli.profile,
+        state_dir: cli.state_dir,
+        no_keyring: cli.no_keyring,
+        causal_token: cli.causal_token,
+        no_causal: cli.no_causal,
+        output: cli.output,
+        rex_osc: cli.rex_osc,
+    };
+    Ok((globals, DispatchTarget::Static(cli.command)))
+}
+
 fn main() -> ExitCode {
     // 0519 q3: capture secrets into Zeroizing buffers and scrub process env strictly
     // single-threaded BEFORE constructing the multi-threaded Tokio runtime.
     let hygiene = RexSecretHygiene::capture_and_scrub();
-    let cli = Cli::parse();
+    let raw_args: Vec<String> = std::env::args().collect();
+    let pre_state_dir = prescan_state_dir(&raw_args);
+    let cached_surface = load_cached_surface(&pre_state_dir);
+
+    let (globals, target) = match parse_cli_with_surface(&raw_args, cached_surface.as_ref()) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            let code = err.exit_code();
+            let _ = err.print();
+            return ExitCode::from(code.clamp(0, 255) as u8);
+        }
+    };
 
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -159,7 +328,7 @@ fn main() -> ExitCode {
             return ExitCode::from(70);
         }
     };
-    rt.block_on(async_main(cli, hygiene))
+    rt.block_on(async_main(globals, target, hygiene))
 }
 
 fn rex_osc_enabled(flag: bool) -> bool {
@@ -174,104 +343,437 @@ fn emit_rex_osc(enabled: bool, frame: &Osc7501Frame) {
     }
 }
 
-async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
+fn load_input_json(source: Option<&str>) -> Result<Option<String>, String> {
+    let Some(src) = source else {
+        return Ok(None);
+    };
+    if src == "-" {
+        let mut buf = String::new();
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("failed to read JSON payload from stdin: {e}"))?;
+        Ok(Some(buf))
+    } else {
+        let raw = std::fs::read_to_string(src)
+            .map_err(|e| format!("failed to read --input file '{src}': {e}"))?;
+        Ok(Some(raw))
+    }
+}
+
+async fn async_main(
+    globals: GlobalOpts,
+    target: DispatchTarget,
+    hygiene: RexSecretHygiene,
+) -> ExitCode {
     let _tui_surface = pgaaf_surface_tui::surface_id();
     let _rex_surface = pgaaf_surface_rex::surface_id();
-    let store = MemoryTokenStore::new();
-    if let Some(tok) = hygiene.oauth_bearer() {
-        let _ = store.set(&cli.profile, tok);
-    }
-    let bearer = match resolve_bearer_token(&store, &cli.profile) {
-        Ok(tok) => tok,
-        Err(err) => {
-            eprintln!("auth resolution error: {err}");
-            return ExitCode::from(77);
-        }
-    };
-    let rex_osc = rex_osc_enabled(cli.rex_osc);
 
-    let client = reqwest::Client::new();
-    let base = cli.gateway.trim_end_matches('/');
-    let state_dir = cli
+    let state_dir = globals
         .state_dir
         .clone()
         .unwrap_or_else(|| PathBuf::from(".pgaaf-state"));
+    let config_path = state_dir.join("config.json");
+    let mut cli_config = match CliConfig::load(&config_path) {
+        Ok(cfg) => cfg,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::from(65);
+        }
+    };
+    let profile = globals
+        .profile
+        .clone()
+        .unwrap_or_else(|| cli_config.active_profile.clone());
+    let profile_cfg = cli_config.profile(&profile);
+    let gateway_url = globals
+        .gateway
+        .clone()
+        .or_else(|| profile_cfg.gateway_url.clone())
+        .unwrap_or_else(|| "http://127.0.0.1:8080".to_string());
+
+    let store: Box<dyn TokenStore> = if globals.no_keyring {
+        Box::new(MemoryTokenStore::new())
+    } else {
+        Box::new(KeyringTokenStore::new())
+    };
+    let client = reqwest::Client::new();
+    let base = gateway_url.trim_end_matches('/');
+
+    let bearer = if let Some(tok) = hygiene.oauth_bearer() {
+        Some(tok.to_string())
+    } else {
+        match store.get(&profile) {
+            Ok(Some(raw)) => {
+                let creds = StoredCredentials::decode(&raw);
+                let now_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let is_expiring = creds
+                    .expires_at_epoch_secs
+                    .is_some_and(|exp| exp <= now_secs.saturating_add(30));
+                if is_expiring
+                    && let Some(ref rt) = creds.refresh_token
+                    && let Ok(ep) = discover_oauth_endpoints(
+                        &client,
+                        base,
+                        &profile_cfg,
+                        OAuthEndpoints {
+                            token_endpoint: creds.token_endpoint.clone(),
+                            ..OAuthEndpoints::default()
+                        },
+                    )
+                    .await
+                    && let Ok(refreshed) = run_refresh_token_grant(
+                        &client,
+                        &ep,
+                        creds
+                            .client_id
+                            .as_deref()
+                            .or(profile_cfg.client_id.as_deref())
+                            .unwrap_or("pgaaf-cli"),
+                        rt,
+                    )
+                    .await
+                {
+                    if let Ok(encoded) = refreshed.encode() {
+                        let _ = store.set(&profile, &encoded);
+                    }
+                    Some(refreshed.access_token)
+                } else {
+                    Some(creds.access_token)
+                }
+            }
+            Ok(None) => resolve_bearer_token(store.as_ref(), &profile).ok().flatten(),
+            Err(err) => {
+                // Headless fallback: if OS keyring is unavailable and we aren't running `auth`, keep going unauthenticated.
+                if matches!(target, DispatchTarget::Static(Commands::Auth { .. })) {
+                    eprintln!("auth resolution error: {err}");
+                    return ExitCode::from(77);
+                }
+                None
+            }
+        }
+    };
+    let rex_osc = rex_osc_enabled(globals.rex_osc);
+
     let cache_path = state_dir.join("causal.json");
     let surface_cache_path = state_dir.join("surface.json");
 
-    match cli.command {
-        Commands::Surface {
-            action: SurfaceAction::Inspect { tier },
-        } => {
-            let url = format!("{base}/v3/surface?surface=cli&tier={tier}");
-            let mut req = client.get(&url);
-            if let Some(tok) = &bearer {
-                req = req.bearer_auth(tok);
-            }
-            match req.send().await {
-                Ok(resp) => handle_json_response(resp, cli.output.into(), None, &cli.profile).await,
+    match target {
+        DispatchTarget::Dynamic(dyn_inv) => {
+            let json_payload = match load_input_json(dyn_inv.input_source.as_deref()) {
+                Ok(p) => p,
                 Err(err) => {
-                    eprintln!("gateway request failed: {err}");
-                    ExitCode::from(69)
+                    eprintln!("{err}");
+                    return ExitCode::from(64);
                 }
+            };
+            emit_rex_osc(rex_osc, &Osc7501Frame::working(&dyn_inv.contract_id));
+            let (mut code, mut err_code) = run_contract(
+                &client,
+                base,
+                bearer.as_deref(),
+                globals.output.into(),
+                &profile,
+                globals.causal_token.as_deref(),
+                globals.no_causal,
+                &cache_path,
+                &dyn_inv.contract_id,
+                dyn_inv.args.clone(),
+                json_payload.clone(),
+                dyn_inv.idempotency_key.clone(),
+                dyn_inv.resource_key.clone(),
+            )
+            .await;
+
+            // Auto-refresh surface.json once on 404 (RFC 9457 not_found or HTTP_404) or P0004 stale-epoch mismatch (0511 §4.5, 0521 q2)
+            let stale_cache = code != ExitCode::SUCCESS
+                && err_code.as_deref().is_some_and(|c| {
+                    c == "HTTP_404"
+                        || c.contains("not_found")
+                        || c.contains("not-found")
+                        || c.contains("policy")
+                        || c.contains("P0004")
+                });
+            if stale_cache
+                && refresh_surface_cache(&client, base, bearer.as_deref(), "all", &surface_cache_path)
+                    .await
+                    .is_ok()
+            {
+                (code, err_code) = run_contract(
+                    &client,
+                    base,
+                    bearer.as_deref(),
+                    globals.output.into(),
+                    &profile,
+                    globals.causal_token.as_deref(),
+                    globals.no_causal,
+                    &cache_path,
+                    &dyn_inv.contract_id,
+                    dyn_inv.args,
+                    json_payload,
+                    dyn_inv.idempotency_key,
+                    dyn_inv.resource_key,
+                )
+                .await;
             }
+
+            if code == ExitCode::SUCCESS {
+                emit_rex_osc(rex_osc, &Osc7501Frame::done());
+            } else {
+                emit_rex_osc(
+                    rex_osc,
+                    &Osc7501Frame::error(err_code.as_deref().unwrap_or("COMMAND_FAILED")),
+                );
+            }
+            code
         }
-        Commands::Surface {
-            action: SurfaceAction::Refresh { tier },
-        } => {
-            let url = format!("{base}/v3/surface?surface=cli&tier={tier}");
-            let mut req = client.get(&url);
-            if let Some(tok) = &bearer {
-                req = req.bearer_auth(tok);
-            }
-            match req.send().await {
-                Ok(resp) => {
-                    if !resp.status().is_success() {
-                        return handle_problem_response(resp).await.0;
-                    }
-                    let text = resp.text().await.unwrap_or_default();
-                    let val: Value = match serde_json::from_str(&text) {
-                        Ok(v) => v,
+        DispatchTarget::Static(Commands::Auth { action }) => match action {
+            AuthAction::Login {
+                flow,
+                client_id,
+                client_secret,
+                issuer,
+                auth_url,
+                token_url,
+                device_auth_url,
+                scope,
+            } => {
+                let effective_client_id = client_id
+                    .or_else(|| profile_cfg.client_id.clone())
+                    .unwrap_or_else(|| "pgaaf-cli".to_string());
+                let effective_scope = scope.or_else(|| profile_cfg.scope.clone());
+                let overrides = OAuthEndpoints {
+                    issuer,
+                    authorization_endpoint: auth_url,
+                    token_endpoint: token_url,
+                    device_authorization_endpoint: device_auth_url,
+                };
+                let endpoints =
+                    match discover_oauth_endpoints(&client, base, &profile_cfg, overrides).await {
+                        Ok(ep) => ep,
                         Err(err) => {
-                            eprintln!("invalid discovery envelope: {err}");
-                            return ExitCode::from(70);
+                            eprintln!("oauth discovery failed: {err}");
+                            return ExitCode::from(69);
                         }
                     };
-                    if let Some(parent) = surface_cache_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
+                let creds_res = match flow {
+                    AuthFlow::Pkce => {
+                        run_pkce_login(
+                            &client,
+                            &endpoints,
+                            &effective_client_id,
+                            effective_scope.as_deref(),
+                            |url| {
+                                eprintln!("Open this URL to sign in:\n  {url}");
+                            },
+                        )
+                        .await
                     }
-                    if let Err(err) = std::fs::write(&surface_cache_path, &text) {
-                        eprintln!(
-                            "failed to write {}: {err}",
-                            surface_cache_path.display()
-                        );
-                        return ExitCode::from(73);
+                    AuthFlow::Device => {
+                        run_device_login(
+                            &client,
+                            &endpoints,
+                            &effective_client_id,
+                            effective_scope.as_deref(),
+                            None,
+                            |uri, user_code| {
+                                eprintln!(
+                                    "Visit {uri} and enter user code: {user_code}"
+                                );
+                            },
+                        )
+                        .await
                     }
-                    println!("{}", render_output(&val, cli.output.into()));
+                    AuthFlow::ClientCredentials => {
+                        let Some(secret) = client_secret else {
+                            eprintln!("--client-secret or PGAAF_OAUTH_CLIENT_SECRET is required for client-credentials flow");
+                            return ExitCode::from(64);
+                        };
+                        run_client_credentials_login(
+                            &client,
+                            &endpoints,
+                            &effective_client_id,
+                            &secret,
+                            effective_scope.as_deref(),
+                        )
+                        .await
+                    }
+                };
+                match creds_res {
+                    Ok(creds) => {
+                        let encoded = match creds.encode() {
+                            Ok(s) => s,
+                            Err(err) => {
+                                eprintln!("{err}");
+                                return ExitCode::from(70);
+                            }
+                        };
+                        if let Err(err) = store.set(&profile, &encoded) {
+                            eprintln!("failed to store credentials: {err}");
+                            return ExitCode::from(73);
+                        }
+                        let summary = json!({
+                            "authenticated": true,
+                            "profile": profile,
+                            "token_type": creds.token_type,
+                            "has_refresh_token": creds.refresh_token.is_some(),
+                            "expires_at_epoch_secs": creds.expires_at_epoch_secs,
+                            "store": if globals.no_keyring { "memory" } else { "keyring" }
+                        });
+                        println!("{}", render_output(&summary, globals.output.into()));
+                        ExitCode::SUCCESS
+                    }
+                    Err(err) => {
+                        eprintln!("oauth login failed: {err}");
+                        ExitCode::from(77)
+                    }
+                }
+            }
+            AuthAction::Logout => match store.delete(&profile) {
+                Ok(()) => {
+                    let summary = json!({ "authenticated": false, "profile": profile });
+                    println!("{}", render_output(&summary, globals.output.into()));
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
+                    eprintln!("failed to remove credentials: {err}");
+                    ExitCode::from(73)
+                }
+            },
+            AuthAction::Status => {
+                let stored = store
+                    .get(&profile)
+                    .ok()
+                    .flatten()
+                    .map(|raw| StoredCredentials::decode(&raw));
+                let summary = json!({
+                    "profile": profile,
+                    "gateway": base,
+                    "authenticated": bearer.is_some(),
+                    "source": if hygiene.oauth_bearer().is_some() {
+                        "env"
+                    } else if stored.is_some() {
+                        if globals.no_keyring { "memory" } else { "keyring" }
+                    } else {
+                        "none"
+                    },
+                    "has_refresh_token": stored.as_ref().and_then(|c| c.refresh_token.as_ref()).is_some(),
+                    "expires_at_epoch_secs": stored.and_then(|c| c.expires_at_epoch_secs),
+                });
+                println!("{}", render_output(&summary, globals.output.into()));
+                ExitCode::SUCCESS
+            }
+        },
+        DispatchTarget::Static(Commands::Config { action }) => match action {
+            ConfigAction::Set { key, value } => {
+                if let Err(err) = cli_config.set_field(&profile, &key, value.clone()) {
+                    eprintln!("{err}");
+                    return ExitCode::from(64);
+                }
+                if let Err(err) = cli_config.save(&config_path) {
+                    eprintln!("{err}");
+                    return ExitCode::from(73);
+                }
+                println!(
+                    "{}",
+                    render_output(
+                        &json!({ "profile": profile, "key": key, "value": value }),
+                        globals.output.into()
+                    )
+                );
+                ExitCode::SUCCESS
+            }
+            ConfigAction::Get { key } => match cli_config.get_field(&profile, &key) {
+                Ok(val) => {
+                    println!(
+                        "{}",
+                        render_output(
+                            &json!({ "profile": profile, "key": key, "value": val }),
+                            globals.output.into()
+                        )
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::from(64)
+                }
+            },
+            ConfigAction::List => {
+                let val = serde_json::to_value(&cli_config).unwrap_or(Value::Null);
+                println!("{}", render_output(&val, globals.output.into()));
+                ExitCode::SUCCESS
+            }
+            ConfigAction::Use { profile: next } => {
+                cli_config.active_profile = next.clone();
+                cli_config.profiles.entry(next.clone()).or_default();
+                if let Err(err) = cli_config.save(&config_path) {
+                    eprintln!("{err}");
+                    return ExitCode::from(73);
+                }
+                println!(
+                    "{}",
+                    render_output(&json!({ "active_profile": next }), globals.output.into())
+                );
+                ExitCode::SUCCESS
+            }
+        },
+        DispatchTarget::Static(Commands::Surface {
+            action: SurfaceAction::Inspect { tier },
+        }) => {
+            let url = format!("{base}/v3/surface?surface=cli&tier={tier}");
+            let mut req = client.get(&url);
+            if let Some(tok) = &bearer {
+                req = req.bearer_auth(tok);
+            }
+            match req.send().await {
+                Ok(resp) => handle_json_response(resp, globals.output.into(), None, &profile).await,
+                Err(err) => {
                     eprintln!("gateway request failed: {err}");
                     ExitCode::from(69)
                 }
             }
         }
-        Commands::Run {
+        DispatchTarget::Static(Commands::Surface {
+            action: SurfaceAction::Refresh { tier },
+        }) => match refresh_surface_cache(
+            &client,
+            base,
+            bearer.as_deref(),
+            &tier,
+            &surface_cache_path,
+        )
+        .await
+        {
+            Ok(val) => {
+                println!("{}", render_output(&val, globals.output.into()));
+                ExitCode::SUCCESS
+            }
+            Err((code, msg)) => {
+                if !msg.is_empty() {
+                    eprintln!("{msg}");
+                }
+                code
+            }
+        },
+        DispatchTarget::Static(Commands::Run {
             contract_id,
             args,
             json_payload,
             idempotency_key,
             resource_key,
-        } => {
+        }) => {
             emit_rex_osc(rex_osc, &Osc7501Frame::working(&contract_id));
             let (code, err_code) = run_contract(
                 &client,
                 base,
                 bearer.as_deref(),
-                cli.output.into(),
-                &cli.profile,
-                cli.causal_token.as_deref(),
-                cli.no_causal,
+                globals.output.into(),
+                &profile,
+                globals.causal_token.as_deref(),
+                globals.no_causal,
                 &cache_path,
                 &contract_id,
                 args,
@@ -290,67 +792,81 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
             }
             code
         }
-        Commands::Mcp {
+        DispatchTarget::Static(Commands::Mcp {
             action: McpAction::Serve { stdio: _ },
-        } => {
+        }) => {
             let stdin = BufReader::new(tokio::io::stdin());
             let mut lines = stdin.lines();
-            let mut stdout = tokio::io::stdout();
-            let mut session_id: Option<String> = None;
+            let stdout = std::sync::Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
+            let session_id = std::sync::Arc::new(tokio::sync::RwLock::new(None::<String>));
+            let mut in_flight = tokio::task::JoinSet::new();
 
             while let Ok(Some(line)) = lines.next_line().await {
-                let trimmed = line.trim();
+                let trimmed = line.trim().to_string();
                 if trimmed.is_empty() {
                     continue;
                 }
-                let body: Value = match serde_json::from_str(trimmed) {
-                    Ok(v) => v,
-                    Err(err) => {
-                        let err_json = json!({
-                            "jsonrpc": "2.0",
-                            "id": null,
-                            "error": { "code": -32700, "message": format!("Parse error: {err}") }
-                        });
-                        let _ = stdout.write_all(format!("{err_json}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
-                        continue;
-                    }
-                };
-                let mut req = client.post(format!("{base}/v3/mcp")).json(&body);
-                if let Some(tok) = &bearer {
-                    req = req.bearer_auth(tok);
-                }
-                if let Some(sid) = &session_id {
-                    req = req.header(MCP_SESSION_ID_HEADER, sid);
-                }
-                match req.send().await {
-                    Ok(resp) => {
-                        if let Some(new_sid) = resp
-                            .headers()
-                            .get(MCP_SESSION_ID_HEADER)
-                            .and_then(|v| v.to_str().ok())
-                        {
-                            session_id = Some(new_sid.to_string());
+                let client = client.clone();
+                let url = format!("{base}/v3/mcp");
+                let bearer = bearer.clone();
+                let stdout = std::sync::Arc::clone(&stdout);
+                let session_id = std::sync::Arc::clone(&session_id);
+
+                // Dispatch each JSON-RPC request concurrently so `tasks/cancel` never stalls behind `tasks/result`.
+                in_flight.spawn(async move {
+                    let body: Value = match serde_json::from_str(&trimmed) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            let err_json = json!({
+                                "jsonrpc": "2.0",
+                                "id": null,
+                                "error": { "code": -32700, "message": format!("Parse error: {err}") }
+                            });
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{err_json}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                            return;
                         }
-                        let text = resp.text().await.unwrap_or_default();
-                        let _ = stdout.write_all(format!("{text}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
+                    };
+                    let mut req = client.post(&url).json(&body);
+                    if let Some(tok) = &bearer {
+                        req = req.bearer_auth(tok);
                     }
-                    Err(err) => {
-                        let err_json = json!({
-                            "jsonrpc": "2.0",
-                            "id": body.get("id").cloned().unwrap_or(Value::Null),
-                            "error": { "code": -32000, "message": format!("Gateway MCP proxy error: {err}") }
-                        });
-                        let _ = stdout.write_all(format!("{err_json}\n").as_bytes()).await;
-                        let _ = stdout.flush().await;
+                    if let Some(sid) = session_id.read().await.as_deref() {
+                        req = req.header(MCP_SESSION_ID_HEADER, sid);
                     }
-                }
+                    match req.send().await {
+                        Ok(resp) => {
+                            if let Some(new_sid) = resp
+                                .headers()
+                                .get(MCP_SESSION_ID_HEADER)
+                                .and_then(|v| v.to_str().ok())
+                            {
+                                *session_id.write().await = Some(new_sid.to_string());
+                            }
+                            let text = resp.text().await.unwrap_or_default();
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{text}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                        }
+                        Err(err) => {
+                            let err_json = json!({
+                                "jsonrpc": "2.0",
+                                "id": body.get("id").cloned().unwrap_or(Value::Null),
+                                "error": { "code": -32000, "message": format!("Gateway MCP proxy error: {err}") }
+                            });
+                            let mut out = stdout.lock().await;
+                            let _ = out.write_all(format!("{err_json}\n").as_bytes()).await;
+                            let _ = out.flush().await;
+                        }
+                    }
+                });
             }
+            while in_flight.join_next().await.is_some() {}
             ExitCode::SUCCESS
         }
-        Commands::Tui { smoke, title } => {
-            let initial_causal_token = match &cli.causal_token {
+        DispatchTarget::Static(Commands::Tui { smoke, title }) => {
+            let initial_causal_token = match &globals.causal_token {
                 Some(raw) => match parse_causal_token_header(raw) {
                     Ok(tok) => Some(tok),
                     Err(err) => {
@@ -360,7 +876,7 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
                 },
                 None => CausalTokenCache::load(&cache_path)
                     .ok()
-                    .and_then(|c| c.get(&cli.profile)),
+                    .and_then(|c| c.get(&profile)),
             };
             let mut config = pgaaf_surface_tui::TuiConfig::new(base, bearer);
             config.initial_causal_token = initial_causal_token;
@@ -376,7 +892,7 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
                             .and_then(|raw| parse_causal_token_header(raw).ok());
                         if let Some(tok) = newest_token {
                             let mut cache = CausalTokenCache::load(&cache_path).unwrap_or_default();
-                            cache.update(&cli.profile, tok);
+                            cache.update(&profile, tok);
                             let _ = cache.save(&cache_path);
                         }
                         ExitCode::SUCCESS
@@ -396,9 +912,9 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
                 }
             }
         }
-        Commands::Rex {
+        DispatchTarget::Static(Commands::Rex {
             action: RexAction::EmitLua { surface_json },
-        } => {
+        }) => {
             let envelope: DiscoveryEnvelope = match surface_json {
                 Some(path) => {
                     let raw = match std::fs::read_to_string(&path) {
@@ -454,6 +970,41 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
             }
         }
     }
+}
+
+async fn refresh_surface_cache(
+    client: &reqwest::Client,
+    base: &str,
+    bearer: Option<&str>,
+    tier: &str,
+    surface_cache_path: &Path,
+) -> Result<Value, (ExitCode, String)> {
+    let url = format!("{base}/v3/surface?surface=cli&tier={tier}");
+    let mut req = client.get(&url);
+    if let Some(tok) = bearer {
+        req = req.bearer_auth(tok);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(|err| (ExitCode::from(69), format!("gateway request failed: {err}")))?;
+    if !resp.status().is_success() {
+        let (code, _) = handle_problem_response(resp).await;
+        return Err((code, String::new()));
+    }
+    let text = resp.text().await.unwrap_or_default();
+    let val: Value = serde_json::from_str(&text)
+        .map_err(|err| (ExitCode::from(70), format!("invalid discovery envelope: {err}")))?;
+    if let Some(parent) = surface_cache_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(surface_cache_path, &text).map_err(|err| {
+        (
+            ExitCode::from(73),
+            format!("failed to write {}: {err}", surface_cache_path.display()),
+        )
+    })?;
+    Ok(val)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -517,8 +1068,7 @@ async fn run_contract(
                 eprintln!("invalid --arg '{kv}': expected key=value");
                 return (ExitCode::from(64), Some("INVALID_ARGUMENT".to_string()));
             };
-            let parsed = serde_json::from_str::<Value>(v)
-                .unwrap_or_else(|_| Value::String(v.to_string()));
+            let parsed = coerce_arg_value(op, k, v);
             obj.insert(k.to_string(), parsed);
         }
     }
@@ -682,5 +1232,96 @@ mod tests {
         .expect("parse run with --format and --rex-osc");
         assert!(run_parsed.rex_osc);
         assert!(matches!(run_parsed.command, Commands::Run { .. }));
+    }
+
+    #[test]
+    fn dynamic_cli_parses_nested_schema_proc_input_stdin_and_auth_config() {
+        let env = DiscoveryEnvelope {
+            schema_version: "3.0".into(),
+            surface: "cli".into(),
+            policy_epoch: 1,
+            operations: vec![pgaaf_foundation::DiscoveredOperation {
+                contract_id: "desk.create_work_item".into(),
+                schema: "desk".into(),
+                proc: "create_work_item".into(),
+                primitive: "command".into(),
+                summary: "Create a work item".into(),
+                args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
+                returns: "jsonb".into(),
+                idempotent: true,
+                read_only: false,
+                is_resource: false,
+                resource_key_columns: vec![],
+                is_task: true,
+                mcp_tier: "core".into(),
+            }],
+            error_catalog: vec![],
+        };
+
+        let argv: Vec<String> = [
+            "pgaaf",
+            "--no-keyring",
+            "--profile",
+            "staging",
+            "desk",
+            "create-work-item",
+            "--title",
+            "Ship Post-M5",
+            "--input",
+            "-",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let (globals, target) =
+            parse_cli_with_surface(&argv, Some(&env)).expect("parse dynamic nested subcommand");
+        assert!(globals.no_keyring);
+        assert_eq!(globals.profile.as_deref(), Some("staging"));
+        match target {
+            DispatchTarget::Dynamic(inv) => {
+                assert_eq!(inv.contract_id, "desk.create_work_item");
+                assert_eq!(inv.input_source.as_deref(), Some("-"));
+                assert_eq!(inv.args, vec!["title=Ship Post-M5"]);
+            }
+            DispatchTarget::Static(_) => panic!("expected Dynamic dispatch"),
+        }
+
+        // Static auth and config subcommands continue to parse cleanly alongside dynamic schemas
+        let auth_argv: Vec<String> = [
+            "pgaaf",
+            "auth",
+            "login",
+            "--flow",
+            "device",
+            "--client-id",
+            "cli-app",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        let (_, auth_target) =
+            parse_cli_with_surface(&auth_argv, Some(&env)).expect("parse auth login");
+        assert!(matches!(
+            auth_target,
+            DispatchTarget::Static(Commands::Auth {
+                action: AuthAction::Login {
+                    flow: AuthFlow::Device,
+                    ..
+                }
+            })
+        ));
+
+        let cfg_argv: Vec<String> = ["pgaaf", "config", "set", "gateway_url", "https://gw.test"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let (_, cfg_target) =
+            parse_cli_with_surface(&cfg_argv, Some(&env)).expect("parse config set");
+        assert!(matches!(
+            cfg_target,
+            DispatchTarget::Static(Commands::Config {
+                action: ConfigAction::Set { .. }
+            })
+        ));
     }
 }

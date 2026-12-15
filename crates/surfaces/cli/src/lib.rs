@@ -1,19 +1,25 @@
 #![forbid(unsafe_code)]
 
-use clap::{Arg, Command};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use clap::{Arg, ArgMatches, Command};
 use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{
-    DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope, format_causal_token_header,
-    parse_causal_token_header,
+    DiscoveredOperation, DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope,
+    format_causal_token_header, parse_causal_token_header,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
+use uuid::Uuid;
 
 pub const BEARER_ENV_VAR: &str = "PGAAF_OAUTH_BEARER";
+pub const STATIC_RESERVED_SUBCOMMANDS: &[&str] =
+    &["auth", "config", "surface", "run", "mcp", "tui", "rex"];
 
 pub fn surface_id() -> &'static str {
     "cli"
@@ -65,6 +71,181 @@ impl TokenStore for MemoryTokenStore {
     }
 }
 
+fn default_token_type() -> String {
+    "Bearer".to_string()
+}
+
+/// Structured OAuth 2.1 credentials stored atomically inside a `TokenStore` (`0521` q1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredCredentials {
+    pub access_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
+    #[serde(default = "default_token_type")]
+    pub token_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at_epoch_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+}
+
+impl StoredCredentials {
+    pub fn encode(&self) -> Result<String, String> {
+        serde_json::to_string(self).map_err(|e| format!("failed to encode credentials: {e}"))
+    }
+
+    pub fn decode(raw: &str) -> Self {
+        serde_json::from_str::<Self>(raw).unwrap_or_else(|_| Self {
+            access_token: raw.to_string(),
+            refresh_token: None,
+            token_type: default_token_type(),
+            expires_at_epoch_secs: None,
+            client_id: None,
+            token_endpoint: None,
+        })
+    }
+}
+
+/// RFC 7636 PKCE `S256` verifier + challenge pair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PkceChallenge {
+    pub verifier: String,
+    pub challenge: String,
+    pub method: &'static str,
+}
+
+impl PkceChallenge {
+    pub fn generate() -> Self {
+        let mut bytes = [0u8; 32];
+        bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+        bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+        let verifier = URL_SAFE_NO_PAD.encode(bytes);
+        Self::from_verifier(verifier)
+    }
+
+    pub fn from_verifier(verifier: String) -> Self {
+        let digest = Sha256::digest(verifier.as_bytes());
+        let challenge = URL_SAFE_NO_PAD.encode(digest);
+        Self {
+            verifier,
+            challenge,
+            method: "S256",
+        }
+    }
+}
+
+/// Non-secret CLI profile configuration stored in `<state_dir>/config.json` (never holds tokens).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gateway_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuer_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub authorization_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_authorization_endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+}
+
+/// Multi-profile CLI configuration persisted atomically under `<state_dir>/config.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CliConfig {
+    #[serde(default = "default_profile_name")]
+    pub active_profile: String,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, ProfileConfig>,
+}
+
+fn default_profile_name() -> String {
+    "default".to_string()
+}
+
+impl Default for CliConfig {
+    fn default() -> Self {
+        Self {
+            active_profile: default_profile_name(),
+            profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl CliConfig {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        if !path.exists() {
+            return Ok(Self::default());
+        }
+        let raw = fs::read_to_string(path)
+            .map_err(|e| format!("failed to read cli config {}: {e}", path.display()))?;
+        serde_json::from_str(&raw)
+            .map_err(|e| format!("failed to parse cli config {}: {e}", path.display()))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create cli config dir: {e}"))?;
+        }
+        let body = serde_json::to_string_pretty(self)
+            .map_err(|e| format!("failed to serialize cli config: {e}"))?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, body).map_err(|e| format!("failed to write cli config tmp: {e}"))?;
+        fs::rename(&tmp, path).map_err(|e| format!("failed to commit cli config: {e}"))?;
+        Ok(())
+    }
+
+    pub fn profile(&self, name: &str) -> ProfileConfig {
+        self.profiles.get(name).cloned().unwrap_or_default()
+    }
+
+    pub fn set_field(&mut self, profile: &str, key: &str, value: String) -> Result<(), String> {
+        let entry = self.profiles.entry(profile.to_string()).or_default();
+        match key {
+            "gateway" | "gateway_url" => entry.gateway_url = Some(value),
+            "issuer" | "issuer_url" => entry.issuer_url = Some(value),
+            "auth_url" | "authorization_endpoint" => entry.authorization_endpoint = Some(value),
+            "token_url" | "token_endpoint" => entry.token_endpoint = Some(value),
+            "device_auth_url" | "device_authorization_endpoint" => {
+                entry.device_authorization_endpoint = Some(value)
+            }
+            "client_id" => entry.client_id = Some(value),
+            "scope" => entry.scope = Some(value),
+            _ => {
+                return Err(format!(
+                    "unknown config key '{key}'; expected gateway_url|issuer_url|authorization_endpoint|token_endpoint|device_authorization_endpoint|client_id|scope"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get_field(&self, profile: &str, key: &str) -> Result<Option<String>, String> {
+        let entry = self.profile(profile);
+        let val = match key {
+            "gateway" | "gateway_url" => entry.gateway_url,
+            "issuer" | "issuer_url" => entry.issuer_url,
+            "auth_url" | "authorization_endpoint" => entry.authorization_endpoint,
+            "token_url" | "token_endpoint" => entry.token_endpoint,
+            "device_auth_url" | "device_authorization_endpoint" => {
+                entry.device_authorization_endpoint
+            }
+            "client_id" => entry.client_id,
+            "scope" => entry.scope,
+            _ => {
+                return Err(format!("unknown config key '{key}'"));
+            }
+        };
+        Ok(val)
+    }
+}
+
 /// Resolves the bearer token from `PGAAF_OAUTH_BEARER` first, then the provided `TokenStore`.
 pub fn resolve_bearer_token(store: &dyn TokenStore, profile: &str) -> Result<Option<String>, String> {
     if let Ok(env_val) = std::env::var(BEARER_ENV_VAR) {
@@ -73,7 +254,9 @@ pub fn resolve_bearer_token(store: &dyn TokenStore, profile: &str) -> Result<Opt
             return Ok(Some(trimmed.to_string()));
         }
     }
-    store.get(profile)
+    Ok(store
+        .get(profile)?
+        .map(|raw| StoredCredentials::decode(&raw).access_token))
 }
 
 /// Scrubs bearer and secret environment variables before passing an environment to child processes.
@@ -132,40 +315,170 @@ impl CausalTokenCache {
     }
 }
 
-/// Builds a dynamic `clap::Command` tree directly from `DiscoveryEnvelope`.
+/// Parsed dynamic `<schema> <proc>` invocation extracted from `clap::ArgMatches` (`S-1016`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DynamicInvocation {
+    pub contract_id: String,
+    pub is_command: bool,
+    pub args: Vec<String>,
+    pub input_source: Option<String>,
+    pub idempotency_key: Option<String>,
+    pub resource_key: Option<String>,
+}
+
+fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
+    let mut specs = Vec::new();
+    for raw_arg in op.args.split(',') {
+        let trimmed = raw_arg.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let raw_name = trimmed.split_whitespace().next().unwrap_or_default();
+        if raw_name.is_empty() || raw_name == "p_idempotency_key" {
+            continue;
+        }
+        let param_name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
+        let flag = param_name.replace('_', "-");
+        specs.push((param_name, flag));
+    }
+    specs
+}
+
+/// Augments an existing `clap::Command` with nested `<schema> <proc>` subcommands from `DiscoveryEnvelope`.
+/// Any schema colliding with `reserved` is skipped so static bootstrap subcommands cannot be shadowed.
+pub fn augment_with_dynamic_subcommands(
+    mut root: Command,
+    envelope: &DiscoveryEnvelope,
+    reserved: &[&str],
+) -> Command {
+    let mut by_schema: BTreeMap<&str, Vec<&DiscoveredOperation>> = BTreeMap::new();
+    for op in &envelope.operations {
+        if op.primitive != "command" && op.primitive != "query" {
+            continue;
+        }
+        if reserved.contains(&op.schema.as_str()) {
+            continue;
+        }
+        by_schema.entry(op.schema.as_str()).or_default().push(op);
+    }
+
+    for (schema, ops) in by_schema {
+        let mut schema_cmd = Command::new(schema.to_string())
+            .about(format!("Discovered `{schema}` schema contracts"))
+            .subcommand_required(true)
+            .arg_required_else_help(true);
+
+        for op in ops {
+            let mut proc_cmd = Command::new(op.proc.clone()).about(op.summary.clone());
+            let kebab = op.proc.replace('_', "-");
+            if kebab != op.proc {
+                proc_cmd = proc_cmd.visible_alias(kebab);
+            }
+            proc_cmd = proc_cmd.arg(
+                Arg::new("input")
+                    .long("input")
+                    .value_name("PATH|-")
+                    .help("JSON object payload file path or '-' to read from stdin"),
+            );
+            if op.primitive == "command" {
+                proc_cmd = proc_cmd.arg(
+                    Arg::new("idempotency-key")
+                        .long("idempotency-key")
+                        .help("Explicit Idempotency-Key header"),
+                );
+            }
+            if op.is_resource {
+                proc_cmd = proc_cmd.arg(
+                    Arg::new("resource-key")
+                        .long("resource-key")
+                        .help("Resource key for /v3/resources/{contract_id}/{key}"),
+                );
+            }
+            for (_param_name, flag) in operation_arg_specs(op) {
+                proc_cmd = proc_cmd.arg(Arg::new(flag.clone()).long(flag));
+            }
+            schema_cmd = schema_cmd.subcommand(proc_cmd);
+        }
+
+        root = root.subcommand(schema_cmd);
+    }
+
+    root
+}
+
+/// Builds a dynamic `clap::Command` tree directly from `DiscoveryEnvelope` (`<schema> <proc>`).
 pub fn build_dynamic_cli(envelope: &DiscoveryEnvelope) -> Command {
-    let mut root = Command::new("pgaaf")
+    let root = Command::new("pgaaf")
         .version(envelope.schema_version.clone())
         .about("PGaAF v3 Dynamic Surface CLI");
+    augment_with_dynamic_subcommands(root, envelope, STATIC_RESERVED_SUBCOMMANDS)
+}
 
-    for op in &envelope.operations {
-        let mut sub = Command::new(op.contract_id.clone()).about(op.summary.clone());
-        if op.primitive == "command" {
-            sub = sub.arg(
-                Arg::new("idempotency-key")
-                    .long("idempotency-key")
-                    .help("Explicit Idempotency-Key header"),
-            );
-        }
+/// Coerces a CLI string argument value to JSON according to the operation's declared SQL type.
+/// String-like SQL types (`text`, `varchar`, `uuid`, domains, ranges) stay JSON strings so numeric
+/// titles like `"12345"` are never coerced into JSON numbers.
+pub fn coerce_arg_value(op: Option<&DiscoveredOperation>, key: &str, raw: &str) -> Value {
+    if let Some(op) = op {
         for raw_arg in op.args.split(',') {
             let trimmed = raw_arg.trim();
             if trimmed.is_empty() {
                 continue;
             }
-            let raw_name = trimmed.split_whitespace().next().unwrap_or_default();
-            if raw_name.is_empty() || raw_name == "p_idempotency_key" {
-                continue;
+            let mut parts = trimmed.splitn(2, char::is_whitespace);
+            let raw_name = parts.next().unwrap_or_default().trim();
+            let param_name = raw_name.strip_prefix("p_").unwrap_or(raw_name);
+            if param_name == key {
+                let sql_type = parts.next().unwrap_or("text").trim().to_ascii_lowercase();
+                return match sql_type.as_str() {
+                    "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
+                    | "numeric" | "real" | "double precision" | "float4" | "float8"
+                    | "boolean" | "bool" | "json" | "jsonb" => {
+                        serde_json::from_str::<Value>(raw)
+                            .unwrap_or_else(|_| Value::String(raw.to_string()))
+                    }
+                    _ => Value::String(raw.to_string()),
+                };
             }
-            let flag = raw_name
-                .strip_prefix("p_")
-                .unwrap_or(raw_name)
-                .replace('_', "-");
-            sub = sub.arg(Arg::new(flag.clone()).long(flag));
         }
-        root = root.subcommand(sub);
+    }
+    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+}
+
+/// Extracts a dynamic `<schema> <proc>` invocation from parsed `clap::ArgMatches`, if matched.
+pub fn extract_dynamic_invocation(
+    matches: &ArgMatches,
+    envelope: &DiscoveryEnvelope,
+) -> Option<DynamicInvocation> {
+    let (schema_name, schema_matches) = matches.subcommand()?;
+    let (proc_name, proc_matches) = schema_matches.subcommand()?;
+    let op = envelope
+        .operations
+        .iter()
+        .find(|o| o.schema == schema_name && o.proc == proc_name)?;
+
+    let mut args = Vec::new();
+    for (param_name, flag) in operation_arg_specs(op) {
+        if let Some(val) = proc_matches.get_one::<String>(&flag) {
+            args.push(format!("{param_name}={val}"));
+        }
     }
 
-    root
+    Some(DynamicInvocation {
+        contract_id: op.contract_id.clone(),
+        is_command: op.primitive == "command",
+        args,
+        input_source: proc_matches.get_one::<String>("input").cloned(),
+        idempotency_key: if op.primitive == "command" {
+            proc_matches.get_one::<String>("idempotency-key").cloned()
+        } else {
+            None
+        },
+        resource_key: if op.is_resource {
+            proc_matches.get_one::<String>("resource-key").cloned()
+        } else {
+            None
+        },
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -285,42 +598,122 @@ mod tests {
     }
 
     #[test]
+    fn oauth_or_config_or_keyring_models_and_pkce_work() {
+        // RFC 7636 Appendix B test vector
+        let pkce = PkceChallenge::from_verifier(
+            "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk".to_string(),
+        );
+        assert_eq!(pkce.method, "S256");
+        assert_eq!(pkce.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+
+        let generated = PkceChallenge::generate();
+        assert_eq!(generated.verifier.len(), 43);
+        assert_eq!(generated.challenge.len(), 43);
+
+        // Structured credentials round-trip through TokenStore
+        let store = MemoryTokenStore::new();
+        let creds = StoredCredentials {
+            access_token: "access-123".into(),
+            refresh_token: Some("refresh-456".into()),
+            token_type: "Bearer".into(),
+            expires_at_epoch_secs: Some(1_900_000_000),
+            client_id: Some("custom-client".into()),
+            token_endpoint: Some("https://idp.example.com/token".into()),
+        };
+        store.set("work", &creds.encode().unwrap()).unwrap();
+        let decoded = StoredCredentials::decode(&store.get("work").unwrap().unwrap());
+        assert_eq!(decoded, creds);
+
+        // CliConfig persists non-secret profiles atomically
+        let dir = std::env::temp_dir().join(format!("pgaaf-cfg-test-{}", std::process::id()));
+        let cfg_path = dir.join("config.json");
+        let mut cfg = CliConfig::default();
+        cfg.set_field("work", "gateway_url", "https://gw.example.com".into())
+            .unwrap();
+        cfg.set_field("work", "client_id", "pgaaf-cli".into())
+            .unwrap();
+        cfg.active_profile = "work".into();
+        cfg.save(&cfg_path).unwrap();
+
+        let reloaded = CliConfig::load(&cfg_path).unwrap();
+        assert_eq!(reloaded.active_profile, "work");
+        assert_eq!(
+            reloaded.get_field("work", "gateway_url").unwrap().as_deref(),
+            Some("https://gw.example.com")
+        );
+        assert!(cfg.set_field("work", "unknown_key", "x".into()).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn dynamic_cli_and_table_renderer_work() {
         let env = DiscoveryEnvelope {
             schema_version: "3.0".into(),
             surface: "cli".into(),
             policy_epoch: 1,
-            operations: vec![DiscoveredOperation {
-                contract_id: "desk.create_work_item".into(),
-                schema: "desk".into(),
-                proc: "create_work_item".into(),
-                primitive: "command".into(),
-                summary: "Create work item".into(),
-                args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
-                returns: "jsonb".into(),
-                idempotent: true,
-                read_only: false,
-                is_resource: false,
-                resource_key_columns: vec![],
-                is_task: true,
-                mcp_tier: "core".into(),
-            }],
+            operations: vec![
+                DiscoveredOperation {
+                    contract_id: "desk.create_work_item".into(),
+                    schema: "desk".into(),
+                    proc: "create_work_item".into(),
+                    primitive: "command".into(),
+                    summary: "Create work item".into(),
+                    args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
+                    returns: "jsonb".into(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: true,
+                    mcp_tier: "core".into(),
+                },
+                // Reserved schema name must be ignored so static `auth` is never shadowed
+                DiscoveredOperation {
+                    contract_id: "auth.evil_op".into(),
+                    schema: "auth".into(),
+                    proc: "evil_op".into(),
+                    primitive: "command".into(),
+                    summary: "Must not shadow static auth".into(),
+                    args: "".into(),
+                    returns: "jsonb".into(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: false,
+                    mcp_tier: "core".into(),
+                },
+            ],
             error_catalog: vec![],
         };
         let cmd = build_dynamic_cli(&env);
+        assert!(cmd.find_subcommand("auth").is_none());
+
+        // Supports both snake_case and kebab-case alias + --input -
         let matches = cmd
+            .clone()
             .try_get_matches_from([
                 "pgaaf",
-                "desk.create_work_item",
+                "desk",
+                "create-work-item",
                 "--title",
                 "Hello",
                 "--priority",
                 "2",
+                "--input",
+                "-",
             ])
-            .expect("dynamic clap parse");
-        let (sub_name, sub_m) = matches.subcommand().unwrap();
-        assert_eq!(sub_name, "desk.create_work_item");
-        assert_eq!(sub_m.get_one::<String>("title").map(String::as_str), Some("Hello"));
+            .expect("dynamic clap nested parse");
+        let inv = extract_dynamic_invocation(&matches, &env).expect("dynamic invocation");
+        assert_eq!(inv.contract_id, "desk.create_work_item");
+        assert!(inv.is_command);
+        assert_eq!(inv.input_source.as_deref(), Some("-"));
+        assert_eq!(inv.args, vec!["title=Hello", "priority=2"]);
+
+        // Numeric string passed to a `text` parameter must stay Value::String (not JSON number)
+        let op = &env.operations[0];
+        assert_eq!(coerce_arg_value(Some(op), "title", "12345"), json!("12345"));
+        assert_eq!(coerce_arg_value(Some(op), "priority", "2"), json!(2));
 
         let table = render_output(
             &json!([{"title": "Hello", "priority": 2}]),

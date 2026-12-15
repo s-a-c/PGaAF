@@ -90,6 +90,19 @@ pub struct TemporalKeyDef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TemporalForeignKeyDef {
+    pub columns: Vec<String>,
+    pub range_column: String,
+    pub references_entity: String,
+    pub references_columns: Vec<String>,
+    pub references_range_column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_delete: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartitionWindowDef {
     pub suffix: String,
     pub from: String,
@@ -130,6 +143,8 @@ pub struct EntityDef {
     pub aggregate_head: bool,
     #[serde(default)]
     pub temporal_key: Option<TemporalKeyDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub temporal_foreign_keys: Vec<TemporalForeignKeyDef>,
     #[serde(default)]
     pub ledger: Option<LedgerDef>,
     #[serde(default)]
@@ -361,6 +376,73 @@ impl FormaIR {
                 }
                 let _ = col.resolved_pg_type()?;
             }
+            if let Some(tk) = &entity.temporal_key {
+                if tk.key_columns.is_empty() {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` temporal_key requires at least one key column"
+                    )));
+                }
+                for kcol in &tk.key_columns {
+                    validate_ident(kcol, "temporal_key.key_columns")?;
+                }
+                validate_ident(&tk.range_column, "temporal_key.range_column")?;
+            }
+            for fk in &entity.temporal_foreign_keys {
+                if fk.columns.is_empty() || fk.columns.len() != fk.references_columns.len() {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` temporal_foreign_keys must have non-empty matching columns and references_columns"
+                    )));
+                }
+                for c in &fk.columns {
+                    validate_ident(c, "temporal_foreign_keys.columns")?;
+                    if !entity.columns.iter().any(|ec| ec.name == *c) {
+                        return Err(FormaError::Validation(format!(
+                            "entity `{name}` temporal foreign key column `{c}` not found on entity"
+                        )));
+                    }
+                }
+                validate_ident(&fk.range_column, "temporal_foreign_keys.range_column")?;
+                if !entity.columns.iter().any(|ec| ec.name == fk.range_column) {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` temporal foreign key range column `{}` not found on entity",
+                        fk.range_column
+                    )));
+                }
+                validate_ident(
+                    &fk.references_entity,
+                    "temporal_foreign_keys.references_entity",
+                )?;
+                let target = self.entities.get(&fk.references_entity).ok_or_else(|| {
+                    FormaError::Validation(format!(
+                        "entity `{name}` temporal foreign key references unknown entity `{}`",
+                        fk.references_entity
+                    ))
+                })?;
+                let target_tk = target.temporal_key.as_ref().ok_or_else(|| {
+                    FormaError::Validation(format!(
+                        "entity `{name}` temporal foreign key target `{}` must declare a `temporal_key` (WITHOUT OVERLAPS)",
+                        fk.references_entity
+                    ))
+                })?;
+                if target_tk.key_columns != fk.references_columns
+                    || target_tk.range_column != fk.references_range_column
+                {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` temporal foreign key target columns ({:?}, PERIOD {}) must match `{}` temporal_key ({:?}, PERIOD {})",
+                        fk.references_columns,
+                        fk.references_range_column,
+                        fk.references_entity,
+                        target_tk.key_columns,
+                        target_tk.range_column
+                    )));
+                }
+                if let Some(action) = &fk.on_delete {
+                    validate_fk_action(action, "on_delete", name)?;
+                }
+                if let Some(action) = &fk.on_update {
+                    validate_fk_action(action, "on_update", name)?;
+                }
+            }
             for sc in &entity.sidecars {
                 validate_ident(&sc.attribute, "sidecar.attribute")?;
             }
@@ -486,6 +568,17 @@ fn validate_mcp_tier(tier: &str, name: &str) -> Result<(), FormaError> {
     }
 }
 
+fn validate_fk_action(action: &str, field: &str, entity: &str) -> Result<(), FormaError> {
+    let norm = action.trim().to_ascii_uppercase();
+    if norm == "NO ACTION" {
+        Ok(())
+    } else {
+        Err(FormaError::Validation(format!(
+            "entity `{entity}` temporal foreign key has unsupported PG 19 PERIOD `{field}` action `{action}`; only `NO ACTION` is supported"
+        )))
+    }
+}
+
 /// Exports Draft 2020-12 JSON Schema for `forma.toml` and `models/*.toml` editor completions (`0508` §4.1).
 pub fn forma_ir_json_schema() -> Value {
     json!({
@@ -521,6 +614,36 @@ pub fn forma_ir_json_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "aggregate_head": { "type": "boolean" },
+                        "temporal_key": {
+                            "type": "object",
+                            "required": ["key_columns", "range_column"],
+                            "properties": {
+                                "key_columns": { "type": "array", "items": { "type": "string" } },
+                                "range_column": { "type": "string" }
+                            }
+                        },
+                        "temporal_foreign_keys": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": [
+                                    "columns",
+                                    "range_column",
+                                    "references_entity",
+                                    "references_columns",
+                                    "references_range_column"
+                                ],
+                                "properties": {
+                                    "columns": { "type": "array", "items": { "type": "string" } },
+                                    "range_column": { "type": "string" },
+                                    "references_entity": { "type": "string" },
+                                    "references_columns": { "type": "array", "items": { "type": "string" } },
+                                    "references_range_column": { "type": "string" },
+                                    "on_delete": { "type": "string" },
+                                    "on_update": { "type": "string" }
+                                }
+                            }
+                        },
                         "columns": {
                             "type": "array",
                             "items": {

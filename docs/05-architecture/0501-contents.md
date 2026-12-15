@@ -6,7 +6,7 @@ tags: [architecture, documentation, contents]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -44,4 +44,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 11. [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md) — Ratified `S-1011` implementation seams covering `pgaaf_session` cookie auth, Forma `pgaaf_work_item_created` notifications, shared 50ms `CoalescedEventStream`, `build_web_router`, and `pgaaf tui --smoke` (`S-1011`).
 12. [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md) — Ratified `S-1012` implementation seams covering schema `3.2` discovery, `build_a2ui_router`, `pgaaf rex emit-lua` + pre-runtime env scrubbing, unconditional Slint Skia renderer, and `pgaaf-desktop` (`S-1012`).
 13. [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md) — Ratified reconciliation decisions closing all 13 spec-vs-code drift clusters (`tokio-postgres-rustls` TLS/mTLS, strict `foundation`-only surface edges, Wave 1 wire fixes, `dba-ops` partition maintenance, and baseline spec back-port).
-14. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+14. [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md) — Locked design seams for OAuth 2.1 CLI auth + OS keyring (`S-1015`), dynamic nested `clap` subcommands (`S-1016`), MCP `2026-07-28` Tasks (`S-1017`), and Forma `FOREIGN KEY ... PERIOD` codegen (`S-1018`).
+15. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

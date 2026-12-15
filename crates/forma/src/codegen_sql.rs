@@ -1,6 +1,7 @@
 use crate::ir::{
     CommandDef, CommandKind, EntityDef, FormaIR, QueryDef, SidecarConvergence, SidecarDef,
 };
+use sha2::{Digest, Sha256};
 use std::fmt::Write;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,6 +127,28 @@ fn emit_tables_rls_sql(ir: &FormaIR, sha: &str) -> String {
 
         if let Some(ledger) = &entity.ledger {
             emit_ledger_table(&mut sql, schema, entity_name, ledger);
+        }
+    }
+
+    for (entity_name, entity) in &ir.entities {
+        for (idx, fk) in entity.temporal_foreign_keys.iter().enumerate() {
+            let cols = fk.columns.join(", ");
+            let ref_cols = fk.references_columns.join(", ");
+            let constraint =
+                temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
+            write!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+                fk.range_column, fk.references_entity, fk.references_range_column
+            )
+            .unwrap();
+            if let Some(on_delete) = &fk.on_delete {
+                write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+            }
+            if let Some(on_update) = &fk.on_update {
+                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+            }
+            writeln!(sql, ";\n").unwrap();
         }
     }
 
@@ -1198,4 +1221,29 @@ fn format_pg_text_array(items: &[String]) -> String {
 
 fn escape_sql_literal(s: &str) -> String {
     s.replace('\'', "''")
+}
+
+/// Builds a deterministic PG `<= 63`-byte temporal FK constraint name, appending an 8-hex-char
+/// SHA-256 suffix when the natural name exceeds `NAMEDATALEN - 1` so long table names cannot collide.
+pub fn temporal_fk_constraint_name(entity_name: &str, references_entity: &str, idx: usize) -> String {
+    let raw = if idx == 0 {
+        format!("{entity_name}__{references_entity}_period_fk")
+    } else {
+        format!("{entity_name}__{references_entity}_period_fk_{idx}")
+    };
+    if raw.len() <= 63 {
+        return raw;
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(entity_name.as_bytes());
+    hasher.update(b"::");
+    hasher.update(references_entity.as_bytes());
+    hasher.update(b"::");
+    hasher.update(idx.to_string().as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    let hash8 = &digest[..8];
+    let suffix = format!("_{hash8}_pfk");
+    let max_prefix = 63 - suffix.len();
+    let prefix: String = raw.chars().take(max_prefix).collect();
+    format!("{prefix}{suffix}")
 }
