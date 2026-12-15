@@ -1,8 +1,12 @@
 -- PGaAF PG 19.0 Kernel Baseline: Roles and Extensions
--- Target: PostgreSQL 19.0 with btree_gist and plpgsql_check
+-- Target: PostgreSQL 19.0 with Core contrib modules and plpgsql_check (S-1013)
 
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS plpgsql_check;
+CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS pgstattuple;
+CREATE EXTENSION IF NOT EXISTS amcheck;
 
 DO $$
 DECLARE
@@ -60,3 +64,35 @@ $$;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_last_wal_replay_lsn() TO pgaaf_gateway_role;
+
+-- Core introspection privileges strictly scoped to pgaaf_direct_operator (S-1013, 0324 q7, A2)
+GRANT pg_read_all_stats TO pgaaf_direct_operator WITH INHERIT TRUE;
+GRANT pg_stat_scan_tables TO pgaaf_direct_operator WITH INHERIT TRUE;
+
+REVOKE ALL ON public.pg_stat_statements FROM PUBLIC;
+REVOKE ALL ON public.pg_stat_statements_info FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pg_stat_statements(boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.pg_stat_statements_info() FROM PUBLIC;
+
+GRANT SELECT ON public.pg_stat_statements TO pgaaf_direct_operator;
+GRANT SELECT ON public.pg_stat_statements_info TO pgaaf_direct_operator;
+GRANT EXECUTE ON FUNCTION public.pg_stat_statements(boolean) TO pgaaf_direct_operator;
+GRANT EXECUTE ON FUNCTION public.pg_stat_statements_info() TO pgaaf_direct_operator;
+
+DO $$
+DECLARE
+    v_proc regprocedure;
+BEGIN
+    FOR v_proc IN
+        SELECT p.oid::regprocedure
+        FROM pg_catalog.pg_depend d
+        JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+        JOIN pg_catalog.pg_proc p ON p.oid = d.objid
+        WHERE d.deptype = 'e'
+          AND e.extname = 'amcheck'
+    LOOP
+        EXECUTE pg_catalog.format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', v_proc);
+        EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION %s TO pgaaf_direct_operator', v_proc);
+    END LOOP;
+END
+$$;

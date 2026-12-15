@@ -925,3 +925,116 @@ async fn a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_h
         .await
         .expect("cleanup errcat");
 }
+
+#[tokio::test]
+async fn a8_core_contrib_extensions_and_operator_only_introspection() {
+    let work_dsn = ensure_tier1_work_db().await;
+    let admin = connect(&work_dsn).await;
+
+    // 1. All six Core extensions (baseline + S-1013 contrib quartet) are installed
+    let installed: Vec<String> = admin
+        .query(
+            "SELECT extname FROM pg_catalog.pg_extension
+             WHERE extname IN ('btree_gist', 'plpgsql_check', 'pg_stat_statements', 'pg_trgm', 'pgstattuple', 'amcheck')
+             ORDER BY extname",
+            &[],
+        )
+        .await
+        .expect("query pg_extension")
+        .into_iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        installed,
+        vec![
+            "amcheck",
+            "btree_gist",
+            "pg_stat_statements",
+            "pg_trgm",
+            "pgstattuple",
+            "plpgsql_check",
+        ],
+        "all 6 Core extensions must be installed in the kernel template"
+    );
+
+    // 2. pg_trgm is usable by pooled gateway sessions
+    let gw_dsn = dsn_for_role(&primary_dsn(), "pgaaf_gateway_role", &gateway_password(), WORK_DB);
+    let gw = connect(&gw_dsn).await;
+    let sim: f32 = gw
+        .query_one("SELECT public.similarity('ledgerdesk', 'ledger_desk')", &[])
+        .await
+        .expect("pg_trgm similarity must work for gateway")
+        .get(0);
+    assert!(sim > 0.5, "expected pg_trgm similarity > 0.5, got {sim}");
+
+    // 3. pgaaf_direct_operator holds pg_read_all_stats, pg_stat_scan_tables, and amcheck/pg_stat_statements privileges (0324 q7)
+    let op_grants: (bool, bool, bool, bool) = admin
+        .query_one(
+            "SELECT
+                pg_has_role('pgaaf_direct_operator', 'pg_read_all_stats', 'USAGE'),
+                pg_has_role('pgaaf_direct_operator', 'pg_stat_scan_tables', 'USAGE'),
+                has_table_privilege('pgaaf_direct_operator', 'public.pg_stat_statements', 'SELECT'),
+                has_function_privilege('pgaaf_direct_operator', 'public.bt_index_check(regclass)', 'EXECUTE')",
+            &[],
+        )
+        .await
+        .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+        .expect("query operator introspection privileges");
+    assert_eq!(
+        op_grants,
+        (true, true, true, true),
+        "pgaaf_direct_operator must hold all Core introspection privileges"
+    );
+
+    let op_dsn = dsn_for_role(
+        &primary_dsn(),
+        "pgaaf_direct_operator",
+        &operator_password(),
+        WORK_DB,
+    );
+    let op = connect(&op_dsn).await;
+    let pages: i64 = op
+        .query_one("SELECT public.pg_relpages('desk.work_item')", &[])
+        .await
+        .expect("pgaaf_direct_operator must run pgstattuple pg_relpages")
+        .get(0);
+    assert!(pages >= 0, "pg_relpages must return non-negative page count");
+
+    // 4. Non-operator roles hold zero introspection privileges (A2 least privilege)
+    for role in ["pgaaf_gateway_role", "pgaaf_outbox_worker", "pgaaf_kernel_exec"] {
+        let leaks: (bool, bool, bool, bool) = admin
+            .query_one(
+                "SELECT
+                    pg_has_role($1, 'pg_read_all_stats', 'USAGE'),
+                    pg_has_role($1, 'pg_stat_scan_tables', 'USAGE'),
+                    has_table_privilege($1, 'public.pg_stat_statements', 'SELECT'),
+                    has_function_privilege($1, 'public.bt_index_check(regclass)', 'EXECUTE')",
+                &[&role],
+            )
+            .await
+            .map(|r| (r.get(0), r.get(1), r.get(2), r.get(3)))
+            .expect("query role privilege leaks");
+        assert_eq!(
+            leaks,
+            (false, false, false, false),
+            "role {role} must have zero introspection privileges"
+        );
+    }
+
+    // 5. Runtime execution under pgaaf_gateway_role fails closed with SQLSTATE 42501
+    for sql in [
+        "SELECT count(*) FROM public.pg_stat_statements",
+        "SELECT public.pg_relpages('desk.work_item')",
+        "SELECT public.bt_index_check('desk.work_item_pkey')",
+    ] {
+        let err = gw
+            .query(sql, &[])
+            .await
+            .expect_err("gateway introspection query must fail closed");
+        assert_eq!(
+            err.code().map(|c| c.code()),
+            Some("42501"),
+            "expected SQLSTATE 42501 for `{sql}`, got {err:?}"
+        );
+    }
+}

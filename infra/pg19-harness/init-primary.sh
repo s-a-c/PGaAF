@@ -14,6 +14,8 @@ max_replication_slots = 10
 hot_standby = on
 synchronous_commit = on
 track_commit_timestamp = on
+shared_preload_libraries = 'pg_stat_statements'
+pg_stat_statements.track = all
 EOF
 
 cat >> "$PGDATA/pg_hba.conf" <<'EOF'
