@@ -17,7 +17,7 @@ jobs:
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -80,7 +80,7 @@ jobs:
     name: Isolated GUI Surface Build (A8 Partition)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -121,7 +121,7 @@ jobs:
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
