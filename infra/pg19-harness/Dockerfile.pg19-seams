@@ -1,0 +1,49 @@
+# Layered PostgreSQL 19.0 Optional Adapter Seams image (S-1014, 0324 q2/q6/q8)
+# Keeps default Dockerfile.pg19 strictly Core-only; all third-party C extensions
+# use pinned PG 19 release tags, SHA-256 verification, and PostgreSQL License.
+# Build:
+#   docker build -f infra/pg19-harness/Dockerfile.pg19-seams \
+#     -t pgaaf/postgres19-seams:19.0-wave1 infra/pg19-harness
+ARG PGAAF_BASE_IMAGE=pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+FROM ${PGAAF_BASE_IMAGE}
+
+ARG PGAUDIT_VERSION=19.0
+ARG PGAUDIT_SHA256=92a54b2c0b62d60f6dfc91fa5e99ca5b74dac327d5e4fee4b100624e9caff9bd
+
+ARG PGVECTOR_VERSION=1.0.0
+ARG PGVECTOR_SHA256=4c51677b5620bce4544f06b34e354805ce05662be58927ae6119ce54c4d15952
+
+ARG PG_PARTMAN_VERSION=5.5.1
+ARG PG_PARTMAN_SHA256=03671eb27a0dc0056a3eacf1435c0e2651dfb4d32d235fb3075e066106f68a9b
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        libkrb5-dev \
+        libssl-dev \
+        postgresql-server-dev-19; \
+    mkdir -p /tmp/seams-build; \
+    cd /tmp/seams-build; \
+    # 1. pgaudit (PostgreSQL License)
+    curl -fsSL -o pgaudit.tar.gz \
+        "https://github.com/pgaudit/pgaudit/archive/refs/tags/${PGAUDIT_VERSION}.tar.gz"; \
+    echo "${PGAUDIT_SHA256}  pgaudit.tar.gz" | sha256sum -c -; \
+    tar -xzf pgaudit.tar.gz; \
+    make -C "pgaudit-${PGAUDIT_VERSION}" USE_PGXS=1 install; \
+    # 2. pgvector (PostgreSQL License)
+    curl -fsSL -o pgvector.tar.gz \
+        "https://github.com/pgvector/pgvector/archive/refs/tags/v${PGVECTOR_VERSION}.tar.gz"; \
+    echo "${PGVECTOR_SHA256}  pgvector.tar.gz" | sha256sum -c -; \
+    tar -xzf pgvector.tar.gz; \
+    make -C "pgvector-${PGVECTOR_VERSION}" USE_PGXS=1 OPTFLAGS="" install; \
+    # 3. pg_partman (PostgreSQL License)
+    curl -fsSL -o pg_partman.tar.gz \
+        "https://github.com/pgpartman/pg_partman/archive/refs/tags/v${PG_PARTMAN_VERSION}.tar.gz"; \
+    echo "${PG_PARTMAN_SHA256}  pg_partman.tar.gz" | sha256sum -c -; \
+    tar -xzf pg_partman.tar.gz; \
+    make -C "pg_partman-${PG_PARTMAN_VERSION}" USE_PGXS=1 install; \
+    # Clean build artifacts
+    rm -rf /tmp/seams-build /var/lib/apt/lists/*

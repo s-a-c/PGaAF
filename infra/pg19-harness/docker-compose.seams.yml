@@ -1,0 +1,21 @@
+services:
+  pg19-seams:
+    image: ${PGAAF_PG19_SEAMS_IMAGE:-pgaaf/postgres19-seams:19.0-wave1}
+    container_name: pgaaf-pg19-seams
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGAAF_PG_PASSWORD:-pgaaf_test_pw}
+      POSTGRES_DB: postgres
+    ports:
+      - "${PGAAF_SEAMS_PORT:-55434}:5432"
+    volumes:
+      - ./init-primary-seams.sh:/docker-entrypoint-initdb.d/01-seams.sh:ro
+      - pg19_seams_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg19_seams_data:

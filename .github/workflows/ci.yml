@@ -85,3 +85,42 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+
+  optional-seams-lane:
+    name: Optional Adapter Seams (S-1014 Gate 4 & Gate 5)
+    runs-on: ubuntu-latest
+    env:
+      PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+      PGAAF_PG19_SEAMS_IMAGE: pgaaf/postgres19-seams:19.0-wave1
+      PGAAF_SEAMS_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55434/postgres
+      PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
+      PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
+      PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Core PG 19 base image + Layered Seams image
+        run: |
+          docker build -f infra/pg19-harness/Dockerfile.pg19 \
+            -t "${PGAAF_PG19_IMAGE}" \
+            infra/pg19-harness
+          docker build -f infra/pg19-harness/Dockerfile.pg19-seams \
+            --build-arg "PGAAF_BASE_IMAGE=${PGAAF_PG19_IMAGE}" \
+            -t "${PGAAF_PG19_SEAMS_IMAGE}" \
+            infra/pg19-harness
+
+      - name: Start PG 19 Optional Seams container
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
+
+      - name: Run Wave 1 Optional Seams Gate 4 & Gate 5 Falsifiers
+        run: |
+          cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1 --nocapture
+
+      - name: Tear down PG 19 Optional Seams container
+        if: always()
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v
