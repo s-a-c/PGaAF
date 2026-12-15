@@ -29,6 +29,8 @@ jobs:
           cargo clippy --all-targets -- -D warnings
           cargo test --lib --bins
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/ledgerdesk/forma.toml --out forma/dist --rust-out crates/decisions/ledgerdesk/src/generated/mod.rs --sql-bundle-out sql/kernel/03_ledgerdesk_reference.sql
+          cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/atelier/forma.toml --out forma/dist --rust-out crates/decisions/atelier/src/generated/mod.rs --sql-bundle-out sql/kernel/04_atelier_app.sql
+          cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/b3zl/forma.toml --out forma/dist --rust-out crates/decisions/b3zl/src/generated/mod.rs --sql-bundle-out sql/kernel/05_b3zl_app.sql
           cargo test --package pgaaf-conformance --test static_dag_and_purity
 
       - name: Supply-chain and License Audit (cargo-deny headless)
@@ -66,6 +68,10 @@ jobs:
       - name: Run Wave 3 Surface Conformance Matrix (0322 + 0519)
         run: |
           cargo test --package pgaaf-conformance --test wave3_surfaces -- --test-threads=1 --nocapture
+
+      - name: Run Wave 4 Consumer Apps Conformance Matrix (0522)
+        run: |
+          cargo test --package pgaaf-conformance --test wave4_consumer_apps -- --test-threads=1 --nocapture
 
       - name: Tear down PG 19 Harness
         if: always()

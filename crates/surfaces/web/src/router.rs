@@ -127,37 +127,11 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
         .into_response()
 }
 
-fn has_no_required_args(args: &str) -> bool {
-    parse_operation_args(args).is_empty()
-}
-
 fn find_default_list_query<'a>(
     envelope: &'a DiscoveryEnvelope,
     schema: &str,
 ) -> Option<&'a DiscoveredOperation> {
-    envelope
-        .operations
-        .iter()
-        .find(|op| {
-            op.schema == schema
-                && op.primitive == "query"
-                && (!op.is_resource || op.resource_key_columns.is_empty())
-                && has_no_required_args(&op.args)
-        })
-        .or_else(|| {
-            envelope.operations.iter().find(|op| {
-                op.schema == schema
-                    && op.primitive == "query"
-                    && has_no_required_args(&op.args)
-            })
-        })
-        .or_else(|| {
-            envelope.operations.iter().find(|op| {
-                op.schema == schema
-                    && op.primitive == "query"
-                    && (!op.is_resource || op.resource_key_columns.is_empty())
-            })
-        })
+    envelope.default_list_query(schema)
 }
 
 async fn handle_web_app(

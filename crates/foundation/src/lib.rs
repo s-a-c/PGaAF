@@ -103,6 +103,40 @@ pub struct DiscoveryEnvelope {
     pub error_catalog: Vec<ErrorCatalogEntry>,
 }
 
+impl DiscoveryEnvelope {
+    /// Selects the default list query for `schema`, preferring zero-argument non-resource
+    /// queries first, then any zero-argument query, then any non-resource query.
+    pub fn default_list_query(&self, schema: &str) -> Option<&DiscoveredOperation> {
+        let has_no_args = |args: &str| {
+            let trimmed = args.trim();
+            let inner = trimmed.strip_prefix('(').unwrap_or(trimmed);
+            let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
+            inner.is_empty()
+        };
+
+        self.operations
+            .iter()
+            .find(|op| {
+                op.schema == schema
+                    && op.primitive == "query"
+                    && (!op.is_resource || op.resource_key_columns.is_empty())
+                    && has_no_args(&op.args)
+            })
+            .or_else(|| {
+                self.operations.iter().find(|op| {
+                    op.schema == schema && op.primitive == "query" && has_no_args(&op.args)
+                })
+            })
+            .or_else(|| {
+                self.operations.iter().find(|op| {
+                    op.schema == schema
+                        && op.primitive == "query"
+                        && (!op.is_resource || op.resource_key_columns.is_empty())
+                })
+            })
+    }
+}
+
 /// Fail-closed redacted fallback error when a SQLSTATE is absent from `runtime.error_catalog` (`0507` §4.6).
 pub fn fallback_redacted_error(correlation_id: impl Into<String>) -> ProblemDetails {
     let cid = correlation_id.into();
@@ -613,5 +647,42 @@ mod tests {
         );
         // Stream must terminate right after Revoked.
         assert!(stream.next().await.is_none());
+    }
+
+    #[test]
+    fn default_list_query_prefers_zero_arg_non_resource_over_alphabetically_earlier_param_query() {
+        let make_op = |contract_id: &str, args: &str, is_resource: bool| DiscoveredOperation {
+            contract_id: contract_id.to_string(),
+            schema: "catalog".to_string(),
+            proc: contract_id.split('.').nth(1).unwrap_or(contract_id).to_string(),
+            primitive: "query".to_string(),
+            summary: String::new(),
+            args: args.to_string(),
+            returns: "table".to_string(),
+            idempotent: true,
+            read_only: true,
+            is_resource,
+            resource_key_columns: if is_resource { vec!["id".to_string()] } else { vec![] },
+            is_task: false,
+            mcp_tier: "core".to_string(),
+        };
+
+        let env = DiscoveryEnvelope {
+            schema_version: "3.2".to_string(),
+            surface: "web".to_string(),
+            policy_epoch: 1,
+            operations: vec![
+                make_op("catalog.get_by_filter", "(tag text)", false),
+                make_op("catalog.get_item", "(item_id uuid)", true),
+                make_op("catalog.list_items", "()", false),
+            ],
+            error_catalog: vec![],
+        };
+
+        assert_eq!(
+            env.default_list_query("catalog").map(|op| op.contract_id.as_str()),
+            Some("catalog.list_items")
+        );
+        assert!(env.default_list_query("missing").is_none());
     }
 }

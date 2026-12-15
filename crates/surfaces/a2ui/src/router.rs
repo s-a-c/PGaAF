@@ -91,42 +91,12 @@ struct A2uiStreamQuery {
     schema: Option<String>,
 }
 
-fn has_no_required_args(args: &str) -> bool {
-    let inner = args
-        .trim()
-        .strip_prefix('(')
-        .unwrap_or(args.trim());
-    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
-    inner.is_empty()
-}
-
 fn find_default_list_query(discovery: &DiscoveryEnvelope, schema: &str) -> Option<String> {
     if schema == "desk" {
         return Some(LIST_WORK_ITEMS_CONTRACT.to_string());
     }
     discovery
-        .operations
-        .iter()
-        .find(|op| {
-            op.schema == schema
-                && op.primitive == "query"
-                && (!op.is_resource || op.resource_key_columns.is_empty())
-                && has_no_required_args(&op.args)
-        })
-        .or_else(|| {
-            discovery.operations.iter().find(|op| {
-                op.schema == schema
-                    && op.primitive == "query"
-                    && has_no_required_args(&op.args)
-            })
-        })
-        .or_else(|| {
-            discovery.operations.iter().find(|op| {
-                op.schema == schema
-                    && op.primitive == "query"
-                    && (!op.is_resource || op.resource_key_columns.is_empty())
-            })
-        })
+        .default_list_query(schema)
         .map(|op| op.contract_id.clone())
 }
 

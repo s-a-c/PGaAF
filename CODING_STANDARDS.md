@@ -6,6 +6,7 @@ Mechanical invariants (`A1`–`A8`, `#![forbid(unsafe_code)]`, `cargo-deny`, `cl
 
 - **`watch::Sender::send_replace` over `send`:** Whenever a `tokio::sync::watch` channel drops its initial receiver, use `send_replace` and short-circuit terminal states before awaiting so late subscribers never hang.
 - **Exact `policy_epoch` on long-lived streams:** SSE and WebSocket handlers must match `event.policy_epoch == auth.policy_epoch` (never `>=`) and subscribe to policy-eviction signals to close revoked connections immediately.
+- **Per-subscriber contract filtering on multiplexed streams:** Never return an unfiltered shared `broadcast::Receiver` from `subscribe_events` (including `"all"`). Scope each subscriber to `(tenant_id, app_instance_id)` and the caller's `FORCE RLS`-visible contract set, and terminate the forwarder on receiver drop or policy-epoch eviction.
 - **Concurrent multiplexed proxies:** Any `stdio` or stream JSON-RPC proxy (such as `pgaaf mcp serve --stdio`) must dispatch requests concurrently so cancellation or status calls never stall behind long-running awaits.
 
 ## 2. CLI & Transport Hygiene

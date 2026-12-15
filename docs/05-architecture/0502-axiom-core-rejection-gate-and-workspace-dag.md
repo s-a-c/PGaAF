@@ -280,7 +280,7 @@ One root `Cargo.toml`, one `Cargo.lock`, and one workspace-wide `deny.toml` gove
 | `crates/foundation` | `discover_surface()` wire contracts, presentation model, wire re-exports | `core-axioms` | Yes | No |
 | `crates/surfaces/*` (headless) | Wave 1 (`cli`, `http`, `mcp`), Wave 2 (`tui`, `web`), Wave 3 (`a2ui`, `rex`) | `foundation` | Yes | No |
 | `crates/surfaces/desktop-slint` | Wave 3 Slint desktop GUI adapter + isolated `pgaaf-desktop` binary (`0519` §4.5) | `foundation` | No (`members` only, GUI CI lane) | No |
-| `crates/bin/gateway` | HTTP/SSE/MCP server binary connecting `strata` + `decisions/*` + `foundation` + server surfaces | `strata`, `decisions/*`, `foundation`, server surfaces | Yes | Transitive via `strata` |
+| `crates/bin/gateway` | HTTP/SSE/MCP server binary connecting `strata` + `decisions/*` + `forma` (in-memory IR compile/lint per `0522` §4.4) + `foundation` + server surfaces | `strata`, `decisions/*`, `forma`, `foundation`, server surfaces | Yes | Transitive via `strata` |
 | `crates/bin/cli` | CLI, TUI, and Rex client binary calling gateway via OAuth 2.1 Bearer | `foundation`, `surfaces/cli`, `surfaces/tui`, `surfaces/rex` | Yes | No |
 | `crates/bin/dba-ops` | Direct PG 19 operator bootstrap and maintenance (`sslmode=verify-full`, mTLS `cert` + `SYSTEM_USER`) | `strata`, `forma`, `core-axioms` | Yes | Transitive via `strata` |
 | `crates/conformance` | Tier 1 and Tier 2 live PG 19 and `cargo metadata` falsification suite | All headless library crates | Yes | Yes (test bypass checks only) |
