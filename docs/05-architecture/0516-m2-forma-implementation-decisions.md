@@ -134,4 +134,5 @@ None.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md)
+- Next: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

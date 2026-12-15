@@ -1,12 +1,12 @@
 ---
-type: architecture
-title: Milestone M5 Wave 3 Implementation Seam Decisions
 description: Ratified S-1012 decisions for schema 3.2 discovery, A2UI gateway mounting, Rex env scrubbing, Slint Skia defaults, and desktop client structure.
+provenance: mixed
+related: [docs/0501, docs/0502, docs/0322, docs/0518, docs/0598]
+status: ratified
 tags: [architecture, wave3, slint, a2ui, rex, wire-contracts, s-1012]
 timestamp: 2026-12-15
-provenance: mixed
-status: ratified
-related: [docs/0501, docs/0502, docs/0322, docs/0518, docs/0598]
+title: Milestone M5 Wave 3 Implementation Seam Decisions
+type: architecture
 ---
 
 # Milestone M5 Wave 3 Implementation Seam Decisions
@@ -20,11 +20,11 @@ related: [docs/0501, docs/0502, docs/0322, docs/0518, docs/0598]
 - [2. Terms](#2-terms)
 - [3. Why](#3-why)
 - [4. Locked Decisions](#4-locked-decisions)
-  - [4.1. Wave 3 Surface Visibility and Schema 3.2 Discovery (q1)](#41-wave-3-surface-visibility-and-schema-32-discovery-q1)
-  - [4.2. A2UI v1.0 Deep-Module Gateway Router (q2)](#42-a2ui-v10-deep-module-gateway-router-q2)
-  - [4.3. Rex CLI Wiring and Pre-Runtime Env Scrubbing (q3)](#43-rex-cli-wiring-and-pre-runtime-env-scrubbing-q3)
-  - [4.4. Slint Unconditional Skia Renderer and License Isolation (q4)](#44-slint-unconditional-skia-renderer-and-license-isolation-q4)
-  - [4.5. Self-Contained desktop-slint Client and Binary Target (q5)](#45-self-contained-desktop-slint-client-and-binary-target-q5)
+  - [4.1. Wave 3 Surface Visibility and Schema 3.2 Discovery (Q1)](#41-wave-3-surface-visibility-and-schema-32-discovery-q1)
+  - [4.2. A2UI V1.0 Deep-Module Gateway Router (Q2)](#42-a2ui-v10-deep-module-gateway-router-q2)
+  - [4.3. Rex CLI Wiring and Pre-Runtime Env Scrubbing (Q3)](#43-rex-cli-wiring-and-pre-runtime-env-scrubbing-q3)
+  - [4.4. Slint Unconditional Skia Renderer and License Isolation (Q4)](#44-slint-unconditional-skia-renderer-and-license-isolation-q4)
+  - [4.5. Self-Contained Desktop-Slint Client and Binary Target (Q5)](#45-self-contained-desktop-slint-client-and-binary-target-q5)
 - [5. Verified Facts](#5-verified-facts)
 - [6. Risks](#6-risks)
 - [7. Deferred](#7-deferred)
@@ -50,7 +50,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 
 ## 4. Locked Decisions
 
-### 4.1. Wave 3 Surface Visibility and Schema 3.2 Discovery (q1)
+### 4.1. Wave 3 Surface Visibility and Schema 3.2 Discovery (Q1)
 
 **Decision:** **Option A — Add `"desktop-slint"`, `"a2ui"`, and `"rex"` to `surface_visibility` in `forma/ledgerdesk/models/work_item.toml` and `sql/kernel/02_runtime_schema.sql`, bump `schema_version` to `'3.2'`, and regenerate `forma/dist/*` and `sql/kernel/03_ledgerdesk_reference.sql`.**
 
@@ -64,7 +64,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 - **Why B lost:** Weakens per-surface visibility filtering and diverges from `0322` §5 minor version `3.2`.
 - **Why C lost:** Introduces a naming mismatch between SQL catalog rows and crate surface identifiers.
 
-### 4.2. A2UI v1.0 Deep-Module Gateway Router (q2)
+### 4.2. A2UI V1.0 Deep-Module Gateway Router (Q2)
 
 **Decision:** **Option A — Implement `crates/surfaces/a2ui` as a deep module with a pure v1.0 frame codec/emitter. Mount `build_a2ui_router(A2uiSurfaceState)` in `crates/bin/gateway` for `/v3/a2ui/stream` SSE and `POST /v3/a2ui/action`.**
 
@@ -78,7 +78,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 - **Why B lost:** Leaves `pgaaf-surface-a2ui` unwired in `crates/bin/gateway`.
 - **Why C lost:** Creates a shallow surface crate, conflicting with `0518` `q4`.
 
-### 4.3. Rex CLI Wiring and Pre-Runtime Env Scrubbing (q3)
+### 4.3. Rex CLI Wiring and Pre-Runtime Env Scrubbing (Q3)
 
 **Decision:** **Option A — Wire `pgaaf rex emit-lua` and OSC 7501 hooks in `crates/bin/cli`, and enforce `Command::env_remove(...)` on every child command. Switch `crates/surfaces/rex` to `#![deny(unsafe_code)]` with one audited pre-runtime `scrub_process_env()` called before Tokio starts.**
 
@@ -92,9 +92,9 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 - **Why B lost:** Leaves `OSC7577_TOKEN` and `PGAAF_OAUTH_BEARER` readable inside the parent process environment.
 - **Why C lost:** Omits the `0322` §4.2 `pgaaf rex emit-lua` operator command.
 
-### 4.4. Slint Unconditional Skia Renderer and License Isolation (q4)
+### 4.4. Slint Unconditional Skia Renderer and License Isolation (Q4)
 
-**Decision:** **Option B — Enable `backend-winit`, `renderer-skia`, `renderer-software`, `wayland`, `x11`, and `fontconfig` unconditionally in `crates/surfaces/desktop-slint` default features and `gui-slint-lane` CI, isolating all Slint licenses strictly via `[[licenses.exceptions]]` in `deny.toml`.**
+**Decision:** **Option B — Enable `std`, `backend-winit`, `renderer-skia`, `renderer-software`, `accessibility`, and `compat-1-2` (with direct `skia-safe` `textlayout` unification) unconditionally in `crates/surfaces/desktop-slint` and `gui-slint-lane` CI, isolating all Slint licenses strictly via `[[licenses.exceptions]]` in `deny.toml`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 - **Why A lost:** Leaves `renderer-skia` unexercised by default in `gui-slint-lane`.
 - **Why C lost:** Produces a non-runnable desktop crate without `backend-winit`.
 
-### 4.5. Self-Contained desktop-slint Client and Binary Target (q5)
+### 4.5. Self-Contained Desktop-Slint Client and Binary Target (Q5)
 
 **Decision:** **Option A — Keep `crates/surfaces/desktop-slint` self-contained outside `default-members` with `.slint` UI (including `AboutSlint`), pure `DesktopState`, async `DesktopClient` (`reqwest` HTTP/SSE + Bearer + `(TLI, LSN)`), `i-slint-backend-testing` mock-time tests, and an optional `pgaaf-desktop` binary target.**
 
@@ -124,7 +124,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 
 - `Cargo.toml` keeps `pgaaf-surface-a2ui` and `pgaaf-surface-rex` inside `default-members`, while excluding `pgaaf-surface-desktop-slint` (`A8`).
 - `Cargo.lock` already includes `base64`, `sha2`, `zeroize`, `axum`, `reqwest`, and `futures-util`.
-- `deny.toml` already defines `[[licenses.exceptions]]` for `slint`, `slint-build`, and `i-slint-core` without adding GPL or Slint licenses to global `[licenses] allow`.
+- `deny.toml` defines 14 `[[licenses.exceptions]]` entries across 11 Slint crates plus `clipboard-win`, `error-code`, and `libfuzzer-sys` without adding GPL or Slint licenses to global `[licenses] allow`.
 
 ## 6. Risks
 
@@ -143,4 +143,5 @@ None.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md)
+- Next: [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -118,7 +118,7 @@ Milestone `M0` locked the eight axioms (`A1`–`A8`), the `Gather-Decide-Commit`
 
 ### 4.5. Native PG 19 Feature Target, Partitioned Ledger Triggers, and Idempotency Boundary DDL (q5)
 
-**Decision:** **Option A — Emit verified PG 19.0 primitives directly (`ON CONFLICT DO SELECT`, `base64url`, `error_on_null()`, `VIRTUAL` generated columns, `WITHOUT OVERLAPS`, `FOREIGN KEY ... PERIOD`, `BEGIN ATOMIC`, and `REPACK (CONCURRENTLY)` in `dba-ops`). Generate `runtime.ensure_ledger_partition()` attaching `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` on every leaf partition (`0514` §5, `0515` §4.2). Probe the 7-day rolling partition window inside `Commit` before `ON CONFLICT DO SELECT` on `runtime.command_idempotency`.**
+**Decision:** **Option A — Emit verified PG 19.0 primitives directly (`ON CONFLICT DO SELECT`, `base64url`, `error_on_null()`, `VIRTUAL` generated columns, `WITHOUT OVERLAPS`, `BEGIN ATOMIC`, and `REPACK (CONCURRENTLY)` in `dba-ops`; `FOREIGN KEY ... PERIOD` deferred per `0520` §4.4). Generate `runtime.ensure_ledger_partition()` attaching `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` on every leaf partition (`0514` §5, `0515` §4.2). Probe the 7-day rolling UTC `bucket_day` partition window inside `Commit` before `ON CONFLICT DO SELECT` on `runtime.command_idempotency` (`0516` §4.1).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -152,14 +152,16 @@ pg_type = "text"
 check = "length(trim(VALUE)) BETWEEN 1 AND 200"
 
 [entities.work_item]
-primary_key = ["tenant_id", "work_item_id"]
-ledger_partition = "monthly"
+aggregate_head = true
 columns = [
-  { name = "tenant_id", type = "uuid" },
-  { name = "work_item_id", type = "uuid" },
   { name = "title", domain = "desk.work_title" },
-  { name = "ledger_seq", type = "bigint", default = "0" }
+  { name = "status", type = "text", default = "'open'" },
+  { name = "assignee", type = "text", default = "''" }
 ]
+
+[entities.work_item.ledger]
+table_name = "work_item_fact"
+partition_interval = "yearly"
 
 [commands.create_work_item]
 summary = "Create a work item with strict NOT NULL invariants."
@@ -246,9 +248,15 @@ pub const FORMA_IR_SHA256: &str = "<64-hex>";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemSlice {
     pub tenant_id: pgaaf_core_axioms::TenantId,
-    pub work_item_id: uuid::Uuid,
+    pub app_instance_id: pgaaf_core_axioms::AppInstanceId,
+    pub internal_id: i64,
+    pub public_id: uuid::Uuid,
     pub title: String,
+    pub status: String,
+    pub assignee: String,
+    pub priority: i16,
     pub ledger_seq: i64,
+    pub created_by: pgaaf_core_axioms::PrincipalId,
 }
 ```
 
@@ -327,8 +335,8 @@ Mandatory protocol rules:
 
 ### 6.5. Partitioned A3 Ledger Triggers, Idempotency Boundary DDL, and Apply Contract
 
-1. **Per-leaf `A3` immutability triggers (`0319` §5.2, `0514` §5, `0515` §4.2):** Parent-targeted DML on partitioned ledgers does not fire statement-level `BEFORE UPDATE OR DELETE` triggers on leaf partitions, and PostgreSQL does not clone `FOR EACH STATEMENT` triggers onto child partitions. `Forma` generates `runtime.ensure_ledger_partition(p_parent regclass, p_from timestamptz, p_to timestamptz)` which creates the range partition AND attaches `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` directly on the new leaf partition. (M2 codegen MUST also incorporate the dual `BIGINT` identity PK + `pg_catalog.uuidv7()` external ID contract in `0515` §4.6 and the composite `(tenant_id, app_instance_id)` `FORCE RLS` + subscription quota contract in `0515` §4.7.)
-2. **Idempotency 7-day rolling probe (`0504` §8):** Because `runtime.command_idempotency` partitions by `created_at`, generated `Commit` routines first probe `(tenant_id, aggregate_key, idempotency_key)` with `created_at >= clock_timestamp() - interval '7 days'`. If a row exists across a midnight partition boundary, `Commit` compares `request_sha256` (returning the stored receipt or raising `P0010`) before executing `INSERT ... ON CONFLICT DO SELECT` into the current partition.
+1. **Per-leaf `A3` immutability triggers (`0319` §5.2, `0514` §5, `0515` §4.2):** Parent-targeted DML on partitioned ledgers does not fire statement-level `BEFORE UPDATE OR DELETE` triggers on leaf partitions, and PostgreSQL does not clone `FOR EACH STATEMENT` triggers onto child partitions. `Forma` invokes `runtime.ensure_ledger_partition(p_parent regclass, p_leaf_schema text, p_leaf_table text, p_from timestamptz, p_to timestamptz)` which creates the range partition AND attaches `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` with `ENABLE ALWAYS TRIGGER` directly on the new leaf partition. (M2 codegen also incorporates the dual `BIGINT` identity PK + `pg_catalog.uuidv7()` external ID contract in `0515` §4.6 and the composite `(tenant_id, app_instance_id)` `FORCE RLS` + subscription quota contract in `0515` §4.7.)
+2. **Idempotency 7-day rolling probe (`0504` §8, `0516` §4.1):** Because `runtime.command_idempotency` partitions by UTC `bucket_day`, generated `Commit` routines first probe `(tenant_id, app_instance_id, aggregate_key, idempotency_key)` with `bucket_day >= v_today - 7`. If a row exists across a midnight partition boundary, `Commit` compares `request_sha256` (returning the stored receipt or raising `P0010`) before executing `INSERT ... ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day) DO SELECT` into the current partition.
 3. **Migration ledger (`runtime.schema_migrations`):** `crates/bin/dba-ops migrate apply` records every applied `FormaPackage` in an append-only `NOT NULL` table owned by `pgaaf_migration_owner`:
 
 ```sql

@@ -66,7 +66,7 @@ Auditing Wave 1 code against [0513-wave2-hypermedia-web-ui-and-ratatui-tui.md](0
 
 ### 4.2. Domain Event Fan-Out for desk.create_work_item (q2)
 
-**Decision:** **Option A — Emit `pg_notify('pgaaf_work_item_created', ...)` in `crates/forma/src/codegen_sql.rs`, regenerate `sql/kernel/03_ledgerdesk_reference.sql` and `forma/dist/*`, add `LISTEN pgaaf_work_item_created` to `PolicyEpochCoordinator` in `crates/strata`, and bump `runtime.discover_surface` `schema_version` to `3.1`.**
+**Decision:** **Option A — Emit `pg_notify('pgaaf_work_item_created', ...)` in `crates/forma/src/codegen_sql.rs`, regenerate `sql/kernel/03_ledgerdesk_reference.sql` and `forma/dist/*`, add `LISTEN pgaaf_work_item_created` to `PolicyEpochCoordinator` in `crates/strata`, and bump `runtime.discover_surface` `schema_version` to `3.1` (subsequently bumped to `3.2` in `0519` §4.1).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -139,4 +139,5 @@ None. All five `S-1011` implementation seams are locked for Milestone `M4` execu
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md)
+- Next: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -2,7 +2,10 @@
 
 use async_trait::async_trait;
 use futures_util::Stream;
-use pgaaf_core_axioms::{AppInstanceId, CausalToken, IdempotencyKey, PgLsn, PrincipalId, TenantId};
+pub use pgaaf_core_axioms::{
+    AppInstanceId, CausalToken, IdempotencyKey, LsnError, PgLsn, PrincipalId, ReadRoute, TenantId,
+    Uuid,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::fmt;

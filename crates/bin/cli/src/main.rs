@@ -33,8 +33,12 @@ struct Cli {
     state_dir: Option<PathBuf>,
 
     /// Explicit causal token override (<tli>:<HEX>/<HEX>)
-    #[arg(long)]
+    #[arg(long, alias = "after-token", global = true)]
     causal_token: Option<String>,
+
+    /// Disable automatic X-Pg-After-Token causal propagation on reads
+    #[arg(long, global = true)]
+    no_causal: bool,
 
     /// Output format
     #[arg(long, alias = "format", global = true, value_enum, default_value_t = CliFormat::Json)]
@@ -124,6 +128,11 @@ enum SurfaceAction {
         #[arg(long, default_value = "all")]
         tier: String,
     },
+    /// Refresh the local cached CLI discovery envelope under state_dir/surface.json
+    Refresh {
+        #[arg(long, default_value = "all")]
+        tier: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -183,11 +192,12 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
 
     let client = reqwest::Client::new();
     let base = cli.gateway.trim_end_matches('/');
-    let cache_path = cli
+    let state_dir = cli
         .state_dir
         .clone()
-        .unwrap_or_else(|| PathBuf::from(".pgaaf-state"))
-        .join("causal.json");
+        .unwrap_or_else(|| PathBuf::from(".pgaaf-state"));
+    let cache_path = state_dir.join("causal.json");
+    let surface_cache_path = state_dir.join("surface.json");
 
     match cli.command {
         Commands::Surface {
@@ -200,6 +210,46 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
             }
             match req.send().await {
                 Ok(resp) => handle_json_response(resp, cli.output.into(), None, &cli.profile).await,
+                Err(err) => {
+                    eprintln!("gateway request failed: {err}");
+                    ExitCode::from(69)
+                }
+            }
+        }
+        Commands::Surface {
+            action: SurfaceAction::Refresh { tier },
+        } => {
+            let url = format!("{base}/v3/surface?surface=cli&tier={tier}");
+            let mut req = client.get(&url);
+            if let Some(tok) = &bearer {
+                req = req.bearer_auth(tok);
+            }
+            match req.send().await {
+                Ok(resp) => {
+                    if !resp.status().is_success() {
+                        return handle_problem_response(resp).await.0;
+                    }
+                    let text = resp.text().await.unwrap_or_default();
+                    let val: Value = match serde_json::from_str(&text) {
+                        Ok(v) => v,
+                        Err(err) => {
+                            eprintln!("invalid discovery envelope: {err}");
+                            return ExitCode::from(70);
+                        }
+                    };
+                    if let Some(parent) = surface_cache_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if let Err(err) = std::fs::write(&surface_cache_path, &text) {
+                        eprintln!(
+                            "failed to write {}: {err}",
+                            surface_cache_path.display()
+                        );
+                        return ExitCode::from(73);
+                    }
+                    println!("{}", render_output(&val, cli.output.into()));
+                    ExitCode::SUCCESS
+                }
                 Err(err) => {
                     eprintln!("gateway request failed: {err}");
                     ExitCode::from(69)
@@ -221,6 +271,7 @@ async fn async_main(cli: Cli, hygiene: RexSecretHygiene) -> ExitCode {
                 cli.output.into(),
                 &cli.profile,
                 cli.causal_token.as_deref(),
+                cli.no_causal,
                 &cache_path,
                 &contract_id,
                 args,
@@ -413,6 +464,7 @@ async fn run_contract(
     output_format: OutputFormat,
     profile: &str,
     causal_token_override: Option<&str>,
+    no_causal: bool,
     cache_path: &PathBuf,
     contract_id: &str,
     args: Vec<String>,
@@ -514,12 +566,16 @@ async fn run_contract(
                 req = req.query(&pairs);
             }
         }
-        let causal = causal_token_override.map(str::to_owned).or_else(|| {
-            CausalTokenCache::load(cache_path)
-                .ok()
-                .and_then(|c| c.get(profile))
-                .map(format_causal_token_header)
-        });
+        let causal = if no_causal {
+            None
+        } else {
+            causal_token_override.map(str::to_owned).or_else(|| {
+                CausalTokenCache::load(cache_path)
+                    .ok()
+                    .and_then(|c| c.get(profile))
+                    .map(format_causal_token_header)
+            })
+        };
         if let Some(ct) = causal {
             req = req.header(AFTER_TOKEN_HEADER, ct);
         }

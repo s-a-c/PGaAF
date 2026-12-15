@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use clap::{Arg, Command};
-use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{
     DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope, format_causal_token_header,
     parse_causal_token_header,
@@ -244,7 +244,7 @@ fn scalar_display(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pgaaf_core_axioms::PgLsn;
+    use pgaaf_foundation::PgLsn;
     use pgaaf_foundation::DiscoveredOperation;
     use serde_json::json;
 

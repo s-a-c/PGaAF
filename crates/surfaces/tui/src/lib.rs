@@ -23,7 +23,7 @@ pub fn accepts_envelope(env: &SurfaceEnvelope) -> bool {
 mod tests {
     use super::*;
     use crate::client::SseLineParser;
-    use pgaaf_core_axioms::{CausalToken, PgLsn};
+    use pgaaf_foundation::{CausalToken, PgLsn};
     use ratatui::{Terminal, backend::TestBackend};
 
     fn buffer_text(terminal: &Terminal<TestBackend>) -> String {

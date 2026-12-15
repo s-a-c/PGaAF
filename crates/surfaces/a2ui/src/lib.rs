@@ -40,7 +40,7 @@ mod tests {
     use axum::body::{Body, Bytes, to_bytes};
     use axum::http::{Method, Request, StatusCode, header};
     use futures_util::StreamExt;
-    use pgaaf_core_axioms::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId};
+    use pgaaf_foundation::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId};
     use pgaaf_foundation::{
         AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CommandRequest, CommandResponse,
         DiscoveredOperation, DiscoveryEnvelope, EventNotification, IDEMPOTENCY_KEY_HEADER,

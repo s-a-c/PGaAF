@@ -125,10 +125,11 @@ cargo test --package pgaaf-conformance --test tier2_distributed -- --test-thread
 docker compose -f infra/pg19-harness/docker-compose.yml down -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs two jobs:
+GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
 
-- `a8-headless-ci`: runs clippy, static DAG/purity tests, `cargo-deny`, two-node PG 19 Compose boot, Tier 1, and Tier 2.
-- `gui-slint-lane`: runs `cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings` in isolation.
+- `a8-headless-ci`: runs clippy, per-surface crate tests (`pgaaf-forma`, `web`, `tui`, `a2ui`, `rex`), `forma check --drift`, `static_dag_and_purity`, headless `cargo-deny`, two-node PG 19 Compose boot, Tier 1, Tier 2, and Wave 1–3 surface conformance suites (`wave1_surfaces`, `wave2_surfaces`, `wave3_surfaces`).
+- `gui-slint-lane`: runs `cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings`, `cargo test --package pgaaf-surface-desktop-slint`, and workspace `cargo-deny` in isolation.
+- `optional-seams-lane`: builds `Dockerfile.pg19-seams`, boots `docker-compose.seams.yml`, and runs `optional_seams` Gate 4 and Gate 5 falsifiers.
 
 ## 7. Navigation
 

@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::Router;
 use futures_util::{StreamExt, stream};
-use pgaaf_core_axioms::IdempotencyKey;
+use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
     AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, ProblemDetails, QueryRequest,
     SurfaceBackend, SurfaceError, coalesce_event_stream,

@@ -200,7 +200,7 @@ Security rules enforced by `crates/bin/cli` and `crates/bin/gateway`:
 | --- | --- | --- | --- |
 | `/openapi.json` | `GET` | `Authorization: Bearer` | OpenAPI 3.1 JSON projected from caller-visible `discover_surface('http', 3, 'all')`. |
 | `/v3/surface` | `GET` | `Authorization: Bearer`, `If-None-Match` | Versioned `3.0` `Surface Discovery Envelope` + `ETag` + `X-Pg-Policy-Epoch`. |
-| `/v3/commands/{contract_id}` | `POST` | `Authorization`, `Idempotency-Key` (req), `traceparent` | Executes `Gather-Decide-Commit`. Returns `200 OK` (`202` for `is_task`), `X-Pg-Commit-Token: <tli>:<lsn>`, and `X-Pg-Policy-Epoch`. |
+| `/v3/commands/{contract_id}` | `POST` | `Authorization`, `Idempotency-Key` (req), `traceparent` | Executes `Gather-Decide-Commit`. Returns `201 CREATED` (`202 ACCEPTED` for `is_task`, `200 OK` on idempotent replay), `X-Pg-Commit-Token: <tli>:<lsn>`, and `X-Pg-Policy-Epoch`. |
 | `/v3/queries/{contract_id}` | `GET` | `Authorization`, `X-Pg-After-Token` (opt), `traceparent` | Routes standby `WAIT FOR LSN` (`0319`). Returns rows and `X-Pg-Observed-Token: <tli>:<lsn>`. |
 | `/v3/resources/{contract_id}/{key}` | `GET` | `Authorization`, `X-Pg-After-Token` (opt), `traceparent` | Derived `Resource` (`is_resource = true`) keyed lookup returning entity JSON and `X-Pg-Observed-Token`. |
 | `/v3/events/{contract_id}` | `GET` | `Authorization`, `Last-Event-ID` (opt) | SSE (`text/event-stream`) Plane 1 wakeups. Closes immediately on `principal_policy_epoch` increment. |
@@ -213,7 +213,7 @@ Error and causal rules:
 
 ### 6.3. Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery
 
-`crates/surfaces/mcp` (`rmcp`) exposes MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
+`crates/surfaces/mcp` implements a lean pure-Rust JSON-RPC 2.0 `McpServer` (`0517` §4.1; MCP Tasks protocol methods deferred per `0520` §8) exposing MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
 
 ```mermaid
 ---
@@ -266,28 +266,27 @@ Mandatory MCP `2026-07-28` rules:
 
 ### 6.4. LedgerDesk Minimal Reference Domain Schema
 
-`LedgerDesk` lives under `examples/ledgerdesk/` (`forma.toml` + `crates/decisions/ledgerdesk`) with zero `Atelier` or `B3ZL` coupling. It exercises every axiom (`A1`–`A8`) on live PG 19:
+`LedgerDesk` lives under `forma/ledgerdesk/` (`forma.toml` + `crates/decisions/ledgerdesk`) with zero `Atelier` or `B3ZL` coupling. It exercises every axiom (`A1`–`A8`) on live PG 19:
 
 | Component | Name | Specification | Axioms Proved |
 | --- | --- | --- | --- |
-| **Table** | `desk.work_item` | `(tenant_id, work_item_id)` PK, `title desk.work_title NOT NULL`, `status desk.work_status NOT NULL`, `assignee_id uuid NOT NULL`, `ledger_seq bigint NOT NULL`, `FORCE RLS` | `A1`, `A2`, `A3` |
-| **Table** | `desk.resource_reservation` | `PRIMARY KEY (tenant_id, resource_id, reserved_during WITHOUT OVERLAPS)` via `btree_gist 1.9`, `FORCE RLS` | `A1`, `A2`, `A8` |
-| **Ledger** | `desk.work_item_fact` | `PARTITION BY RANGE (recorded_at)`, per-leaf `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` triggers (`P0007`) | `A3` |
-| **Sidecar** | `migration_staging.work_item__priority` | 1:1 PK `NOT NULL` sidecar exercising four-phase expand, backfill, shadow swap, and rollback (`0508` §6.4) | `A3` |
-| **Command** | `desk.create_work_item` | `mcp_tier = 'core'`, `idempotent = true`, pure Rust `Decide` + `ON CONFLICT DO SELECT` | `A4`, `A5` |
-| **Command** | `desk.assign_work_item` | `mcp_tier = 'core'`, emits `OutboxIntent` (`notify_assignee`), derived `Task` linked to `desk.work_item_assigned` | `A4`, `A5` |
+| **Table** | `desk.work_item` | `(tenant_id, app_instance_id, id)` PK + unique `public_id`, `title desk.work_title NOT NULL`, `status text NOT NULL`, `assignee text NOT NULL`, `ledger_seq bigint NOT NULL`, `FORCE RLS` | `A1`, `A2`, `A3` |
+| **Table** | `desk.resource_reservation` | `PRIMARY KEY (tenant_id, app_instance_id, resource_id, valid_during WITHOUT OVERLAPS)` via `btree_gist 1.9`, `FORCE RLS` | `A1`, `A2`, `A8` |
+| **Ledger** | `desk.work_item_fact` | `PARTITION BY RANGE (occurred_at)`, per-leaf `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` triggers (`P0007`) | `A3` |
+| **Sidecar** | `migration_staging.work_item__priority` | 1:1 PK `NOT NULL` sidecar exercising four-phase expand, backfill, vertical extension, and rollback (`0508` §6.4) | `A3` |
+| **Command** | `desk.create_work_item` | `mcp_tier = 'core'`, `idempotent = true`, pure Rust `Decide` + `ON CONFLICT DO SELECT`, derived `Task` linked to `desk.work_item_created` | `A4`, `A5` |
+| **Command** | `desk.assign_work_item` | `mcp_tier = 'core'`, emits `OutboxIntent` (`ledgerdesk.work_item.assigned`), derived `Task` linked to `desk.work_item_assigned` | `A4`, `A5` |
 | **Command** | `desk.reserve_slot` | `mcp_tier = 'extended'`, proves `WITHOUT OVERLAPS` `23P01` rejection and `pgaaf_discover_tools` discovery | `A1`, `A5` |
 | **Query** | `desk.get_work_item` | `BEGIN ATOMIC`, `is_resource = true`, `resource_key_columns = '{work_item_id}'` (HTTP `/v3/resources/...`, MCP `resources/read`) | `A5`, `A6` |
 | **Query** | `desk.list_work_items` | `BEGIN ATOMIC`, `mcp_tier = 'core'`, proves standby `WAIT FOR LSN` Read-Your-Writes | `A5`, `A6` |
-| **Event** | `desk.work_item_assigned` | Compact `NOTIFY` wakeup (`< 8 KB`) streaming over SSE and evicted on `policy_epoch` bump | `A2`, `A6` |
+| **Events** | `desk.work_item_created`, `desk.work_item_assigned` | Compact `NOTIFY` wakeups (`< 8 KB`) streaming over SSE and evicted on `policy_epoch` bump | `A2`, `A6` |
 | **Policies** | `desk_viewer`, `desk_operator` | `desk_viewer` sees queries only. `desk_operator` sees commands and queries. Revoking `desk_operator` increments `policy_epoch`. | `A2`, `A5`, `A6` |
 
 ### 6.5. CLI Dynamic Dispatch and Deterministic Exit Codes
 
-`crates/bin/cli` (`pgaaf`) depends only on `crates/foundation` and `crates/surfaces/{cli,tui}` (`A7`).
+`crates/bin/cli` (`pgaaf`) depends only on `crates/foundation` and `crates/surfaces/{cli,tui,rex}` (`A7`).
 
-- **Static bootstrap commands:** `pgaaf auth {login,logout,status}`, `pgaaf surface {refresh,inspect}`, `pgaaf mcp serve --stdio`, `pgaaf config`.
-- **Dynamic domain commands:** Built at startup from the locally cached `discover_surface('cli', 3, 'all')` envelope (`pgaaf <schema> <proc> --<arg> <val>`), with `pgaaf run <contract_id> [--json <payload> | --input -]` as an explicit scripted fallback.
+- **Active commands (`0517` §4.2, `0520` §4.3):** `pgaaf surface {inspect,refresh}`, `pgaaf run <contract_id> [--arg k=v] [--json <payload>]`, `pgaaf mcp serve --stdio`, `pgaaf tui [--smoke]`, `pgaaf rex emit-lua`, with `--after-token`/`--causal-token` and `--no-causal` overrides. Interactive `pgaaf auth {login,logout,status}`, `pgaaf config`, OS `keyring`, and dynamic `<schema> <proc>` subcommands are deferred post-M5 (`0520` §8).
 - **Output and exit codes:** Default `--format json` when stdout is not a TTY and `--format table` on interactive TTYs. Exit `0` on success. Map every failure strictly to `runtime.error_catalog.cli_exit_code` (`64` usage/cursor, `65` data/validation/conflict, `66` not found, `70` redacted fallback, `75` retryable conflict/timeout, `77` auth/forbidden).
 
 ## 7. Verified Facts

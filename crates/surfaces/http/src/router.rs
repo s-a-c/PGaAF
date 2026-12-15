@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
-use pgaaf_core_axioms::IdempotencyKey;
+use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, COMMIT_TOKEN_HEADER, CoalescedEvent, CommandRequest,
     IDEMPOTENCY_KEY_HEADER, OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails,
@@ -155,6 +155,19 @@ async fn handle_command(
         }
     };
 
+    let is_task = state
+        .backend
+        .discover(&auth, "http", 3, "all")
+        .await
+        .ok()
+        .and_then(|env| {
+            env.operations
+                .into_iter()
+                .find(|op| op.contract_id == contract_id)
+                .map(|op| op.is_task)
+        })
+        .unwrap_or(false);
+
     let req = CommandRequest {
         contract_id,
         idempotency_key: IdempotencyKey(idem_key.to_string()),
@@ -164,6 +177,8 @@ async fn handle_command(
         Ok(res) => {
             let status = if res.replayed {
                 StatusCode::OK
+            } else if is_task {
+                StatusCode::ACCEPTED
             } else {
                 StatusCode::CREATED
             };

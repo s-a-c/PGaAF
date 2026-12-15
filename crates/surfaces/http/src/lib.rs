@@ -26,7 +26,7 @@ mod tests {
     use async_trait::async_trait;
     use axum::body::Body;
     use axum::http::{HeaderMap, Request, StatusCode, header};
-    use pgaaf_core_axioms::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId, Uuid};
+    use pgaaf_foundation::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId, Uuid};
     use pgaaf_foundation::{
         AuthContext, COMMIT_TOKEN_HEADER, CommandRequest, CommandResponse, DiscoveredOperation,
         DiscoveryEnvelope, EventNotification, IDEMPOTENCY_KEY_HEADER, QueryRequest, QueryResponse,
@@ -220,7 +220,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(cmd_resp.status(), StatusCode::CREATED);
+        assert_eq!(cmd_resp.status(), StatusCode::ACCEPTED);
         assert_eq!(
             cmd_resp.headers().get(COMMIT_TOKEN_HEADER).unwrap(),
             "1:0/1A2B3C40"

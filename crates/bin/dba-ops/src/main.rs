@@ -32,8 +32,11 @@ async fn main() -> ExitCode {
         }
         [a, rest @ ..] if a == "backfill" => cmd_backfill(rest).await,
         [a, rest @ ..] if a == "repack" => cmd_repack(rest).await,
+        [a, b, rest @ ..] if a == "idempotency" && b == "ensure-partitions" => {
+            cmd_idempotency_ensure_partitions(rest).await
+        }
         _ => Err(
-            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ>"
+            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
                 .to_string(),
         ),
     };
@@ -273,5 +276,72 @@ async fn cmd_outbox_op(args: &[String], func_name: &str) -> Result<String, Strin
         Err(format!(
             "outbox_seq={seq} not found in dead_letter state for {func_name}"
         ))
+    }
+}
+
+fn parse_days_ahead(args: &[String]) -> Result<i32, String> {
+    match flag_value(args, "--days-ahead") {
+        Some(raw) => {
+            let n: i32 = raw
+                .parse()
+                .map_err(|e| format!("invalid --days-ahead `{raw}`: {e}"))?;
+            if !(0..=365).contains(&n) {
+                return Err(format!("--days-ahead must be between 0 and 365, got {n}"));
+            }
+            Ok(n)
+        }
+        None => Ok(14),
+    }
+}
+
+async fn cmd_idempotency_ensure_partitions(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let days_ahead = parse_days_ahead(args)?;
+
+    let client = connect_checked(&dsn).await?;
+    client
+        .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
+        .await
+        .map_err(|e| format!("begin failed: {e}"))?;
+
+    for offset in 0..=days_ahead {
+        if let Err(e) = client
+            .execute(
+                "SELECT runtime.ensure_idempotency_partition(((pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date + $1::integer))",
+                &[&offset],
+            )
+            .await
+        {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!(
+                "ensure_idempotency_partition(offset={offset}) failed: {e}"
+            ));
+        }
+    }
+
+    client
+        .batch_execute("COMMIT;")
+        .await
+        .map_err(|e| format!("commit failed: {e}"))?;
+
+    Ok(format!(
+        "dba-ops idempotency ensure-partitions ok: provisioned {} UTC day partition(s) (0..={days_ahead})",
+        days_ahead + 1
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_days_ahead_defaults_and_bounds() {
+        assert_eq!(parse_days_ahead(&[]).unwrap(), 14);
+        assert_eq!(
+            parse_days_ahead(&["--days-ahead".to_string(), "30".to_string()]).unwrap(),
+            30
+        );
+        assert!(parse_days_ahead(&["--days-ahead".to_string(), "-1".to_string()]).is_err());
+        assert!(parse_days_ahead(&["--days-ahead".to_string(), "366".to_string()]).is_err());
     }
 }

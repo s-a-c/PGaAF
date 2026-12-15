@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
-pgaaf-core-axioms = { path = "../../core-axioms" }
 pgaaf-foundation = { path = "../../foundation" }
 pgaaf-surface-cli = { path = "../../surfaces/cli" }
 pgaaf-surface-rex = { path = "../../surfaces/rex" }

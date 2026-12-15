@@ -1,6 +1,6 @@
 use crate::optional::{A2uiOptional, assert_no_raw_null};
 use crate::regex::PortableClientRegex;
-use pgaaf_core_axioms::{CausalToken, IdempotencyKey};
+use pgaaf_foundation::{CausalToken, IdempotencyKey};
 use pgaaf_foundation::{
     DiscoveryEnvelope, SurfaceError, format_causal_token_header, parse_causal_token_header,
 };

@@ -118,6 +118,21 @@ impl WorkspaceGraph {
         }
     }
 
+    fn direct_workspace_deps(&self, crate_name: &str) -> BTreeSet<String> {
+        let start_id = self
+            .name_to_id
+            .get(crate_name)
+            .unwrap_or_else(|| panic!("crate {crate_name} not found in metadata"));
+        self.edges
+            .get(start_id)
+            .into_iter()
+            .flatten()
+            .filter_map(|dep_id| self.id_to_name.get(dep_id))
+            .filter(|name| self.members.contains(*name))
+            .cloned()
+            .collect()
+    }
+
     fn transitive_deps(&self, crate_name: &str) -> BTreeSet<String> {
         let mut visited = BTreeSet::new();
         let mut queue = VecDeque::new();
@@ -207,10 +222,43 @@ fn check_a8_headless_partition(graph: &WorkspaceGraph) -> Result<(), String> {
     Ok(())
 }
 
+fn check_a7_surface_exact_edges(graph: &WorkspaceGraph) -> Result<(), String> {
+    let surface_crates = [
+        "pgaaf-surface-cli",
+        "pgaaf-surface-http",
+        "pgaaf-surface-mcp",
+        "pgaaf-surface-tui",
+        "pgaaf-surface-web",
+        "pgaaf-surface-a2ui",
+        "pgaaf-surface-rex",
+        "pgaaf-surface-desktop-slint",
+    ];
+    let expected_surface: BTreeSet<String> = ["pgaaf-foundation".to_string()].into_iter().collect();
+    for crate_name in surface_crates {
+        let actual = graph.direct_workspace_deps(crate_name);
+        if actual != expected_surface {
+            return Err(format!(
+                "A7 exact-edge violation: {crate_name} direct workspace deps = {actual:?}, expected {expected_surface:?}"
+            ));
+        }
+    }
+
+    let expected_foundation: BTreeSet<String> =
+        ["pgaaf-core-axioms".to_string()].into_iter().collect();
+    let actual_foundation = graph.direct_workspace_deps("pgaaf-foundation");
+    if actual_foundation != expected_foundation {
+        return Err(format!(
+            "A7 exact-edge violation: pgaaf-foundation direct workspace deps = {actual_foundation:?}, expected {expected_foundation:?}"
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn a7_surfaces_forma_and_cli_have_zero_pg_driver_dependencies() {
     let graph = WorkspaceGraph::load();
     check_a7_zero_pg_drivers(&graph).expect("A7 DAG must hold");
+    check_a7_surface_exact_edges(&graph).expect("A7 exact surface workspace edges must hold");
 }
 
 #[test]
@@ -397,6 +445,19 @@ fn negative_controls_catch_mutated_dag_purity_and_partition_violations() {
     assert!(
         check_a7_zero_pg_drivers(&mutated_a7).is_err(),
         "negative control: mutated PG driver edge in surface crate MUST fail A7 check"
+    );
+
+    let mut mutated_a7_edge = WorkspaceGraph::load();
+    let http_id_edge = mutated_a7_edge.name_to_id["pgaaf-surface-http"].clone();
+    let axioms_id = mutated_a7_edge.name_to_id["pgaaf-core-axioms"].clone();
+    mutated_a7_edge
+        .edges
+        .entry(http_id_edge)
+        .or_default()
+        .push(axioms_id);
+    assert!(
+        check_a7_surface_exact_edges(&mutated_a7_edge).is_err(),
+        "negative control: direct pgaaf-core-axioms edge in surface crate MUST fail A7 exact-edge check"
     );
 
     let mut mutated_a4 = WorkspaceGraph::load();

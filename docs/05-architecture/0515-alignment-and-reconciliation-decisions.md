@@ -58,7 +58,7 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ### 4.1. EGM README Scope (q1)
 
-**Decision:** **Option B — Keep root `README.md` plus contracts for deep modules only (`sql/kernel`, `infra/pg19-harness`, `core-axioms`, `strata`, `decisions/ledgerdesk`, `conformance`) and delete shallow stub READMEs.**
+**Decision:** **Option B — Keep root `README.md` plus contracts for deep modules (`sql/kernel`, `infra/pg19-harness`, `core-axioms`, `forma`, `strata`, `decisions/ledgerdesk`, `conformance`, plus parent index and `src/` READMEs — 16 retained files per `0520` §5) and delete shallow stub READMEs.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -114,7 +114,7 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ### 4.5. Deep-Module Refactoring and Stub Retention (q5)
 
-**Decision:** **Option A — Keep all 17 crates for A7/A8 DAG checks, deepen `strata` (`build_clean_pool` or prune unused `tokio`/`tokio-postgres`), extract `ensure_tenant_rls` in `sql/kernel`, and move `accepts_envelope` onto `SurfaceEnvelope`.**
+**Decision:** **Option A — Keep all 17 crates for A7/A8 DAG checks, deepen `strata` (`build_pool`), extract `runtime.ensure_tenant_instance_rls` in `sql/kernel`, and move `accepts_envelope` onto `SurfaceEnvelope`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -158,7 +158,7 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ## 6. Verified Facts
 
-- Root `Cargo.toml` lists 17 `members` and 16 `default-members`, excluding `crates/surfaces/desktop-slint` under Axiom A8. `cargo test --package pgaaf-conformance --test static_dag_and_purity` passes 5 of 5 tests on `HEAD`.
+- Root `Cargo.toml` lists 17 `members` and 16 `default-members`, excluding `crates/surfaces/desktop-slint` under Axiom A8. `cargo test --package pgaaf-conformance --test static_dag_and_purity` passes 7 of 7 tests on `HEAD`.
 - Linear Initiative `I-2` contains three projects (`P-S-11` In Progress, `P-S-12` Planned, `P-S-13` Planned). `S-998` remains in `Backlog` (`M0` at 80%), while `M1`–`M5` report 100% progress with zero implementation issues in `P-S-12` or `P-S-13`.
 - Live `sql/kernel/` already uses PG 19 `pg_catalog.uuidv7()` in `02_runtime_schema.sql` and `03_ledgerdesk_reference.sql`.
 - Live M1 code diverges from `docs/05-architecture/` on seven points. These cover `A3` leaf trigger granularity (`0502`/`0508` vs `0514` §5), `PureDecide` ABI (`0504` §4.1), and `outbox`/`command_idempotency` DDL (`0504` §6.2–6.3). They also cover `contract_metadata` `schema_json` and missing `SYSTEM_USER` RLS (`0504` §6.4, `0507`), `LedgerDesk` column names and `WAIT FOR LSN` (`0511`), unconditional `pgaaf_kernel_exec` RLS bypass, and `ci.yml` vs `deny.toml`.
@@ -182,4 +182,5 @@ None. We promoted all user discussion threads (`q3` local Homebrew `postgresql@1
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Two-Tier Live PG 19 Test Harness and Axiom Falsification CI](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md)
+- Next: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -1,4 +1,4 @@
-use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::format_causal_token_header;
 use ratatui::{
     Frame,

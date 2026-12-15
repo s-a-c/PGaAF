@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_core_axioms::{AppInstanceId, CausalToken, IdempotencyKey, PrincipalId, TenantId};
+use pgaaf_foundation::{AppInstanceId, CausalToken, IdempotencyKey, PrincipalId, TenantId};
 use pgaaf_foundation::{
     AuthContext, CommandRequest, DiscoveredOperation, ProblemDetails, QueryRequest, SurfaceBackend,
     SurfaceEnvelope, SurfaceError, estimate_mcp_tokens, format_causal_token_header,
@@ -674,7 +674,7 @@ fn tool_error_result(id: Value, session_id: Option<&str>, err: &SurfaceError) ->
 mod tests {
     use super::*;
     use async_trait::async_trait;
-    use pgaaf_core_axioms::{PgLsn, Uuid as AxiomUuid};
+    use pgaaf_foundation::{PgLsn, Uuid as AxiomUuid};
     use pgaaf_foundation::{
         CommandResponse, DiscoveryEnvelope, EventNotification, QueryResponse,
     };

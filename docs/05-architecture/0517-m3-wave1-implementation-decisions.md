@@ -53,7 +53,7 @@ Spec `0511` locked Wave 1 wire contracts across OAuth 2.1, HTTP/OpenAPI 3.1, Cor
 
 ### 4.1. Pure-Rust MCP 2026-07-28 Protocol Module (q1)
 
-**Decision:** **Option A — Implement a lean pure-Rust MCP `2026-07-28` JSON-RPC 2.0 module inside `crates/surfaces/mcp` depending only on `pgaaf-foundation`, `serde`, and `serde_json`. Serve Streamable HTTP at `/v3/mcp` inside `crates/bin/gateway` and proxy `stdio` through `crates/bin/cli`.**
+**Decision:** **Option A — Implement a lean pure-Rust MCP `2026-07-28` JSON-RPC 2.0 module inside `crates/surfaces/mcp` depending only on `pgaaf-foundation`, `serde`, `serde_json`, `tokio`, and `uuid`. Serve Streamable HTTP at `/v3/mcp` inside `crates/bin/gateway` and proxy `stdio` through `crates/bin/cli`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -120,4 +120,5 @@ None.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md)
+- Next: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

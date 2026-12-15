@@ -1,5 +1,5 @@
 use futures_util::StreamExt;
-use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, COMMIT_TOKEN_HEADER, DiscoveryEnvelope, IDEMPOTENCY_KEY_HEADER,
     OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails, format_causal_token_header,
@@ -448,7 +448,7 @@ async fn format_http_error(resp: reqwest::Response) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pgaaf_core_axioms::PgLsn;
+    use pgaaf_foundation::PgLsn;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 

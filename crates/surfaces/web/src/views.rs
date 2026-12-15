@@ -1,5 +1,5 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{DiscoveryEnvelope, format_causal_token_header};
 use serde_json::Value;
 

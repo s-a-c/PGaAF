@@ -156,10 +156,12 @@ None. All six decisions (`q1`–`q6`) are durable architectural contracts locked
 ```rust
 pub struct DecisionContext {
     pub tenant_id: TenantId,
+    pub app_instance_id: AppInstanceId,
     pub principal_id: PrincipalId,
     pub idempotency_key: IdempotencyKey,
     pub request_sha256: [u8; 32],
     pub logical_clock_ms: i64,
+    pub policy_epoch: i64,
 }
 
 pub struct PreconditionProof {
@@ -168,6 +170,7 @@ pub struct PreconditionProof {
 }
 
 pub struct OutboxIntent {
+    pub aggregate_key: AggregateKey,
     pub intent_type: IntentType,
     pub ordering: OutboxOrdering, // StrictFifo | Relaxed
     pub payload_json: serde_json::Value,
@@ -260,13 +263,15 @@ Every `Commit` transaction runs under `READ COMMITTED` with `set_config(..., tru
 ```sql
 CREATE TABLE runtime.command_idempotency (
     tenant_id       UUID        NOT NULL,
+    app_instance_id UUID        NOT NULL,
     aggregate_key   TEXT        NOT NULL,
     idempotency_key TEXT        NOT NULL,
+    bucket_day      DATE        NOT NULL DEFAULT (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date,
     request_sha256  BYTEA       NOT NULL CHECK (octet_length(request_sha256) = 32),
     receipt_json    JSONB       NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (tenant_id, aggregate_key, idempotency_key, created_at)
-) PARTITION BY RANGE (created_at);
+    PRIMARY KEY (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
+) PARTITION BY RANGE (bucket_day);
 ```
 
 ### 6.3. Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines
@@ -278,9 +283,10 @@ CREATE TYPE runtime.outbox_status AS ENUM ('pending', 'in_flight', 'delivered', 
 CREATE TYPE runtime.outbox_ordering AS ENUM ('strict_fifo', 'relaxed');
 
 CREATE TABLE runtime.outbox (
-    outbox_seq    BIGINT                   GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    tenant_id     UUID                     NOT NULL,
-    aggregate_key TEXT                     NOT NULL,
+    outbox_seq      BIGINT                   GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    tenant_id       UUID                     NOT NULL,
+    app_instance_id UUID                     NOT NULL,
+    aggregate_key   TEXT                     NOT NULL,
     intent_type   TEXT                     NOT NULL,
     ordering      runtime.outbox_ordering  NOT NULL DEFAULT 'strict_fifo',
     payload_json  JSONB                    NOT NULL,
@@ -352,7 +358,7 @@ Diagram summary: Outbox rows move from `pending` through fenced `in_flight` leas
 
 Every `FORCE RLS` policy evaluates principal and tenant context through `runtime.current_tenant_id()` and `runtime.current_principal_id()`, which branch on `runtime.is_trusted_pooled_session()`:
 
-- **Pooled path (`session_user = 'pgaaf_gateway_role'`):** Reads `current_setting('app.tenant_id', true)` and `current_setting('app.principal_id', true)` set transaction-locally (`set_config(..., true)`). Fails closed (returns zero rows) if either GUC is missing or blank.
+- **Pooled path (`session_user = 'pgaaf_gateway_role'`):** Reads `current_setting('app.tenant_id', true)`, `current_setting('app.instance_id', true)`, and `current_setting('app.principal_id', true)` set transaction-locally (`set_config(..., true)`). Fails closed (returns zero rows) if any GUC is missing or blank (`0515` §4.7).
 - **Direct mTLS path (`session_user <> 'pgaaf_gateway_role'`):** Ignores `app.*` GUCs completely and resolves `(tenant_id, principal_id)` strictly from PostgreSQL 19 `SYSTEM_USER` via `runtime.principal_bindings`. Direct `set_config('app.*', ...)` therefore cannot elevate visibility (`A2`).
 
 ```mermaid

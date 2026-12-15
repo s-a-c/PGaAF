@@ -177,6 +177,15 @@ fn add_operation_paths(paths: &mut Map<String, Value>, op: &DiscoveredOperation)
                                 },
                                 "content": { "application/json": { "schema": { "type": "object" } } }
                             },
+                            "202": {
+                                "description": "Command task accepted (derived Task with event)",
+                                "headers": {
+                                    "X-Pg-Commit-Token": {
+                                        "schema": { "type": "string" }
+                                    }
+                                },
+                                "content": { "application/json": { "schema": { "type": "object" } } }
+                            },
                             "default": { "$ref": "#/components/responses/ProblemError" }
                         }
                     }

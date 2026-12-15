@@ -10,7 +10,6 @@ path = "src/bin/pgaaf-desktop.rs"
 
 [dependencies]
 futures-util = "0.3"
-pgaaf-core-axioms = { path = "../../core-axioms" }
 pgaaf-foundation = { path = "../../foundation" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream"] }
 serde = { version = "1", features = ["derive"] }

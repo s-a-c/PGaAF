@@ -86,7 +86,7 @@ Diagram summary: Both `crates/surfaces/web` and `crates/surfaces/tui` consume th
 
 ### 2.1. Variant A Layout and Native HTML Primitives
 
-`crates/surfaces/web` lives inside `default-members` (`A8`) and depends ONLY on `crates/foundation` (`A7`). It consumes `runtime.discover_surface('web', 3, 'all')` under additive minor version `3.1` (`0507` §4.4) and renders **Variant A (Operational Table + Native `<dialog>` Modal)** via `axum` and `maud`:
+`crates/surfaces/web` lives inside `default-members` (`A8`) and depends ONLY on `crates/foundation` (`A7`). It consumes `runtime.discover_surface('web', 3, 'all')` under additive minor version `3.2` (`0507` §4.4, `0519` §4.1) and renders **Variant A (Operational Table + Native `<dialog>` Modal)** via `axum` and `maud`:
 
 - **Theme and contrast:** Declare `<meta name="color-scheme" content="light dark">` and `:root { color-scheme: light dark; }` with Catppuccin Mocha and Latte high-contrast CSS custom properties.
 - **Native modal creation:** Trigger command dialogs via `<button type="button" commandfor="create-modal" command="show-modal">` and close via `command="close"`. Apply `overscroll-behavior: contain` on `dialog:modal` and `dialog::backdrop` (`overflow: hidden`) without redundant `role="dialog"` or `aria-modal` attributes.

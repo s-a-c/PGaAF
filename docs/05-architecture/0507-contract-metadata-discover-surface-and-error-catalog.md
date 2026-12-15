@@ -122,7 +122,7 @@ Diagram summary: Live `pg_catalog` metadata joins with `FORCE RLS`-governed `run
 Typed columns and PostgreSQL `CHECK` constraints derive `Resource` and `Task` projections without adding new core primitives:
 
 1. A `Resource` projection requires `primitive_kind = 'query'` and a non-empty `resource_key_columns text[]`.
-2. A `Task` projection requires `primitive_kind = 'command'` and a non-null `task_event_proc regprocedure` referencing an `event` row.
+2. A `Task` projection requires `primitive_kind = 'command'` and a matching 1:1 zero-`NULL` row in `runtime.contract_task_bindings` referencing an `event` row (`0516` §4.3).
 3. No untyped `jsonb` annotation bag holds structural invariants.
 
 **Rejected alternatives:**
@@ -292,13 +292,14 @@ No runtime or worker role (`pgaaf_gateway_role`, `pgaaf_kernel_exec`, `pgaaf_out
 
 ```sql
 CREATE TABLE runtime.principal_bindings (
-    tenant_id      uuid        NOT NULL,
-    principal_id   uuid        NOT NULL,
-    system_user_dn text        NOT NULL UNIQUE,
-    role_grants    text[]      NOT NULL DEFAULT '{}',
-    policy_epoch   bigint      NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
-    updated_at     timestamptz NOT NULL DEFAULT clock_timestamp(),
-    PRIMARY KEY (tenant_id, principal_id)
+    tenant_id       uuid        NOT NULL,
+    app_instance_id uuid        NOT NULL,
+    principal_id    uuid        NOT NULL,
+    system_user_dn  text        NOT NULL UNIQUE,
+    role_grants     text[]      NOT NULL DEFAULT '{}',
+    policy_epoch    bigint      NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
+    updated_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
+    PRIMARY KEY (tenant_id, app_instance_id, principal_id)
 );
 
 ALTER TABLE runtime.principal_bindings ENABLE ROW LEVEL SECURITY;
@@ -309,6 +310,7 @@ CREATE POLICY principal_bindings_self_read ON runtime.principal_bindings
     USING (
         (runtime.is_trusted_pooled_session()
             AND tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
+            AND app_instance_id = nullif(current_setting('app.instance_id', true), '')::uuid
             AND principal_id = nullif(current_setting('app.principal_id', true), '')::uuid)
         OR
         (NOT runtime.is_trusted_pooled_session()
@@ -327,6 +329,7 @@ BEGIN
             'pgaaf_policy_epoch',
             jsonb_build_object(
                 'tenant_id', NEW.tenant_id,
+                'app_instance_id', NEW.app_instance_id,
                 'principal_id', NEW.principal_id,
                 'policy_epoch', NEW.policy_epoch
             )::text
@@ -376,19 +379,22 @@ CREATE TABLE runtime.contract_metadata (
     primitive_kind       runtime.primitive_kind NOT NULL,
     summary              text                   NOT NULL CHECK (length(trim(summary)) > 0),
     required_roles       text[]                 NOT NULL DEFAULT '{}',
-    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp}',
+    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}',
     mcp_tier             runtime.mcp_tier       NOT NULL DEFAULT 'extended',
     idempotent           boolean                NOT NULL DEFAULT false,
     read_only            boolean                NOT NULL DEFAULT false,
     resource_key_columns text[]                 NOT NULL DEFAULT '{}',
-    task_event_proc      regprocedure           REFERENCES runtime.contract_metadata(proc_oid),
     min_schema_minor     smallint               NOT NULL DEFAULT 0 CHECK (min_schema_minor >= 0),
     CONSTRAINT chk_query_read_only
         CHECK (primitive_kind <> 'query' OR read_only = true),
     CONSTRAINT chk_resource_derives_from_query
-        CHECK (cardinality(resource_key_columns) = 0 OR primitive_kind = 'query'),
-    CONSTRAINT chk_task_derives_from_command
-        CHECK (task_event_proc IS NULL OR primitive_kind = 'command')
+        CHECK (cardinality(resource_key_columns) = 0 OR primitive_kind = 'query')
+);
+
+-- Zero-NULL 1:1 companion table for Task derivation (0516 §4.3).
+CREATE TABLE runtime.contract_task_bindings (
+    command_proc_oid regprocedure PRIMARY KEY REFERENCES runtime.contract_metadata(proc_oid) ON DELETE CASCADE,
+    event_proc_oid   regprocedure NOT NULL REFERENCES runtime.contract_metadata(proc_oid) ON DELETE RESTRICT
 );
 
 ALTER TABLE runtime.contract_metadata ENABLE ROW LEVEL SECURITY;
@@ -426,12 +432,13 @@ SELECT
     cm.idempotent,
     cm.read_only,
     cm.resource_key_columns,
-    cm.task_event_proc,
     cm.min_schema_minor,
     pg_catalog.pg_get_function_identity_arguments(p.oid) AS identity_args,
     pg_catalog.format_type(p.prorettype, NULL) AS return_type,
     (cm.primitive_kind = 'query' AND cardinality(cm.resource_key_columns) > 0) AS is_resource,
-    (cm.primitive_kind = 'command' AND cm.task_event_proc IS NOT NULL) AS is_task
+    (cm.primitive_kind = 'command' AND EXISTS (
+        SELECT 1 FROM runtime.contract_task_bindings tb WHERE tb.command_proc_oid = cm.proc_oid
+    )) AS is_task
 FROM runtime.contract_metadata cm
 INNER JOIN pg_catalog.pg_proc p ON p.oid = cm.proc_oid
 INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace;
@@ -500,7 +507,7 @@ BEGIN
       FROM runtime.error_catalog e;
 
     RETURN jsonb_build_object(
-        'schema_version', '3.0',
+        'schema_version', '3.2',
         'surface', p_surface,
         'policy_epoch', v_epoch,
         'operations', v_ops,
@@ -543,6 +550,8 @@ CREATE TABLE runtime.error_catalog (
 | `P0011` | `CAUSAL_WAIT_TIMEOUT` | `503` | `75` | `true` | `true` | Standby wait budget or semaphore exhausted (`0319`) |
 | `P0012` | `UNSUPPORTED_SCHEMA_MAJOR` | `400` | `64` | `true` | `false` | Unsupported `discover_surface()` major version |
 | `P0013` | `RATE_OR_BUDGET_EXCEEDED` | `429` | `75` | `true` | `true` | Surface quota or token budget exceeded |
+| `23P01` | `TEMPORAL_OVERLAP_VIOLATION` | `409` | `65` | `true` | `false` | Overlapping temporal range rejected by `WITHOUT OVERLAPS` |
+| `23502` | `NOT_NULL_VIOLATION` | `400` | `65` | `true` | `false` | Required non-null attribute was missing |
 | `23505` | `UNIQUE_CONSTRAINT_CONFLICT` | `409` | `65` | `true` | `false` | Standard PostgreSQL unique violation |
 | `23503` | `FOREIGN_KEY_VIOLATION` | `422` | `65` | `true` | `false` | Standard PostgreSQL referential violation |
 | `40001` | `SERIALIZATION_FAILURE` | `409` | `75` | `true` | `true` | Retryable transaction conflict |

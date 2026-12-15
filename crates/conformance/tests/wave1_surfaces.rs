@@ -528,7 +528,7 @@ async fn check3_idempotency_p0010_parity_and_outbox_worker() {
         .send()
         .await
         .expect("first create");
-    assert_eq!(first.status().as_u16(), 201);
+    assert_eq!(first.status().as_u16(), 202);
     let first_body: Value = first.json().await.expect("first json");
     assert_eq!(first_body["replayed"], false);
 

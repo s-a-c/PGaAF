@@ -18,7 +18,7 @@ pub use client::{
 };
 pub use slint_generated::{LedgerDeskWindow, WorkItemView};
 
-use pgaaf_core_axioms::CausalToken;
+use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{DiscoveryEnvelope, SurfaceEnvelope, format_causal_token_header};
 use slint::{ModelRc, SharedString, VecModel};
 use std::rc::Rc;
@@ -156,7 +156,7 @@ impl DesktopState {
 mod tests {
     use super::*;
     use i_slint_backend_testing::ElementHandle;
-    use pgaaf_core_axioms::PgLsn;
+    use pgaaf_foundation::PgLsn;
     use pgaaf_foundation::{DiscoveredOperation, parse_causal_token_header};
     use serde_json::json;
     use slint::Model;
