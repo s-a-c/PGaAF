@@ -8,6 +8,7 @@ use ratatui::{
     widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap},
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::fmt;
 
 /// Connection state of the TUI's Wave 1 SSE wakeup stream.
@@ -49,6 +50,97 @@ pub struct WorkItemRow {
     pub ledger_seq: i64,
     #[serde(default)]
     pub priority: i16,
+}
+
+/// Generic schema-driven table view for any discovered application schema.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GenericAppView {
+    pub schema: String,
+    pub list_contract_id: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    pub selected: usize,
+}
+
+impl GenericAppView {
+    /// Builds a `GenericAppView` from a JSON array (or `{"items"|"rows": [...]}`) returned by a query.
+    pub fn from_json_array(
+        schema: impl Into<String>,
+        list_contract_id: impl Into<String>,
+        payload: &Value,
+    ) -> Self {
+        let items = match payload {
+            Value::Array(arr) => arr.as_slice(),
+            Value::Object(map) => map
+                .get("items")
+                .or_else(|| map.get("rows"))
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]),
+            _ => &[],
+        };
+
+        let mut headers: Vec<String> = Vec::new();
+        for item in items {
+            if let Some(obj) = item.as_object() {
+                for key in obj.keys() {
+                    if !headers.iter().any(|h| h == key) {
+                        headers.push(key.clone());
+                    }
+                }
+            }
+        }
+
+        let rows = items
+            .iter()
+            .filter_map(|item| {
+                let obj = item.as_object()?;
+                let cells = headers
+                    .iter()
+                    .map(|col| match obj.get(col) {
+                        None | Some(Value::Null) => "-".to_string(),
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Bool(b)) => b.to_string(),
+                        Some(Value::Number(n)) => n.to_string(),
+                        Some(other) => other.to_string(),
+                    })
+                    .collect();
+                Some(cells)
+            })
+            .collect();
+
+        Self {
+            schema: schema.into(),
+            list_contract_id: list_contract_id.into(),
+            headers,
+            rows,
+            selected: 0,
+        }
+    }
+
+    pub fn select_next(&mut self) {
+        if !self.rows.is_empty() {
+            self.selected = (self.selected + 1) % self.rows.len();
+        }
+    }
+
+    pub fn select_prev(&mut self) {
+        if !self.rows.is_empty() {
+            self.selected = if self.selected == 0 {
+                self.rows.len() - 1
+            } else {
+                self.selected - 1
+            };
+        }
+    }
+
+    pub fn clamp_selection(&mut self) {
+        if self.rows.is_empty() {
+            self.selected = 0;
+        } else if self.selected >= self.rows.len() {
+            self.selected = self.rows.len() - 1;
+        }
+    }
 }
 
 /// Pure, backend-independent render state for the Ratatui TUI (`0513` §3, `0518` q5).
@@ -331,6 +423,162 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     next_chunk += 1;
 
     // 4. Bottom key-hint bar
+    let footer = Paragraph::new(footer_text)
+        .wrap(Wrap { trim: true })
+        .style(Style::default().fg(Color::Cyan));
+    frame.render_widget(footer, chunks[next_chunk]);
+}
+
+/// Pure render function for viewing any discovered application schema via `GenericAppView`.
+pub fn render_generic_app(frame: &mut Frame, state: &TuiState, view: &mut GenericAppView) {
+    view.clamp_selection();
+
+    let area = frame.area();
+    let full_w = area.width.max(1) as usize;
+    let inner_w = area.width.saturating_sub(2).max(1) as usize;
+
+    let token_display = state
+        .causal_token
+        .map(format_causal_token_header)
+        .unwrap_or_else(|| "none".to_string());
+
+    let badge = format!("PGaAF TUI · {}", view.schema);
+    let header_meta = format!(
+        " schema={} | epoch={} | token={} | {}",
+        state.schema_version, state.policy_epoch, token_display, state.sse_status
+    );
+    let header_full_text = format!("{badge}{header_meta}");
+    let header_rows = wrapped_line_count(&header_full_text, inner_w);
+    let header_h = header_rows.saturating_add(2);
+
+    let footer_text = "[j/k] move  [r] refresh  [q] quit";
+    let footer_h = wrapped_line_count(footer_text, full_w);
+
+    let revocation_text = state.revoked_notice.as_ref().map(|notice| {
+        format!("REVOKED: {notice} — press [r] to re-discover /v3/surface and reconnect")
+    });
+    let revocation_h = revocation_text
+        .as_deref()
+        .map(|txt| wrapped_line_count(txt, inner_w).saturating_add(2))
+        .unwrap_or(0);
+
+    let mut constraints = Vec::with_capacity(4);
+    constraints.push(Constraint::Length(header_h));
+    if revocation_h > 0 {
+        constraints.push(Constraint::Length(revocation_h));
+    }
+    constraints.push(Constraint::Min(4));
+    constraints.push(Constraint::Length(footer_h));
+
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints(constraints)
+        .split(area);
+
+    let sse_style = match state.sse_status {
+        SseStatus::Connected => Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
+        SseStatus::Reconnecting => Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
+        SseStatus::Revoked => Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+    };
+    let header = Paragraph::new(Line::from(vec![
+        Span::styled(
+            badge,
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Blue)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(format!(
+            " schema={} | epoch={} | token={} | ",
+            state.schema_version, state.policy_epoch, token_display
+        )),
+        Span::styled(state.sse_status.as_str(), sse_style),
+    ]))
+    .wrap(Wrap { trim: true })
+    .block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title("Wave 1 Wire State"),
+    );
+    frame.render_widget(header, chunks[0]);
+
+    let mut next_chunk = 1;
+
+    if let Some(rev_txt) = revocation_text {
+        let banner = Paragraph::new(rev_txt)
+            .style(
+                Style::default()
+                    .fg(Color::White)
+                    .bg(Color::Red)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .wrap(Wrap { trim: true })
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(Color::Red))
+                    .title("Policy Epoch Revocation"),
+            );
+        frame.render_widget(banner, chunks[next_chunk]);
+        next_chunk += 1;
+    }
+
+    let table_title = if state.status_message.is_empty() {
+        format!(
+            "{} · {} ({})",
+            view.schema,
+            view.list_contract_id,
+            view.rows.len()
+        )
+    } else {
+        format!(
+            "{} · {} ({}) — {}",
+            view.schema,
+            view.list_contract_id,
+            view.rows.len(),
+            state.status_message
+        )
+    };
+
+    if view.headers.is_empty() {
+        let empty = Paragraph::new("No records returned for this schema.")
+            .wrap(Wrap { trim: true })
+            .block(Block::default().borders(Borders::ALL).title(table_title));
+        frame.render_widget(empty, chunks[next_chunk]);
+    } else {
+        let col_count = view.headers.len();
+        let col_constraints: Vec<Constraint> = (0..col_count)
+            .map(|_| Constraint::Fill(1))
+            .collect();
+        let rows: Vec<Row> = view
+            .rows
+            .iter()
+            .map(|r| Row::new(r.iter().map(|c| Cell::from(c.as_str())).collect::<Vec<_>>()))
+            .collect();
+
+        let table = Table::new(rows, col_constraints)
+            .header(
+                Row::new(view.headers.iter().map(|h| Cell::from(h.as_str())))
+                    .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            )
+            .block(Block::default().borders(Borders::ALL).title(table_title))
+            .row_highlight_style(
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            )
+            .highlight_symbol("▶ ");
+
+        let mut table_state = TableState::default();
+        if !view.rows.is_empty() {
+            table_state.select(Some(view.selected));
+        }
+        frame.render_stateful_widget(table, chunks[next_chunk], &mut table_state);
+    }
+    next_chunk += 1;
+
     let footer = Paragraph::new(footer_text)
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(Color::Cyan));

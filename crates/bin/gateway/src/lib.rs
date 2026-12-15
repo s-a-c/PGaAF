@@ -2,6 +2,9 @@
 
 pub mod auth;
 pub mod backend;
+pub mod registry;
+
+pub use registry::{DomainModule, DomainRegistry};
 
 use auth::Ed25519JwksAuthenticator;
 use axum::extract::State;
@@ -12,9 +15,11 @@ use axum::routing::post;
 use axum::{Json, Router};
 use backend::PgGatewayBackend;
 use pgaaf_core_axioms::PrincipalId;
-use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
+use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
-use pgaaf_strata::{CausalReadRouter, PolicyEpochCoordinator, connect_checked, verify_schema_hash};
+use pgaaf_strata::{
+    CausalReadRouter, PolicyEpochCoordinator, SchemaHashError, connect_checked, verify_schema_hash,
+};
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
     HttpSurfaceState, RequestAuthenticator, build_http_router, problem_response,
@@ -65,13 +70,41 @@ struct McpRouteState {
 pub struct GatewayServer;
 
 impl GatewayServer {
-    /// Starts the combined Wave 1 HTTP/OpenAPI + MCP 2026-07-28 gateway server.
-    /// Fails closed at startup if `FORMA_IR_SHA256` does not match `runtime.schema_migrations`.
+    /// Starts the combined Wave 1–4 HTTP/OpenAPI + MCP 2026-07-28 + Web + A2UI gateway server.
+    /// Verifies `"desk"` unconditionally and verifies any other registered `DomainModule` schema
+    /// that already has a row in `runtime.schema_migrations` (failing closed on any hash mismatch).
     pub async fn start(cfg: GatewayConfig) -> Result<GatewayHandle, String> {
+        Self::start_with_required_schemas(cfg, vec![FORMA_SCHEMA_NAME.to_string()]).await
+    }
+
+    /// Starts the gateway server requiring every schema in `required_schemas` to be registered in
+    /// `DomainRegistry`, present in `runtime.schema_migrations`, and matching its compiled
+    /// `FORMA_IR_SHA256`. Any other registered schema present in `runtime.schema_migrations` is
+    /// also verified fail-closed against its compiled `FORMA_IR_SHA256`.
+    pub async fn start_with_required_schemas(
+        cfg: GatewayConfig,
+        required_schemas: Vec<String>,
+    ) -> Result<GatewayHandle, String> {
+        let registry = Arc::new(DomainRegistry::default_registry());
+        for schema in &required_schemas {
+            if registry.find_by_schema(schema).is_none() {
+                return Err(format!(
+                    "required schema '{schema}' is not registered in DomainRegistry"
+                ));
+            }
+        }
+
         let verify_client = connect_checked(&cfg.primary_dsn).await?;
-        verify_schema_hash(&verify_client, FORMA_SCHEMA_NAME, FORMA_IR_SHA256)
-            .await
-            .map_err(|e| e.to_string())?;
+        for module in registry.modules() {
+            let schema = module.schema_name();
+            let expected_sha = module.forma_ir_sha256();
+            let is_required = required_schemas.iter().any(|s| s == schema);
+            match verify_schema_hash(&verify_client, schema, expected_sha).await {
+                Ok(()) => {}
+                Err(SchemaHashError::MissingMigration { .. }) if !is_required => {}
+                Err(err) => return Err(err.to_string()),
+            }
+        }
         drop(verify_client);
 
         let router = CausalReadRouter::new(
@@ -83,8 +116,15 @@ impl GatewayServer {
         )?;
         let coordinator = PolicyEpochCoordinator::start(&cfg.primary_dsn).await?;
 
-        let backend: Arc<dyn SurfaceBackend> =
-            Arc::new(PgGatewayBackend::new(router, coordinator.clone(), cfg.oauth_issuer.clone()).await?);
+        let backend: Arc<dyn SurfaceBackend> = Arc::new(
+            PgGatewayBackend::new_with_registry(
+                router,
+                coordinator.clone(),
+                cfg.oauth_issuer.clone(),
+                registry,
+            )
+            .await?,
+        );
         let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,
             cfg.oauth_issuer,

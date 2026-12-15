@@ -1,0 +1,10 @@
+[package]
+name = "pgaaf-decision-atelier"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+pgaaf-core-axioms = { path = "../../core-axioms" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

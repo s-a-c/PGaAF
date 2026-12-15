@@ -572,6 +572,7 @@ impl PolicyEpochCoordinator {
                  LISTEN pgaaf_policy_epoch; \
                  LISTEN pgaaf_work_item_created; \
                  LISTEN pgaaf_work_item_assigned; \
+                 LISTEN pgaaf_domain_event; \
                  LISTEN pgaaf_outbox_ready;",
             )
             .await

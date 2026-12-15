@@ -1,10 +1,11 @@
 use crate::codec::{
     RendererToAgentEnvelope, decode_and_validate_action, project_components,
-    project_create_surface, project_delete_surface, project_work_items_data_model,
-    to_canonical_json,
+    project_components_for_schema, project_create_surface, project_create_surface_for_schema,
+    project_delete_surface, project_delete_surface_for_schema, project_records_data_model,
+    project_work_items_data_model, surface_id_for_schema, to_canonical_json,
 };
 use axum::Router;
-use axum::extract::{Json, State};
+use axum::extract::{Json, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -12,10 +13,11 @@ use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CoalescedEvent,
-    CommandRequest, IDEMPOTENCY_KEY_HEADER, POLICY_EPOCH_HEADER, ProblemDetails, QueryRequest,
-    SurfaceBackend, SurfaceError, coalesce_event_stream, format_causal_token_header,
+    CommandRequest, DiscoveryEnvelope, IDEMPOTENCY_KEY_HEADER, POLICY_EPOCH_HEADER, ProblemDetails,
+    QueryRequest, SurfaceBackend, SurfaceError, coalesce_event_stream, format_causal_token_header,
     parse_causal_token_header,
 };
+use serde::Deserialize;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -84,19 +86,77 @@ async fn authenticate_bearer(
         .map_err(Box::new)
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct A2uiStreamQuery {
+    schema: Option<String>,
+}
+
+fn has_no_required_args(args: &str) -> bool {
+    let inner = args
+        .trim()
+        .strip_prefix('(')
+        .unwrap_or(args.trim());
+    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
+    inner.is_empty()
+}
+
+fn find_default_list_query(discovery: &DiscoveryEnvelope, schema: &str) -> Option<String> {
+    if schema == "desk" {
+        return Some(LIST_WORK_ITEMS_CONTRACT.to_string());
+    }
+    discovery
+        .operations
+        .iter()
+        .find(|op| {
+            op.schema == schema
+                && op.primitive == "query"
+                && (!op.is_resource || op.resource_key_columns.is_empty())
+                && has_no_required_args(&op.args)
+        })
+        .or_else(|| {
+            discovery.operations.iter().find(|op| {
+                op.schema == schema
+                    && op.primitive == "query"
+                    && has_no_required_args(&op.args)
+            })
+        })
+        .or_else(|| {
+            discovery.operations.iter().find(|op| {
+                op.schema == schema
+                    && op.primitive == "query"
+                    && (!op.is_resource || op.resource_key_columns.is_empty())
+            })
+        })
+        .map(|op| op.contract_id.clone())
+}
+
 struct A2uiSseState {
     backend: Arc<dyn SurfaceBackend>,
     auth: AuthContext,
+    schema: String,
+    list_contract_id: Option<String>,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
     pending: VecDeque<Event>,
     terminated: bool,
 }
 
-async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: HeaderMap) -> Response {
+async fn handle_a2ui_stream(
+    State(state): State<A2uiSurfaceState>,
+    Query(query): Query<A2uiStreamQuery>,
+    headers: HeaderMap,
+) -> Response {
     let auth = match authenticate_bearer(&state, &headers).await {
         Ok(ctx) => ctx,
         Err(err) => return problem_response(&err.problem),
     };
+
+    let schema = query
+        .schema
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("desk")
+        .to_string();
 
     let initial_after_token = match headers
         .get(AFTER_TOKEN_HEADER)
@@ -117,21 +177,34 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
         Err(err) => return problem_response(&err.problem),
     };
 
-    let query_res = match state
-        .backend
-        .execute_query(
-            &auth,
-            QueryRequest {
-                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
-                params: json!({}),
-                causal_token: initial_after_token,
-                resource_key: None,
-            },
-        )
-        .await
-    {
-        Ok(res) => res,
-        Err(err) => return problem_response(&err.problem),
+    if schema != "desk" && !discovery.operations.iter().any(|op| op.schema == schema) {
+        let err = SurfaceError::not_found(
+            format!("No discovered A2UI operations for schema '{schema}'"),
+            "a2ui-stream",
+        );
+        return problem_response(&err.problem);
+    }
+
+    let list_contract_id = find_default_list_query(&discovery, &schema);
+    let (query_payload, query_token, query_policy_epoch) = if let Some(ref cid) = list_contract_id {
+        match state
+            .backend
+            .execute_query(
+                &auth,
+                QueryRequest {
+                    contract_id: cid.clone(),
+                    params: json!({}),
+                    causal_token: initial_after_token,
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(res) => (res.payload, res.causal_token, res.policy_epoch),
+            Err(err) => return problem_response(&err.problem),
+        }
+    } else {
+        (json!([]), None, discovery.policy_epoch)
     };
 
     let events_rx = match state
@@ -144,15 +217,32 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
     };
     let evictions_rx = state.backend.subscribe_policy_evictions();
 
-    let create_frame = project_create_surface(&discovery);
-    let components_frame = project_components(&discovery);
-    let data_frame = match project_work_items_data_model(
-        &query_res.payload,
-        query_res.causal_token.or(initial_after_token),
-        query_res.policy_epoch,
-    ) {
-        Ok(frame) => frame,
-        Err(err) => return problem_response(&err.problem),
+    let (create_frame, components_frame, data_frame) = if schema == "desk" {
+        let create = project_create_surface(&discovery);
+        let components = project_components(&discovery);
+        let data = match project_work_items_data_model(
+            &query_payload,
+            query_token.or(initial_after_token),
+            query_policy_epoch,
+        ) {
+            Ok(frame) => frame,
+            Err(err) => return problem_response(&err.problem),
+        };
+        (create, components, data)
+    } else {
+        let surface_id = surface_id_for_schema(&schema);
+        let create = project_create_surface_for_schema(&discovery, &schema);
+        let components = project_components_for_schema(&discovery, &schema);
+        let data = match project_records_data_model(
+            &surface_id,
+            &query_payload,
+            query_token.or(initial_after_token),
+            query_policy_epoch,
+        ) {
+            Ok(frame) => frame,
+            Err(err) => return problem_response(&err.problem),
+        };
+        (create, components, data)
     };
 
     let mut initial_events = VecDeque::with_capacity(3);
@@ -175,6 +265,8 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
     let init = A2uiSseState {
         backend: state.backend,
         auth,
+        schema,
+        list_contract_id,
         coalesced,
         pending: initial_events,
         terminated: false,
@@ -193,9 +285,16 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
                 Some(CoalescedEvent::Revoked { policy_epoch }) => {
                     st.terminated = true;
                     let reason = format!("policy_epoch advanced to {policy_epoch}");
-                    let delete_frame = project_delete_surface(reason.clone());
+                    let delete_frame = if st.schema == "desk" {
+                        project_delete_surface(reason.clone())
+                    } else {
+                        project_delete_surface_for_schema(&st.schema, reason.clone())
+                    };
                     let delete_json = to_canonical_json(&delete_frame).unwrap_or_else(|_| {
-                        r#"{"agent_to_renderer":{"deleteSurface":{"surfaceId":"ledgerdesk-work-item"}},"version":"1.0"}"#.to_string()
+                        let fallback_surface_id = surface_id_for_schema(&st.schema);
+                        format!(
+                            r#"{{"agent_to_renderer":{{"deleteSurface":{{"surfaceId":"{fallback_surface_id}"}}}},"version":"1.0"}}"#
+                        )
                     });
                     let delete_ev = Event::default().event("a2ui").data(delete_json);
                     let revoked_payload = json!({
@@ -221,12 +320,15 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
                     }
 
                     let after_token = matched.iter().rev().find_map(|e| e.causal_token);
+                    let Some(ref cid) = st.list_contract_id else {
+                        continue;
+                    };
                     let Ok(query_res) = st
                         .backend
                         .execute_query(
                             &st.auth,
                             QueryRequest {
-                                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                contract_id: cid.clone(),
                                 params: json!({}),
                                 causal_token: after_token,
                                 resource_key: None,
@@ -237,11 +339,22 @@ async fn handle_a2ui_stream(State(state): State<A2uiSurfaceState>, headers: Head
                         continue;
                     };
 
-                    let Ok(frame) = project_work_items_data_model(
-                        &query_res.payload,
-                        query_res.causal_token.or(after_token),
-                        query_res.policy_epoch,
-                    ) else {
+                    let frame_res = if st.schema == "desk" {
+                        project_work_items_data_model(
+                            &query_res.payload,
+                            query_res.causal_token.or(after_token),
+                            query_res.policy_epoch,
+                        )
+                    } else {
+                        let surface_id = surface_id_for_schema(&st.schema);
+                        project_records_data_model(
+                            &surface_id,
+                            &query_res.payload,
+                            query_res.causal_token.or(after_token),
+                            query_res.policy_epoch,
+                        )
+                    };
+                    let Ok(frame) = frame_res else {
                         continue;
                     };
                     let Ok(data) = to_canonical_json(&frame) else {
@@ -288,6 +401,13 @@ async fn handle_a2ui_action(
             Err(err) => return problem_response(&err.problem),
         };
 
+    let action_schema = validated
+        .contract_id
+        .split_once('.')
+        .map(|(s, _)| s)
+        .unwrap_or("desk")
+        .to_string();
+
     let cmd_res = match state
         .backend
         .execute_command(
@@ -304,30 +424,47 @@ async fn handle_a2ui_action(
         Err(err) => return problem_response(&err.problem),
     };
 
-    let refreshed_items = match state
-        .backend
-        .execute_query(
-            &auth,
-            QueryRequest {
-                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
-                params: json!({}),
-                causal_token: Some(cmd_res.causal_token),
-                resource_key: None,
-            },
-        )
-        .await
-    {
-        Ok(q) => q.payload,
-        Err(_) => json!([]),
+    let list_cid = find_default_list_query(&discovery, &action_schema);
+    let refreshed_items = if let Some(cid) = list_cid {
+        match state
+            .backend
+            .execute_query(
+                &auth,
+                QueryRequest {
+                    contract_id: cid,
+                    params: json!({}),
+                    causal_token: Some(cmd_res.causal_token),
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(q) => q.payload,
+            Err(_) => json!([]),
+        }
+    } else {
+        json!([])
     };
 
-    let frame = match project_work_items_data_model(
-        &refreshed_items,
-        Some(cmd_res.causal_token),
-        cmd_res.policy_epoch,
-    ) {
-        Ok(f) => f,
-        Err(err) => return problem_response(&err.problem),
+    let frame = if action_schema == "desk" {
+        match project_work_items_data_model(
+            &refreshed_items,
+            Some(cmd_res.causal_token),
+            cmd_res.policy_epoch,
+        ) {
+            Ok(f) => f,
+            Err(err) => return problem_response(&err.problem),
+        }
+    } else {
+        match project_records_data_model(
+            &validated.surface_id,
+            &refreshed_items,
+            Some(cmd_res.causal_token),
+            cmd_res.policy_epoch,
+        ) {
+            Ok(f) => f,
+            Err(err) => return problem_response(&err.problem),
+        }
     };
 
     let body = match to_canonical_json(&frame) {

@@ -4,6 +4,8 @@ use pgaaf_core_axioms::{
     AggregateKey, AppInstanceId, DecisionContext, IdempotencyKey, OutboxOrdering,
     PreconditionProof, PrincipalId, PureDecide, TenantId,
 };
+use pgaaf_decision_atelier::generated::FORMA_IR_SHA256 as ATELIER_FORMA_IR_SHA256;
+use pgaaf_decision_b3zl::generated::FORMA_IR_SHA256 as B3ZL_FORMA_IR_SHA256;
 use pgaaf_decision_ledgerdesk::generated::{
     AssignWorkItemCommand, CreateWorkItemCommand, FORMA_IR_SHA256, WorkItemSlice,
 };
@@ -160,10 +162,31 @@ impl WorkspaceGraph {
     }
 }
 
-fn check_a7_zero_pg_drivers(graph: &WorkspaceGraph) -> Result<(), String> {
-    let protected_crates = [
-        "pgaaf-core-axioms",
+fn decision_crates(graph: &WorkspaceGraph) -> Result<BTreeSet<String>, String> {
+    let mut found: BTreeSet<String> = graph
+        .members
+        .iter()
+        .filter(|name| name.starts_with("pgaaf-decision-"))
+        .cloned()
+        .collect();
+    for required in [
         "pgaaf-decision-ledgerdesk",
+        "pgaaf-decision-atelier",
+        "pgaaf-decision-b3zl",
+    ] {
+        if !found.contains(required) {
+            return Err(format!(
+                "workspace violation: expected decision crate `{required}` to be a workspace member"
+            ));
+        }
+        found.insert(required.to_string());
+    }
+    Ok(found)
+}
+
+fn check_a7_zero_pg_drivers(graph: &WorkspaceGraph) -> Result<(), String> {
+    let mut protected_crates: Vec<String> = [
+        "pgaaf-core-axioms",
         "pgaaf-forma",
         "pgaaf-foundation",
         "pgaaf-surface-cli",
@@ -175,10 +198,14 @@ fn check_a7_zero_pg_drivers(graph: &WorkspaceGraph) -> Result<(), String> {
         "pgaaf-surface-rex",
         "pgaaf-surface-desktop-slint",
         "pgaaf-bin-cli",
-    ];
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    protected_crates.extend(decision_crates(graph)?);
 
     for crate_name in protected_crates {
-        let deps = graph.transitive_deps(crate_name);
+        let deps = graph.transitive_deps(&crate_name);
         for forbidden in FORBIDDEN_PG_DRIVERS {
             if deps.contains(*forbidden) {
                 return Err(format!(
@@ -191,12 +218,14 @@ fn check_a7_zero_pg_drivers(graph: &WorkspaceGraph) -> Result<(), String> {
 }
 
 fn check_a4_decision_purity(graph: &WorkspaceGraph) -> Result<(), String> {
-    let deps = graph.transitive_deps("pgaaf-decision-ledgerdesk");
-    for forbidden in FORBIDDEN_DECISION_IO_CRATES {
-        if deps.contains(*forbidden) {
-            return Err(format!(
-                "A4 purity violation: pgaaf-decision-ledgerdesk depends on `{forbidden}`"
-            ));
+    for decision_crate in decision_crates(graph)? {
+        let deps = graph.transitive_deps(&decision_crate);
+        for forbidden in FORBIDDEN_DECISION_IO_CRATES {
+            if deps.contains(*forbidden) {
+                return Err(format!(
+                    "A4 purity violation: {decision_crate} depends on `{forbidden}`"
+                ));
+            }
         }
     }
     Ok(())
@@ -216,6 +245,13 @@ fn check_a8_headless_partition(graph: &WorkspaceGraph) -> Result<(), String> {
         if !graph.default_members.contains(headless_surface) {
             return Err(format!(
                 "A8 violation: headless surface `{headless_surface}` must remain in workspace default-members"
+            ));
+        }
+    }
+    for decision_crate in decision_crates(graph)? {
+        if !graph.default_members.contains(&decision_crate) {
+            return Err(format!(
+                "A8 violation: decision crate `{decision_crate}` must remain in workspace default-members"
             ));
         }
     }
@@ -357,18 +393,42 @@ fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
 #[test]
 fn forma_dual_projection_drift_and_3vl_linter_gates() {
     let root = workspace_root();
-    let manifest = root.join("forma/ledgerdesk/forma.toml");
     let dist = root.join("forma/dist");
-    let rust_out = root.join("crates/decisions/ledgerdesk/src/generated/mod.rs");
-    let sql_bundle = root.join("sql/kernel/03_ledgerdesk_reference.sql");
 
-    let pkg = FormaPackage::compile_from_manifest(&manifest).expect("compile LedgerDesk FormaIR");
-    assert_eq!(
-        pkg.manifest.package_sha256, FORMA_IR_SHA256,
-        "committed FORMA_IR_SHA256 must match compiled FormaPackage"
-    );
-    pkg.check_drift(&dist, &rust_out, Some(&sql_bundle))
-        .expect("Forma dual projection must have zero byte drift");
+    let apps = [
+        (
+            "LedgerDesk",
+            root.join("forma/ledgerdesk/forma.toml"),
+            root.join("crates/decisions/ledgerdesk/src/generated/mod.rs"),
+            root.join("sql/kernel/03_ledgerdesk_reference.sql"),
+            FORMA_IR_SHA256,
+        ),
+        (
+            "Atelier",
+            root.join("forma/atelier/forma.toml"),
+            root.join("crates/decisions/atelier/src/generated/mod.rs"),
+            root.join("sql/kernel/04_atelier_app.sql"),
+            ATELIER_FORMA_IR_SHA256,
+        ),
+        (
+            "B3ZL",
+            root.join("forma/b3zl/forma.toml"),
+            root.join("crates/decisions/b3zl/src/generated/mod.rs"),
+            root.join("sql/kernel/05_b3zl_app.sql"),
+            B3ZL_FORMA_IR_SHA256,
+        ),
+    ];
+
+    for (label, manifest, rust_out, sql_bundle, expected_sha) in apps {
+        let pkg = FormaPackage::compile_from_manifest(&manifest)
+            .unwrap_or_else(|e| panic!("compile {label} FormaIR failed: {e}"));
+        assert_eq!(
+            pkg.manifest.package_sha256, expected_sha,
+            "{label}: committed FORMA_IR_SHA256 must match compiled FormaPackage"
+        );
+        pkg.check_drift(&dist, &rust_out, Some(&sql_bundle))
+            .unwrap_or_else(|e| panic!("{label}: Forma dual projection drift detected: {e}"));
+    }
 
     let bad_3vl = lint_sql(
         "neg",

@@ -7,7 +7,7 @@ pub mod linter;
 pub mod package;
 
 pub use ir::{
-    COMPILER_VERSION, FormaError, FormaIR, TemporalForeignKeyDef, TemporalKeyDef,
+    COMPILER_VERSION, CommandKind, FormaError, FormaIR, TemporalForeignKeyDef, TemporalKeyDef,
     forma_ir_json_schema,
 };
 pub use linter::{LintViolation, LintViolationKind, lint_check_expr, lint_sql};
@@ -211,6 +211,7 @@ mod tests {
                 ],
                 outbox_intent_type: "ledgerdesk.work_item.created".to_string(),
                 outbox_ordering: "strict_fifo".to_string(),
+                set_columns: BTreeMap::new(),
             },
         );
 
@@ -487,5 +488,262 @@ mod tests {
         );
         assert!(n1.len() <= 63 && n2.len() <= 63);
         assert_ne!(n1, n2);
+    }
+
+    #[test]
+    fn ledgerdesk_forma_ir_sha256_is_unchanged() {
+        let manifest_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../forma/ledgerdesk/forma.toml");
+        let pkg = FormaPackage::compile_from_manifest(&manifest_path)
+            .expect("compile LedgerDesk manifest");
+        assert_eq!(
+            pkg.manifest.package_sha256,
+            "f40d8e35a12432cc4e6a1356613ff72b32dabd9bbe6bbd6dff1b6fb60190753b"
+        );
+
+        // Verify load_from_toml_strings + compile_ir produces the exact same package.
+        let manifest_toml = std::fs::read_to_string(&manifest_path).expect("read forma.toml");
+        let work_item_toml = std::fs::read_to_string(
+            manifest_path
+                .parent()
+                .unwrap()
+                .join("models/work_item.toml"),
+        )
+        .expect("read models/work_item.toml");
+        let ir = FormaIR::load_from_toml_strings(
+            &manifest_toml,
+            &[("work_item.toml", &work_item_toml)],
+        )
+        .expect("load_from_toml_strings");
+        let pkg_mem = FormaPackage::compile_ir(&ir).expect("compile_ir");
+        assert_eq!(pkg, pkg_mem);
+    }
+
+    #[test]
+    fn generic_commands_load_validate_and_emit_pg19_sql() {
+        let manifest_toml = r#"
+[package]
+name = "catalog"
+schema = "catalog"
+forma_ir_version = "3.0"
+rust_crate = "crates/decisions/catalog"
+
+[domains.item_name]
+pg_type = "text"
+check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 120"
+"#;
+
+        let model_toml = r#"
+[entities.item]
+aggregate_head = true
+
+[entities.item.ledger]
+table_name = "item_fact"
+partition_interval = "yearly"
+partitions = [
+  { suffix = "2026", from = "2026-01-01 00:00:00+00", to = "2027-01-01 00:00:00+00" }
+]
+
+[[entities.item.columns]]
+name = "name"
+domain = "catalog.item_name"
+
+[[entities.item.columns]]
+name = "status"
+type = "text"
+default = "'draft'"
+
+[entities.item_window]
+aggregate_head = false
+
+[entities.item_window.temporal_key]
+key_columns = ["item_id"]
+range_column = "valid_during"
+
+[[entities.item_window.columns]]
+name = "item_id"
+type = "uuid"
+
+[[entities.item_window.columns]]
+name = "valid_during"
+type = "tstzrange"
+
+[[entities.item_window.columns]]
+name = "label"
+type = "text"
+
+[events.item_created]
+summary = "Item created."
+entity = "item"
+mcp_tier = "extended"
+
+[events.item_published]
+summary = "Item published."
+entity = "item"
+mcp_tier = "extended"
+
+[events.window_reserved]
+summary = "Window reserved."
+entity = "item_window"
+mcp_tier = "extended"
+
+[commands.create_item]
+summary = "Create an item."
+idempotent = true
+task_event = "item_created"
+entity = "item"
+kind = "create_entity"
+outbox_intent_type = "catalog.item.created"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "name", pg_type = "text" }
+]
+
+[commands.publish_item]
+summary = "Publish an item."
+idempotent = true
+task_event = "item_published"
+entity = "item"
+kind = "update_entity"
+outbox_intent_type = "catalog.item.published"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "item_id", pg_type = "uuid" },
+  { name = "name", pg_type = "text" },
+  { name = "expected_ledger_seq", pg_type = "bigint" }
+]
+[commands.publish_item.set_columns]
+status = "'published'"
+
+[commands.reserve_window]
+summary = "Reserve a non-overlapping item window."
+idempotent = true
+task_event = "window_reserved"
+entity = "item_window"
+kind = "insert_temporal"
+outbox_intent_type = "catalog.item_window.reserved"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "item_id", pg_type = "uuid" },
+  { name = "valid_during", pg_type = "tstzrange" },
+  { name = "label", pg_type = "text" }
+]
+"#;
+
+        let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("catalog.toml", model_toml)])
+            .expect("valid generic command IR");
+        let pkg = FormaPackage::compile_ir(&ir).expect("compile generic commands");
+        let routines_sql = &pkg.sql_units[2].content;
+
+        // CreateEntity assertions
+        assert!(routines_sql.contains("CREATE OR REPLACE FUNCTION catalog.create_item("));
+        assert!(routines_sql.contains("INSERT INTO catalog.item ("));
+        assert!(routines_sql.contains("INSERT INTO catalog.item_fact ("));
+        assert!(routines_sql.contains("'item_id', v_public_id"));
+        assert!(routines_sql.contains("'contract_id', 'catalog.event_item_created'"));
+
+        // UpdateEntity assertions
+        assert!(routines_sql.contains("CREATE OR REPLACE FUNCTION catalog.publish_item("));
+        assert!(routines_sql.contains("AND t.public_id = p_item_id\n     FOR UPDATE;"));
+        assert!(routines_sql.contains("USING ERRCODE = 'P0002'"));
+        assert!(routines_sql.contains("USING ERRCODE = 'P0009'"));
+        assert!(routines_sql.contains("status = 'published'"));
+        assert!(routines_sql.contains("ledger_seq = v_next_seq"));
+        assert!(routines_sql.contains("'contract_id', 'catalog.event_item_published'"));
+
+        // InsertTemporal assertions
+        assert!(routines_sql.contains("CREATE OR REPLACE FUNCTION catalog.reserve_window("));
+        assert!(routines_sql.contains("INSERT INTO catalog.item_window ("));
+        assert!(routines_sql.contains("'item_window_id', v_public_id"));
+        assert!(routines_sql.contains("'contract_id', 'catalog.event_window_reserved'"));
+
+        // Common security, idempotency, outbox, and notify assertions
+        assert!(routines_sql.contains("IF NOT runtime.is_trusted_pooled_session() THEN"));
+        assert!(routines_sql.contains("USING ERRCODE = '42501'"));
+        assert!(routines_sql.contains("AND ci.bucket_day >= v_today - 7"));
+        assert!(routines_sql.contains(
+            "ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)\n    DO SELECT FOR UPDATE"
+        ));
+        assert!(routines_sql.contains("USING ERRCODE = 'P0010'"));
+        assert!(routines_sql.contains("PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);"));
+        assert!(routines_sql.contains("PERFORM pg_catalog.pg_notify(\n        'pgaaf_domain_event',"));
+        assert!(routines_sql.contains("REVOKE ALL ON FUNCTION catalog.create_item(text, text) FROM PUBLIC;"));
+        assert!(routines_sql.contains("GRANT EXECUTE ON FUNCTION catalog.create_item(text, text) TO pgaaf_gateway_role;"));
+
+        // Negative validation controls
+        // 1. Unknown param on CreateEntity
+        let mut bad_param = ir.clone();
+        bad_param
+            .commands
+            .get_mut("create_item")
+            .unwrap()
+            .params
+            .push(ParamDef {
+                name: "nonexistent".into(),
+                pg_type: "text".into(),
+                default: None,
+            });
+        assert!(matches!(
+            bad_param.validate(),
+            Err(FormaError::Validation(msg)) if msg.contains("nonexistent")
+        ));
+
+        // 2. UpdateEntity targeting non-aggregate_head entity
+        let mut bad_update_target = ir.clone();
+        bad_update_target
+            .entities
+            .get_mut("item")
+            .unwrap()
+            .aggregate_head = false;
+        assert!(matches!(
+            bad_update_target.validate(),
+            Err(FormaError::Validation(msg)) if msg.contains("aggregate_head")
+        ));
+
+        // 3. UpdateEntity missing expected_ledger_seq
+        let mut bad_update_seq = ir.clone();
+        bad_update_seq
+            .commands
+            .get_mut("publish_item")
+            .unwrap()
+            .params
+            .retain(|p| p.name != "expected_ledger_seq");
+        assert!(matches!(
+            bad_update_seq.validate(),
+            Err(FormaError::Validation(msg)) if msg.contains("expected_ledger_seq")
+        ));
+
+        // 4. UpdateEntity target id param not uuid
+        let mut bad_update_id = ir.clone();
+        bad_update_id
+            .commands
+            .get_mut("publish_item")
+            .unwrap()
+            .params
+            .iter_mut()
+            .find(|p| p.name == "item_id")
+            .unwrap()
+            .pg_type = "text".into();
+        assert!(matches!(
+            bad_update_id.validate(),
+            Err(FormaError::Validation(msg)) if msg.contains("item_id")
+        ));
+
+        // 5. InsertTemporal targeting entity without temporal_key
+        let mut bad_temporal = ir.clone();
+        bad_temporal
+            .entities
+            .get_mut("item_window")
+            .unwrap()
+            .temporal_key = None;
+        assert!(matches!(
+            bad_temporal.validate(),
+            Err(FormaError::Validation(msg)) if msg.contains("temporal_key")
+        ));
+
+        // 6. Model fragment redefining [package] fails load_from_toml_strings
+        let err = FormaIR::load_from_toml_strings(manifest_toml, &[("dup.toml", manifest_toml)])
+            .expect_err("redefining [package] must fail");
+        assert!(matches!(err, FormaError::Validation(msg) if msg.contains("[package]")));
     }
 }

@@ -528,4 +528,260 @@ mod tests {
             "cross-tenant contract_id leaked into SSE state strip"
         );
     }
+
+    struct MultiSchemaBackend {
+        catalog_items: Mutex<Vec<serde_json::Value>>,
+        commands: Mutex<Vec<CommandRequest>>,
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+    }
+
+    impl MultiSchemaBackend {
+        fn new() -> Self {
+            let (event_tx, _) = broadcast::channel(16);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                catalog_items: Mutex::new(vec![json!({
+                    "item_id": "01950000-0000-7000-8000-000000000010",
+                    "sku": "12345",
+                    "stock": 42,
+                    "active": true
+                })]),
+                commands: Mutex::new(Vec::new()),
+                event_tx,
+                eviction_tx,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for MultiSchemaBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            surface: &str,
+            _major_version: i32,
+            _tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            Ok(DiscoveryEnvelope {
+                schema_version: "3.2".to_string(),
+                surface: surface.to_string(),
+                policy_epoch: auth.policy_epoch,
+                operations: vec![
+                    DiscoveredOperation {
+                        contract_id: "desk.list_work_items".to_string(),
+                        schema: "desk".to_string(),
+                        proc: "list_work_items".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "List work items".to_string(),
+                        args: "()".to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "catalog.get_by_filter".to_string(),
+                        schema: "catalog".to_string(),
+                        proc: "get_by_filter".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "Filter catalog items by tag".to_string(),
+                        args: "(tag text)".to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "catalog.get_item".to_string(),
+                        schema: "catalog".to_string(),
+                        proc: "get_item".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "Get single catalog item".to_string(),
+                        args: "(p_item_id uuid)".to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: true,
+                        resource_key_columns: vec!["item_id".to_string()],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "catalog.list_items".to_string(),
+                        schema: "catalog".to_string(),
+                        proc: "list_items".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "List catalog items".to_string(),
+                        args: "()".to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "catalog.create_item".to_string(),
+                        schema: "catalog".to_string(),
+                        proc: "create_item".to_string(),
+                        primitive: "command".to_string(),
+                        summary: "Create catalog item".to_string(),
+                        args: "(p_sku text, p_stock integer, p_active boolean, p_owner_id uuid)"
+                            .to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: false,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                ],
+                error_catalog: vec![],
+            })
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            self.commands.lock().unwrap().push(req);
+            Ok(CommandResponse {
+                payload: json!({ "status": "ok" }),
+                causal_token: CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                },
+                replayed: false,
+                policy_epoch: auth.policy_epoch,
+            })
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            let payload = if req.contract_id == "catalog.list_items" {
+                serde_json::Value::Array(self.catalog_items.lock().unwrap().clone())
+            } else {
+                json!([])
+            };
+            Ok(QueryResponse {
+                payload,
+                causal_token: Some(CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                }),
+                policy_epoch: auth.policy_epoch,
+                read_route: "primary".to_string(),
+            })
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+    }
+
+    #[tokio::test]
+    async fn generic_multi_schema_app_renders_table_dialogs_switcher_and_coerces_command_form() {
+        let auth = test_auth();
+        let backend = Arc::new(MultiSchemaBackend::new());
+        let verifier = Arc::new(FakeVerifier { auth });
+        let app = build_web_router(WebSurfaceState {
+            backend: backend.clone(),
+            verifier,
+        });
+
+        // 1. GET /web/apps/catalog renders dynamic columns, command <dialog>, and schema switcher
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/web/apps/catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), 1024 * 1024).await.unwrap();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+
+        assert!(html.contains("catalog.list_items"));
+        assert!(html.contains("<th>sku</th>"));
+        assert!(html.contains("<th>stock</th>"));
+        assert!(html.contains("<td>12345</td>"));
+        assert!(html.contains("<td>42</td>"));
+        assert!(html.contains(r#"action="/web/commands/catalog.create_item""#));
+        assert!(html.contains(r#"<dialog id="cmd-modal-0""#));
+        assert!(html.contains(r#"commandfor="cmd-modal-0""#));
+        assert!(html.contains(r#"class="schema-nav""#));
+        assert!(html.contains(r#"href="/web""#));
+        assert!(html.contains(r#"href="/web/apps/catalog""#));
+        assert!(!html.contains(r#"role="dialog""#));
+        assert!(!html.contains("aria-modal"));
+
+        // 2. Unknown schema returns 404
+        let resp_404 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/web/apps/unknown")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_404.status(), StatusCode::NOT_FOUND);
+
+        // 3. POST /web/commands/catalog.create_item coerces int/bool, keeps numeric text/UUID as strings, redirects to /web/apps/catalog
+        let owner_id = "01950000-0000-7000-8000-000000000099";
+        let resp_cmd = app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/commands/catalog.create_item")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!(
+                        "sku=98765&stock=15&active=true&owner_id={owner_id}"
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_cmd.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            resp_cmd.headers().get(header::LOCATION).unwrap(),
+            "/web/apps/catalog"
+        );
+
+        let cmds = backend.commands.lock().unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].contract_id, "catalog.create_item");
+        assert_eq!(cmds[0].payload["sku"], json!("98765"));
+        assert_eq!(cmds[0].payload["stock"], json!(15));
+        assert_eq!(cmds[0].payload["active"], json!(true));
+        assert_eq!(cmds[0].payload["owner_id"], json!(owner_id));
+    }
 }

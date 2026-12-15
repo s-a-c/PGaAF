@@ -1,0 +1,30 @@
+{
+  "forma_ir_version": "3.0",
+  "compiler_version": "0.1.0",
+  "package_sha256": "7d50dca0f5e302554a11ea28be281f6045009b8c659e8be241777a70c619f663",
+  "schema": "atelier",
+  "sql_units": [
+    {
+      "order": 1,
+      "path": "01_domains.sql",
+      "sha256": "214260342b58fca360e3d1c1dc787f5fe8c5ae3c0cdb7eab89d0a5b063714648"
+    },
+    {
+      "order": 2,
+      "path": "02_tables_rls.sql",
+      "sha256": "9d56fa143925b0bc8e727b3f158954b6e076da706de40fa61c6f034db133701a"
+    },
+    {
+      "order": 3,
+      "path": "03_routines_metadata.sql",
+      "sha256": "f068f8c322a543e09d95cfe58a1d6a116d8acb413f753e576e9dfb13a51a63ce"
+    }
+  ],
+  "rust_units": [
+    {
+      "crate": "crates/decisions/atelier",
+      "path": "src/generated/mod.rs",
+      "sha256": "9ccc51d67873a6601478a06f30330967aef8c274e5acc5050fe57af9a346f9b9"
+    }
+  ]
+}

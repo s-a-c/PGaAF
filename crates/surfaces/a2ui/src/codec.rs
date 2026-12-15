@@ -562,7 +562,7 @@ pub fn project_components(discovery: &DiscoveryEnvelope) -> AgentToRendererEnvel
     let mut commands: Vec<_> = discovery
         .operations
         .iter()
-        .filter(|op| op.primitive == "command")
+        .filter(|op| op.schema == "desk" && op.primitive == "command")
         .collect();
     commands.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
 
@@ -639,4 +639,147 @@ pub fn project_work_items_data_model(
 /// Projects a `deleteSurface` A2UI v1.0 frame (e.g. on `policy_epoch` revocation).
 pub fn project_delete_surface(reason: impl Into<String>) -> AgentToRendererEnvelope {
     AgentToRendererEnvelope::delete_surface(LEDGERDESK_SURFACE_ID, Some(reason.into()))
+}
+
+/// Returns the deterministic A2UI `surfaceId` for a discovered application schema.
+/// Preserves `LEDGERDESK_SURFACE_ID` (`"ledgerdesk-work-item"`) for `"desk"`.
+pub fn surface_id_for_schema(schema: &str) -> String {
+    if schema == "desk" {
+        LEDGERDESK_SURFACE_ID.to_string()
+    } else {
+        format!("pgaaf-app-{schema}")
+    }
+}
+
+/// Projects `discover_surface('a2ui', 3, 'all')` into a schema-scoped `createSurface` frame.
+pub fn project_create_surface_for_schema(
+    discovery: &DiscoveryEnvelope,
+    schema: &str,
+) -> AgentToRendererEnvelope {
+    if schema == "desk" {
+        return project_create_surface(discovery);
+    }
+    AgentToRendererEnvelope::create_surface(CreateSurfacePayload {
+        surface_id: surface_id_for_schema(schema),
+        catalog_id: LEDGERDESK_CATALOG_ID.to_string(),
+        title: Some(format!("PGaAF App: {schema}")),
+        schema_version: Some(discovery.schema_version.clone()),
+        policy_epoch: Some(discovery.policy_epoch),
+        send_data_model: Some(true),
+    })
+}
+
+/// Projects `discover_surface('a2ui', 3, 'all')` into a schema-scoped flat adjacency-list
+/// `updateComponents` frame with `@path` data bindings and `@call` action bindings.
+pub fn project_components_for_schema(
+    discovery: &DiscoveryEnvelope,
+    schema: &str,
+) -> AgentToRendererEnvelope {
+    if schema == "desk" {
+        return project_components(discovery);
+    }
+
+    let mut action_ids = Vec::new();
+    let mut action_nodes = Vec::new();
+
+    let mut commands: Vec<_> = discovery
+        .operations
+        .iter()
+        .filter(|op| op.schema == schema && op.primitive == "command")
+        .collect();
+    commands.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
+
+    for op in commands {
+        let btn_id = format!("action_{}", op.contract_id.replace('.', "_"));
+        action_ids.push(btn_id.clone());
+        let mut btn = ComponentNode::new(btn_id, ComponentType::Button);
+        btn.label = Some(StringOrPath::literal(op.summary.clone()));
+        btn.on_click = Some(CallBinding::new(op.contract_id.clone()));
+        action_nodes.push(btn);
+    }
+
+    let mut root = ComponentNode::new("root", ComponentType::Column);
+    root.children = Some(vec![
+        "header".to_string(),
+        "actionsRow".to_string(),
+        "recordsList".to_string(),
+    ]);
+
+    let mut header = ComponentNode::new("header", ComponentType::Text);
+    header.text = Some(StringOrPath::path("/meta/title"));
+    header.variant = Some("heading".to_string());
+
+    let mut actions_row = ComponentNode::new("actionsRow", ComponentType::Row);
+    actions_row.children = Some(action_ids);
+
+    let mut records_list = ComponentNode::new("recordsList", ComponentType::List);
+    records_list.items_path = Some("/records".to_string());
+
+    let mut components = vec![root, header, actions_row, records_list];
+    components.extend(action_nodes);
+
+    AgentToRendererEnvelope::update_components(UpdateComponentsPayload {
+        surface_id: surface_id_for_schema(schema),
+        components,
+    })
+}
+
+fn sanitize_no_raw_null(value: &Value) -> Value {
+    match value {
+        Value::Null => json!({ "is_some": false }),
+        Value::Array(arr) => Value::Array(arr.iter().map(sanitize_no_raw_null).collect()),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(k, v)| (k.clone(), sanitize_no_raw_null(v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+/// Projects arbitrary JSON query records into a schema-valid A2UI v1.0 `updateDataModel` frame
+/// containing zero raw `null` values (nullable values are encoded as `{ "is_some": false }`).
+pub fn project_records_data_model(
+    surface_id: &str,
+    records: &Value,
+    causal_token: Option<CausalToken>,
+    policy_epoch: i64,
+) -> Result<AgentToRendererEnvelope, Box<SurfaceError>> {
+    let items_slice = match records {
+        Value::Array(arr) => arr.clone(),
+        Value::Object(map) => map
+            .get("items")
+            .or_else(|| map.get("rows"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    let sanitized_records: Vec<Value> = items_slice.iter().map(sanitize_no_raw_null).collect();
+    let token_opt = A2uiOptional::from_option(causal_token.map(format_causal_token_header));
+
+    let data_model = json!({
+        "meta": {
+            "title": format!("Surface: {surface_id}"),
+            "policyEpoch": policy_epoch,
+            "causalToken": token_opt,
+        },
+        "records": sanitized_records,
+    });
+
+    AgentToRendererEnvelope::update_data_model(
+        surface_id,
+        DataModelOp::Set {
+            path: "/".to_string(),
+            value: data_model,
+        },
+    )
+}
+
+/// Projects a schema-scoped `deleteSurface` A2UI v1.0 frame.
+pub fn project_delete_surface_for_schema(
+    schema: &str,
+    reason: impl Into<String>,
+) -> AgentToRendererEnvelope {
+    AgentToRendererEnvelope::delete_surface(surface_id_for_schema(schema), Some(reason.into()))
 }

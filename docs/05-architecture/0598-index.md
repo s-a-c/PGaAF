@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -61,6 +61,7 @@ None
 - **Static SQL 3VL Linter (`sqlparser`)**: [Static SQL 3VL Linter and Two-Stage Routine Verification](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#63-static-sql-3vl-linter-and-two-stage-routine-verification)
 - **Surface Discovery (`discover_surface`)**: [Contract Realization View and Discovery Function](0507-contract-metadata-discover-surface-and-error-catalog.md#53-contract-realization-view-and-discovery-function)
 - **Two-Tier Live PG 19 Harness and Falsification CI**: [Live Axiom Falsification Matrix (A1-A8)](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md#4-live-axiom-falsification-matrix-a1-a8)
+- **Wave 4 First-Party Consumer Apps (`Atelier` and `B3ZL`)**: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md#4-locked-decisions)
 
 ## 3. Glossary
 
@@ -74,11 +75,14 @@ None
 - **Core MCP Tier**: The default subset of authorized operations exposed by `tools/list` within `<= 4,000` tokens, paired with `pgaaf_discover_tools` ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Derived Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event`) declared via typed columns on `runtime.contract_metadata` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **DomainModule**: The deep-module gateway seam encapsulating a compiled consumer app's `FORMA_IR_SHA256`, pure `Decide` dispatch, and PG 19 routine bindings ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units, and generated Rust structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
+- **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0515`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0520-drift-reconciliation-decisions.md#2-terms)).
+- **Leaf Consumer App**: A first-party domain application (`Atelier`, `B3ZL`) compiled by `Forma` and executed solely over public PG 19 `A1`–`A8` contracts without core backdoors or glossary leakage ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Leaf Surface Crate**: A library crate under `crates/surfaces/*` depending only on `crates/foundation` with zero PG drivers ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Normative Baseline**: An early ratified specification (`0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) defining target invariants and wire contracts ([Terms](0520-drift-reconciliation-decisions.md#2-terms)).
 - **Null-Impossible Domain**: A domain attribute forbidding `NULL` at type and column level so absence projects through Rust `Option<T>` and `Result<T, E>` ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).

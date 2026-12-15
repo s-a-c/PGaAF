@@ -190,6 +190,9 @@ pub enum CommandKind {
     CreateWorkItem,
     AssignWorkItem,
     ReserveSlot,
+    CreateEntity,
+    UpdateEntity,
+    InsertTemporal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -213,6 +216,8 @@ pub struct CommandDef {
     pub outbox_intent_type: String,
     #[serde(default = "default_ordering")]
     pub outbox_ordering: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub set_columns: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -346,6 +351,57 @@ impl FormaIR {
         Ok(ir)
     }
 
+    /// Parses `forma.toml` and `(filename, toml_src)` model fragments in memory (zero filesystem I/O)
+    /// into one validated canonical `FormaIR`.
+    pub fn load_from_toml_strings(
+        manifest_toml: &str,
+        model_tomls: &[(&str, &str)],
+    ) -> Result<Self, FormaError> {
+        let root: ModelFragment =
+            toml::from_str(manifest_toml).map_err(|e| FormaError::ParseToml {
+                path: PathBuf::from("forma.toml"),
+                message: e.to_string(),
+            })?;
+
+        let package = root.package.ok_or_else(|| {
+            FormaError::Validation("manifest forma.toml is missing `[package]` section".into())
+        })?;
+
+        let mut ir = Self {
+            package,
+            domains: root.domains,
+            entities: root.entities,
+            queries: root.queries,
+            commands: root.commands,
+            events: root.events,
+            policies: root.policies,
+        };
+
+        let mut sorted: Vec<(&str, &str)> = model_tomls.to_vec();
+        sorted.sort_by_key(|(name, _)| *name);
+
+        for (name, src) in sorted {
+            let frag: ModelFragment = toml::from_str(src).map_err(|e| FormaError::ParseToml {
+                path: PathBuf::from(name),
+                message: e.to_string(),
+            })?;
+            if frag.package.is_some() {
+                return Err(FormaError::Validation(format!(
+                    "model fragment {name} must not redefine `[package]`"
+                )));
+            }
+            merge_unique(&mut ir.domains, frag.domains, "domain")?;
+            merge_unique(&mut ir.entities, frag.entities, "entity")?;
+            merge_unique(&mut ir.queries, frag.queries, "query")?;
+            merge_unique(&mut ir.commands, frag.commands, "command")?;
+            merge_unique(&mut ir.events, frag.events, "event")?;
+            merge_unique(&mut ir.policies, frag.policies, "policy")?;
+        }
+
+        ir.validate()?;
+        Ok(ir)
+    }
+
     pub fn validate(&self) -> Result<(), FormaError> {
         validate_ident(&self.package.name, "package.name")?;
         validate_ident(&self.package.schema, "package.schema")?;
@@ -470,12 +526,12 @@ impl FormaIR {
         for (name, c) in &self.commands {
             validate_ident(name, "command")?;
             validate_mcp_tier(&c.mcp_tier, name)?;
-            if !self.entities.contains_key(&c.entity) {
-                return Err(FormaError::Validation(format!(
+            let entity = self.entities.get(&c.entity).ok_or_else(|| {
+                FormaError::Validation(format!(
                     "command `{name}` references unknown entity `{}`",
                     c.entity
-                )));
-            }
+                ))
+            })?;
             if let Some(ev) = &c.task_event
                 && !self.events.contains_key(ev)
             {
@@ -488,6 +544,25 @@ impl FormaIR {
                     "command `{name}` outbox_ordering must be `strict_fifo` or `relaxed`"
                 )));
             }
+            for (col_name, expr) in &c.set_columns {
+                validate_ident(col_name, "command.set_columns")?;
+                if expr.trim().is_empty() {
+                    return Err(FormaError::Validation(format!(
+                        "command `{name}` set_columns `{col_name}` must have a non-empty SQL expression"
+                    )));
+                }
+                if !entity
+                    .columns
+                    .iter()
+                    .any(|col| col.name == *col_name && col.generated_virtual.is_none())
+                {
+                    return Err(FormaError::Validation(format!(
+                        "command `{name}` set_columns `{col_name}` does not map to a writable column on entity `{}`",
+                        c.entity
+                    )));
+                }
+            }
+            validate_generic_command(name, c, entity)?;
         }
 
         for (name, ev) in &self.events {
@@ -577,6 +652,123 @@ fn validate_fk_action(action: &str, field: &str, entity: &str) -> Result<(), For
             "entity `{entity}` temporal foreign key has unsupported PG 19 PERIOD `{field}` action `{action}`; only `NO ACTION` is supported"
         )))
     }
+}
+
+fn validate_generic_command(
+    name: &str,
+    cmd: &CommandDef,
+    entity: &EntityDef,
+) -> Result<(), FormaError> {
+    match cmd.kind {
+        CommandKind::CreateWorkItem | CommandKind::AssignWorkItem | CommandKind::ReserveSlot => {
+            Ok(())
+        }
+        CommandKind::CreateEntity => {
+            ensure_idempotency_key_param(name, cmd)?;
+            for p in &cmd.params {
+                validate_ident(&p.name, "command.param")?;
+                if p.name == "idempotency_key" {
+                    continue;
+                }
+                if !entity
+                    .columns
+                    .iter()
+                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
+                {
+                    return Err(FormaError::Validation(format!(
+                        "command `{name}` (create_entity) param `{}` does not map to a writable column on entity `{}`",
+                        p.name, cmd.entity
+                    )));
+                }
+            }
+            Ok(())
+        }
+        CommandKind::UpdateEntity => {
+            if !entity.aggregate_head {
+                return Err(FormaError::Validation(format!(
+                    "command `{name}` (update_entity) must target an entity with `aggregate_head = true` (`{}` is not an aggregate head)",
+                    cmd.entity
+                )));
+            }
+            ensure_idempotency_key_param(name, cmd)?;
+            let target_id_param = format!("{}_id", cmd.entity);
+            let has_target_id = cmd.params.iter().any(|p| {
+                p.name == target_id_param && p.pg_type.trim().eq_ignore_ascii_case("uuid")
+            });
+            if !has_target_id {
+                return Err(FormaError::Validation(format!(
+                    "command `{name}` (update_entity) requires a `uuid` target id param named `{target_id_param}`"
+                )));
+            }
+            let has_expected_seq = cmd.params.iter().any(|p| {
+                p.name == "expected_ledger_seq"
+                    && matches!(
+                        p.pg_type.trim().to_ascii_lowercase().as_str(),
+                        "bigint" | "int8"
+                    )
+            });
+            if !has_expected_seq {
+                return Err(FormaError::Validation(format!(
+                    "command `{name}` (update_entity) requires a `bigint` param named `expected_ledger_seq`"
+                )));
+            }
+            for p in &cmd.params {
+                validate_ident(&p.name, "command.param")?;
+                if p.name == "idempotency_key"
+                    || p.name == target_id_param
+                    || p.name == "expected_ledger_seq"
+                {
+                    continue;
+                }
+                if !entity
+                    .columns
+                    .iter()
+                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
+                {
+                    return Err(FormaError::Validation(format!(
+                        "command `{name}` (update_entity) param `{}` does not map to a writable column on entity `{}`",
+                        p.name, cmd.entity
+                    )));
+                }
+            }
+            Ok(())
+        }
+        CommandKind::InsertTemporal => {
+            if entity.temporal_key.is_none() {
+                return Err(FormaError::Validation(format!(
+                    "command `{name}` (insert_temporal) must target an entity with `temporal_key` (`{}` has none)",
+                    cmd.entity
+                )));
+            }
+            ensure_idempotency_key_param(name, cmd)?;
+            for p in &cmd.params {
+                validate_ident(&p.name, "command.param")?;
+                if p.name == "idempotency_key" {
+                    continue;
+                }
+                if !entity
+                    .columns
+                    .iter()
+                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
+                {
+                    return Err(FormaError::Validation(format!(
+                        "command `{name}` (insert_temporal) param `{}` does not map to a writable column on entity `{}`",
+                        p.name, cmd.entity
+                    )));
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+fn ensure_idempotency_key_param(name: &str, cmd: &CommandDef) -> Result<(), FormaError> {
+    if !cmd.params.iter().any(|p| p.name == "idempotency_key") {
+        return Err(FormaError::Validation(format!(
+            "command `{name}` requires an `idempotency_key` parameter"
+        )));
+    }
+    Ok(())
 }
 
 /// Exports Draft 2020-12 JSON Schema for `forma.toml` and `models/*.toml` editor completions (`0508` §4.1).

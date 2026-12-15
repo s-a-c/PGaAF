@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/core-axioms",
     "crates/decisions/ledgerdesk",
+    "crates/decisions/atelier",
+    "crates/decisions/b3zl",
     "crates/forma",
     "crates/strata",
     "crates/foundation",
@@ -22,6 +24,8 @@ members = [
 default-members = [
     "crates/core-axioms",
     "crates/decisions/ledgerdesk",
+    "crates/decisions/atelier",
+    "crates/decisions/b3zl",
     "crates/forma",
     "crates/strata",
     "crates/foundation",

@@ -45,6 +45,14 @@ impl TuiConfig {
     }
 }
 
+/// Result of `GET /v3/queries/{contract_id}` returning raw JSON payload.
+#[derive(Debug, Clone)]
+pub struct RawQueryResult {
+    pub payload: Value,
+    pub observed_token: Option<CausalToken>,
+    pub policy_epoch: Option<i64>,
+}
+
 /// Result of `GET /v3/queries/desk.list_work_items`.
 #[derive(Debug, Clone)]
 pub struct WorkItemListResult {
@@ -90,6 +98,9 @@ pub struct SmokeReport {
     pub sse_event_received: bool,
     pub sse_event_type: Option<String>,
 }
+
+/// Alias matching the multi-app gateway client naming convention.
+pub type GatewayClient = TuiClient;
 
 /// Async HTTP/SSE client speaking the Wave 1 wire contract over OAuth 2.1 Bearer auth.
 #[derive(Debug, Clone)]
@@ -167,6 +178,87 @@ impl TuiClient {
         Ok(WorkItemListResult {
             items,
             observed_token,
+            policy_epoch,
+        })
+    }
+
+    /// Calls `GET /v3/queries/{contract_id}` with optional `X-Pg-After-Token` and returns raw JSON.
+    pub async fn execute_query_raw(
+        &self,
+        contract_id: &str,
+        after_token: Option<CausalToken>,
+    ) -> Result<RawQueryResult, String> {
+        let url = format!("{}/v3/queries/{contract_id}", self.base_url);
+        let mut req = self.apply_auth(self.http.get(&url));
+        if let Some(tok) = after_token {
+            req = req.header(AFTER_TOKEN_HEADER, format_causal_token_header(tok));
+        }
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("query {contract_id} request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format_http_error(resp).await);
+        }
+        let observed_token = resp
+            .headers()
+            .get(OBSERVED_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| parse_causal_token_header(raw).ok());
+        let policy_epoch = resp
+            .headers()
+            .get(POLICY_EPOCH_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| raw.parse::<i64>().ok());
+        let payload: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("invalid query {contract_id} JSON: {e}"))?;
+        Ok(RawQueryResult {
+            payload,
+            observed_token,
+            policy_epoch,
+        })
+    }
+
+    /// Calls `POST /v3/commands/{contract_id}` with UUIDv7 `Idempotency-Key` and an arbitrary JSON payload.
+    pub async fn execute_command_raw(
+        &self,
+        contract_id: &str,
+        payload: &Value,
+    ) -> Result<CommandCallResult, String> {
+        let url = format!("{}/v3/commands/{contract_id}", self.base_url);
+        let idem = Uuid::now_v7().to_string();
+        let resp = self
+            .apply_auth(
+                self.http
+                    .post(&url)
+                    .header(IDEMPOTENCY_KEY_HEADER, idem)
+                    .json(payload),
+            )
+            .send()
+            .await
+            .map_err(|e| format!("command {contract_id} request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format_http_error(resp).await);
+        }
+        let commit_token = resp
+            .headers()
+            .get(COMMIT_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| parse_causal_token_header(raw).ok());
+        let policy_epoch = resp
+            .headers()
+            .get(POLICY_EPOCH_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| raw.parse::<i64>().ok());
+        let body: Value = resp
+            .json()
+            .await
+            .map_err(|e| format!("invalid command {contract_id} JSON: {e}"))?;
+        Ok(CommandCallResult {
+            payload: body,
+            commit_token,
             policy_epoch,
         })
     }

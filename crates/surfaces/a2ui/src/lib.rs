@@ -12,8 +12,10 @@ pub use codec::{
     RendererToAgentEnvelope, RendererToAgentMessage, StringOrPath, UpdateComponentsPayload,
     UpdateDataModelPayload, UserActionPayload, ValidatedAction, WorkItemDataModel,
     canonical_json_and_sha256, decode_and_validate_action, parse_uuid_v7_idempotency_key,
-    project_components, project_create_surface, project_delete_surface,
-    project_work_items_data_model, sha256_hex, to_canonical_json,
+    project_components, project_components_for_schema, project_create_surface,
+    project_create_surface_for_schema, project_delete_surface, project_delete_surface_for_schema,
+    project_records_data_model, project_work_items_data_model, sha256_hex, surface_id_for_schema,
+    to_canonical_json,
 };
 pub use optional::{A2uiOptional, assert_no_raw_null};
 pub use regex::{
@@ -704,5 +706,271 @@ mod tests {
             revoked_buf.contains("event: revoked"),
             "expected event: revoked on policy_epoch bump, got: {revoked_buf}"
         );
+    }
+
+    #[test]
+    fn schema_parameterized_frames_validate_against_draft_2020_12_and_sanitize_nulls() {
+        let a2r = agent_to_renderer_validator();
+
+        assert_eq!(surface_id_for_schema("desk"), LEDGERDESK_SURFACE_ID);
+        assert_eq!(surface_id_for_schema("catalog"), "pgaaf-app-catalog");
+
+        let mut discovery = sample_discovery(3);
+        discovery.operations.push(DiscoveredOperation {
+            contract_id: "catalog.create_item".to_string(),
+            schema: "catalog".to_string(),
+            proc: "create_item".to_string(),
+            primitive: "command".to_string(),
+            summary: "Create catalog item".to_string(),
+            args: "(p_sku text, p_stock integer)".to_string(),
+            returns: "jsonb".to_string(),
+            idempotent: true,
+            read_only: false,
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: false,
+            mcp_tier: "core".to_string(),
+        });
+        discovery.operations.push(DiscoveredOperation {
+            contract_id: "catalog.list_items".to_string(),
+            schema: "catalog".to_string(),
+            proc: "list_items".to_string(),
+            primitive: "query".to_string(),
+            summary: "List catalog items".to_string(),
+            args: "()".to_string(),
+            returns: "jsonb".to_string(),
+            idempotent: true,
+            read_only: true,
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: false,
+            mcp_tier: "core".to_string(),
+        });
+
+        // "desk" schema delegates byte-identically to LedgerDesk golden projections
+        // and does not leak non-desk commands (like catalog.create_item) onto ledgerdesk-work-item.
+        let desk_components_json =
+            to_canonical_json(&project_components_for_schema(&discovery, "desk")).unwrap();
+        assert_eq!(
+            to_canonical_json(&project_create_surface_for_schema(&discovery, "desk")).unwrap(),
+            to_canonical_json(&project_create_surface(&discovery)).unwrap()
+        );
+        assert_eq!(
+            desk_components_json,
+            to_canonical_json(&project_components(&discovery)).unwrap()
+        );
+        assert!(
+            !desk_components_json.contains("catalog.create_item"),
+            "project_components must filter commands to desk schema only: {desk_components_json}"
+        );
+
+        let create = project_create_surface_for_schema(&discovery, "catalog");
+        let components = project_components_for_schema(&discovery, "catalog");
+        let records = json!([
+            {
+                "sku": "CAT-001",
+                "stock": 12,
+                "optional_note": null
+            }
+        ]);
+        let token = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/016B3800").unwrap(),
+        };
+        let data_model =
+            project_records_data_model(&surface_id_for_schema("catalog"), &records, Some(token), 3)
+                .expect("project_records_data_model succeeds");
+        let delete = project_delete_surface_for_schema("catalog", "policy_epoch advanced to 4");
+
+        for frame in [&create, &components, &data_model, &delete] {
+            let val = serde_json::to_value(frame).unwrap();
+            a2r.validate(&val)
+                .unwrap_or_else(|e| panic!("catalog frame failed Draft 2020-12: {e}\n{val}"));
+        }
+
+        let data_json = to_canonical_json(&data_model).unwrap();
+        assert!(
+            !data_json.contains("null"),
+            "project_records_data_model must emit zero raw null: {data_json}"
+        );
+        assert!(data_json.contains(r#""optional_note":{"is_some":false}"#));
+        assert!(data_json.contains(r#""surfaceId":"pgaaf-app-catalog""#));
+    }
+
+    struct MultiSchemaA2uiBackend {
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+    }
+
+    impl MultiSchemaA2uiBackend {
+        fn new() -> Self {
+            let (event_tx, _) = broadcast::channel(16);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                event_tx,
+                eviction_tx,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for MultiSchemaA2uiBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            _surface: &str,
+            _major_version: i32,
+            _tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            let mut env = sample_discovery(auth.policy_epoch);
+            env.operations.push(DiscoveredOperation {
+                contract_id: "catalog.get_by_filter".to_string(),
+                schema: "catalog".to_string(),
+                proc: "get_by_filter".to_string(),
+                primitive: "query".to_string(),
+                summary: "Filter catalog items by tag".to_string(),
+                args: "(tag text)".to_string(),
+                returns: "jsonb".to_string(),
+                idempotent: true,
+                read_only: true,
+                is_resource: false,
+                resource_key_columns: vec![],
+                is_task: false,
+                mcp_tier: "core".to_string(),
+            });
+            env.operations.push(DiscoveredOperation {
+                contract_id: "catalog.list_items".to_string(),
+                schema: "catalog".to_string(),
+                proc: "list_items".to_string(),
+                primitive: "query".to_string(),
+                summary: "List catalog items".to_string(),
+                args: "()".to_string(),
+                returns: "jsonb".to_string(),
+                idempotent: true,
+                read_only: true,
+                is_resource: false,
+                resource_key_columns: vec![],
+                is_task: false,
+                mcp_tier: "core".to_string(),
+            });
+            env.operations.push(DiscoveredOperation {
+                contract_id: "catalog.create_item".to_string(),
+                schema: "catalog".to_string(),
+                proc: "create_item".to_string(),
+                primitive: "command".to_string(),
+                summary: "Create catalog item".to_string(),
+                args: "(p_sku text)".to_string(),
+                returns: "jsonb".to_string(),
+                idempotent: true,
+                read_only: false,
+                is_resource: false,
+                resource_key_columns: vec![],
+                is_task: false,
+                mcp_tier: "core".to_string(),
+            });
+            Ok(env)
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            _req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            Ok(CommandResponse {
+                payload: json!({ "status": "ok" }),
+                causal_token: CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                },
+                replayed: false,
+                policy_epoch: auth.policy_epoch,
+            })
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            let payload = if req.contract_id == "catalog.list_items" {
+                json!([{ "sku": "CAT-777", "stock": 9 }])
+            } else {
+                json!([])
+            };
+            Ok(QueryResponse {
+                payload,
+                causal_token: Some(CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                }),
+                policy_epoch: auth.policy_epoch,
+                read_route: "primary".to_string(),
+            })
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+    }
+
+    #[tokio::test]
+    async fn stream_with_schema_query_param_emits_valid_catalog_frames() {
+        let auth = test_auth();
+        let backend = Arc::new(MultiSchemaA2uiBackend::new());
+        let verifier = Arc::new(FakeVerifier { auth });
+        let app = build_a2ui_router(A2uiSurfaceState { backend, verifier });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream?schema=catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let mut body_stream = resp.into_body().into_data_stream();
+        let mut initial_buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+                let chunk: Bytes = chunk;
+                initial_buf.push_str(&String::from_utf8_lossy(&chunk));
+                if initial_buf.contains("createSurface")
+                    && initial_buf.contains("updateComponents")
+                    && initial_buf.contains("updateDataModel")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for catalog A2UI frames");
+
+        let validator = agent_to_renderer_validator();
+        let frames: Vec<Value> = initial_buf
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .map(|raw| serde_json::from_str::<Value>(raw.trim()).expect("valid JSON frame"))
+            .collect();
+        assert_eq!(frames.len(), 3);
+        for frame in &frames {
+            validator
+                .validate(frame)
+                .unwrap_or_else(|e| panic!("catalog stream frame invalid: {e}\n{frame}"));
+        }
+        assert!(initial_buf.contains("pgaaf-app-catalog"));
+        assert!(initial_buf.contains("CAT-777"));
+        assert!(initial_buf.contains("catalog.create_item"));
     }
 }

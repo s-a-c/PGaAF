@@ -4,10 +4,10 @@ pub mod client;
 pub mod ui;
 
 pub use client::{
-    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, SmokeReport, SseMessage, TuiClient, TuiConfig,
-    WorkItemListResult, run_interactive, run_smoke,
+    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, GatewayClient, RawQueryResult, SmokeReport,
+    SseMessage, TuiClient, TuiConfig, WorkItemListResult, run_interactive, run_smoke,
 };
-pub use ui::{SseStatus, TuiState, WorkItemRow, render};
+pub use ui::{GenericAppView, SseStatus, TuiState, WorkItemRow, render, render_generic_app};
 
 use pgaaf_foundation::SurfaceEnvelope;
 
@@ -179,6 +179,62 @@ mod tests {
                 assert!(reason.contains("12"));
             }
             other => panic!("expected Revoked, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn generic_app_view_renders_dynamic_headers_and_rows_for_neutral_schema() {
+        let backend = TestBackend::new(80, 20);
+        let mut terminal = Terminal::new(backend).expect("test terminal");
+
+        let mut state = TuiState::new("3.2", 7);
+        state.causal_token = Some(CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/00001234").expect("valid lsn"),
+        });
+        state.sse_status = SseStatus::Connected;
+
+        let payload = serde_json::json!([
+            {
+                "sku": "CAT-101",
+                "stock": 25,
+                "active": true
+            },
+            {
+                "sku": "CAT-202",
+                "stock": 0,
+                "active": false
+            }
+        ]);
+        let mut view = GenericAppView::from_json_array("catalog", "catalog.list_items", &payload);
+        assert_eq!(view.schema, "catalog");
+        assert_eq!(view.list_contract_id, "catalog.list_items");
+        assert_eq!(view.headers, vec!["active", "sku", "stock"]);
+        assert_eq!(view.rows.len(), 2);
+
+        view.select_next();
+        assert_eq!(view.selected, 1);
+        view.select_prev();
+        assert_eq!(view.selected, 0);
+
+        terminal
+            .draw(|frame| render_generic_app(frame, &state, &mut view))
+            .expect("draw generic app view");
+
+        let rendered = buffer_text(&terminal);
+        for expected in [
+            "PGaAF TUI · catalog",
+            "catalog.list_items",
+            "sku",
+            "stock",
+            "CAT-101",
+            "CAT-202",
+            "25",
+        ] {
+            assert!(
+                rendered.contains(expected),
+                "expected `{expected}` in generic TUI buffer:\n{rendered}"
+            );
         }
     }
 }
