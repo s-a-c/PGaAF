@@ -15,8 +15,9 @@ use pgaaf_strata::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`
@@ -251,6 +252,72 @@ impl PgGatewayBackend {
             policy_epoch: auth.policy_epoch,
         }
     }
+
+    /// Returns a per-subscriber broadcast receiver that forwards only events matching
+    /// `(tenant_id, app_instance_id)` and the caller's authorized `allowed_contracts`.
+    fn spawn_scoped_event_receiver(
+        &self,
+        auth: &AuthContext,
+        allowed_contracts: HashSet<String>,
+    ) -> broadcast::Receiver<EventNotification> {
+        let (scoped_tx, scoped_rx) = broadcast::channel(128);
+        let mut raw_rx = self.event_tx.subscribe();
+        let mut evict_rx = self.eviction_tx.subscribe();
+        let tenant_id = auth.tenant_id;
+        let instance_id = auth.app_instance_id;
+        let principal_id = auth.principal_id;
+        let auth_epoch = auth.policy_epoch;
+
+        tokio::spawn(async move {
+            let mut liveness = tokio::time::interval(Duration::from_secs(30));
+            liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    msg = raw_rx.recv() => {
+                        match msg {
+                            Ok(ev) => {
+                                if ev.tenant_id == tenant_id
+                                    && ev.app_instance_id == instance_id
+                                    && allowed_contracts.contains(&ev.contract_id)
+                                    && scoped_tx.send(ev).is_err()
+                                {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if scoped_tx.receiver_count() == 0 {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                    evict = evict_rx.recv() => {
+                        match evict {
+                            Ok((pid, epoch)) => {
+                                if pid == principal_id && epoch > auth_epoch {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Lagged(_)) => {
+                                if scoped_tx.receiver_count() == 0 {
+                                    break;
+                                }
+                            }
+                            Err(broadcast::error::RecvError::Closed) => break,
+                        }
+                    }
+                    _ = liveness.tick() => {
+                        if scoped_tx.receiver_count() == 0 {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
+
+        scoped_rx
+    }
 }
 
 #[async_trait]
@@ -410,21 +477,39 @@ impl SurfaceBackend for PgGatewayBackend {
             Self::set_pooled_ctx(&tx, auth, &cid)
                 .await
                 .map_err(|e| self.map_pg_err(&e, &cid))?;
-            let allowed = tx
-                .query_opt(
-                    "SELECT 1 FROM runtime.contract_metadata WHERE primitive_kind = 'event' LIMIT 1",
+            let rows = tx
+                .query(
+                    "SELECT contract_id, required_roles \
+                     FROM runtime.contract_metadata \
+                     WHERE primitive_kind = 'event'",
                     &[],
                 )
                 .await
                 .map_err(|e| self.map_pg_err(&e, &cid))?;
             tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
-            if allowed.is_none() {
+
+            let allowed_contracts: HashSet<String> = rows
+                .into_iter()
+                .filter_map(|row| {
+                    let cid_val: String = row.get(0);
+                    let required_roles: Vec<String> = row.get(1);
+                    if required_roles.is_empty()
+                        || required_roles.iter().any(|r| auth.roles.contains(r))
+                    {
+                        Some(cid_val)
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+
+            if allowed_contracts.is_empty() {
                 return Err(SurfaceError::forbidden(
                     "Caller lacks read role for event stream",
                     &cid,
                 ));
             }
-            return Ok(self.event_tx.subscribe());
+            return Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts));
         }
 
         let canonical_id = match contract_id {
@@ -456,7 +541,8 @@ impl SurfaceBackend for PgGatewayBackend {
             .await?;
         tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
 
-        Ok(self.event_tx.subscribe())
+        let allowed_contracts = HashSet::from([canonical_id.to_string()]);
+        Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts))
     }
 
     fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {

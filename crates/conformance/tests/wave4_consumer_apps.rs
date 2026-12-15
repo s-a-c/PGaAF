@@ -1084,3 +1084,105 @@ fn wave4_b3zl_vocabulary_isolation_from_core() {
         violations.join("\n")
     );
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wave4_all_events_stream_filters_by_allowed_contracts() {
+    let env = Wave4Env::start().await;
+    let http = reqwest::Client::new();
+    let base = env.gw.public_base_url.clone();
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let atelier_viewer = Uuid::now_v7();
+    let atelier_author = Uuid::now_v7();
+    let b3zl_op = Uuid::now_v7();
+
+    let viewer_jwt = env
+        .idp
+        .mint_jwt(tenant, instance, atelier_viewer, &["atelier_viewer"], 1);
+    let author_jwt = env
+        .idp
+        .mint_jwt(tenant, instance, atelier_author, &["atelier_author"], 1);
+    let b3zl_jwt = env
+        .idp
+        .mint_jwt(tenant, instance, b3zl_op, &["b3zl_operator"], 1);
+
+    // Open GET /v3/events/all as an Atelier-only viewer (zero b3zl_* or desk_* roles)
+    let mut sse_resp = http
+        .get(format!("{base}/v3/events/all"))
+        .bearer_auth(&viewer_jwt)
+        .send()
+        .await
+        .expect("GET /v3/events/all as atelier_viewer");
+    assert_eq!(sse_resp.status().as_u16(), 200);
+
+    // Trigger a B3ZL event first, then an Atelier event in the same tenant + instance
+    let bead_resp = http
+        .post(format!("{base}/v3/commands/b3zl.create_bead"))
+        .bearer_auth(&b3zl_jwt)
+        .header(
+            IDEMPOTENCY_KEY_HEADER,
+            format!("w4-sse-b3zl-{}", Uuid::now_v7()),
+        )
+        .json(&json!({ "label": "secret-b3zl-bead", "owner": "bob" }))
+        .send()
+        .await
+        .expect("POST b3zl.create_bead");
+    assert_eq!(bead_resp.status().as_u16(), 202);
+    let bead_receipt: Value = bead_resp.json().await.expect("bead receipt");
+    let bead_id = bead_receipt["public_id"]
+        .as_str()
+        .expect("bead public_id")
+        .to_string();
+
+    let proj_resp = http
+        .post(format!("{base}/v3/commands/atelier.create_project"))
+        .bearer_auth(&author_jwt)
+        .header(
+            IDEMPOTENCY_KEY_HEADER,
+            format!("w4-sse-atelier-{}", Uuid::now_v7()),
+        )
+        .json(&json!({
+            "slug": "sse-isolation-proj",
+            "title": "SSE Isolation Project",
+            "target_schema": "b3zl"
+        }))
+        .send()
+        .await
+        .expect("POST atelier.create_project");
+    assert_eq!(proj_resp.status().as_u16(), 202);
+    let proj_receipt: Value = proj_resp.json().await.expect("project receipt");
+    let project_id = proj_receipt["public_id"]
+        .as_str()
+        .expect("project public_id")
+        .to_string();
+
+    // Collect SSE chunks until atelier.event_project_created arrives
+    let mut collected = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, sse_resp.chunk()).await {
+            Ok(Ok(Some(bytes))) => {
+                collected.push_str(&String::from_utf8_lossy(&bytes));
+                if collected.contains("atelier.event_project_created")
+                    && collected.contains(&project_id)
+                {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+
+    assert!(
+        collected.contains("atelier.event_project_created") && collected.contains(&project_id),
+        "atelier_viewer must receive authorized atelier.event_project_created ({project_id}), got:\n{collected}"
+    );
+    assert!(
+        !collected.contains("b3zl.event_bead_created") && !collected.contains(&bead_id),
+        "atelier_viewer must NOT receive unauthorized b3zl events or bead IDs ({bead_id}), got:\n{collected}"
+    );
+
+    env.teardown().await;
+}
