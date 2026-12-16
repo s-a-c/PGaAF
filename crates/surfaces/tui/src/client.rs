@@ -378,6 +378,13 @@ impl Drop for TerminalGuard {
     }
 }
 
+fn is_policy_epoch_stale_error(err: &str) -> bool {
+    let lower = err.to_ascii_lowercase();
+    err.starts_with("HTTP 409 Policy Epoch Stale")
+        || (lower.contains("409")
+            && (lower.contains("policy_epoch") || lower.contains("policy epoch")))
+}
+
 async fn load_active_schema(
     client: &TuiClient,
     state: &mut TuiState,
@@ -400,7 +407,7 @@ async fn load_active_schema(
                 }
             }
             Err(err) => {
-                if err.starts_with("HTTP 409") {
+                if is_policy_epoch_stale_error(&err) {
                     state.apply_revocation(err);
                 } else {
                     state.status_message = err;
@@ -446,7 +453,7 @@ async fn load_active_schema(
                         }
                     }
                     Err(err) => {
-                        if err.starts_with("HTTP 409") {
+                        if is_policy_epoch_stale_error(&err) {
                             state.apply_revocation(err);
                         } else {
                             let mut view = GenericAppView::from_json_array(
@@ -648,7 +655,7 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
                             .await;
                         }
                         Err(err) => {
-                            if err.starts_with("HTTP 409") {
+                            if is_policy_epoch_stale_error(&err) {
                                 state.command_prompt = None;
                                 state.apply_revocation(err);
                             } else if let Some(active_prompt) = state.command_prompt.as_mut() {
@@ -708,7 +715,7 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
                             state.status_message = format!("Created '{title}'");
                         }
                         Err(err) => {
-                            if err.contains("409") {
+                            if is_policy_epoch_stale_error(&err) {
                                 state.apply_revocation(err);
                             } else {
                                 state.status_message = err;

@@ -152,6 +152,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             };
 
+            let submitted_contract = contract.clone();
+            let submitted_payload = payload_json.to_string();
             let client = client.clone();
             let state = Arc::clone(&state);
             let weak = weak.clone();
@@ -162,8 +164,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Ok(mut guard) = state.lock() {
                             guard.apply_command_result(&cmd);
                         }
-                        let _ = weak.upgrade_in_event_loop(|w| {
-                            w.set_command_payload_json(SharedString::default());
+                        let _ = weak.upgrade_in_event_loop(move |w| {
+                            if w.get_selected_command().as_str() == submitted_contract
+                                && w.get_command_payload_json().as_str() == submitted_payload
+                            {
+                                w.set_command_payload_json(SharedString::default());
+                            }
                         });
                         refresh_active_schema(&client, &state, tok).await;
                     }
@@ -231,6 +237,7 @@ async fn fetch_active_schema(
             .await?;
         let items = parse_work_item_rows(&res.payload).map_err(|detail| HttpError {
             status: 0,
+            problem_type: String::new(),
             title: String::new(),
             detail,
         })?;
@@ -272,7 +279,7 @@ async fn refresh_active_schema(
 
     if let Ok(mut guard) = state.lock() {
         match result {
-            Err(err) if matches!(err.status, 401 | 403 | 409) => {
+            Err(err) if matches!(err.status, 401 | 403) || err.is_policy_epoch_stale() => {
                 apply_http_error(&mut guard, &err);
             }
             _ if guard.active_schema != target_schema => {}
@@ -283,6 +290,12 @@ async fn refresh_active_schema(
 }
 
 fn apply_http_error(state: &mut DesktopState, err: &HttpError) {
+    if err.is_policy_epoch_stale() {
+        state.revoked = true;
+        state.revoked_reason = Some(err.to_string());
+        state.status_message = err.to_string();
+        return;
+    }
     match err.status {
         404 => {
             state.status_message = err.detail.clone();
@@ -290,11 +303,6 @@ fn apply_http_error(state: &mut DesktopState, err: &HttpError) {
         401 | 403 => {
             state.status_message = err.to_string();
             state.revoked = true;
-        }
-        409 => {
-            state.revoked = true;
-            state.revoked_reason = Some(err.to_string());
-            state.status_message = err.to_string();
         }
         _ => {
             state.status_message = err.to_string();

@@ -18,7 +18,7 @@ es.addEventListener('app',e=>swap('app-region',e));
 es.addEventListener('state',e=>swap('state-strip',e));
 es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});
 const f=document.getElementById('atelier-preview-form'),r=document.getElementById('atelier-preview-result');
-if(f&&r)f.addEventListener('submit',e=>{e.preventDefault();fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Requested-With':'fetch'}}).then(x=>x.text().then(t=>{if(x.ok)r.innerHTML=t;else r.textContent=t;})).catch(()=>f.submit());});"#;
+if(f&&r){let s=0;f.addEventListener('input',()=>{s++;r.textContent='';});f.addEventListener('submit',e=>{e.preventDefault();const n=++s;fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Requested-With':'fetch'}}).then(x=>x.text().then(t=>{if(n!==s)return;if(x.ok)r.innerHTML=t;else r.textContent=t;})).catch(()=>{if(n===s)f.submit();});});}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemRow {

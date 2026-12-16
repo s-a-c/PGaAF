@@ -527,8 +527,39 @@ struct WebSseState {
     auth: AuthContext,
     schema: String,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
+    evict_watch: tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
     pending: VecDeque<Event>,
     terminated: bool,
+}
+
+fn poll_pending_eviction(
+    rx: &mut tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
+    principal_id: pgaaf_foundation::PrincipalId,
+    auth_epoch: i64,
+) -> Option<i64> {
+    loop {
+        match rx.try_recv() {
+            Ok((pid, epoch)) if pid == principal_id && epoch > auth_epoch => return Some(epoch),
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Err(_) => return None,
+        }
+    }
+}
+
+async fn next_matching_eviction(
+    rx: &mut tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
+    principal_id: pgaaf_foundation::PrincipalId,
+    auth_epoch: i64,
+) -> i64 {
+    loop {
+        match rx.recv().await {
+            Ok((pid, epoch)) if pid == principal_id && epoch > auth_epoch => return epoch,
+            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
 }
 
 fn sse_terminal_error_event(st: &mut WebSseState, err: &SurfaceError) -> Option<Event> {
@@ -586,6 +617,7 @@ async fn handle_web_events(
         Err(err) => return problem_response(&err.problem),
     };
     let evictions_rx = state.backend.subscribe_policy_evictions();
+    let evict_watch = state.backend.subscribe_policy_evictions();
 
     let coalesced = Box::pin(coalesce_event_stream(
         auth.principal_id,
@@ -600,16 +632,25 @@ async fn handle_web_events(
         auth,
         schema,
         coalesced,
+        evict_watch,
         pending: VecDeque::new(),
         terminated: false,
     };
 
     let sse_stream = stream::unfold(init, |mut st| async move {
-        if let Some(ev) = st.pending.pop_front() {
-            return Some((Ok::<Event, Infallible>(ev), st));
-        }
         if st.terminated {
             return None;
+        }
+        if let Some(policy_epoch) =
+            poll_pending_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch)
+        {
+            st.pending.clear();
+            st.terminated = true;
+            let html = render_revoked_fragment(policy_epoch).into_string();
+            return Some((Ok::<Event, Infallible>(Event::default().event("revoked").data(html)), st));
+        }
+        if let Some(ev) = st.pending.pop_front() {
+            return Some((Ok::<Event, Infallible>(ev), st));
         }
 
         let schema_prefix = format!("{}.", st.schema);
@@ -645,100 +686,109 @@ async fn handle_web_events(
                             .unwrap_or("update")
                     );
 
-                    let envelope = match st.backend.discover(&st.auth, "web", 3, "all").await {
-                        Ok(env) => env,
-                        Err(err) => {
-                            if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
-                                return Some((Ok(ev), st));
-                            }
-                            continue;
+                    let refresh_fut = async {
+                        let envelope = st.backend.discover(&st.auth, "web", 3, "all").await?;
+                        if st.schema == "desk" {
+                            let query_res = st
+                                .backend
+                                .execute_query(
+                                    &st.auth,
+                                    QueryRequest {
+                                        contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                        params: json!({}),
+                                        causal_token: after_token,
+                                        resource_key: None,
+                                    },
+                                )
+                                .await?;
+                            let items = WorkItemRow::from_json_list(&query_res.payload);
+                            let board_html = render_board(&items).into_string();
+                            let strip_html = render_state_strip(
+                                &envelope,
+                                items.len(),
+                                query_res.causal_token.or(after_token),
+                                &summary,
+                            )
+                            .into_string();
+                            return Ok::<Option<(Event, Event)>, SurfaceError>(Some((
+                                Event::default().event("board").data(board_html),
+                                Event::default().event("state").data(strip_html),
+                            )));
                         }
-                    };
 
-                    if st.schema == "desk" {
-                        let query_res = match st
+                        let Some(list_op) = envelope.default_list_query(&st.schema) else {
+                            return Ok(None);
+                        };
+                        let query_res = st
                             .backend
                             .execute_query(
                                 &st.auth,
                                 QueryRequest {
-                                    contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                    contract_id: list_op.contract_id.clone(),
                                     params: json!({}),
                                     causal_token: after_token,
                                     resource_key: None,
                                 },
                             )
-                            .await
-                        {
-                            Ok(res) => res,
-                            Err(err) => {
-                                if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
-                                    return Some((Ok(ev), st));
-                                }
-                                continue;
-                            }
-                        };
-
-                        let items = WorkItemRow::from_json_list(&query_res.payload);
-                        let board_html = render_board(&items).into_string();
+                            .await?;
+                        let (_, rows) = json_to_generic_table(&query_res.payload);
+                        let app_html = render_app_region(
+                            &envelope,
+                            &st.schema,
+                            &list_op.contract_id,
+                            &query_res.payload,
+                        )
+                        .into_string();
                         let strip_html = render_state_strip(
                             &envelope,
-                            items.len(),
+                            rows.len(),
                             query_res.causal_token.or(after_token),
                             &summary,
                         )
                         .into_string();
-
-                        let board_ev = Event::default().event("board").data(board_html);
-                        let state_ev = Event::default().event("state").data(strip_html);
-                        st.pending.push_back(state_ev);
-                        return Some((Ok(board_ev), st));
-                    }
-
-                    let Some(list_op) = envelope.default_list_query(&st.schema) else {
-                        continue;
+                        Ok(Some((
+                            Event::default().event("app").data(app_html),
+                            Event::default().event("state").data(strip_html),
+                        )))
                     };
-                    let query_res = match st
-                        .backend
-                        .execute_query(
-                            &st.auth,
-                            QueryRequest {
-                                contract_id: list_op.contract_id.clone(),
-                                params: json!({}),
-                                causal_token: after_token,
-                                resource_key: None,
-                            },
-                        )
-                        .await
-                    {
-                        Ok(res) => res,
-                        Err(err) => {
+
+                    let evict_result = tokio::select! {
+                        biased;
+                        policy_epoch = next_matching_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch) => {
+                            Err(policy_epoch)
+                        }
+                        res = refresh_fut => Ok(res),
+                    };
+
+                    match evict_result {
+                        Err(policy_epoch) => {
+                            st.pending.clear();
+                            st.terminated = true;
+                            let html = render_revoked_fragment(policy_epoch).into_string();
+                            return Some((Ok(Event::default().event("revoked").data(html)), st));
+                        }
+                        Ok(Ok(Some((primary_ev, state_ev)))) => {
+                            if let Some(policy_epoch) = poll_pending_eviction(
+                                &mut st.evict_watch,
+                                st.auth.principal_id,
+                                st.auth.policy_epoch,
+                            ) {
+                                st.pending.clear();
+                                st.terminated = true;
+                                let html = render_revoked_fragment(policy_epoch).into_string();
+                                return Some((Ok(Event::default().event("revoked").data(html)), st));
+                            }
+                            st.pending.push_back(state_ev);
+                            return Some((Ok(primary_ev), st));
+                        }
+                        Ok(Ok(None)) => continue,
+                        Ok(Err(err)) => {
                             if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
                                 return Some((Ok(ev), st));
                             }
                             continue;
                         }
-                    };
-
-                    let (_, rows) = json_to_generic_table(&query_res.payload);
-                    let app_html = render_app_region(
-                        &envelope,
-                        &st.schema,
-                        &list_op.contract_id,
-                        &query_res.payload,
-                    )
-                    .into_string();
-                    let strip_html = render_state_strip(
-                        &envelope,
-                        rows.len(),
-                        query_res.causal_token.or(after_token),
-                        &summary,
-                    )
-                    .into_string();
-
-                    let app_ev = Event::default().event("app").data(app_html);
-                    let state_ev = Event::default().event("state").data(strip_html);
-                    st.pending.push_back(state_ev);
-                    return Some((Ok(app_ev), st));
+                    }
                 }
                 None => return None,
             }

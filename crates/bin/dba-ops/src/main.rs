@@ -374,21 +374,30 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
 
     // 1. Connect to --atelier-dsn under SYSTEM_USER FORCE RLS (never SET LOCAL ROLE pgaaf_migration_owner).
     let atelier_client = connect_checked(&parsed.atelier_dsn).await?;
-    let atelier_role_ok: bool = atelier_client
+    let atelier_role_row = atelier_client
         .query_one(
             "SELECT NOT r.rolsuper
                     AND NOT r.rolbypassrls
-                    AND NOT pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER')
+                    AND NOT pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER'),
+                    NOT pg_catalog.pg_has_role(current_user, 'pgaaf_gateway_role', 'MEMBER')
+                    AND SYSTEM_USER IS NOT NULL
              FROM pg_catalog.pg_roles r
              WHERE r.rolname = current_user",
             &[],
         )
         .await
-        .map_err(|e| format!("atelier role privilege check failed: {e}"))?
-        .get(0);
+        .map_err(|e| format!("atelier role privilege check failed: {e}"))?;
+    let atelier_role_ok: bool = atelier_role_row.get(0);
+    let direct_identity_ok: bool = atelier_role_row.get(1);
     if !atelier_role_ok {
         return Err(
             "--atelier-dsn must be a non-superuser, non-bypassrls role that is not a member of pgaaf_migration_owner"
+                .to_string(),
+        );
+    }
+    if !direct_identity_ok {
+        return Err(
+            "--atelier-dsn must use a direct SYSTEM_USER-bound login role (not pgaaf_gateway_role)"
                 .to_string(),
         );
     }

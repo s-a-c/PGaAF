@@ -24,11 +24,20 @@ pub struct CommandCallResult {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpError {
     pub status: u16,
+    pub problem_type: String,
     pub title: String,
     pub detail: String,
 }
 
 impl HttpError {
+    /// Returns `true` iff this error is a `409 Policy Epoch Stale` revocation response
+    /// (distinct from normal retryable `409` domain conflicts like precondition mismatches).
+    pub fn is_policy_epoch_stale(&self) -> bool {
+        self.status == 409
+            && (self.problem_type == "urn:pgaaf:error:policy-epoch-stale"
+                || self.title.eq_ignore_ascii_case("Policy Epoch Stale"))
+    }
+
     /// Formats the error with an `HTTP {status}` prefix when `status != 0`
     /// (e.g., `HTTP 409 Policy Epoch Stale: ...`), preserving status-prefix checks.
     pub fn format_status_prefixed(&self) -> String {
@@ -425,6 +434,7 @@ mod http_impl {
     fn transport_error(detail: String) -> HttpError {
         HttpError {
             status: 0,
+            problem_type: String::new(),
             title: String::new(),
             detail,
         }
@@ -436,12 +446,14 @@ mod http_impl {
         if let Ok(problem) = serde_json::from_str::<ProblemDetails>(&body) {
             return HttpError {
                 status,
+                problem_type: problem.r#type,
                 title: problem.title,
                 detail: problem.detail,
             };
         }
         HttpError {
             status,
+            problem_type: String::new(),
             title: String::new(),
             detail: body.trim().to_string(),
         }
@@ -460,20 +472,32 @@ mod tests {
     fn http_error_formats_display_and_status_prefixed() {
         let err = HttpError {
             status: 409,
+            problem_type: "urn:pgaaf:error:policy-epoch-stale".to_string(),
             title: "Policy Epoch Stale".to_string(),
             detail: "re-discover".to_string(),
         };
+        assert!(err.is_policy_epoch_stale());
         assert_eq!(err.to_string(), "Policy Epoch Stale (409): re-discover");
         assert_eq!(
             err.format_status_prefixed(),
             "HTTP 409 Policy Epoch Stale: re-discover"
         );
 
+        let domain_conflict = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:precondition-conflict".to_string(),
+            title: "Precondition Conflict".to_string(),
+            detail: "expected seq 1".to_string(),
+        };
+        assert!(!domain_conflict.is_policy_epoch_stale());
+
         let transport = HttpError {
             status: 0,
+            problem_type: String::new(),
             title: String::new(),
             detail: "connection refused".to_string(),
         };
+        assert!(!transport.is_policy_epoch_stale());
         assert_eq!(transport.to_string(), "connection refused");
         assert_eq!(transport.format_status_prefixed(), "connection refused");
     }
