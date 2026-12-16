@@ -12,6 +12,10 @@ _Avoid_: auto-DDL daemon, RLS bypass migration
 The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants (`A1`–`A8`) governing every kernel and workspace crate.
 _Avoid_: CORE profile, v2 baseline
 
+**Baseline Acceptance**:
+A recorded static-analysis baseline entry with an explicit reason for an intentional structural signal that should not trigger code changes.
+_Avoid_: ignored warning, silenced lint
+
 **Causal Token**:
 The `(timeline_id, lsn)` watermark returned after a write and sent on subsequent reads to enforce monotonic Read-Your-Writes across transports.
 _Avoid_: bare LSN, read timestamp
