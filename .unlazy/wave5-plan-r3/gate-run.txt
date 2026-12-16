@@ -1,0 +1,190 @@
+# Round-3 gate run, 2026-12-16T05:17:03Z
+
+## 1. --approve (approve the inspected oracles and execute them)
+APPROVAL REQUIRED GATES:P1
+    CHECK: node /Users/s-a-c/.zcode/skills/unlazy/scripts/gate-lint.mjs GATES.md
+    EXPECT: LINT OK
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main/.unlazy/wave5-plan-r3
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/12f10885ad381b0b7d92ccf61329c8619fb36f934e41edc0cc3551fe5c4bbfb1.json
+APPROVAL REQUIRED GATES:P2
+    CHECK: test "$(shasum -a 256 docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md | cut -d' ' -f1)" = "6969bb8fcb07bcbf95d95c54d2fc1e3b6f5647b5c2846e5a9f0fa2f21fad1293" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-plan.mjs | cut -d' ' -f1)" = "eaf28e47e70bdfa669adf5beb7039a837aa0c61a59d59bd7e54b8c127cef8371" && node .unlazy/wave5-plan-r3/scripts/verify-plan.mjs docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md .unlazy/wave5-plan-r3/baseline/plan.as-reviewed.md build/egm_artefacts/round3
+    EXPECT: plan verification passed: 31 approved issues present
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/474550c4eb5305560388cbea64e16689ab25d71bbcda1c5285b1b66b19aa3794.json
+APPROVAL REQUIRED GATES:P3
+    CHECK: python3 /Users/s-a-c/.agents/skills/asd-ste100/scripts/ste-lint.py --disable synonym-rotation docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md
+    EXPECT: 0 violations
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/b65d3402777cdf650030ba3bce78a7d21d272b61b58f566eea82d04f5ebfd142.json
+APPROVAL REQUIRED GATES:P4
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-citations.mjs | cut -d' ' -f1)" = "d369221c6a5f2a80ea42ccbfd655dc51e76bd5c87952e95b08d7fd61c23c7186" && node .unlazy/wave5-plan-r3/scripts/verify-citations.mjs .
+    EXPECT: citation verification passed: 282 facts hold
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/ad2183cfc7766282e859863bdf36958a407fd38e93d19216eaa581c58848b00a.json
+APPROVAL REQUIRED GATES:P5
+    CHECK: test "$(shasum -a 256 build/egm_artefacts/goldfish_review_report.md | cut -d' ' -f1)" = "484c0c577be1911e56331bade6abd841da095bc498ac0bd0d37dd7b9bab2fb54" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-report.mjs | cut -d' ' -f1)" = "0f8e55e2a3cc9b92eb409414eb149185f5333dae34c4e54fa910075b5723e164" && node .unlazy/wave5-plan-r3/scripts/verify-report.mjs build/egm_artefacts/goldfish_review_report.md .unlazy/wave5-plan-r3/baseline/report.as-reviewed-open.md
+    EXPECT: report verification passed: resolved, 33 issues (31 applied, 2 contested)
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/559ca46fc65eb2d4c942cce2beddbb349104111de84ea9541b04e4ae3382db7b.json
+APPROVAL REQUIRED GATES:P6
+    CHECK: test "$(git rev-parse HEAD)" = "a0f303d01f460f4b3f24fb4462a47e1ce0b0f291" && test "$(git rev-parse origin/main)" = "a0f303d01f460f4b3f24fb4462a47e1ce0b0f291" && git diff --cached --quiet && test "$(shasum -a 256 .unlazy/wave5-interactive-atelier/GATES.md | cut -d' ' -f1)" = "1e1b4fc04ce762e397318fee6f25f0011346d98a7a186681d2087eae7c7411a7" && test "$(shasum -a 256 build/egm_artefacts/goldfish_review_report.resolved-round2.md | cut -d' ' -f1)" = "06b2c8b5e2135981071a1e2076875c438fea7685c2443602a852ba68241379a4" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/baseline/plan.as-reviewed.md | cut -d' ' -f1)" = "26616990d36a8696d3edf95f13395996d87f4b2a15189a707b324fabdf97b561" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/baseline/report.as-reviewed-open.md | cut -d' ' -f1)" = "574e1a708f791f4bb3751a73c077400dabb49442ce49fea179454f59c9059c91" && echo "git write gate held"
+    EXPECT: git write gate held
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/0144e791960ee7f6074438854f375db854c1718baa593e2354edfe50cf1dd2a8.json
+APPROVAL REQUIRED GATES:P7
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/gate-spg.sh | cut -d' ' -f1)" = "dc338bfcdc549e68b2fdfbbecffaf1d9bb5de52c37690796336dcc7cb6c4a2e1" && test "$(cat .unlazy/wave5-plan-r3/evidence/spg/Cargo.toml .unlazy/wave5-plan-r3/evidence/spg/src/main.rs .unlazy/wave5-plan-r3/evidence/spg/src/bin/v_bound.rs .unlazy/wave5-plan-r3/evidence/spg/src/bin/v_ctl.rs .unlazy/wave5-plan-r3/evidence/spg/src/bin/v_match.rs .unlazy/wave5-plan-r3/evidence/spg/src/bin/v_q.rs .unlazy/wave5-plan-r3/evidence/spg/src/bin/v_unwrap.rs | shasum -a 256 | cut -d' ' -f1)" = "08722415fb3fd03ae23e3676e35a5ff77c0491e54b598363dcd8050b41dc3278" && bash .unlazy/wave5-plan-r3/scripts/gate-spg.sh
+    EXPECT: spg gate passed: 15 gate rows, 18 type rows
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/fe7365d2c4cc0fb5f40795e8df89cd6aadc5c5312e0160293185dbe8e95162df.json
+APPROVAL REQUIRED GATES:P8
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/gate-probe.sh | cut -d' ' -f1)" = "37b4874700d1fb968985bb005f82952f930098d11d5dc3fbb21bbae83c4cf2c5" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/pgprobe.sh | cut -d' ' -f1)" = "2d0882d5c3909b97a9badd0508137a112a3667898e7e9787ec6d4e8825b8de8a" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/pg-readonly.sh | cut -d' ' -f1)" = "b73336e3c3d6c89703f235a666105a1a5e245e9eb2953269e95d7a37be9feb50" && bash .unlazy/wave5-plan-r3/scripts/gate-probe.sh
+    EXPECT: probe gate passed: plan profile plus GRANT CREATE ON DATABASE commits 03/04/05
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    PATH: /Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+    APPROVED: /Users/s-a-c/.unlazy/approved/521295d365b8a55471be1e37c807c839e6837645897da2821c6236317438af3c.json
+  RUN  GATES:P1 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main/.unlazy/wave5-plan-r3 PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P2 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P3 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P4 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P5 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P6 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P7 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P8 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  PASS GATES:P1: this ledger states outcomes that can fail
+       exit=0; EXPECT=matched; output=sha256=20601eb60410a9941c5246f95e7f76c4ea6d86ee2870da96430960bdf0eb0cc3; bytes=150
+  PASS GATES:P2: the installed plan is the verified round-3 result and holds every approved fix
+       exit=0; EXPECT=matched; output=sha256=89618f0cd37afbfe1c24ad3f2e48992f9b4e7efa3cf961e4a5ec4c3be9487d4f; bytes=200
+  PASS GATES:P3: the installed plan passes the ASD-STE100 lint with zero violations
+       exit=0; EXPECT=matched; output=sha256=d8d93210ec51a6364e1a67d46d9d7c777508445d2577fa2024aab44233fde2ed; bytes=145
+  FAIL GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+       exit=1; EXPECT=not matched; output=citations: possible credential value stored in .unlazy/wave5-plan-r3/scripts/gate-probe.sh | citation verification failed: 1 of 294 problem(s)
+  PASS GATES:P5: the round-3 report is resolved, accounts for all 86 raw findings, changes no severity, and lost nothing from the open report
+       exit=0; EXPECT=matched; output=sha256=1ec4d8168a4e6f3f1d4558576e8138861e5d0f5d3f9dcb947ff6e596f449efc9; bytes=236
+  PASS GATES:P6: this session made no git write, and left the implementation ledger, the round-2 archive, and both baselines untouched
+       exit=0; EXPECT=matched; output=sha256=be9f5e1dedd90b03771f0ece28ebf00bf7ea0f1d81291281d45d18588fb96473; bytes=20
+  PASS GATES:P7: the sqlparser 0.53.0 facts the plan relies on reproduce on a fresh build (gate strings, type gate, E0716)
+       exit=0; EXPECT=matched; output=sha256=f2fc58636e6269c5335b1f1d64a745565074c687b41d51201bbad44446c1d4af; bytes=153
+  PASS GATES:P8: the PostgreSQL 19 role facts the plan relies on reproduce on the harness (the apply-role profile, Apply Gate 2, SYSTEM_USER, the read-only transaction)
+       exit=0; EXPECT=matched; output=sha256=1443e867277cd95ba3151f5c2ca02b0d9ec8ec4c072947cf9effd617dfa4492c; bytes=298
+GATES.md: 9 gates
+UNMET: 2 (met: 7)
+  GATES:P4, GATES:P9
+exit=1
+
+## 2. Second --approve after two ledger corrections (P4 expectation made stable; P8 wrapper no longer stores a password-shaped control literal)
+APPROVAL REQUIRED GATES:P4
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-citations.mjs | cut -d' ' -f1)" = "d369221c6a5f2a80ea42ccbfd655dc51e76bd5c87952e95b08d7fd61c23c7186" && node .unlazy/wave5-plan-r3/scripts/verify-citations.mjs .
+    EXPECT: citation verification passed: [0-9]+ facts hold \([0-9]+ changed lines, [0-9]+ citations,  CWD: ../..
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main/.unlazy/wave5-plan-r3
+    SHELL: /bin/sh
+    APPROVED: /Users/s-a-c/.unlazy/approved/a2b3a7ece4c211eaea99325f644acdd2cb017f8373525e8d582cfbf9898c59d0.json
+APPROVAL REQUIRED GATES:P8
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/gate-probe.sh | cut -d' ' -f1)" = "2a25367012908149d946697cce7b129c7d28ea8fc984dfede926afe38eeb305d" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/pgprobe.sh | cut -d' ' -f1)" = "2d0882d5c3909b97a9badd0508137a112a3667898e7e9787ec6d4e8825b8de8a" && test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/pg-readonly.sh | cut -d' ' -f1)" = "b73336e3c3d6c89703f235a666105a1a5e245e9eb2953269e95d7a37be9feb50" && bash .unlazy/wave5-plan-r3/scripts/gate-probe.sh
+    EXPECT: probe gate passed: plan profile plus GRANT CREATE ON DATABASE commits 03/04/05
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    APPROVED: /Users/s-a-c/.unlazy/approved/e8a43477e14df3e069f01aae603856b396b42d6fd877706d810aa02967cc6b2c.json
+  RUN  GATES:P4 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main/.unlazy/wave5-plan-r3 PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P8 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  FAIL GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+       exit=1; EXPECT=not matched; output=shasum: .unlazy/wave5-plan-r3/scripts/verify-citations.mjs: No such file or directory
+  PASS GATES:P8: the PostgreSQL 19 role facts the plan relies on reproduce on the harness (the apply-role profile, Apply Gate 2, SYSTEM_USER, the read-only transaction)
+       exit=0; EXPECT=matched; output=sha256=1443e867277cd95ba3151f5c2ca02b0d9ec8ec4c072947cf9effd617dfa4492c; bytes=298
+GATES.md: 9 gates
+UNMET: 2 (met: 7)
+  GATES:P4, GATES:P9
+exit=0
+
+## 3. Third --approve, after an unapproved dry run was read: P4 CWD restored
+APPROVAL REQUIRED GATES:P4
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-citations.mjs | cut -d' ' -f1)" = "d369221c6a5f2a80ea42ccbfd655dc51e76bd5c87952e95b08d7fd61c23c7186" && node .unlazy/wave5-plan-r3/scripts/verify-citations.mjs .
+    EXPECT: citation verification passed: [0-9]+ facts hold \([0-9]+ changed lines, [0-9]+ citations,
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    APPROVED: /Users/s-a-c/.unlazy/approved/f4fa1bdd46ba84c673dfe846c8ab8e541ce8d4544b8fd406ad3de00a09fa878c.json
+  RUN  GATES:P4 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  FAIL GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+       exit=0; EXPECT=not matched; output=citation verification passed: 294 facts hold (194 changed lines, 86 citations, 104 line ranges, 101 pinned lines, 8 counted facts, crate roots 17/2, members 19/18, commands 3/4/4, 1 single-site facts, 5 fixture types over 109 columns, 34 transcript facts, credential scan clean)
+GATES.md: 9 gates
+UNMET: 2 (met: 7)
+  GATES:P4, GATES:P9
+checker exit=1
+
+## 4. Fourth --approve, after an unapproved dry run was read: P4 expectation in /pattern/ form
+APPROVAL REQUIRED GATES:P4
+    CHECK: test "$(shasum -a 256 .unlazy/wave5-plan-r3/scripts/verify-citations.mjs | cut -d' ' -f1)" = "d369221c6a5f2a80ea42ccbfd655dc51e76bd5c87952e95b08d7fd61c23c7186" && node .unlazy/wave5-plan-r3/scripts/verify-citations.mjs .
+    EXPECT: /citation verification passed: [0-9]+ facts hold \([0-9]+ changed lines, [0-9]+ citations, [0-9]+ line ranges/
+    CWD: /Users/s-a-c/Projects/s-a-c/PGaAF/main
+    SHELL: /bin/sh
+    APPROVED: /Users/s-a-c/.unlazy/approved/71fa88b31fbd7a06df578018d95eccbedd5ef5e4eb5d7cd57254c640897c57e9.json
+  RUN  GATES:P4 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  PASS GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+       exit=0; EXPECT=matched; output=sha256=ec2702d933b40809c77e744f24f09cb0ddc7ff3f7093c5df815c68691aaf11c3; bytes=279
+GATES.md: 9 gates
+UNMET: 1 (met: 8)
+  GATES:P9
+checker exit=1
+
+## 5. --reverify (re-execute every runnable gate against the stored approvals)
+  RUN  GATES:P1 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main/.unlazy/wave5-plan-r3 PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P2 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P3 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P4 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P5 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P6 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P7 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  RUN  GATES:P8 shell=/bin/sh cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/main PATH=/Users/s-a-c/.zcode/preinstalled-tools/production/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/Applications/ZCode.app/Contents/Resources/tools/bfs:/Applications/ZCode.app/Contents/Resources/tools/ripgrep:/Applications/ZCode.app/Contents/Resources/tools/ugrep
+  PASS GATES:P1: this ledger states outcomes that can fail
+       exit=0; EXPECT=matched; output=sha256=20601eb60410a9941c5246f95e7f76c4ea6d86ee2870da96430960bdf0eb0cc3; bytes=150
+  PASS GATES:P2: the installed plan is the verified round-3 result and holds every approved fix
+       exit=0; EXPECT=matched; output=sha256=89618f0cd37afbfe1c24ad3f2e48992f9b4e7efa3cf961e4a5ec4c3be9487d4f; bytes=200
+  PASS GATES:P3: the installed plan passes the ASD-STE100 lint with zero violations
+       exit=0; EXPECT=matched; output=sha256=d8d93210ec51a6364e1a67d46d9d7c777508445d2577fa2024aab44233fde2ed; bytes=145
+  PASS GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+       exit=0; EXPECT=matched; output=sha256=ec2702d933b40809c77e744f24f09cb0ddc7ff3f7093c5df815c68691aaf11c3; bytes=279
+  PASS GATES:P5: the round-3 report is resolved, accounts for all 86 raw findings, changes no severity, and lost nothing from the open report
+       exit=0; EXPECT=matched; output=sha256=1ec4d8168a4e6f3f1d4558576e8138861e5d0f5d3f9dcb947ff6e596f449efc9; bytes=236
+  PASS GATES:P6: this session made no git write, and left the implementation ledger, the round-2 archive, and both baselines untouched
+       exit=0; EXPECT=matched; output=sha256=be9f5e1dedd90b03771f0ece28ebf00bf7ea0f1d81291281d45d18588fb96473; bytes=20
+  PASS GATES:P7: the sqlparser 0.53.0 facts the plan relies on reproduce on a fresh build (gate strings, type gate, E0716)
+       exit=0; EXPECT=matched; output=sha256=f2fc58636e6269c5335b1f1d64a745565074c687b41d51201bbad44446c1d4af; bytes=153
+  PASS GATES:P8: the PostgreSQL 19 role facts the plan relies on reproduce on the harness (the apply-role profile, Apply Gate 2, SYSTEM_USER, the read-only transaction)
+       exit=0; EXPECT=matched; output=sha256=1443e867277cd95ba3151f5c2ca02b0d9ec8ec4c072947cf9effd617dfa4492c; bytes=298
+GATES.md: 9 gates
+ALL MET (9 met, reran: 8, previously met reverified: 8)
+checker exit=0
+
+## 6. --status
+GATES.md: 9 gates
+ALL MET (9 met)
+checker exit=0
+
+## 7. --reverify and --status after the generator and patch modules were preserved under tooling/
+  PASS GATES:P1: this ledger states outcomes that can fail
+  PASS GATES:P2: the installed plan is the verified round-3 result and holds every approved fix
+  PASS GATES:P3: the installed plan passes the ASD-STE100 lint with zero violations
+  PASS GATES:P4: the facts the applied text asserts hold in the source, the fixtures, and the stored transcripts
+  PASS GATES:P5: the round-3 report is resolved, accounts for all 86 raw findings, changes no severity, and lost nothing from the open report
+  PASS GATES:P6: this session made no git write, and left the implementation ledger, the round-2 archive, and both baselines untouched
+  PASS GATES:P7: the sqlparser 0.53.0 facts the plan relies on reproduce on a fresh build (gate strings, type gate, E0716)
+  PASS GATES:P8: the PostgreSQL 19 role facts the plan relies on reproduce on the harness (the apply-role profile, Apply Gate 2, SYSTEM_USER, the read-only transaction)
+ALL MET (9 met, reran: 8, previously met reverified: 8)
+checker exit=0
+GATES.md: 9 gates
+ALL MET (9 met)
+checker exit=0

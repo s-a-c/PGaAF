@@ -1,0 +1,57 @@
+pg_type                                                                                      scanner    cast      cast reason
+text                                                                                         accept     accept    Text
+uuid                                                                                         accept     accept    Uuid
+numeric(12,2)                                                                                reject     accept    Numeric(PrecisionAndScale(12, 2))
+character varying (160)                                                                      accept     accept    CharacterVarying(Some(IntegerLength { length: 160, unit: None }))
+timestamp with time zone                                                                     accept     accept    Timestamp(None, WithTimeZone)
+text[]                                                                                       accept     accept    Array(SquareBracket(Text, None))
+tstzrange                                                                                    accept     accept    Custom(ObjectName([Ident { value: "tstzrange", quote_style: None, span: Span(Location(1,21)..Location(1,30)) }]), [])
+bigint                                                                                       accept     accept    BigInt(None)
+integer                                                                                      accept     accept    Integer(None)
+boolean                                                                                      accept     accept    Boolean
+jsonb                                                                                        accept     accept    JSONB
+json                                                                                         accept     accept    JSON
+double precision                                                                             accept     accept    DoublePrecision
+varchar(255)                                                                                 reject     accept    Varchar(Some(IntegerLength { length: 255, unit: None }))
+smallint                                                                                     accept     accept    SmallInt(None)
+real                                                                                         accept     accept    Real
+date                                                                                         accept     accept    Date
+text []                                                                                      accept     accept    Array(SquareBracket(Text, None))
+numeric (12, 2)                                                                              reject     accept    Numeric(PrecisionAndScale(12, 2))
+integer[]                                                                                    accept     accept    Array(SquareBracket(Integer(None), None))
+timestamp(3) without time zone                                                               reject     accept    Timestamp(Some(3), WithoutTimeZone)
+time with time zone                                                                          accept     accept    Time(None, WithTimeZone)
+bit varying                                                                                  accept     accept    BitVarying(None)
+interval                                                                                     accept     accept    Interval
+text default now                                                                             accept     reject    parse: sql parser error: Expected: ), found: default at Line: 1, Column: 26
+text unique                                                                                  accept     reject    parse: sql parser error: Expected: ), found: unique at Line: 1, Column: 26
+text not null                                                                                accept     reject    parse: sql parser error: Expected: ), found: not at Line: 1, Column: 26
+text primary key                                                                             accept     reject    parse: sql parser error: Expected: ), found: primary at Line: 1, Column: 26
+text references t(c)                                                                         reject     reject    parse: sql parser error: Expected: ), found: references at Line: 1, Column: 26
+text check (pg_sleep(10))                                                                    reject     reject    parse: sql parser error: Expected: ), found: check at Line: 1, Column: 26
+text collate "C"                                                                             reject     reject    charset
+text; drop table x                                                                           reject     reject    charset
+text[] default 'x'                                                                           reject     reject    charset
+"text"                                                                                       reject     reject    charset
+text/*c*/                                                                                    reject     reject    charset
+text --x                                                                                     reject     reject    charset
+text generated always as identity                                                            accept     reject    parse: sql parser error: Expected: ), found: generated at Line: 1, Column: 26
+text constraint c check (true)                                                               reject     reject    parse: sql parser error: Expected: ), found: constraint at Line: 1, Column: 26
+integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL SECURITY; --         reject     reject    charset
+pg_catalog.text                                                                              reject     reject    charset
+foo.bar                                                                                      reject     reject    charset
+foo('a\'); drop table y; --')                                                                reject     reject    charset
+text[] array                                                                                 reject     reject    parse: sql parser error: Expected: ), found: array at Line: 1, Column: 28
+text[]]                                                                                      reject     reject    parse: sql parser error: Expected: ), found: ] at Line: 1, Column: 27
+numeric(12,2)[]                                                                              reject     accept    Array(SquareBracket(Numeric(PrecisionAndScale(12, 2)), None))
+TEXT                                                                                         reject     reject    charset
+char                                                                                         accept     accept    Char(None)
+"char"                                                                                       reject     reject    charset
+text[] collate "C"                                                                           reject     reject    charset
+text array                                                                                   accept     reject    parse: sql parser error: Expected: ), found: array at Line: 1, Column: 26
+text [] []                                                                                   reject     accept    Array(SquareBracket(Array(SquareBracket(Text, None)), None))
+tstzrange null                                                                               accept     reject    parse: sql parser error: Expected: ), found: null at Line: 1, Column: 31
+text null                                                                                    accept     reject    parse: sql parser error: Expected: ), found: null at Line: 1, Column: 26
+text default                                                                                 accept     reject    parse: sql parser error: Expected: ), found: default at Line: 1, Column: 26
+foo(bar baz)                                                                                 reject     accept    Custom(ObjectName([Ident { value: "foo", quote_style: None, span: Span(Location(1,21)..Location(1,24)) }]), ["bar", "baz"])
+text foo                                                                                     accept     reject    parse: sql parser error: Expected: ), found: foo at Line: 1, Column: 26

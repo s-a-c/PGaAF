@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-14
+timestamp: 2026-12-15
 provenance: agent
 status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -62,10 +62,12 @@ None
 - **Surface Discovery (`discover_surface`)**: [Contract Realization View and Discovery Function](0507-contract-metadata-discover-surface-and-error-catalog.md#53-contract-realization-view-and-discovery-function)
 - **Two-Tier Live PG 19 Harness and Falsification CI**: [Live Axiom Falsification Matrix (A1-A8)](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md#4-live-axiom-falsification-matrix-a1-a8)
 - **Wave 4 First-Party Consumer Apps (`Atelier` and `B3ZL`)**: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md#4-locked-decisions)
+- **Wave 5 Interactive Multi-App Surfaces and Live `Atelier` Authoring (`M7`, `S-1026`)**: [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#4-locked-decisions)
 
 ## 3. Glossary
 
 - **A2uiSurfaceState**: Deep-module state struct passed to `crates/surfaces/a2ui::build_a2ui_router` containing a `SurfaceBackend` and `BearerTokenVerifier` ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
+- **Atelier Deployment Pull**: Explicit `dba-ops` CLI operation reading a verified `atelier.model_revision` or `release_window` under `A2` `SYSTEM_USER` RLS, compiling in memory, verifying `forma_ir_sha256`, and applying DDL under `pgaaf_migration_owner` ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Axiom Core**: The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants governing every kernel and workspace crate ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Causal Token**: The `(timeline_id, lsn)` watermark (`<tli>:<lsn>`) returned after a write and sent on subsequent reads for monotonic Read-Your-Writes ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **CoalescedEventStream**: Shared 50ms-windowed SSE stream adapter in `crates/foundation` that batches burst domain wakeups and short-circuits on revocation ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).
@@ -79,6 +81,7 @@ None
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units, and generated Rust structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
+- **Forma Preview Seam**: A `crates/foundation` trait or method allowing `Web` to invoke `pgaaf-forma` parse, 3VL-lint, and digest verification through `crates/bin/gateway` without violating `A7` exact edges ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0515`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0520-drift-reconciliation-decisions.md#2-terms)).
@@ -93,6 +96,7 @@ None
 - **Reference Domain**: The minimal, zero-coupling domain schema (`LedgerDesk`) proving `A1`–`A8` and Wave 1 surfaces on live PG 19 ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **Rejection Gate**: The five-step mechanical gate blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **RexSecretHygiene**: Startup token capture into `Zeroizing<String>` plus pre-runtime process-env scrub and `Command::env_remove` enforcement ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
+- **Schema Switcher**: Surface control selecting an active discovered schema from `DiscoveryEnvelope` and rebinding list queries, command dispatch, and SSE refresh without per-app hardcoding ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Sidecar Migration Table**: A 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Surface Discovery Envelope**: The versioned `jsonb` document returned by `runtime.discover_surface()` for Wave 1-3 surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **WebSurfaceState**: Deep-module state struct passed to `crates/surfaces/web::build_web_router` containing a `SurfaceBackend` and bearer verifier ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).

@@ -1,0 +1,44 @@
+=== [1] Role-profile variants (each on a fresh scratch database) ===
+  [plan_profile] CREATE ROLE ... LOGIN PASSWORD ... NOSUPERUSER NOBYPASSRLS; GRANT pgaaf_migration_owner, pgaaf_kernel_exec; GRANT CREATE ON DATABASE: 1
+      ledger INSERT as session role -> ok
+      03_ledgerdesk_reference.sql -> COMMITTED (gate1 meta=7 real=7 | gate2 desk errors=0 | ledger rows for desk = 1)
+      04_atelier_app.sql -> COMMITTED (gate1 meta=18 real=18 | gate2 atelier errors=0 | ledger rows for atelier = 1)
+      05_b3zl_app.sql -> COMMITTED (gate1 meta=28 real=28 | gate2 b3zl errors=0 | ledger rows for b3zl = 1)
+  [plan_no_db_create] CREATE ROLE ... LOGIN PASSWORD ... NOSUPERUSER NOBYPASSRLS; GRANT pgaaf_migration_owner, pgaaf_kernel_exec; GRANT CREATE ON DATABASE: 0
+      ledger INSERT as session role -> ok
+      03_ledgerdesk_reference.sql -> FAILED: 03_ledgerdesk_reference.sql:8: ERROR:  permission denied for database egm_r3_probe_plan_no_db_create
+      04_atelier_app.sql -> FAILED: 04_atelier_app.sql:8: ERROR:  permission denied for database egm_r3_probe_plan_no_db_create
+      05_b3zl_app.sql -> FAILED: 05_b3zl_app.sql:8: ERROR:  permission denied for database egm_r3_probe_plan_no_db_create
+  [plan_noinherit] CREATE ROLE ... LOGIN PASSWORD ... NOSUPERUSER NOBYPASSRLS NOINHERIT; GRANT pgaaf_migration_owner, pgaaf_kernel_exec; GRANT CREATE ON DATABASE: 1
+      ledger INSERT as session role -> ERROR:  permission denied for schema runtime
+      03_ledgerdesk_reference.sql -> FAILED: 03_ledgerdesk_reference.sql:12: ERROR:  permission denied for schema desk
+      04_atelier_app.sql -> FAILED: 04_atelier_app.sql:12: ERROR:  permission denied for schema atelier
+      05_b3zl_app.sql -> FAILED: 05_b3zl_app.sql:12: ERROR:  permission denied for schema b3zl
+  [owner_only] CREATE ROLE ... LOGIN PASSWORD ... NOSUPERUSER NOBYPASSRLS; GRANT pgaaf_migration_owner; GRANT CREATE ON DATABASE: 1
+      ledger INSERT as session role -> ok
+      03_ledgerdesk_reference.sql -> FAILED: 03_ledgerdesk_reference.sql:222: ERROR:  permission denied to set role "pgaaf_kernel_exec"
+      04_atelier_app.sql -> FAILED: 04_atelier_app.sql:293: ERROR:  permission denied to set role "pgaaf_kernel_exec"
+      05_b3zl_app.sql -> FAILED: 05_b3zl_app.sql:250: ERROR:  permission denied to set role "pgaaf_kernel_exec"
+  [exec_only] CREATE ROLE ... LOGIN PASSWORD ... NOSUPERUSER NOBYPASSRLS; GRANT pgaaf_kernel_exec; GRANT CREATE ON DATABASE: 1
+      ledger INSERT as session role -> ERROR:  permission denied for table schema_migrations
+      03_ledgerdesk_reference.sql -> FAILED: 03_ledgerdesk_reference.sql:8: ERROR:  must be able to SET ROLE "pgaaf_migration_owner"
+      04_atelier_app.sql -> FAILED: 04_atelier_app.sql:8: ERROR:  must be able to SET ROLE "pgaaf_migration_owner"
+      05_b3zl_app.sql -> FAILED: 05_b3zl_app.sql:8: ERROR:  must be able to SET ROLE "pgaaf_migration_owner"
+=== [2] Gate 2 as a non-superuser, on a deliberately broken SECURITY DEFINER routine owned by pgaaf_kernel_exec ===
+  broken routines created; egm_bad_cmd is SECURITY DEFINER, owner: pgaaf_kernel_exec
+  Gate 2 rows as the superuser: gate2 egm_probe_scratch errors=6
+  Gate 2 rows as egm_r3_apply_gate: gate2 egm_probe_scratch errors=6
+  Gate 2 detail as egm_r3_apply_gate:
+      egm_probe_scratch.egm_bad_cmd(): error:42P01:1:RETURN:missing FROM-clause entry for table "no_such_table"
+      egm_probe_scratch.egm_bad_cmd(): Query: no_such_table.no_such_col
+      egm_probe_scratch.egm_bad_cmd(): --     ^
+      egm_probe_scratch.egm_bad_plain(): error:42P01:1:RETURN:missing FROM-clause entry for table "other_missing"
+      egm_probe_scratch.egm_bad_plain(): Query: other_missing.col
+      egm_probe_scratch.egm_bad_plain(): --     ^
+=== [3] SYSTEM_USER ===
+  password auth over TCP as egm_r3_apply_gate:   scram-sha-256:egm_r3_apply_gate
+  trust auth, container local socket: <NULL>
+  password_encryption on the harness: scram-sha-256
+=== end of probe ===
+--- cleanup check: scratch databases left / scratch roles left (expect 0|0):
+0|0

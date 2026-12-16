@@ -3,10 +3,10 @@ type: contents
 title: Architecture Documentation Contents
 description: Structural contents page and reading order for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, contents]
-timestamp: 2026-12-14
+timestamp: 2026-12-15
 provenance: agent
 status: ratified
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -46,4 +46,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 13. [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md) — Ratified reconciliation decisions closing all 13 spec-vs-code drift clusters (`tokio-postgres-rustls` TLS/mTLS, strict `foundation`-only surface edges, Wave 1 wire fixes, `dba-ops` partition maintenance, and baseline spec back-port).
 14. [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md) — Locked design seams for OAuth 2.1 CLI auth + OS keyring (`S-1015`), dynamic nested `clap` subcommands (`S-1016`), MCP `2026-07-28` Tasks (`S-1017`), and Forma `FOREIGN KEY ... PERIOD` codegen (`S-1018`).
 15. [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md) — Locked Wave 4 scope (`Atelier` building `B3ZL`), generic `Forma` command codegen, pluggable `DomainModule` gateway registry, schema-driven `Web`/`TUI`/`A2UI` projection, and `atelier`/`b3zl` domain slices.
-16. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+16. [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md) — Locked Wave 5 (`M7`, `S-1026`) capability-gated `TUI` and `Desktop-Slint` schema switchers, schema-scoped `Web` SSE + `Forma Preview Seam`, `dba-ops migrate apply-atelier`, and `M8`/`M8.1` charting boundaries.
+17. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

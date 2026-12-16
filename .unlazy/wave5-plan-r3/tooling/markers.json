@@ -1,0 +1,362 @@
+{
+ "present": [
+  [
+   "B-2",
+   "- **Code hygiene & CI gates:** `#![forbid(unsafe_code)]` at 17 crate roots. `crates/surfaces/rex` and `crates/surfaces/desktop-slint` use `#![deny(unsafe_code)]` around isolated `#[allow(unsafe_code)]` items (`crates/surfaces/rex/src/lib.rs:1`, `crates/surfaces/rex/src/hygiene.rs:96`, `crates/surfaces/desktop-slint/src/lib.rs:5`). Wave 5 adds no `unsafe` code. Gates: `cargo clippy --all-targets -- -D warnings`, and `cargo deny --exclude pgaaf-surface-desktop-slint check && cargo deny check`."
+  ],
+  [
+   "B-1",
+   "Membership in `pgaaf_kernel_exec` alone fails on the first statement with `must be able to SET ROLE`."
+  ],
+  [
+   "B-1",
+   "- Each statement that runs as the session role needs one privilege. PG 19.0 measurements back each line:"
+  ],
+  [
+   "M-7",
+   "4. `atelier_core_units_fails_closed_on_sidecar_units`:"
+  ],
+  [
+   "M-7",
+   "- A `forma/b3zl` package has no `04_migrations/` unit, so `atelier_core_units` returns its core units in `order`."
+  ],
+  [
+   "M-6",
+   "- `handle_key(KeyCode::Char('r'))` in `InputArgs` appends `'r'`. It does not start a refresh."
+  ],
+  [
+   "M-6",
+   "It displays an inline `status_message` on `404` uncompiled-module errors. The same load runs once at start-up for the initial schema."
+  ],
+  [
+   "M-5",
+   "`apply_discovery` stores `envelope` and computes `discovered_schemas` via `envelope.discovered_schemas()`."
+  ],
+  [
+   "M-5",
+   "Verify the `X-Pg-After-Token` and UUIDv7 `Idempotency-Key` headers. Assert that a `404` problem response yields `HttpError { status: 404, .. }` with `detail` equal to the problem detail."
+  ],
+  [
+   "M-4",
+   "- Registering a previewed revision: the author copies `forma_ir_sha256` from `#atelier-preview-result` into the `atelier.register_revision` dialog and submits that dialog. The preview form registers nothing. On the zero-JS path, the reloaded page pre-fills the dialog with the draft. On the `fetch` path, the page does not reload. The author then pastes the draft into the dialog by hand."
+  ],
+  [
+   "M-4",
+   "- `render_atelier_preview_fragment(req: &FormaPreviewRequest, res: &FormaPreviewResult) -> Markup` returns the inner content of `#atelier-preview-result` (no wrapper). The content is a `valid` badge, `forma_ir_sha256` (or `-` when `None`), `compiled_sql_units`, and a `<ul>` of `diagnostics`. When `valid` is `true`, it adds one line: `Register this revision: copy forma_ir_sha256 into the atelier.register_revision dialog.` Maud escapes all of it."
+  ],
+  [
+   "M-3",
+   "Each holds no dollar-quote opener (`$$` or `$tag$`). `query.sql_body` must be a `Statement::Query`. Task 5 Step 3 names the call site of each field."
+  ],
+  [
+   "M-3",
+   "- Extend the same loop to every `default`. Contexts: `entity.{entity}.{column}.default`, `sidecar.{entity}__{attribute}.default`, `query.{name}.params.{param}.default`, and `command.{name}.params.{param}.default`."
+  ],
+  [
+   "M-2",
+   "3. The binding maps the direct PG session to the triple of the `inventory` project under `A2` `FORCE RLS`."
+  ],
+  [
+   "M-2",
+   "- Operator prerequisite: the `--atelier-dsn` session must already be bound in `runtime.principal_bindings`. Without that binding, every Atelier read returns zero rows under `FORCE RLS`. Wave 5 adds no binding command."
+  ],
+  [
+   "M-1",
+   "- `S-1036` item 3 names `pgaaf tui --smoke --schema <schema>`. Task 6 test 2 calls `run_smoke` directly. A CLI parser unit test covers the flag."
+  ],
+  [
+   "M-1",
+   "> - `--atelier-dsn <OPERATOR_DSN>`: the RLS-enforced read connection. It logs in as `pgaaf_direct_operator` with TLS through `connect_checked` (`sslmode=verify-full` off loopback). Client certificates are not required. `0523` §4.4 and `S-1035` name the value `<OPERATOR_MTLS_DSN>`. That difference is a declared deviation."
+  ],
+  [
+   "N-22",
+   "- `migrate apply --package DIR` keeps its current behaviour in full. A re-run of an already-recorded `package_sha256` fails on duplicate DDL, as today. No conformance test runs that command: `crates/conformance/tests/*.rs` hold no reference to `dba-ops` and no `migrate apply` invocation."
+  ],
+  [
+   "N-22",
+   "- `cmd_migrate_apply_atelier` runs the occupancy probe on its `--dsn` client, before `BEGIN;` and outside the DDL transaction. It calls `pgaaf_strata::verify_schema_hash(client, &schema, &package_sha256)` (`crates/strata/src/lib.rs:285-317`). `dba-ops` already depends on `pgaaf-strata`. Map its result with the pure `occupancy_outcome(result, schema_exists)`:"
+  ],
+  [
+   "N-21",
+   "`GET /v3/queries/inventory.list_items` -> `404 Not Found`. The route accepts `GET` only (`crates/surfaces/http/src/router.rs:73`)."
+  ],
+  [
+   "N-20",
+   "> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Linear is operator-only. The executor of this plan makes no Linear write. Before each task, the operator moves its ticket to `In Progress` (`docs/agents/issue-tracker.md` §3). Do not run `git add`, `git commit`, or `git push` between tasks without explicit operator authorization, even when the sub-skill proposes commits."
+  ],
+  [
+   "N-19",
+   "- Open `TuiClient::subscribe_events(\"all\", tx)` for the same JWT. Run `atelier.create_project` with that JWT. Read `rx` in a loop under `tokio::time::timeout` of 10 s. For each `SseMessage::Delta`, assert `sse_refresh_decision(&payload, \"atelier\") == Refresh` when a `contract_id` starts with `atelier.`, and `Skip` for any other payload. The test passes when one `atelier.*` delta arrives within 10 s. An earlier delta from another schema, such as the `desk` work item of the smoke, is legal."
+  ],
+  [
+   "N-18",
+   "- **No undeploy path:** Wave 5 adds no `dba-ops` command that drops a schema or retracts a `runtime.schema_migrations` row. Removing a deployed schema is an operator-run SQL task."
+  ],
+  [
+   "N-18",
+   "- **No multi-line command arguments in `TUI` or `Desktop-Slint`:** the prompt input and the Slint `LineEdit` take one line. An argument that holds a TOML document is a Web-only path (`manifest_toml` of `atelier.register_revision`, `forma/atelier/models/atelier.toml:234`)."
+  ],
+  [
+   "N-17",
+   "(`(auth, surface, major_version, tier)`) upfront for every request. A `discover` error returns `problem_response(&err.problem)`."
+  ],
+  [
+   "N-17",
+   "1. `authenticate_request`. An error returns `problem_response(&err.problem)`. That is the `401` reply for a missing or bad token."
+  ],
+  [
+   "N-16",
+   "- [ ] **Step 7: Handoff (Git Write Gate)**"
+  ],
+  [
+   "N-16",
+   "- [ ] **Step 5: Doc-sync the Wave 5 decision documents**"
+  ],
+  [
+   "N-15",
+   "- Render the Schema Switcher bar as a `HorizontalBox` above the status row when `root.discovered-schemas.length > 1`. It holds one `Button` per schema: `for schema in root.discovered-schemas: Button { text: schema; checkable: true; checked: schema == root.active-schema; enabled: !root.revoked; clicked => { root.select-schema(schema); } }`. Slint 1.14.1 `Button` declares `checkable` and `checked` (`REG/i-slint-compiler-1.14.1/widgets/fluent/button.slint:11-17`)."
+  ],
+  [
+   "N-14",
+   "This matches `crates/surfaces/web/src/views.rs:262`. The other rules of that parser stay. A missing type is `text`. The parser lowercases the type. It matches a `DEFAULT` clause as `\" DEFAULT \"` or `\" default \"` with a space on each side (`crates/surfaces/web/src/views.rs:266-274`)."
+  ],
+  [
+   "N-13",
+   "Otherwise it returns `Err(result)` with the structured result. `diagnostics` holds exactly one entry: the `detail` of the `SurfaceError` that `verify_atelier_revision_forma` returns for the same input. The three detail texts stay byte-identical (`crates/bin/gateway/src/registry.rs:413-428`): `Forma IR validation failed: {e}`, `Forma compile/3VL lint failed: {e}`, and `forma_ir_sha256 mismatch: caller supplied '{supplied}', compiled FormaIR digest is '{computed_sha}'`. The mismatch text needs the supplied digest, so `compile_and_check` formats it from its own `expected_sha256` argument."
+  ],
+  [
+   "N-12",
+   "plus the plan-level choices (rows labelled `(plan)`):"
+  ],
+  [
+   "N-12",
+   "| Command-list order (plan) | Lexicographic headers and `contract_id`-sorted commands | First-seen order follows row order and differs between surfaces. |"
+  ],
+  [
+   "N-11",
+   "**Step 5: Run tests, clippy, and the `A8` conformance check to verify pass**"
+  ],
+  [
+   "N-10",
+   "- `INVENTORY_MANIFEST_TOML` and `INVENTORY_MODELS_TOML`:"
+  ],
+  [
+   "N-10",
+   "Declare the shared fixtures and the helper once at the top of the file. Tests 1 and 3 use them:"
+  ],
+  [
+   "N-9",
+   "### Declared Deviations from the Tickets and `0523`"
+  ],
+  [
+   "N-8",
+   "([`0508` §5](../../05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md))."
+  ],
+  [
+   "N-8",
+   "([`0522`](../../05-architecture/0522-wave4-atelier-b3zl-design-decisions.md)). The repository does not expand the name."
+  ],
+  [
+   "N-7",
+   "Use the `_Avoid_` terms of `0523` §2"
+  ],
+  [
+   "N-6",
+   "truncate cell text at its column edge"
+  ],
+  [
+   "N-6",
+   "Pin this invariant in the Task 6 live conformance tests."
+  ],
+  [
+   "N-5",
+   "Any delta for the same tenant and app instance still injects the `desk` state strip into those pages today (`crates/surfaces/web/src/router.rs:525-579`)."
+  ],
+  [
+   "N-4",
+   "**`dba-ops` isolation (`A2`, `ADR-044`):**"
+  ],
+  [
+   "N-4",
+   "The plan keeps that rule: `apply-atelier` compiles in memory and starts no service."
+  ],
+  [
+   "N-3",
+   "(`crates/surfaces/web/src/router.rs:469`)"
+  ],
+  [
+   "N-3",
+   "(`REG/sqlparser-0.53.0/src/parser/mod.rs:423-426`)"
+  ],
+  [
+   "N-2",
+   "Code review checks each new IR field against the class list. Function calls inside expressions and `sql_body` pass the gate. They run later as `pgaaf_gateway_role` inside a read-only transaction (`crates/bin/gateway/src/backend.rs:412-436`). A data-modifying CTE (`WITH … AS (INSERT …)`) and `SELECT … INTO` also parse as one `Statement::Query`. PostgreSQL rejects those writes in the read-only transaction (measured on PG 19.0)."
+  ],
+  [
+   "N-1",
+   "- `is_bare_pg_type` accepts `text`, `uuid`, `smallint`, `numeric(12,2)`, `character varying (160)`, `timestamp with time zone`, `text[]`, and `tstzrange`. These are the types of the three fixtures."
+  ],
+  [
+   "N-1",
+   "the private `is_bare_pg_type(s: &str) -> bool` in `ir.rs`, the `pub(crate) fn parse_single_statement(sql: &str) -> Result<Statement, String>` in `linter.rs`, and the validation classes of Global Constraints."
+  ]
+ ],
+ "absent": [
+  [
+   "B-2",
+   "- **Code hygiene & CI gates:** `#![forbid(unsafe_code)]`, `cargo clippy --all-targets -- -D warnings`, and `cargo deny --exclude pgaaf-surface-desktop-slint check && cargo deny check`. The `pgaaf-surface-desktop-slint` crate root is `#![deny(unsafe_code)]` around Slint's isolated `#[allow(unsafe_code)]` macro module (`crates/surfaces/desktop-slint/src/lib.rs:5`). Wave 5 adds no `unsafe` code."
+  ],
+  [
+   "B-1",
+   "- Apply DDL only via `--dsn`. For `apply-atelier`, that is a non-superuser, non-bypassrls login role that is a member of both `pgaaf_migration_owner` and `pgaaf_kernel_exec`. An injected `RESET ROLE;` would otherwise run as a superuser session. Generated units `SET LOCAL ROLE` themselves, and `pgaaf_migration_owner` is `NOLOGIN` (`sql/kernel/01_roles_and_extensions.sql:18`). Add no background runtime daemon in `crates/strata`."
+  ],
+  [
+   "B-1",
+   "7. Connect to `--dsn` via `connect_checked`. Before `BEGIN;`, assert on `--dsn`: `NOT rolsuper AND NOT rolbypassrls` on `pg_catalog.pg_roles WHERE rolname = current_user`. Assert that `pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER')` and `pg_has_role(current_user, 'pgaaf_kernel_exec', 'MEMBER')` are both `true`. Error string: `--dsn must be a non-superuser, non-bypassrls login role that is a member of both pgaaf_migration_owner and pgaaf_kernel_exec`. An injected `RESET ROLE;` runs as the session user, so a superuser session would turn any breakout into cluster-wide DDL. `migrate apply --package DIR` keeps its current behaviour."
+  ],
+  [
+   "M-7",
+   "8. Exclude `04_migrations/` units (`04_migrations/` holds four-phase sidecar scripts: `01_expand`, `02_backfill`, `03_converge`, `04_contract`. `cmd_migrate_apply` excludes them too, `crates/bin/dba-ops/src/main.rs:86-90`. Wave 5 packages declare no sidecars, so `apply-atelier` generates none, and its result is the complete deployment for such packages. An operator applies a sidecar script by hand with `dba-ops backfill --dsn DSN --script FILE`). Sort the remaining units by `order`, map `(u.path.clone(), u.content.clone())`, and call `apply_compiled_sql_units`."
+  ],
+  [
+   "M-6",
+   "7. `generic_app_view_renders_open_prompt_at_60x20`: with `TestBackend::new(60, 20)`, render a `TuiState` with an open `InputArgs` prompt. Verify that `render` returns without panic and clips no footer token."
+  ],
+  [
+   "M-6",
+   "- `Tab`, `r`, `Up`, and `Down` change nothing. Every key except `Esc`, `Backspace`, and `Enter` appends its `Char`."
+  ],
+  [
+   "M-5",
+   "- `DesktopClient::execute_query_raw(&self, contract_id: &str, after_token: Option<CausalToken>) -> Result<RawQueryResult, String>` and `DesktopClient::execute_command_raw(&self, contract_id: &str, payload: &Value) -> Result<CommandCallResult, String>`. `RawQueryResult` is new and mirrors the TUI type (`crates/surfaces/tui/src/client.rs:49-54`): `#[derive(Debug, Clone)] pub struct RawQueryResult { pub payload: Value, pub observed_token: Option<CausalToken>, pub policy_epoch: Option<i64> }`. Both result types are re-exported from `lib.rs`."
+  ],
+  [
+   "M-5",
+   "`pub operations: Vec<DiscoveredOperation>`"
+  ],
+  [
+   "M-4",
+   "- `render_atelier_preview_fragment(req: &FormaPreviewRequest, res: &FormaPreviewResult) -> Markup` returns the inner content of `#atelier-preview-result` (no wrapper). The content is a `valid` badge, `forma_ir_sha256` (or `-` when `None`), `compiled_sql_units`, and a `<ul>` of `diagnostics`. Maud escapes all of it."
+  ],
+  [
+   "M-4",
+   "- Handoff to commit: On the zero-JS path, the re-rendered page shows the computed `forma_ir_sha256` in `#atelier-preview-result` next to a \"Register this revision\" hint. The author submits the pre-filled `atelier.register_revision` dialog once. On the `fetch` path, the server renders the dialog's textareas from the same submitted values on the next page load."
+  ],
+  [
+   "M-3",
+   "- In `package.rs::compile_ir`, extend the `lint_check_expr` loop to every `default`. Contexts: `entity.{entity}.{column}.default`, `sidecar.{entity}__{attribute}.default`, `query.{name}.params.{param}.default`, and `command.{name}.params.{param}.default`."
+  ],
+  [
+   "M-2",
+   "- Operator prerequisite: the `--atelier-dsn` session's `SYSTEM_USER` value must already be bound in `runtime.principal_bindings` to the deploying `(tenant_id, app_instance_id, principal_id)`. Without that binding, every Atelier read returns zero rows under `FORCE RLS`. Wave 5 adds no binding command. An administrator runs this once on a session that can write the table: `INSERT INTO runtime.principal_bindings (tenant_id, app_instance_id, principal_id, system_user_dn, role_grants) VALUES ($1, $2, $3, $4, '{}'::text[]) ON CONFLICT (system_user_dn) DO UPDATE SET tenant_id = EXCLUDED.tenant_id, app_instance_id = EXCLUDED.app_instance_id`. `$4` is `SELECT SYSTEM_USER` on the `--atelier-dsn` session. That role needs `EXECUTE` on `atelier.get_project`, `atelier.list_releases`, and `atelier.list_revisions`. The kernel grants it to `pgaaf_gateway_role` and `pgaaf_direct_operator` (`sql/kernel/04_atelier_app.sql:169, 223, 251`). The Atelier reads need no role grant. For direct sessions, `runtime.current_tenant_id()` and `runtime.current_app_instance_id()` read this binding (`sql/kernel/02_runtime_schema.sql:70-109`). The Tier 1 precedent is `crates/conformance/tests/tier1_axioms.rs:392-400`."
+  ],
+  [
+   "M-2",
+   "1. Connect to PG 19 as `pgaaf_direct_operator` and query `SELECT SYSTEM_USER`. It returns `<auth_method>:<identity>` for password auth and the bare identity under `trust` or `peer`. Seed the queried value."
+  ],
+  [
+   "M-1",
+   "> - `--atelier-dsn <OPERATOR_DSN>`: TLS through `connect_checked` (`sslmode=verify-full` off loopback). Client certificates are not required."
+  ],
+  [
+   "N-22",
+   "- Shared `async fn apply_compiled_sql_units(dsn: &str, schema: &str, package_sha256: &str, forma_ir_version: &str, core_sql_units: &[(String, String)]) -> Result<String, String>` (`forma_ir_version` is `FormaManifest.forma_ir_version`. \"Core\" units are every unit outside `04_migrations/`)."
+  ],
+  [
+   "N-22",
+   "- Before `BEGIN;`, outside the DDL transaction, run the occupancy probe through `pgaaf_strata::verify_schema_hash(client, &schema, &package_sha256)` (`crates/strata/src/lib.rs:285-317`). `dba-ops` already depends on `pgaaf-strata`. Map its result with the pure `occupancy_outcome(result, schema_exists)`:"
+  ],
+  [
+   "N-21",
+   "`POST /v3/queries/inventory.list_items` -> `404 Not Found`."
+  ],
+  [
+   "N-20",
+   "> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Before Task 1, move `S-1031`–`S-1036` to `In Progress` in Linear (`docs/agents/issue-tracker.md` §3). Do not run `git add`, `git commit`, or `git push` between tasks without explicit operator authorization, even when the sub-skill proposes commits."
+  ],
+  [
+   "N-20",
+   "Linear writes are operator-gated."
+  ],
+  [
+   "N-19",
+   "- Open `TuiClient::subscribe_events(\"all\", tx)` for the same JWT. Run `atelier.create_project` with that JWT. Read `rx` under `tokio::time::timeout`. Within 10 s, the first `SseMessage::Delta` payload satisfies `sse_refresh_decision(&payload, \"atelier\") == Refresh`."
+  ],
+  [
+   "N-17",
+   "- `GET /web/events?schema=<schema>` has these rules. An omitted or blank `schema` defaults to `\"desk\"`. An explicit `schema` absent from `envelope.discovered_schemas()` returns `404 Not Found`, and `desk` counts as explicit. The route emits `event: board` for `desk` and `event: app` for non-`desk`. It also emits `event: state` and `event: revoked`."
+  ],
+  [
+   "N-17",
+   "- Implement `handle_atelier_preview`:"
+  ],
+  [
+   "N-16",
+   "and Step 5 (vocabulary clause)"
+  ],
+  [
+   "N-16",
+   "Doc-sync: Task 6 Step 6 updates `0523` §4.2 and ticket `S-1033` to `run-generic-command`."
+  ],
+  [
+   "N-15",
+   "- Render the Schema Switcher button bar (`enabled: !root.revoked`) when `root.discovered-schemas.length > 1`."
+  ],
+  [
+   "N-11",
+   "**Step 5: Run tests, clippy, and `A7`/`A8` conformance checks to verify pass**"
+  ],
+  [
+   "N-10",
+   "through `register_inventory_revision` (test 3). The valid TOML is that fixture."
+  ],
+  [
+   "N-9",
+   "### Declared deviations from the tickets and `0523`"
+  ],
+  [
+   "N-8",
+   "`S-1026`: its Wayfinder map ticket and the parent of `S-1031`–`S-1036` (initiative `I-2`)."
+  ],
+  [
+   "N-8",
+   "(`0522`). The repository does not expand the name."
+  ],
+  [
+   "N-6",
+   "Maintaining an idle SSE stream on an uncompiled schema is an accepted `A4`/`A5` trade-off."
+  ],
+  [
+   "N-6",
+   "truncate cell text at the terminal edge"
+  ],
+  [
+   "N-5",
+   "A `desk` delta still injects the `desk` state strip into those pages today (`crates/surfaces/web/src/views.rs:14, 432`)."
+  ],
+  [
+   "N-4",
+   "The plan keeps that rule as: no `Forma` runtime daemon in `crates/strata`."
+  ],
+  [
+   "N-4",
+   "> - `/swarm`: the operator's parallel-dispatch command named in `0523` §5. It is not among the installed skills on the authoring workstation. `superpowers` subagents are the fallback."
+  ],
+  [
+   "N-3",
+   "`primitive` (`command`, `query`, `event`, or `policy`, `sql/kernel/02_runtime_schema.sql:260`), and `args`."
+  ],
+  [
+   "N-3",
+   "Inherited from Wave 2 (`router.rs`)"
+  ],
+  [
+   "N-1",
+   "`pg_type` passes the `is_bare_pg_type` scanner (Task 5 Step 3). It admits whitespace-separated lowercase ASCII words. Each word takes at most one `(n)` or `(n,m)` group, a group may stand alone, and the type takes at most one trailing `[]`."
+  ],
+  [
+   "N-1",
+   "the private `is_bare_pg_type(s: &str) -> bool` in `ir.rs`, plus the validation classes of Global Constraints."
+  ]
+ ]
+}

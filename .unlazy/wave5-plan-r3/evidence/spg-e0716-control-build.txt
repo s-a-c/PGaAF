@@ -1,0 +1,33 @@
+   Compiling spg v0.0.0 (/private/tmp/pgaaf-egm-r3/spg)
+warning: unused import: `sqlparser::dialect::PostgreSqlDialect`
+ --> src/bin/v_ctl.rs:2:5
+  |
+2 | use sqlparser::dialect::PostgreSqlDialect;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `sqlparser::parser::Parser`
+ --> src/bin/v_ctl.rs:3:5
+  |
+3 | use sqlparser::parser::Parser;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[E0716]: temporary value dropped while borrowed
+ --> src/bin/v_ctl.rs:4:39
+  |
+4 | fn control() -> usize { let s: &str = String::from("abc").as_str(); s.len() }
+  |                                       ^^^^^^^^^^^^^^^^^^^         - - borrow later used here
+  |                                       |                           |
+  |                                       |                           temporary value is freed at the end of this statement
+  |                                       creates a temporary value which is freed while still in use
+  |
+help: consider using a `let` binding to create a longer lived value
+  |
+4 ~ fn control() -> usize { let binding = String::from("abc");
+5 ~ let s: &str = binding.as_str(); s.len() }
+  |
+
+For more information about this error, try `rustc --explain E0716`.
+warning: `spg` (bin "v_ctl") generated 2 warnings
+error: could not compile `spg` (bin "v_ctl") due to 1 previous error; 2 warnings emitted

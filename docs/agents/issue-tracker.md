@@ -3,7 +3,7 @@ type: reference
 title: PGaAF Issue Tracker Profile
 description: Declares Linear as the sole project management and Wayfinder tracker profile for the PGaAF repository.
 tags: [agents, linear, wayfinder, governance]
-timestamp: 2026-12-13
+timestamp: 2026-12-15
 provenance: agent
 status: stable
 related: [docs/0317]
@@ -17,15 +17,19 @@ related: [docs/0317]
 - **Team:** `S-a-c` (key `S`).
 - **Initiative:** [PGaAF v3 — Axiomatically Strict Rust + PostgreSQL 19](https://linear.app/s-a-c/initiative/pgaaf-v3-axiomatically-strict-rust-postgresql-19-269e1b2f0a8f) (`I-2`).
 
-## 2. Projects and Wayfinder Map
+## 2. Projects and Wayfinder Maps
 
-1. [PGaAF-v3 / 01-Axiom-Core-and-Kernel](https://linear.app/s-a-c/project/pgaaf-v3-01-axiom-core-and-kernel-e64a5d0ce083) (`P-S-11`) — hosts the canonical [Wayfinder Map: PGaAF v3 Axiom Core, Wave 1 Contracts, and Surface Frontiers](https://linear.app/s-a-c/issue/S-998/wayfinder-map-pgaaf-v3-axiom-core-wave-1-contracts-and-surface) (`S-998`).
-2. [PGaAF-v3 / 02-Forma-Compiler-and-Catalog](https://linear.app/s-a-c/project/pgaaf-v3-02-forma-compiler-and-catalog-f552cd71fd06) (`P-S-12`).
-3. [PGaAF-v3 / 03-Surfaces-and-Reference-Apps](https://linear.app/s-a-c/project/pgaaf-v3-03-surfaces-and-reference-apps-15813c33c80d) (`P-S-13`).
+1. [PGaAF-v3 / 01-Axiom-Core-and-Kernel](https://linear.app/s-a-c/project/pgaaf-v3-01-axiom-core-and-kernel-e64a5d0ce083) (`P-S-11`, `Completed`) — `M0`–`M1`, canonical [Wayfinder Map: PGaAF v3 Axiom Core, Wave 1 Contracts, and Surface Frontiers](https://linear.app/s-a-c/issue/S-998/wayfinder-map-pgaaf-v3-axiom-core-wave-1-contracts-and-surface) (`S-998`, Done).
+2. [PGaAF-v3 / 02-Forma-Compiler-and-Catalog](https://linear.app/s-a-c/project/pgaaf-v3-02-forma-compiler-and-catalog-f552cd71fd06) (`P-S-12`, `Completed`) — `M2`.
+3. [PGaAF-v3 / 03-Surfaces-and-Reference-Apps](https://linear.app/s-a-c/project/pgaaf-v3-03-surfaces-and-reference-apps-15813c33c80d) (`P-S-13`, `Completed`) — `M3`–`M6` (100% Done, Wave 4 map [S-1019](https://linear.app/s-a-c/issue/S-1019/wayfinder-map-wave-4-first-party-consumer-apps-atelier-and-b3zl)).
+4. [PGaAF-v3 / 04-First-Party-Apps-Atelier-and-B3ZL](https://linear.app/s-a-c/project/pgaaf-v3-04-first-party-apps-atelier-and-b3zl-3cb1469d5519) (`P-S-14`, `Planned`) — `M7` ([Wave 5 Map](https://linear.app/s-a-c/issue/S-1026/wayfinder-map-wave-5-interactive-multi-app-surfaces-and-live-atelier), `S-1026`), `M8` ([Wave 6 Map](https://linear.app/s-a-c/issue/S-1027/wayfinder-map-wave-6-deep-b3zl-domain-and-atelier-sql-ast-projections), `S-1027`), and `M8.1`.
+5. [PGaAF-v3 / 05-Operations-Failover-and-Observability](https://linear.app/s-a-c/project/pgaaf-v3-05-operations-failover-and-observability-8c54a72ae8f4) (`P-S-15`, `Planned`) — `M9` ([Wave 7 Map](https://linear.app/s-a-c/issue/S-1028/wayfinder-map-wave-7-production-ops-failover-and-telemetry-hardening), `S-1028`), `M9.1`, and `M10`.
+6. [PGaAF-v3 / 06-Optional-Adapter-Seams-and-Extensions](https://linear.app/s-a-c/project/pgaaf-v3-06-optional-adapter-seams-and-extensions-25855894ed74) (`P-S-16`, `Planned`) — `S1` ([Optional Seams Map](https://linear.app/s-a-c/issue/S-1029/wayfinder-map-optional-adapter-seams-pgaudit-pgvector-pg-partman), `S-1029`) and `S2`.
+7. [PGaAF-v3 / 07-Developer-Experience-and-Distribution](https://linear.app/s-a-c/project/pgaaf-v3-07-developer-experience-and-distribution-14c69a36da6d) (`P-S-17`, `Planned`) — `DX1` ([DX & Distribution Map](https://linear.app/s-a-c/issue/S-1030/wayfinder-map-pgaaf-v3-developer-experience-packaging-and-distribution), `S-1030`), `DX2`, and `M11`.
 
 ## 3. Working Rules
 
 1. File all PGaAF v3 initiatives, projects, milestones, Wayfinder maps, and decision tickets in Linear under Initiative `I-2`.
-2. Keep `wayfinder:*` labels as the sole labels on `S-998` and its child decision tickets.
+2. Keep `wayfinder:*` labels as the sole labels on every `wayfinder:map` issue (`S-998`, `S-1019`, `S-1026`–`S-1030`) and its child decision tickets.
 3. Move a ticket to `In Progress` before work starts, post a one-sentence decision comment on resolution, and close it.
 4. Keep `git add`, `git commit`, and `git push` gated on explicit operator authorization.

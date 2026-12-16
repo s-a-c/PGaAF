@@ -1,0 +1,2 @@
+   Compiling spg v0.0.0 (/private/tmp/pgaaf-egm-r3/spg)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.26s

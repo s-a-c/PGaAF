@@ -1,0 +1,2943 @@
+{
+ "r2": [
+  {
+   "members": [
+    96
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    14,
+    14
+   ],
+   "final": [
+    14,
+    14
+   ],
+   "written": [
+    14
+   ],
+   "first": "~ Steps use checkbox (`- [ ]`) syntax for tracking. Before Task 1, move `S-1031`\u2013`S-1036` to `In P"
+  },
+  {
+   "members": [
+    95
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    23,
+    23
+   ],
+   "final": [
+    23,
+    24
+   ],
+   "written": [
+    23,
+    24
+   ],
+   "first": "> - *Leaf Surface Crate*: a zero-DB-driver surface crate under `crates/surfaces/*` that depends only"
+  },
+  {
+   "members": [
+    94
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    24,
+    24
+   ],
+   "final": [
+    25,
+    25
+   ],
+   "written": [
+    25
+   ],
+   "first": "> - `SurfaceBackend`: the `#[async_trait]` in `pgaaf-foundation` that the in-process surfaces (`web`"
+  },
+  {
+   "members": [
+    93
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    25,
+    25
+   ],
+   "final": [
+    26,
+    28
+   ],
+   "written": [
+    26,
+    27,
+    28
+   ],
+   "first": "> - `DiscoveryEnvelope` (`A5`): the versioned result of `discover_surface()` listing only contracts "
+  },
+  {
+   "members": [
+    92
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    27,
+    27
+   ],
+   "final": [
+    30,
+    30
+   ],
+   "written": [
+    30
+   ],
+   "first": "> - Causal token: the `(TLI, LSN)` watermark (`GLOSSARY.md`). `RawQueryResult.observed_token` carrie"
+  },
+  {
+   "members": [
+    91
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    28,
+    28
+   ],
+   "final": [
+    31,
+    31
+   ],
+   "written": [
+    31
+   ],
+   "first": "> - Apply Gate 1 asserts `count(runtime.contract_metadata) == count(runtime.v_contract_realization)`"
+  },
+  {
+   "members": [
+    90
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    30,
+    30
+   ],
+   "final": [
+    33,
+    47
+   ],
+   "written": [
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40,
+    41,
+    42,
+    43,
+    44,
+    45,
+    46,
+    47
+   ],
+   "first": "> - `M7`: the Linear milestone for Wave 5. `S-1026`: its Wayfinder map ticket and the parent of `S-1"
+  },
+  {
+   "members": [
+    89
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    45,
+    45
+   ],
+   "final": [
+    62,
+    62
+   ],
+   "written": [
+    62
+   ],
+   "first": "~ although the `TUI` already has `GenericAppView` and raw client helpers, which `Desktop-Slint` la"
+  },
+  {
+   "members": [
+    88
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    46,
+    46
+   ],
+   "final": [
+    63,
+    63
+   ],
+   "written": [
+    63
+   ],
+   "first": "~ leaving `/web/apps/{schema}` pages without live `app`-region refreshes. A `desk` delta still inj"
+  },
+  {
+   "members": [
+    86,
+    87
+   ],
+   "kinds": [
+    "sub",
+    "sub"
+   ],
+   "orig": [
+    54,
+    54
+   ],
+   "final": [
+    71,
+    71
+   ],
+   "written": [
+    71
+   ],
+   "first": "~ They live in different crates with disjoint ticket ownership (`desktop-slint` is a Wave 3 surfac"
+  },
+  {
+   "members": [
+    66
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    76,
+    76
+   ],
+   "final": [
+    93,
+    93
+   ],
+   "written": [
+    93
+   ],
+   "first": "~ `.github/workflows/ci.yml`, `docs/05-architecture/{0523-wave5-interactive-surfaces-and-atelier-l"
+  },
+  {
+   "members": [
+    65
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    78,
+    78
+   ],
+   "final": [
+    95,
+    95
+   ],
+   "written": [
+    95
+   ],
+   "first": "Gate ownership: `G1` \u2190 Task 1 \u00b7 `G2` \u2190 Task 2 \u00b7 `G3` \u2190 Task 3 \u00b7 `G4` \u2190 Task 4. `G5` \u2190 Task 5. `G6` \u2190"
+  },
+  {
+   "members": [
+    85
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    94,
+    94
+   ],
+   "final": [
+    111,
+    111
+   ],
+   "written": [
+    111
+   ],
+   "first": "- **Stream RBAC (`CODING_STANDARDS.md` \u00a71):** Keep per-subscriber filtering by `(tenant_id, app_inst"
+  },
+  {
+   "members": [
+    84
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    96,
+    96
+   ],
+   "final": [
+    113,
+    113
+   ],
+   "written": [
+    113
+   ],
+   "first": "- TUI: `command_prompt` lives on `TuiState`, so a rebuild never discards it. While it is `Some`, a d"
+  },
+  {
+   "members": [
+    83
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    103,
+    103
+   ],
+   "final": [
+    120,
+    120
+   ],
+   "written": [
+    120
+   ],
+   "first": "- Refuse an occupied `target_schema`: its newest `runtime.schema_migrations` row carries a different"
+  },
+  {
+   "members": [
+    82
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    104,
+    104
+   ],
+   "final": [
+    121,
+    121
+   ],
+   "written": [
+    121
+   ],
+   "first": "- Apply DDL only via `--dsn`. For `apply-atelier`, that is a non-superuser, non-bypassrls login role"
+  },
+  {
+   "members": [
+    81
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    105,
+    105
+   ],
+   "final": [
+    122,
+    122
+   ],
+   "written": [
+    122
+   ],
+   "first": "- Operator prerequisite: the `--atelier-dsn` session's `SYSTEM_USER` value must already be bound in "
+  },
+  {
+   "members": [
+    80
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    106,
+    109
+   ],
+   "final": [
+    123,
+    128
+   ],
+   "written": [
+    123,
+    124,
+    125,
+    126,
+    127,
+    128
+   ],
+   "first": "- **Author-controlled SQL hardening (`A2`):** `apply-atelier` is the first path that executes DDL an"
+  },
+  {
+   "members": [
+    79
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    125,
+    125
+   ],
+   "final": [
+    144,
+    145
+   ],
+   "written": [
+    145
+   ],
+   "first": "| Author-DDL safety (`q4`) | Compile-time validation classes + full-input parse + non-superuser `--d"
+  },
+  {
+   "members": [
+    78
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    126,
+    126
+   ],
+   "final": [
+    146,
+    158
+   ],
+   "written": [
+    147,
+    148,
+    149,
+    150,
+    151,
+    152,
+    153,
+    154,
+    155,
+    156,
+    157,
+    158
+   ],
+   "first": "### Declared deviations from the tickets and `0523`"
+  },
+  {
+   "members": [
+    77
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    128,
+    128
+   ],
+   "final": [
+    160,
+    160
+   ],
+   "written": [
+    160
+   ],
+   "first": "~ ## Risks & Mitigations"
+  },
+  {
+   "members": [
+    76
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    132,
+    132
+   ],
+   "final": [
+    164,
+    164
+   ],
+   "written": [
+    164
+   ],
+   "first": "~ Wave 5 adds no subscriber cap or shared-cache fan-out beyond existing Wave 2 behavior. Each subs"
+  },
+  {
+   "members": [
+    75
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    133,
+    133
+   ],
+   "final": [
+    165,
+    165
+   ],
+   "written": [
+    165
+   ],
+   "first": "~ Wave 5 relies on Tokio's default blocking pool with no bespoke semaphore. The `256 KiB` cap is b"
+  },
+  {
+   "members": [
+    74
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    134,
+    134
+   ],
+   "final": [
+    166,
+    166
+   ],
+   "written": [
+    166
+   ],
+   "first": "~ Only the plain `CREATE DOMAIN` and `CREATE TABLE` statements of the core units collide (`crates/"
+  },
+  {
+   "members": [
+    73
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    135,
+    135
+   ],
+   "final": [
+    167,
+    167
+   ],
+   "written": [
+    167
+   ],
+   "first": "~ Task 3 Step 3 adds cell text elision (`overflow: elide`) on Slint header and row cells. No autom"
+  },
+  {
+   "members": [
+    71,
+    72
+   ],
+   "kinds": [
+    "sub",
+    "sub"
+   ],
+   "orig": [
+    137,
+    137
+   ],
+   "final": [
+    169,
+    169
+   ],
+   "written": [
+    169
+   ],
+   "first": "~ Forma places every IR string field in a validation class and rejects breakouts at compile (Task "
+  },
+  {
+   "members": [
+    70
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    138,
+    138
+   ],
+   "final": [
+    170,
+    172
+   ],
+   "written": [
+    171,
+    172
+   ],
+   "first": "| **Residual author-DDL surface** | The validation classes cover the IR string fields listed in Task"
+  },
+  {
+   "members": [
+    69
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    143,
+    143
+   ],
+   "final": [
+    177,
+    177
+   ],
+   "written": [
+    177
+   ],
+   "first": "2. **Viewer principal selecting a schema with zero authorized commands in TUI or Desktop-Slint:** Re"
+  },
+  {
+   "members": [
+    68
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    144,
+    144
+   ],
+   "final": [
+    178,
+    178
+   ],
+   "written": [
+    178
+   ],
+   "first": "~ *(Pinned at the predicate and route level in Tasks 2, 3, and 4: `sse_refresh_decision`, `sse_mat"
+  },
+  {
+   "members": [
+    67
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    146,
+    146
+   ],
+   "final": [
+    180,
+    180
+   ],
+   "written": [
+    180
+   ],
+   "first": "~ One cause is a raw SQL field that is not exactly one fully consumed statement. Another cause is "
+  },
+  {
+   "members": [
+    64
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    162,
+    162
+   ],
+   "final": [
+    196,
+    196
+   ],
+   "written": [
+    196
+   ],
+   "first": "- Consumes: `pgaaf_forma::{FormaIR, FormaPackage}`. Task 1 changes `crate::registry::verify_atelier_"
+  },
+  {
+   "members": [
+    63
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    165,
+    165
+   ],
+   "final": [
+    199,
+    199
+   ],
+   "written": [
+    199
+   ],
+   "first": "~ (`forma_ir_sha256` is identical to `FormaPackage.manifest.package_sha256`). `FormaPreviewRequest"
+  },
+  {
+   "members": [
+    62
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    171,
+    171
+   ],
+   "final": [
+    205,
+    205
+   ],
+   "written": [
+    205
+   ],
+   "first": "- Headers are the union of keys across all object rows, collected into a `BTreeSet<String>`. The ord"
+  },
+  {
+   "members": [
+    61
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    175,
+    175
+   ],
+   "final": [
+    209,
+    209
+   ],
+   "written": [
+    209
+   ],
+   "first": "~ -> FormaPreviewResult`. The function is `pub(crate)`. Only `backend.rs` calls it."
+  },
+  {
+   "members": [
+    60
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    176,
+    176
+   ],
+   "final": [
+    210,
+    210
+   ],
+   "written": [
+    210
+   ],
+   "first": "~ The function body is the positive form of the predicate at `backend.rs:221`. `verify_contract_ro"
+  },
+  {
+   "members": [
+    59
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    184,
+    184
+   ],
+   "final": [
+    218,
+    218
+   ],
+   "written": [
+    218
+   ],
+   "first": "~ skip `p_idempotency_key` and strip `p_` and the `DEFAULT 2` clause. Also `parse_operation_args(\""
+  },
+  {
+   "members": [
+    58
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    203,
+    203
+   ],
+   "final": [
+    237,
+    237
+   ],
+   "written": [
+    237
+   ],
+   "first": "~ This matches `crates/surfaces/web/src/views.rs:262`. It splits the argument list on top-level co"
+  },
+  {
+   "members": [
+    57
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    209,
+    209
+   ],
+   "final": [
+    243,
+    244
+   ],
+   "written": [
+    244
+   ],
+   "first": "~ - All other SQL types -> `Value::String`."
+  },
+  {
+   "members": [
+    56
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    213,
+    213
+   ],
+   "final": [
+    248,
+    248
+   ],
+   "written": [
+    248
+   ],
+   "first": "- In `registry.rs`, add the internal helper `fn compile_and_check(manifest_toml: &str, models_toml: "
+  },
+  {
+   "members": [
+    55
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    242,
+    242
+   ],
+   "final": [
+    277,
+    280
+   ],
+   "written": [
+    278,
+    279,
+    280
+   ],
+   "first": "- `TuiState` gains `pub active_schema: String` (default `\"desk\"` in `TuiState::new`), `pub envelope:"
+  },
+  {
+   "members": [
+    54
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    256,
+    256
+   ],
+   "final": [
+    294,
+    294
+   ],
+   "written": [
+    294
+   ],
+   "first": "~ because `[Tab] switch` renders only when `discovered_schemas.len() > 1`. Also render a `TuiState"
+  },
+  {
+   "members": [
+    53
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    265,
+    265
+   ],
+   "final": [
+    303,
+    305
+   ],
+   "written": [
+    304,
+    305
+   ],
+   "first": "6. `tui_open_command_prompt_is_a_no_op_without_authorized_commands`: with a viewer-only envelope, `s"
+  },
+  {
+   "members": [
+    52
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    267,
+    268
+   ],
+   "final": [
+    307,
+    308
+   ],
+   "written": [
+    307,
+    308
+   ],
+   "first": "- In `crates/bin/cli/src/main.rs` `mod tests`, add test 8:"
+  },
+  {
+   "members": [
+    51
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    277,
+    290
+   ],
+   "final": [
+    317,
+    332
+   ],
+   "written": [
+    317,
+    318,
+    320,
+    321,
+    322,
+    330,
+    331,
+    332
+   ],
+   "first": "- Extend `GenericAppView` with two fields and one method:"
+  },
+  {
+   "members": [
+    50
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    306,
+    307
+   ],
+   "final": [
+    348,
+    348
+   ],
+   "written": [
+    348
+   ],
+   "first": "- `c` opens the prompt on every schema, `desk` included. It calls `state.open_command_prompt()`, whi"
+  },
+  {
+   "members": [
+    49
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    309,
+    309
+   ],
+   "final": [
+    350,
+    351
+   ],
+   "written": [
+    350,
+    351
+   ],
+   "first": "~ - **Status detection:** Detect `404` and `409` on the `Err(String)` text with `starts_with(\"HTTP"
+  },
+  {
+   "members": [
+    48
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    335,
+    335
+   ],
+   "final": [
+    377,
+    377
+   ],
+   "written": [
+    377
+   ],
+   "first": "~ (`DesktopClient`, new `RawQueryResult`)"
+  },
+  {
+   "members": [
+    47
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    341,
+    341
+   ],
+   "final": [
+    383,
+    383
+   ],
+   "written": [
+    383
+   ],
+   "first": "~ the gateway HTTP/SSE wire contract"
+  },
+  {
+   "members": [
+    46
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    346,
+    346
+   ],
+   "final": [
+    388,
+    388
+   ],
+   "written": [
+    388
+   ],
+   "first": "~ Doc-sync: Task 6 Step 6 updates `0523` \u00a74.2 and ticket `S-1033` to `run-generic-command`."
+  },
+  {
+   "members": [
+    45
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    347,
+    347
+   ],
+   "final": [
+    389,
+    389
+   ],
+   "written": [
+    389
+   ],
+   "first": "- `DesktopClient::execute_query_raw(&self, contract_id: &str, after_token: Option<CausalToken>) -> R"
+  },
+  {
+   "members": [
+    44
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    355,
+    355
+   ],
+   "final": [
+    397,
+    397
+   ],
+   "written": [
+    397
+   ],
+   "first": "~ (`0523` \u00a74.2)"
+  },
+  {
+   "members": [
+    43
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    357,
+    357
+   ],
+   "final": [
+    399,
+    400
+   ],
+   "written": [
+    400
+   ],
+   "first": "- Under the read-only `catalog` envelope, `state.toggle_command_bar()` leaves `show_command_bar == f"
+  },
+  {
+   "members": [
+    42
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    360,
+    361
+   ],
+   "final": [
+    403,
+    403
+   ],
+   "written": [
+    403
+   ],
+   "first": "- In `crates/surfaces/desktop-slint/src/client.rs` `mod tests`, extend the mock gateway test. Exerci"
+  },
+  {
+   "members": [
+    41
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    382,
+    383
+   ],
+   "final": [
+    424,
+    426
+   ],
+   "written": [
+    424,
+    425,
+    426
+   ],
+   "first": "- `apply_discovery` and `select_schema` both call `recompute_commands(&mut self)`. It rebuilds `disc"
+  },
+  {
+   "members": [
+    40
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    387,
+    388
+   ],
+   "final": [
+    430,
+    430
+   ],
+   "written": [
+    430
+   ],
+   "first": "- `sync_to_window` projects the new properties to `LedgerDeskWindow`. It always writes `active-schem"
+  },
+  {
+   "members": [
+    39
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    390,
+    390
+   ],
+   "final": [
+    432,
+    432
+   ],
+   "written": [
+    432
+   ],
+   "first": "- Extract `async fn refresh_active_schema(client: &DesktopClient, state: &mut DesktopState)`. Bootst"
+  },
+  {
+   "members": [
+    38
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    426,
+    426
+   ],
+   "final": [
+    468,
+    468
+   ],
+   "written": [
+    468
+   ],
+   "first": "~ and **never** emits `event: board` (Review Focus #3). Also assert that no `event: state` frame a"
+  },
+  {
+   "members": [
+    37
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    435,
+    435
+   ],
+   "final": [
+    477,
+    479
+   ],
+   "written": [
+    478,
+    479
+   ],
+   "first": "5. `web_events_terminates_with_revoked_on_401_and_409`: a `MultiSchemaBackend` whose `execute_query`"
+  },
+  {
+   "members": [
+    36
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    445,
+    445
+   ],
+   "final": [
+    489,
+    489
+   ],
+   "written": [
+    489
+   ],
+   "first": "- Delegate `coerce_form_value` to `pgaaf_foundation::coerce_sql_arg_value` and delete the duplicate "
+  },
+  {
+   "members": [
+    35
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    448,
+    449
+   ],
+   "final": [
+    492,
+    492
+   ],
+   "written": [
+    492
+   ],
+   "first": "- Read `?schema=` as `Option<String>`. A missing value and a blank value both mean `\"desk\"`. Call `s"
+  },
+  {
+   "members": [
+    34
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    453,
+    453
+   ],
+   "final": [
+    496,
+    496
+   ],
+   "written": [
+    496
+   ],
+   "first": "~ `st` is the stream state `WebSseState` (`router.rs:469`), which holds `auth`."
+  },
+  {
+   "members": [
+    33
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    462,
+    463
+   ],
+   "final": [
+    505,
+    506
+   ],
+   "written": [
+    505,
+    506
+   ],
+   "first": "- Otherwise build the page through `render_atelier_app_page(backend, auth, preview: Option<(&FormaPr"
+  },
+  {
+   "members": [
+    32
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    467,
+    467
+   ],
+   "final": [
+    510,
+    510
+   ],
+   "written": [
+    510
+   ],
+   "first": "- Delete the local duplicate `CommandArgSpec`, `parse_operation_args`, `discovered_schemas`, and `ex"
+  },
+  {
+   "members": [
+    31
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    471,
+    471
+   ],
+   "final": [
+    514,
+    530
+   ],
+   "written": [
+    515,
+    516,
+    517,
+    518,
+    519,
+    520,
+    521,
+    522,
+    523,
+    524,
+    525,
+    526,
+    527,
+    528,
+    529,
+    530
+   ],
+   "first": "Required `INLINE_JS` text (about 1,000 bytes):"
+  },
+  {
+   "members": [
+    30
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    492,
+    492
+   ],
+   "final": [
+    551,
+    551
+   ],
+   "written": [
+    551
+   ],
+   "first": "- Test: `crates/bin/dba-ops/src/main.rs` (`mod tests`). `crates/forma/src/{linter.rs,package.rs,ir.r"
+  },
+  {
+   "members": [
+    29
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    497,
+    497
+   ],
+   "final": [
+    556,
+    556
+   ],
+   "written": [
+    556
+   ],
+   "first": "~ <OPERATOR_DSN>"
+  },
+  {
+   "members": [
+    28
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    501,
+    501
+   ],
+   "final": [
+    560,
+    560
+   ],
+   "written": [
+    560
+   ],
+   "first": "~ `pick_release_revision(revision_ids: &[Uuid], channel: &str) -> Result<Uuid, String>` requires e"
+  },
+  {
+   "members": [
+    27
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    502,
+    502
+   ],
+   "final": [
+    561,
+    562
+   ],
+   "written": [
+    562
+   ],
+   "first": "- `occupancy_outcome(result: Result<(), SchemaHashError>, schema_exists: bool) -> Result<Occupancy, "
+  },
+  {
+   "members": [
+    26
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    504,
+    504
+   ],
+   "final": [
+    564,
+    564
+   ],
+   "written": [
+    564
+   ],
+   "first": "- `crates/forma`: the private `is_bare_pg_type(s: &str) -> bool` in `ir.rs`, plus the validation cla"
+  },
+  {
+   "members": [
+    23
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    513,
+    513
+   ],
+   "final": [
+    573,
+    573
+   ],
+   "written": [
+    573
+   ],
+   "first": "~ Embed the digest as a test constant `B3ZL_IR_SHA256`. Its value is `FORMA_IR_SHA256` in `crates/"
+  },
+  {
+   "members": [
+    25
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    528,
+    528
+   ],
+   "final": [
+    588,
+    593
+   ],
+   "written": [
+    589,
+    590,
+    591,
+    592,
+    593
+   ],
+   "first": "- `occupancy_outcome(Ok(()), true)` and `occupancy_outcome(Ok(()), false)` return `AlreadyApplied`."
+  },
+  {
+   "members": [
+    24
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    530,
+    537
+   ],
+   "final": [
+    595,
+    612
+   ],
+   "written": [
+    595,
+    596,
+    597,
+    598,
+    599,
+    600,
+    601,
+    602,
+    603,
+    604,
+    605,
+    606,
+    607,
+    608,
+    609,
+    610,
+    611,
+    612
+   ],
+   "first": "- In `crates/forma/src/{linter.rs,package.rs,ir.rs}`, add one `#[cfg(test)] mod tests` block at the "
+  },
+  {
+   "members": [
+    22
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    546,
+    549
+   ],
+   "final": [
+    621,
+    637
+   ],
+   "written": [
+    621,
+    622,
+    623,
+    624,
+    625,
+    626,
+    627,
+    628,
+    629,
+    630,
+    631,
+    632,
+    633,
+    634,
+    635,
+    636,
+    637
+   ],
+   "first": "- Harden `crates/forma`. Public names and signatures do not change. `lint_sql` keeps its behaviour."
+  },
+  {
+   "members": [
+    21
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    552,
+    555
+   ],
+   "final": [
+    640,
+    644
+   ],
+   "written": [
+    640,
+    641,
+    642,
+    643,
+    644
+   ],
+   "first": "- Before `BEGIN;`, outside the DDL transaction, run the occupancy probe through `pgaaf_strata::verif"
+  },
+  {
+   "members": [
+    20
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    556,
+    556
+   ],
+   "final": [
+    645,
+    645
+   ],
+   "written": [
+    645
+   ],
+   "first": "~ The occupancy probe serves both `migrate apply --package DIR` and `apply-atelier`. Behavior chan"
+  },
+  {
+   "members": [
+    19
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    562,
+    562
+   ],
+   "final": [
+    651,
+    651
+   ],
+   "written": [
+    651
+   ],
+   "first": "~ already enforces that charset, so the branch is unreachable through the CLI and has no dedicated"
+  },
+  {
+   "members": [
+    18
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    563,
+    563
+   ],
+   "final": [
+    652,
+    652
+   ],
+   "written": [
+    652
+   ],
+   "first": "- `b3zl` is a compiled `DomainModule` schema and is deliberately not reserved. The reserved list cov"
+  },
+  {
+   "members": [
+    17
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    567,
+    567
+   ],
+   "final": [
+    656,
+    656
+   ],
+   "written": [
+    656
+   ],
+   "first": "~ (when the row is absent, fail closed with `project {id} not found or not visible under FORCE RLS"
+  },
+  {
+   "members": [
+    15,
+    16
+   ],
+   "kinds": [
+    "sub",
+    "sub"
+   ],
+   "orig": [
+    568,
+    568
+   ],
+   "final": [
+    657,
+    657
+   ],
+   "written": [
+    657
+   ],
+   "first": "~ Therefore filter in SQL and select only `revision_id`. Then call `pick_release_revision(&ids, &c"
+  },
+  {
+   "members": [
+    14
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    569,
+    569
+   ],
+   "final": [
+    658,
+    658
+   ],
+   "written": [
+    658
+   ],
+   "first": "~ (failing closed with the same `not found or not visible under FORCE RLS` text when absent)"
+  },
+  {
+   "members": [
+    13
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    571,
+    571
+   ],
+   "final": [
+    660,
+    661
+   ],
+   "written": [
+    660,
+    661
+   ],
+   "first": "7. Connect to `--dsn` via `connect_checked`. Before `BEGIN;`, assert on `--dsn`: `NOT rolsuper AND N"
+  },
+  {
+   "members": [
+    12
+   ],
+   "kinds": [
+    "append"
+   ],
+   "orig": [
+    592,
+    592
+   ],
+   "final": [
+    682,
+    683
+   ],
+   "written": [
+    683
+   ],
+   "first": "- Modify (doc-sync, Step 6): `docs/05-architecture/0523-wave5-interactive-surfaces-and-atelier-loop-"
+  },
+  {
+   "members": [
+    11
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    597,
+    597
+   ],
+   "final": [
+    688,
+    688
+   ],
+   "written": [
+    688
+   ],
+   "first": "~ for Gate `G6` (Steps 1\u20133). The task also produces workspace gate verification for `G7`\u2013`G8` (Ste"
+  },
+  {
+   "members": [
+    10
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    598,
+    598
+   ],
+   "final": [
+    689,
+    689
+   ],
+   "written": [
+    689
+   ],
+   "first": "- Harness prerequisite: Tier 1 defaults to `127.0.0.1:55432` and the standby to `55433` (`PGAAF_PRIM"
+  },
+  {
+   "members": [
+    8
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    603,
+    614
+   ],
+   "final": [
+    694,
+    708
+   ],
+   "written": [
+    695,
+    699,
+    703,
+    704,
+    705,
+    707,
+    708
+   ],
+   "first": "1. `wave5_web_atelier_preview_csrf_rbac_and_schema_scoped_sse`:"
+  },
+  {
+   "members": [
+    7
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    615,
+    621
+   ],
+   "final": [
+    709,
+    715
+   ],
+   "written": [
+    710,
+    712,
+    714
+   ],
+   "first": "3. `wave5_dba_ops_apply_atelier_deploys_verified_revision_to_pg19_and_discover_surface`:"
+  },
+  {
+   "members": [
+    9
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    671,
+    675
+   ],
+   "final": [
+    765,
+    769
+   ],
+   "written": [
+    766,
+    769
+   ],
+   "first": "- Register the fixture as `atelier_author` through one helper, `register_inventory_revision(&env, &a"
+  },
+  {
+   "members": [
+    6
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    676,
+    681
+   ],
+   "final": [
+    770,
+    777
+   ],
+   "written": [
+    770,
+    772,
+    773,
+    775,
+    776,
+    777
+   ],
+   "first": "- Create the apply login role on the admin client. Run `DROP ROLE IF EXISTS pgaaf_apply_operator;` f"
+  },
+  {
+   "members": [
+    5
+   ],
+   "kinds": [
+    "prepend"
+   ],
+   "orig": [
+    683,
+    683
+   ],
+   "final": [
+    779,
+    780
+   ],
+   "written": [
+    779
+   ],
+   "first": "- Register a second `inventory` revision with the `stock` default changed to `\"1\"`, then run `--revi"
+  },
+  {
+   "members": [
+    4
+   ],
+   "kinds": [
+    "sub"
+   ],
+   "orig": [
+    687,
+    687
+   ],
+   "final": [
+    784,
+    784
+   ],
+   "written": [
+    784
+   ],
+   "first": "~ (DDL apply and ledger seed: `crates/conformance/tests/wave4_consumer_apps.rs:198, 214, 218-232`)"
+  },
+  {
+   "members": [
+    3
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    689,
+    692
+   ],
+   "final": [
+    786,
+    794
+   ],
+   "written": [
+    786,
+    787,
+    788,
+    789,
+    790,
+    791
+   ],
+   "first": "- [ ] **Step 2: Verify that the suite cannot pass without the PG 19 harness**"
+  },
+  {
+   "members": [
+    2
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    694,
+    694
+   ],
+   "final": [
+    796,
+    796
+   ],
+   "written": [
+    796
+   ],
+   "first": "- [ ] **Step 4: Wire the Wave 5 conformance step into CI**"
+  },
+  {
+   "members": [
+    1
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    699,
+    710
+   ],
+   "final": [
+    801,
+    816
+   ],
+   "written": [
+    801,
+    803,
+    804,
+    805,
+    815,
+    816
+   ],
+   "first": "- [ ] **Step 5: Run full Wave 5 verification gates (`G7` and `G8`)**"
+  },
+  {
+   "members": [
+    0
+   ],
+   "kinds": [
+    "replace"
+   ],
+   "orig": [
+    712,
+    726
+   ],
+   "final": [
+    818,
+    842
+   ],
+   "written": [
+    818,
+    822,
+    824,
+    825,
+    826,
+    827,
+    828,
+    829,
+    831,
+    832,
+    833,
+    834,
+    835,
+    836,
+    837,
+    838,
+    839,
+    840,
+    841,
+    842
+   ],
+   "first": "- [ ] **Step 6: Handoff (Git Write Gate)**"
+  }
+ ],
+ "out": [
+  {
+   "n": 0,
+   "issue": "N-20",
+   "kind": "replace",
+   "range": [
+    14,
+    14
+   ],
+   "loc": "Preamble, line 14 \u2014 replace",
+   "r2": [
+    96
+   ]
+  },
+  {
+   "n": 1,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    26,
+    26
+   ],
+   "loc": "Terms, line 26 \u2014 move the citation out of the value list",
+   "r2": [
+    93
+   ]
+  },
+  {
+   "n": 2,
+   "issue": "B-1",
+   "kind": "sub",
+   "range": [
+    31,
+    31
+   ],
+   "loc": "Terms, line 31 \u2014 add the Gate 2 measurement",
+   "r2": [
+    91
+   ]
+  },
+  {
+   "n": 3,
+   "issue": "N-8",
+   "kind": "sub",
+   "range": [
+    34,
+    34
+   ],
+   "loc": "Terms, line 34 \u2014 link `S-1026` and `I-2`",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 4,
+   "issue": "N-8",
+   "kind": "sub",
+   "range": [
+    35,
+    35
+   ],
+   "loc": "Terms, line 35 \u2014 link `0522`",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 5,
+   "issue": "N-4",
+   "kind": "sub",
+   "range": [
+    37,
+    37
+   ],
+   "loc": "Terms, line 37 \u2014 state how the plan satisfies `ADR-044`",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 6,
+   "issue": "N-8",
+   "kind": "sub",
+   "range": [
+    38,
+    38
+   ],
+   "loc": "Terms, line 38 \u2014 link `0508`",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 7,
+   "issue": "M-1",
+   "kind": "replace",
+   "range": [
+    44,
+    44
+   ],
+   "loc": "Terms, line 44 \u2014 replace",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 8,
+   "issue": "N-4",
+   "kind": "replace",
+   "range": [
+    46,
+    46
+   ],
+   "loc": "Terms, line 46 \u2014 drop the workstation observation",
+   "r2": [
+    90
+   ]
+  },
+  {
+   "n": 10,
+   "issue": "N-5",
+   "kind": "sub",
+   "range": [
+    63,
+    63
+   ],
+   "loc": "Problem Statement, line 63 \u2014 calibrate to any matched delta",
+   "r2": [
+    88
+   ]
+  },
+  {
+   "n": 11,
+   "issue": "N-8",
+   "kind": "sub",
+   "range": [
+    71,
+    71
+   ],
+   "loc": "Non-Goals, line 71 \u2014 link the Wave 3 decisions",
+   "r2": [
+    86,
+    87
+   ]
+  },
+  {
+   "n": 14,
+   "issue": "N-16",
+   "kind": "sub",
+   "range": [
+    95,
+    95
+   ],
+   "loc": "File Structure, line 95 \u2014 renumber the gate step",
+   "r2": [
+    65
+   ]
+  },
+  {
+   "n": 15,
+   "issue": "N-16",
+   "kind": "sub",
+   "range": [
+    95,
+    95
+   ],
+   "loc": "File Structure, line 95 \u2014 renumber the vocabulary-clause step",
+   "r2": [
+    65
+   ]
+  },
+  {
+   "n": 19,
+   "issue": "B-1",
+   "kind": "replace",
+   "range": [
+    121,
+    121
+   ],
+   "loc": "Global Constraints, line 121 \u2014 replace the apply-role bullet and add the privile",
+   "r2": [
+    82
+   ]
+  },
+  {
+   "n": 20,
+   "issue": "M-2",
+   "kind": "replace",
+   "range": [
+    122,
+    122
+   ],
+   "loc": "Global Constraints, line 122 \u2014 replace the operator-prerequisite bullet",
+   "r2": [
+    81
+   ]
+  },
+  {
+   "n": 21,
+   "issue": "N-1",
+   "kind": "sub",
+   "range": [
+    125,
+    125
+   ],
+   "loc": "Global Constraints, line 125 \u2014 replace the scanner description",
+   "r2": [
+    80
+   ]
+  },
+  {
+   "n": 22,
+   "issue": "M-3",
+   "kind": "sub",
+   "range": [
+    126,
+    126
+   ],
+   "loc": "Global Constraints, line 126 \u2014 point at the call sites",
+   "r2": [
+    80
+   ]
+  },
+  {
+   "n": 25,
+   "issue": "N-12",
+   "kind": "append",
+   "range": [
+    146,
+    146
+   ],
+   "loc": "Alternatives Considered, after line 146 \u2014 add four plan-level rows",
+   "r2": [
+    78
+   ]
+  },
+  {
+   "n": 26,
+   "issue": "N-9",
+   "kind": "sub",
+   "range": [
+    148,
+    148
+   ],
+   "loc": "Alternatives Considered, line 148 \u2014 Title Case heading",
+   "r2": [
+    78
+   ]
+  },
+  {
+   "n": 27,
+   "issue": "M-1",
+   "kind": "append",
+   "range": [
+    156,
+    156
+   ],
+   "loc": "Declared deviations, after line 156 \u2014 add the mTLS and CLI-smoke deviations",
+   "r2": [
+    78
+   ]
+  },
+  {
+   "n": 28,
+   "issue": "N-20",
+   "kind": "sub",
+   "range": [
+    158,
+    158
+   ],
+   "loc": "Declared deviations, line 158 \u2014 align with the preamble",
+   "r2": [
+    78
+   ]
+  },
+  {
+   "n": 29,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    164,
+    164
+   ],
+   "loc": "Risks & Mitigations, line 164 \u2014 full path",
+   "r2": [
+    76
+   ]
+  },
+  {
+   "n": 30,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    165,
+    165
+   ],
+   "loc": "Risks & Mitigations, line 165 \u2014 calibrate the axum hedge",
+   "r2": [
+    75
+   ]
+  },
+  {
+   "n": 31,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    166,
+    166
+   ],
+   "loc": "Risks & Mitigations, line 166 \u2014 correct the collision set",
+   "r2": [
+    74
+   ]
+  },
+  {
+   "n": 32,
+   "issue": "M-7",
+   "kind": "append",
+   "range": [
+    166,
+    166
+   ],
+   "loc": "Risks & Mitigations, after line 166 \u2014 add a sidecar row",
+   "r2": [
+    73,
+    74
+   ]
+  },
+  {
+   "n": 33,
+   "issue": "N-6",
+   "kind": "sub",
+   "range": [
+    167,
+    167
+   ],
+   "loc": "Risks & Mitigations, line 167 \u2014 name the column edge",
+   "r2": [
+    73
+   ]
+  },
+  {
+   "n": 35,
+   "issue": "N-2",
+   "kind": "sub",
+   "range": [
+    171,
+    171
+   ],
+   "loc": "Risks & Mitigations, line 171 \u2014 state what passes the gate and what contains it",
+   "r2": [
+    70
+   ]
+  },
+  {
+   "n": 36,
+   "issue": "N-6",
+   "kind": "sub",
+   "range": [
+    209,
+    209
+   ],
+   "loc": "Task 1 Interfaces, line 209 \u2014 the unit tests call the function",
+   "r2": [
+    61
+   ]
+  },
+  {
+   "n": 37,
+   "issue": "N-6",
+   "kind": "sub",
+   "range": [
+    210,
+    210
+   ],
+   "loc": "Task 1 Interfaces, line 210 \u2014 the unit tests call the function",
+   "r2": [
+    60
+   ]
+  },
+  {
+   "n": 38,
+   "issue": "N-13",
+   "kind": "sub",
+   "range": [
+    248,
+    248
+   ],
+   "loc": "Task 1 Step 4, line 248 \u2014 state the shape and the texts of `diagnostics`",
+   "r2": [
+    56
+   ]
+  },
+  {
+   "n": 39,
+   "issue": "N-14",
+   "kind": "sub",
+   "range": [
+    237,
+    237
+   ],
+   "loc": "Task 1 Step 3, line 237 \u2014 restate the parser rules",
+   "r2": [
+    58
+   ]
+  },
+  {
+   "n": 43,
+   "issue": "M-6",
+   "kind": "replace",
+   "range": [
+    305,
+    305
+   ],
+   "loc": "Task 2 Step 1, line 305 \u2014 replace test 7",
+   "r2": [
+    53
+   ]
+  },
+  {
+   "n": 44,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    322,
+    322
+   ],
+   "loc": "Task 2 Step 3, line 322 \u2014 the literal matches one call site only",
+   "r2": [
+    51
+   ]
+  },
+  {
+   "n": 45,
+   "issue": "M-6",
+   "kind": "sub",
+   "range": [
+    322,
+    322
+   ],
+   "loc": "Task 2 Step 3, line 322 \u2014 state the footer separator",
+   "r2": [
+    51
+   ]
+  },
+  {
+   "n": 46,
+   "issue": "M-6",
+   "kind": "replace",
+   "range": [
+    330,
+    330
+   ],
+   "loc": "Task 2 Step 3, line 330 \u2014 replace the key rule",
+   "r2": [
+    51
+   ]
+  },
+  {
+   "n": 47,
+   "issue": "M-6",
+   "kind": "replace",
+   "range": [
+    332,
+    332
+   ],
+   "loc": "Task 2 Step 3, line 332 \u2014 replace the panel description",
+   "r2": [
+    51
+   ]
+  },
+  {
+   "n": 51,
+   "issue": "M-6",
+   "kind": "sub",
+   "range": [
+    350,
+    350
+   ],
+   "loc": "Task 2 Step 4, line 350 \u2014 state where the generic view lives",
+   "r2": [
+    49
+   ]
+  },
+  {
+   "n": 52,
+   "issue": "M-6",
+   "kind": "sub",
+   "range": [
+    351,
+    351
+   ],
+   "loc": "Task 2 Step 4, line 351 \u2014 scope the rule to the new branches",
+   "r2": [
+    49
+   ]
+  },
+  {
+   "n": 53,
+   "issue": "N-16",
+   "kind": "sub",
+   "range": [
+    388,
+    388
+   ],
+   "loc": "Task 3 Interfaces, line 388 \u2014 renumber the doc-sync step",
+   "r2": [
+    46
+   ]
+  },
+  {
+   "n": 54,
+   "issue": "M-5",
+   "kind": "replace",
+   "range": [
+    389,
+    389
+   ],
+   "loc": "Task 3 Interfaces, line 389 \u2014 replace with typed raw methods",
+   "r2": [
+    45
+   ]
+  },
+  {
+   "n": 55,
+   "issue": "M-5",
+   "kind": "sub",
+   "range": [
+    403,
+    403
+   ],
+   "loc": "Task 3 Step 1, line 403 \u2014 pin the typed error in the mock gateway test",
+   "r2": [
+    42
+   ]
+  },
+  {
+   "n": 58,
+   "issue": "M-5",
+   "kind": "sub",
+   "range": [
+    425,
+    425
+   ],
+   "loc": "Task 3 Step 4, line 425 \u2014 store the envelope",
+   "r2": [
+    41
+   ]
+  },
+  {
+   "n": 60,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    430,
+    430
+   ],
+   "loc": "Task 3 Step 4, line 430 \u2014 calibrate the Slint hedge",
+   "r2": [
+    40
+   ]
+  },
+  {
+   "n": 61,
+   "issue": "M-5",
+   "kind": "replace",
+   "range": [
+    432,
+    432
+   ],
+   "loc": "Task 3 Step 4, line 432 \u2014 replace the refresh helper and its error rule",
+   "r2": [
+    39
+   ]
+  },
+  {
+   "n": 63,
+   "issue": "N-17",
+   "kind": "sub",
+   "range": [
+    492,
+    492
+   ],
+   "loc": "Task 4 Step 3, line 492 \u2014 name the reply for a failed discovery",
+   "r2": [
+    35
+   ]
+  },
+  {
+   "n": 67,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    489,
+    489
+   ],
+   "loc": "Task 4 Step 3, line 489 \u2014 full path",
+   "r2": [
+    36
+   ]
+  },
+  {
+   "n": 68,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    510,
+    510
+   ],
+   "loc": "Task 4 Step 3, line 510 \u2014 full path",
+   "r2": [
+    32
+   ]
+  },
+  {
+   "n": 69,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    496,
+    496
+   ],
+   "loc": "Task 4 Step 3, line 496 \u2014 full path",
+   "r2": [
+    34
+   ]
+  },
+  {
+   "n": 71,
+   "issue": "M-7",
+   "kind": "append",
+   "range": [
+    562,
+    562
+   ],
+   "loc": "Task 5 Interfaces, after line 562 \u2014 add the fail-closed unit filter",
+   "r2": [
+    27
+   ]
+  },
+  {
+   "n": 73,
+   "issue": "N-1",
+   "kind": "sub",
+   "range": [
+    564,
+    564
+   ],
+   "loc": "Task 5 Interfaces, line 564 \u2014 name the parser entry point",
+   "r2": [
+    26
+   ]
+  },
+  {
+   "n": 74,
+   "issue": "M-7",
+   "kind": "append",
+   "range": [
+    593,
+    593
+   ],
+   "loc": "Task 5 Step 1, after line 593 \u2014 add the sidecar test",
+   "r2": [
+    25
+   ]
+  },
+  {
+   "n": 75,
+   "issue": "N-1",
+   "kind": "replace",
+   "range": [
+    611,
+    612
+   ],
+   "loc": "Task 5 Step 1, lines 611\u2013612 \u2014 replace the type test rows",
+   "r2": [
+    24
+   ]
+  },
+  {
+   "n": 76,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    623,
+    623
+   ],
+   "loc": "Task 5 Step 3, line 623 \u2014 prefix the registry path",
+   "r2": [
+    22
+   ]
+  },
+  {
+   "n": 77,
+   "issue": "N-8",
+   "kind": "sub",
+   "range": [
+    625,
+    625
+   ],
+   "loc": "Task 5 Step 3, line 625 \u2014 name the existing checks",
+   "r2": [
+    22
+   ]
+  },
+  {
+   "n": 78,
+   "issue": "M-3",
+   "kind": "replace",
+   "range": [
+    628,
+    628
+   ],
+   "loc": "Task 5 Step 3, line 628 \u2014 name the call sites of `generated_virtual` and `set_co",
+   "r2": [
+    22
+   ]
+  },
+  {
+   "n": 79,
+   "issue": "N-1",
+   "kind": "replace",
+   "range": [
+    630,
+    630
+   ],
+   "loc": "Task 5 Step 3, line 630 \u2014 replace the scanner with the parser check",
+   "r2": [
+    22
+   ]
+  },
+  {
+   "n": 80,
+   "issue": "N-8",
+   "kind": "replace",
+   "range": [
+    634,
+    636
+   ],
+   "loc": "Task 5 Step 3, lines 634\u2013636 \u2014 give each row its IR field paths",
+   "r2": [
+    22
+   ]
+  },
+  {
+   "n": 81,
+   "issue": "M-8",
+   "kind": "replace",
+   "range": [
+    639,
+    645
+   ],
+   "loc": "Task 5 Step 3, lines 639\u2013645 \u2014 replace the helper, the probe placement, and the ",
+   "r2": [
+    20,
+    21
+   ]
+  },
+  {
+   "n": 82,
+   "issue": "B-1",
+   "kind": "replace",
+   "range": [
+    660,
+    660
+   ],
+   "loc": "Task 5 Step 3, line 660 \u2014 replace the `--dsn` assertions",
+   "r2": [
+    13
+   ]
+  },
+  {
+   "n": 83,
+   "issue": "M-7",
+   "kind": "replace",
+   "range": [
+    661,
+    661
+   ],
+   "loc": "Task 5 Step 3, line 661 \u2014 replace step 8 with the fail-closed filter",
+   "r2": [
+    13
+   ]
+  },
+  {
+   "n": 84,
+   "issue": "N-16",
+   "kind": "sub",
+   "range": [
+    688,
+    688
+   ],
+   "loc": "Task 6 Interfaces, line 688 \u2014 renumber the gate step",
+   "r2": [
+    11
+   ]
+  },
+  {
+   "n": 85,
+   "issue": "N-16",
+   "kind": "sub",
+   "range": [
+    683,
+    683
+   ],
+   "loc": "Task 6 Files, line 683 \u2014 renumber the doc-sync step",
+   "r2": [
+    12
+   ]
+  },
+  {
+   "n": 87,
+   "issue": "N-10",
+   "kind": "sub",
+   "range": [
+    695,
+    695
+   ],
+   "loc": "Task 6 Step 1, line 695 \u2014 point at the hoisted fixtures",
+   "r2": [
+    8
+   ]
+  },
+  {
+   "n": 88,
+   "issue": "N-19",
+   "kind": "replace",
+   "range": [
+    708,
+    708
+   ],
+   "loc": "Task 6 Step 1, line 708 \u2014 replace the first-delta assertion",
+   "r2": [
+    8
+   ]
+  },
+  {
+   "n": 89,
+   "issue": "M-2",
+   "kind": "replace",
+   "range": [
+    710,
+    713
+   ],
+   "loc": "Task 6 Step 1, lines 710\u2013713 \u2014 replace the binding steps",
+   "r2": [
+    7
+   ]
+  },
+  {
+   "n": 90,
+   "issue": "N-10",
+   "kind": "replace",
+   "range": [
+    714,
+    769
+   ],
+   "loc": "Task 6 Step 1, lines 714\u2013769 \u2014 remove the fixtures and the helper from inside te",
+   "r2": [
+    7,
+    9
+   ]
+  },
+  {
+   "n": 91,
+   "issue": "B-1",
+   "kind": "replace",
+   "range": [
+    770,
+    770
+   ],
+   "loc": "Task 6 Step 1, line 770 \u2014 replace the role bootstrap",
+   "r2": [
+    6
+   ]
+  },
+  {
+   "n": 93,
+   "issue": "N-16",
+   "kind": "replace",
+   "range": [
+    801,
+    841
+   ],
+   "loc": "Task 6 Steps 5\u20137, lines 801\u2013841 \u2014 replace the tail: doc-sync first, then the gat",
+   "r2": [
+    0,
+    1
+   ]
+  },
+  {
+   "n": 94,
+   "issue": "N-3",
+   "kind": "sub",
+   "range": [
+    489,
+    489
+   ],
+   "loc": "Task 4 Step 3, line 489 \u2014 full path",
+   "r2": [
+    36
+   ]
+  }
+ ]
+}

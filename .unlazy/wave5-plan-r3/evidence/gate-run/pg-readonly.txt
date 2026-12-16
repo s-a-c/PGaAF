@@ -1,0 +1,11 @@
+server: 19.0 (Debian 19.0-2.pgdg13+1)
+created egm_r3_ro
+gateway execute_query opens its transaction with .read_only(true) (crates/bin/gateway/src/backend.rs:412-436).
+  REJECTED  WITH d AS (INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM d  =>  ERROR:  cannot execute SELECT in a read-only transaction
+  REJECTED  WITH d AS (UPDATE t SET a = 2 RETURNING *) SELECT * FROM d  =>  ERROR:  cannot execute SELECT in a read-only transaction
+  REJECTED  SELECT 1 INTO t2  =>  ERROR:  cannot execute SELECT INTO in a read-only transaction
+  REJECTED  SELECT * FROM t FOR UPDATE  =>  ERROR:  cannot execute SELECT FOR UPDATE in a read-only transaction
+  ALLOWED   SELECT pg_sleep(0)
+  ALLOWED   SELECT count(*) FROM t
+=== end of probe ===
+--- cleanup check (scratch DB left, expect 0): 0
