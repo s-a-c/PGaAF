@@ -1,0 +1,40 @@
+{
+  "clients": [
+    "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli"
+  ],
+  "client_surfaces": [
+    "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+    "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+    "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+    "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop"
+  ],
+  "server_surfaces": [
+    "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+    "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+    "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+    "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex"
+  ],
+  "foundation": [
+    "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation"
+  ],
+  "gateway": [
+    "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+    "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance"
+  ],
+  "decisions": [
+    "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+    "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+    "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+    "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl"
+  ],
+  "forma": [
+    "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "rust-crates-forma-cargo-toml-bin-forma",
+    "rust-crates-bin-dba-ops-cargo-toml-bin-pgaaf-bin-dba-ops"
+  ],
+  "strata": [
+    "rust-crates-strata-cargo-toml-lib-pgaaf_strata"
+  ]
+}

@@ -3,7 +3,6 @@ use crate::ir::{EntityDef, FormaIR, SidecarConvergence, SidecarDef};
 use std::fmt::Write;
 
 /// Generates the four-phase NOT NULL sidecar migration protocol (`0508` §6.4).
-
 pub(crate) fn emit_sidecar_phases(
     ir: &FormaIR,
     entity_name: &str,

@@ -134,8 +134,6 @@ impl McpTaskRecord {
     }
 }
 
-/// Lean pure-Rust MCP 2026-07-28 JSON-RPC 2.0 surface over `SurfaceBackend` (`0517` q1, `0521` q3).
-
 pub(crate) fn task_status_notification(task: &Value) -> Value {
     json!({
         "jsonrpc": "2.0",

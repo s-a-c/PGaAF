@@ -1,0 +1,47 @@
+{
+  "boundaries": {
+    "layers": {
+      "core_axioms": ["crates/core-axioms/**"],
+      "decisions": ["crates/decisions/**"],
+      "foundation": ["crates/foundation/**"],
+      "forma": ["crates/forma/**"],
+      "strata": ["crates/strata/**"],
+      "surfaces": ["crates/surfaces/**"],
+      "binaries": ["crates/bin/**"],
+      "conformance": ["crates/conformance/**"]
+    },
+    "rules": [
+      {
+        "from": "core_axioms",
+        "allow": [],
+        "reason": "Axiom Core stays dependency-free"
+      },
+      {
+        "from": "decisions",
+        "allow": ["core_axioms"],
+        "reason": "Axiom A4 pure decision crates depend only on core-axioms"
+      },
+      {
+        "from": "foundation",
+        "allow": ["core_axioms"],
+        "reason": "Surface foundation stays driver-free"
+      },
+      {
+        "from": "forma",
+        "allow": ["core_axioms"],
+        "reason": "Forma compiler depends only on core-axioms"
+      },
+      {
+        "from": "strata",
+        "allow": ["core_axioms"],
+        "reason": "Strata PG driver depends only on core-axioms"
+      },
+      {
+        "from": "surfaces",
+        "allow": ["foundation", "core_axioms"],
+        "reason": "Zero-driver Leaf Surface Crates depend only on foundation"
+      }
+    ]
+  },
+  "ignore": ["coupling/internal-leak"]
+}

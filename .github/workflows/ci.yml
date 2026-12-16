@@ -154,3 +154,43 @@ jobs:
         if: always()
         run: |
           docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v
+
+  archify-structural-gate:
+    name: Archify Rust Structural & Boundary Gate
+    runs-on: ubuntu-latest
+    env:
+      ARCHIFY_REF: v3.3.5
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and Archify helper build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-archify-cargo-${{ env.ARCHIFY_REF }}
+          restore-keys: |
+            ${{ runner.os }}-archify-cargo-
+
+      - name: Fetch pinned Archify CLI
+        run: |
+          git clone --depth 1 --branch "${ARCHIFY_REF}" https://github.com/tt-a1i/archify.git "${RUNNER_TEMP}/archify"
+
+      - name: Run blocking Archify Rust code-analysis check
+        run: |
+          node "${RUNNER_TEMP}/archify/bin/archify.mjs" code-analysis check . \
+            --language rust \
+            --config archify.config.json \
+            --baseline analysis-baseline.json \
+            --fail-on warning \
+            --out "${RUNNER_TEMP}/archify-check" \
+            --json

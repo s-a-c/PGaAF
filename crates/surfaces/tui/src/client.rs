@@ -743,6 +743,7 @@ async fn refresh_discovered_schemas(
     Ok(Some(format!("schema '{old}' is no longer visible")))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_main_key_event(
     client: &TuiClient,
     config: &TuiConfig,
