@@ -271,8 +271,14 @@ pub fn coerce_sql_arg_value(raw: &str, sql_type: &str) -> Result<Value, String> 
             .map(|n| Value::Number(n.into()))
             .map_err(|_| "expected an integer".to_string()),
         "numeric" | "real" | "double precision" | "float4" | "float8" => {
-            let parsed = raw
-                .trim()
+            let trimmed = raw.trim();
+            if let Ok(n) = trimmed.parse::<i64>() {
+                return Ok(Value::Number(n.into()));
+            }
+            if let Ok(n) = trimmed.parse::<u64>() {
+                return Ok(Value::Number(n.into()));
+            }
+            let parsed = trimmed
                 .parse::<f64>()
                 .map_err(|_| "expected a finite number".to_string())?;
             let num = serde_json::Number::from_f64(parsed)
@@ -1131,6 +1137,10 @@ mod tests {
         assert_eq!(coerce_sql_arg_value("42", "integer"), Ok(json!(42)));
         assert_eq!(coerce_sql_arg_value("-9001", "bigint"), Ok(json!(-9001)));
         assert_eq!(coerce_sql_arg_value("19.5", "numeric"), Ok(json!(19.5)));
+        assert_eq!(
+            coerce_sql_arg_value("9007199254740993", "numeric"),
+            Ok(json!(9007199254740993_i64))
+        );
         assert_eq!(
             coerce_sql_arg_value("12.34", "numeric(12,2)"),
             Ok(json!(12.34))
