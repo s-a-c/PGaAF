@@ -290,6 +290,30 @@ pub struct SseFrame {
     pub data: String,
 }
 
+fn process_sse_line(
+    line: &str,
+    current_event: &mut String,
+    data_lines: &mut Vec<String>,
+    tx: &mpsc::UnboundedSender<SseFrame>,
+) {
+    if line.is_empty() {
+        if !current_event.is_empty() || !data_lines.is_empty() {
+            let ev = std::mem::take(current_event);
+            let data = std::mem::take(data_lines).join("\n");
+            let _ = tx.send(SseFrame { event: ev, data });
+        }
+        return;
+    }
+    if line.starts_with(':') {
+        return;
+    }
+    if let Some(ev) = line.strip_prefix("event:") {
+        *current_event = ev.trim().to_string();
+    } else if let Some(d) = line.strip_prefix("data:") {
+        data_lines.push(d.trim_start().to_string());
+    }
+}
+
 pub fn spawn_sse_reader(
     resp: reqwest::Response,
 ) -> (mpsc::UnboundedReceiver<SseFrame>, tokio::task::JoinHandle<()>) {
@@ -308,19 +332,7 @@ pub fn spawn_sse_reader(
             while let Some(idx) = buf.find('\n') {
                 let line = buf[..idx].trim_end_matches('\r').to_string();
                 buf.drain(..=idx);
-                if line.is_empty() {
-                    if !current_event.is_empty() || !data_lines.is_empty() {
-                        let ev = std::mem::take(&mut current_event);
-                        let data = std::mem::take(&mut data_lines).join("\n");
-                        let _ = tx.send(SseFrame { event: ev, data });
-                    }
-                } else if line.starts_with(':') {
-                    continue;
-                } else if let Some(ev) = line.strip_prefix("event:") {
-                    current_event = ev.trim().to_string();
-                } else if let Some(d) = line.strip_prefix("data:") {
-                    data_lines.push(d.trim_start().to_string());
-                }
+                process_sse_line(&line, &mut current_event, &mut data_lines, &tx);
             }
         }
         if !current_event.is_empty() || !data_lines.is_empty() {

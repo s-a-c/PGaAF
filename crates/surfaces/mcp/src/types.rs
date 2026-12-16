@@ -1,0 +1,261 @@
+use pgaaf_foundation::{
+    AppInstanceId, AuthContext, CausalToken, DiscoveredOperation, PrincipalId, SurfaceError,
+    TenantId, parse_causal_token_header, parse_operation_args_with_options,
+};
+use serde_json::{Map, Value, json};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::watch;
+
+pub const CAUSAL_TOKEN_META_KEY: &str = "pgaaf.causalToken";
+
+#[derive(Debug, Clone)]
+pub struct McpSession {
+    pub id: String,
+    pub principal_id: PrincipalId,
+    pub tenant_id: TenantId,
+    pub app_instance_id: AppInstanceId,
+    pub policy_epoch: i64,
+    pub causal_token: Option<CausalToken>,
+}
+
+#[derive(Debug, Clone)]
+pub struct McpDispatchResult {
+    pub response: Value,
+    pub session_id: Option<String>,
+    pub http_status: u16,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpTaskStatus {
+    Working,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl McpTaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Working => "working",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        !matches!(self, Self::Working)
+    }
+}
+
+/// Caller-scoped `notifications/tasks/status` event for safe per-principal SSE delivery.
+#[derive(Debug, Clone)]
+pub struct ScopedTaskNotification {
+    pub tenant_id: TenantId,
+    pub app_instance_id: AppInstanceId,
+    pub principal_id: PrincipalId,
+    pub policy_epoch: i64,
+    pub payload: Value,
+}
+
+impl ScopedTaskNotification {
+    pub fn matches_auth(&self, auth: &AuthContext) -> bool {
+        self.tenant_id == auth.tenant_id
+            && self.app_instance_id == auth.app_instance_id
+            && self.principal_id == auth.principal_id
+            && self.policy_epoch == auth.policy_epoch
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct McpTaskRecord {
+    pub(crate) task_id: String,
+    pub(crate) contract_id: String,
+    pub(crate) tenant_id: TenantId,
+    pub(crate) app_instance_id: AppInstanceId,
+    pub(crate) principal_id: PrincipalId,
+    pub(crate) policy_epoch: i64,
+    pub(crate) status: McpTaskStatus,
+    pub(crate) status_message: Option<String>,
+    pub(crate) created_at: String,
+    pub(crate) last_updated_at: String,
+    pub(crate) ttl_ms: u64,
+    pub(crate) poll_interval_ms: u64,
+    pub(crate) expires_at: Instant,
+    pub(crate) result: Option<Value>,
+    pub(crate) status_tx: watch::Sender<McpTaskStatus>,
+    pub(crate) abort_handle: Option<tokio::task::AbortHandle>,
+}
+
+impl McpTaskRecord {
+    pub(crate) fn owned_by(&self, auth: &AuthContext) -> bool {
+        self.tenant_id == auth.tenant_id
+            && self.app_instance_id == auth.app_instance_id
+            && self.principal_id == auth.principal_id
+            && self.policy_epoch >= auth.policy_epoch
+    }
+
+    pub(crate) fn is_expired(&self, now: Instant) -> bool {
+        self.status.is_terminal() && now >= self.expires_at
+    }
+
+    pub(crate) fn scoped_notification(&self, payload: Value) -> ScopedTaskNotification {
+        ScopedTaskNotification {
+            tenant_id: self.tenant_id,
+            app_instance_id: self.app_instance_id,
+            principal_id: self.principal_id,
+            policy_epoch: self.policy_epoch,
+            payload,
+        }
+    }
+
+    pub(crate) fn to_wire_json(&self) -> Value {
+        let mut obj = Map::new();
+        obj.insert("taskId".into(), Value::String(self.task_id.clone()));
+        obj.insert("status".into(), Value::String(self.status.as_str().into()));
+        if let Some(msg) = &self.status_message {
+            obj.insert("statusMessage".into(), Value::String(msg.clone()));
+        }
+        obj.insert("createdAt".into(), Value::String(self.created_at.clone()));
+        obj.insert(
+            "lastUpdatedAt".into(),
+            Value::String(self.last_updated_at.clone()),
+        );
+        obj.insert("ttl".into(), json!(self.ttl_ms));
+        obj.insert("pollInterval".into(), json!(self.poll_interval_ms));
+        obj.insert(
+            "_meta".into(),
+            json!({
+                "pgaaf.contractId": self.contract_id,
+                "pgaaf.policyEpoch": self.policy_epoch
+            }),
+        );
+        Value::Object(obj)
+    }
+}
+
+/// Lean pure-Rust MCP 2026-07-28 JSON-RPC 2.0 surface over `SurfaceBackend` (`0517` q1, `0521` q3).
+
+pub(crate) fn task_status_notification(task: &Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/tasks/status",
+        "params": task
+    })
+}
+
+/// Formats the current UTC wall clock as an RFC 3339 / ISO 8601 timestamp (`YYYY-MM-DDTHH:MM:SSZ`).
+pub(crate) fn iso_utc_now() -> String {
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let minute = (rem % 3_600) / 60;
+    let second = rem % 60;
+    // Howard Hinnant civil-from-days algorithm (Gregorian UTC).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+}
+
+pub(crate) fn operation_to_mcp_tool(op: &DiscoveredOperation) -> Value {
+    let mut properties = Map::new();
+    let mut required = Vec::new();
+    for spec in parse_operation_args_with_options(&op.args, false) {
+        let base_type = spec
+            .sql_type
+            .split_once('(')
+            .map(|(b, _)| b.trim())
+            .unwrap_or(spec.sql_type.as_str());
+        let ty = match base_type {
+            "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => "integer",
+            "numeric" | "real" | "double precision" | "float4" | "float8" => "number",
+            "boolean" | "bool" => "boolean",
+            _ => "string",
+        };
+        properties.insert(spec.name.clone(), json!({ "type": ty }));
+        if spec.name != "idempotency_key" {
+            required.push(Value::String(spec.name));
+        }
+    }
+
+    let mut tool = json!({
+        "name": op.contract_id,
+        "description": op.summary,
+        "inputSchema": {
+            "type": "object",
+            "properties": properties,
+            "required": required
+        },
+        "annotations": {
+            "readOnlyHint": op.read_only,
+            "idempotentHint": op.idempotent
+        }
+    });
+    if op.is_task {
+        tool["execution"] = json!({ "taskSupport": "optional" });
+    }
+    tool
+}
+
+pub(crate) fn extract_causal_token(params: &Value, args: &Value) -> Result<Option<CausalToken>, String> {
+    let raw = params
+        .get("_meta")
+        .and_then(|m| m.get(CAUSAL_TOKEN_META_KEY))
+        .and_then(Value::as_str)
+        .or_else(|| {
+            args.get("_meta")
+                .and_then(|m| m.get(CAUSAL_TOKEN_META_KEY))
+                .and_then(Value::as_str)
+        });
+    match raw {
+        Some(s) => parse_causal_token_header(s).map(Some),
+        None => Ok(None),
+    }
+}
+
+pub(crate) fn jsonrpc_ok(id: Value, result: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": result
+    })
+}
+
+pub(crate) fn jsonrpc_error(id: Value, code: i32, message: impl Into<String>) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": {
+            "code": code,
+            "message": message.into()
+        }
+    })
+}
+
+pub(crate) fn tool_error_result(id: Value, session_id: Option<&str>, err: &SurfaceError) -> McpDispatchResult {
+    McpDispatchResult {
+        response: jsonrpc_ok(
+            id,
+            json!({
+                "content": [{ "type": "text", "text": err.problem.detail }],
+                "structuredContent": err.problem,
+                "isError": err.problem.mcp_is_error
+            }),
+        ),
+        session_id: session_id.map(str::to_string),
+        http_status: 200,
+    }
+}
+

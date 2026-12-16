@@ -99,6 +99,50 @@ impl<'de> Deserialize<'de> for PortableClientRegex {
     }
 }
 
+fn validate_escape(
+    chars: &[char],
+    idx: usize,
+    in_char_class: bool,
+) -> Result<(), RegexValidationError> {
+    let Some(&next) = chars.get(idx + 1) else {
+        return Err(RegexValidationError::TrailingEscape);
+    };
+    if !in_char_class && (('1'..='9').contains(&next) || next == 'k') {
+        return Err(RegexValidationError::UnsupportedBackreference);
+    }
+    Ok(())
+}
+
+fn advance_char_class_open(chars: &[char], idx: usize) -> usize {
+    if chars.get(idx + 1) == Some(&'^') && chars.get(idx + 2) == Some(&']') {
+        idx + 3
+    } else if chars.get(idx + 1) == Some(&']') {
+        idx + 2
+    } else {
+        idx + 1
+    }
+}
+
+fn validate_group_extension(chars: &[char], idx: usize) -> Result<(), RegexValidationError> {
+    if chars.get(idx + 1) != Some(&'?') {
+        return Ok(());
+    }
+    match chars.get(idx + 2) {
+        Some('=') | Some('!') => Err(RegexValidationError::UnsupportedLookaround),
+        Some('<') if matches!(chars.get(idx + 3), Some('=') | Some('!')) => {
+            Err(RegexValidationError::UnsupportedLookaround)
+        }
+        Some('>') => Err(RegexValidationError::UnsupportedAtomicGroup),
+        Some('(') | Some('R') | Some('&') => {
+            Err(RegexValidationError::UnsupportedConditionalOrRecursion)
+        }
+        Some('P') if chars.get(idx + 3) == Some(&'>') => {
+            Err(RegexValidationError::UnsupportedConditionalOrRecursion)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Validates that `pattern` is non-empty, `<= 256` Unicode code points, contains no NUL,
 /// has balanced delimiters, and uses only linear-time RE2-safe constructs.
 pub fn validate_portable_client_regex(pattern: &str) -> Result<(), RegexValidationError> {
@@ -123,18 +167,11 @@ pub fn validate_portable_client_regex(pattern: &str) -> Result<(), RegexValidati
         if ch == '\0' {
             return Err(RegexValidationError::ContainsNul);
         }
-
         if ch == '\\' {
-            let Some(&next) = chars.get(i + 1) else {
-                return Err(RegexValidationError::TrailingEscape);
-            };
-            if !in_char_class && (('1'..='9').contains(&next) || next == 'k') {
-                return Err(RegexValidationError::UnsupportedBackreference);
-            }
+            validate_escape(&chars, i, in_char_class)?;
             i += 2;
             continue;
         }
-
         if in_char_class {
             if ch == ']' {
                 in_char_class = false;
@@ -146,39 +183,12 @@ pub fn validate_portable_client_regex(pattern: &str) -> Result<(), RegexValidati
         match ch {
             '[' => {
                 in_char_class = true;
-                // Handle leading `]` or `^]` inside character class as literal.
-                if chars.get(i + 1) == Some(&'^') && chars.get(i + 2) == Some(&']') {
-                    i += 3;
-                    continue;
-                } else if chars.get(i + 1) == Some(&']') {
-                    i += 2;
-                    continue;
-                }
+                i = advance_char_class_open(&chars, i);
+                continue;
             }
             '(' => {
                 paren_depth += 1;
-                if chars.get(i + 1) == Some(&'?') {
-                    match chars.get(i + 2) {
-                        Some('=') | Some('!') => {
-                            return Err(RegexValidationError::UnsupportedLookaround);
-                        }
-                        Some('<') => {
-                            if matches!(chars.get(i + 3), Some('=') | Some('!')) {
-                                return Err(RegexValidationError::UnsupportedLookaround);
-                            }
-                        }
-                        Some('>') => {
-                            return Err(RegexValidationError::UnsupportedAtomicGroup);
-                        }
-                        Some('(') | Some('R') | Some('&') => {
-                            return Err(RegexValidationError::UnsupportedConditionalOrRecursion);
-                        }
-                        Some('P') if chars.get(i + 3) == Some(&'>') => {
-                            return Err(RegexValidationError::UnsupportedConditionalOrRecursion);
-                        }
-                        _ => {}
-                    }
-                }
+                validate_group_extension(&chars, i)?;
             }
             ')' => {
                 if paren_depth == 0 {

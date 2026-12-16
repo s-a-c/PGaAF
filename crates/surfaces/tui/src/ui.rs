@@ -385,6 +385,19 @@ impl TuiState {
     }
 }
 
+fn place_word_on_fresh_line(word_len: usize, max_w: usize, total_lines: &mut usize) -> (usize, bool) {
+    if word_len <= max_w {
+        return (word_len, true);
+    }
+    *total_lines += word_len / max_w;
+    let rem = word_len % max_w;
+    if rem > 0 {
+        (rem, true)
+    } else {
+        (0, false)
+    }
+}
+
 /// Computes the exact number of terminal rows required to display `text` when
 /// wrapped at word boundaries with `Wrap { trim: true }` inside `width` columns.
 pub(crate) fn wrapped_line_count(text: &str, width: usize) -> u16 {
@@ -398,40 +411,14 @@ pub(crate) fn wrapped_line_count(text: &str, width: usize) -> u16 {
         for word in raw_line.split_whitespace() {
             let word_len = word.chars().count();
             if !line_has_words {
-                if word_len <= max_w {
-                    current_w = word_len;
-                    line_has_words = true;
-                } else {
-                    let full_rows = word_len / max_w;
-                    let rem = word_len % max_w;
-                    total_lines += full_rows;
-                    if rem > 0 {
-                        current_w = rem;
-                        line_has_words = true;
-                    } else {
-                        current_w = 0;
-                        line_has_words = false;
-                    }
-                }
+                (current_w, line_has_words) =
+                    place_word_on_fresh_line(word_len, max_w, &mut total_lines);
             } else if current_w + 1 + word_len <= max_w {
                 current_w += 1 + word_len;
             } else {
                 total_lines += 1;
-                if word_len <= max_w {
-                    current_w = word_len;
-                    line_has_words = true;
-                } else {
-                    let full_rows = word_len / max_w;
-                    let rem = word_len % max_w;
-                    total_lines += full_rows;
-                    if rem > 0 {
-                        current_w = rem;
-                        line_has_words = true;
-                    } else {
-                        current_w = 0;
-                        line_has_words = false;
-                    }
-                }
+                (current_w, line_has_words) =
+                    place_word_on_fresh_line(word_len, max_w, &mut total_lines);
             }
         }
 

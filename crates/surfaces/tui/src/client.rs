@@ -472,6 +472,342 @@ async fn load_active_schema(
     }
 }
 
+async fn handle_sse_message(
+    client: &TuiClient,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    msg: SseMessage,
+) {
+    match msg {
+        SseMessage::Delta {
+            event_type,
+            payload,
+            causal_token,
+        } => {
+            state.sse_status = SseStatus::Connected;
+            if let Some(tok) = causal_token {
+                state.causal_token = Some(tok);
+            }
+            if state.command_prompt.is_some()
+                || sse_refresh_decision(&payload, &state.active_schema) == SseRefreshDecision::Skip
+            {
+                return;
+            }
+            sync_after_sse_delta(client, state, generic_view, &event_type).await;
+        }
+        SseMessage::Revoked {
+            policy_epoch,
+            reason,
+        } => {
+            if let Some(ep) = policy_epoch {
+                state.policy_epoch = ep;
+            }
+            state.apply_revocation(reason);
+        }
+        SseMessage::Disconnected(reason) => {
+            handle_sse_disconnect(client, state, reason).await;
+        }
+    }
+}
+
+async fn sync_after_sse_delta(
+    client: &TuiClient,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    event_type: &str,
+) {
+    if state.active_schema != "desk" {
+        load_active_schema(
+            client,
+            state,
+            generic_view,
+            Some(format!("SSE {event_type} synced")),
+        )
+        .await;
+        return;
+    }
+    match client.list_work_items(state.causal_token).await {
+        Ok(listed) => {
+            state.work_items = listed.items;
+            if let Some(tok) = listed.observed_token {
+                state.causal_token = Some(tok);
+            }
+            if let Some(ep) = listed.policy_epoch {
+                state.policy_epoch = ep;
+            }
+            state.status_message = format!("SSE {event_type} synced");
+        }
+        Err(err) => apply_error_or_revocation(state, err, false),
+    }
+}
+
+async fn handle_sse_disconnect(client: &TuiClient, state: &mut TuiState, reason: String) {
+    match client.discover().await {
+        Ok(env) if env.policy_epoch > state.policy_epoch => {
+            state.policy_epoch = env.policy_epoch;
+            state.apply_revocation(format!("policy_epoch advanced to {}", env.policy_epoch));
+        }
+        Err(err) if err.contains("409") => {
+            state.apply_revocation(err);
+        }
+        _ => {
+            state.sse_status = SseStatus::Reconnecting;
+            state.status_message = reason;
+        }
+    }
+}
+
+fn apply_error_or_revocation(state: &mut TuiState, err: String, check_epoch_text: bool) {
+    let revoked = if check_epoch_text {
+        is_policy_epoch_stale_error(&err)
+    } else {
+        err.contains("409")
+    };
+    if revoked {
+        state.apply_revocation(err);
+    } else {
+        state.status_message = err;
+    }
+}
+
+async fn handle_prompt_key_event(
+    client: &TuiClient,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    code: KeyCode,
+) -> bool {
+    let Some(prompt) = state.command_prompt.as_mut() else {
+        return false;
+    };
+    match prompt.handle_key(code) {
+        PromptAction::Continue => {}
+        PromptAction::Cancel => {
+            state.command_prompt = None;
+        }
+        PromptAction::Submit {
+            contract_id,
+            payload,
+        } => {
+            submit_prompt_command(client, state, generic_view, &contract_id, &payload).await;
+        }
+    }
+    true
+}
+
+async fn submit_prompt_command(
+    client: &TuiClient,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    contract_id: &str,
+    payload: &Value,
+) {
+    match client.execute_command_raw(contract_id, payload).await {
+        Ok(res) => {
+            state.command_prompt = None;
+            if let Some(tok) = res.commit_token {
+                state.causal_token = Some(tok);
+            }
+            if let Some(ep) = res.policy_epoch {
+                state.policy_epoch = ep;
+            }
+            load_active_schema(
+                client,
+                state,
+                generic_view,
+                Some(format!("Executed {contract_id}")),
+            )
+            .await;
+        }
+        Err(err) => {
+            if is_policy_epoch_stale_error(&err) {
+                state.command_prompt = None;
+                state.apply_revocation(err);
+            } else if let Some(active_prompt) = state.command_prompt.as_mut() {
+                active_prompt.set_error(err);
+            }
+        }
+    }
+}
+
+async fn create_tui_work_item(
+    client: &TuiClient,
+    state: &mut TuiState,
+    created_counter: &mut u64,
+) {
+    let title = format!("TUI work item #{created_counter}");
+    *created_counter += 1;
+    match client.create_work_item(&title, 2).await {
+        Ok(res) => {
+            apply_desk_command_result(client, state, res, format!("Created '{title}'")).await;
+        }
+        Err(err) => apply_error_or_revocation(state, err, true),
+    }
+}
+
+async fn assign_tui_work_item(client: &TuiClient, state: &mut TuiState) {
+    let Some(item) = state.selected_item().cloned() else {
+        return;
+    };
+    match client
+        .assign_work_item(&item.work_item_id, "tui-operator", item.ledger_seq)
+        .await
+    {
+        Ok(res) => {
+            let msg = format!("Assigned '{}' -> tui-operator", item.title);
+            apply_desk_command_result(client, state, res, msg).await;
+        }
+        Err(err) => apply_error_or_revocation(state, err, false),
+    }
+}
+
+async fn apply_desk_command_result(
+    client: &TuiClient,
+    state: &mut TuiState,
+    res: CommandCallResult,
+    status_message: String,
+) {
+    if let Some(tok) = res.commit_token {
+        state.causal_token = Some(tok);
+    }
+    if let Some(ep) = res.policy_epoch {
+        state.policy_epoch = ep;
+    }
+    if let Ok(listed) = client.list_work_items(state.causal_token).await {
+        state.work_items = listed.items;
+        if let Some(tok) = listed.observed_token {
+            state.causal_token = Some(tok);
+        }
+    }
+    state.status_message = status_message;
+}
+
+async fn reconnect_and_rediscover(
+    client: &TuiClient,
+    config: &TuiConfig,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    tx: &mpsc::UnboundedSender<SseMessage>,
+    sse_handle: &mut Option<JoinHandle<()>>,
+) -> Result<(), String> {
+    if let Some(h) = sse_handle.take() {
+        h.abort();
+    }
+    state.revoked_notice = None;
+    let fallback_notice = refresh_discovered_schemas(client, state).await?;
+    load_active_schema(client, state, generic_view, None).await;
+    match client
+        .subscribe_events(&config.sse_contract_id, tx.clone())
+        .await
+    {
+        Ok(h) => {
+            state.sse_status = SseStatus::Connected;
+            state.status_message = fallback_notice
+                .unwrap_or_else(|| format!("Re-discovered at epoch {}", state.policy_epoch));
+            *sse_handle = Some(h);
+        }
+        Err(err) => {
+            state.sse_status = SseStatus::Reconnecting;
+            state.status_message = err;
+        }
+    }
+    Ok(())
+}
+
+async fn refresh_discovered_schemas(
+    client: &TuiClient,
+    state: &mut TuiState,
+) -> Result<Option<String>, String> {
+    let env = match client.discover().await {
+        Ok(env) => env,
+        Err(err) => {
+            state.status_message = err;
+            return Ok(None);
+        }
+    };
+    state.schema_version = env.schema_version.clone();
+    state.policy_epoch = env.policy_epoch;
+    let discovered = env.discovered_schemas();
+    state.envelope = env;
+    if discovered.iter().any(|s| s == &state.active_schema) {
+        return Ok(None);
+    }
+    if discovered.is_empty() {
+        return Err("no visible schemas for this principal".to_string());
+    }
+    let next = if discovered.iter().any(|s| s == "desk") {
+        "desk".to_string()
+    } else {
+        discovered[0].clone()
+    };
+    let old = std::mem::replace(&mut state.active_schema, next);
+    Ok(Some(format!("schema '{old}' is no longer visible")))
+}
+
+async fn handle_main_key_event(
+    client: &TuiClient,
+    config: &TuiConfig,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    tx: &mpsc::UnboundedSender<SseMessage>,
+    sse_handle: &mut Option<JoinHandle<()>>,
+    created_counter: &mut u64,
+    code: KeyCode,
+) -> Result<bool, String> {
+    match code {
+        KeyCode::Char('q') | KeyCode::Esc => return Ok(true),
+        KeyCode::Tab | KeyCode::BackTab => {
+            let reverse = matches!(code, KeyCode::BackTab);
+            let schemas = state.envelope.discovered_schemas();
+            if let Some(next) = next_schema(&schemas, &state.active_schema, reverse) {
+                state.active_schema = next;
+                state.status_message.clear();
+                load_active_schema(client, state, generic_view, None).await;
+            }
+        }
+        KeyCode::Char('c') => {
+            state.open_command_prompt();
+        }
+        KeyCode::Char('j') | KeyCode::Down => {
+            if state.active_schema == "desk" {
+                state.select_next();
+            } else if let Some(view) = generic_view.as_mut() {
+                view.select_next();
+            }
+        }
+        KeyCode::Char('k') | KeyCode::Up => {
+            if state.active_schema == "desk" {
+                state.select_prev();
+            } else if let Some(view) = generic_view.as_mut() {
+                view.select_prev();
+            }
+        }
+        KeyCode::Char('n') if state.active_schema == "desk" => {
+            create_tui_work_item(client, state, created_counter).await;
+        }
+        KeyCode::Char('a') if state.active_schema == "desk" => {
+            assign_tui_work_item(client, state).await;
+        }
+        KeyCode::Char('r') => {
+            reconnect_and_rediscover(client, config, state, generic_view, tx, sse_handle).await?;
+        }
+        _ => {}
+    }
+    Ok(false)
+}
+
+async fn poll_terminal_event() -> Result<Option<Event>, String> {
+    tokio::task::spawn_blocking(|| {
+        if event::poll(Duration::from_millis(80))? {
+            Ok::<Option<Event>, io::Error>(Some(event::read()?))
+        } else {
+            Ok(None)
+        }
+    })
+    .await
+    .map_err(|e| format!("event poll task failed: {e}"))?
+    .map_err(|e| format!("event poll failed: {e}"))
+}
+
 /// Full crossterm alternate-screen interactive TUI event loop (`0513` §3).
 pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
     let client = TuiClient::new(&config.gateway_url, config.bearer_token.clone());
@@ -525,83 +861,7 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
 
     loop {
         while let Ok(msg) = rx.try_recv() {
-            match msg {
-                SseMessage::Delta {
-                    event_type,
-                    payload,
-                    causal_token,
-                } => {
-                    state.sse_status = SseStatus::Connected;
-                    if let Some(tok) = causal_token {
-                        state.causal_token = Some(tok);
-                    }
-                    if state.command_prompt.is_some() {
-                        continue;
-                    }
-                    if sse_refresh_decision(&payload, &state.active_schema)
-                        == SseRefreshDecision::Skip
-                    {
-                        continue;
-                    }
-                    if state.active_schema == "desk" {
-                        match client.list_work_items(state.causal_token).await {
-                            Ok(listed) => {
-                                state.work_items = listed.items;
-                                if let Some(tok) = listed.observed_token {
-                                    state.causal_token = Some(tok);
-                                }
-                                if let Some(ep) = listed.policy_epoch {
-                                    state.policy_epoch = ep;
-                                }
-                                state.status_message = format!("SSE {event_type} synced");
-                            }
-                            Err(err) => {
-                                if err.contains("409") {
-                                    state.apply_revocation(err);
-                                } else {
-                                    state.status_message = err;
-                                }
-                            }
-                        }
-                    } else {
-                        load_active_schema(
-                            &client,
-                            &mut state,
-                            &mut generic_view,
-                            Some(format!("SSE {event_type} synced")),
-                        )
-                        .await;
-                    }
-                }
-                SseMessage::Revoked {
-                    policy_epoch,
-                    reason,
-                } => {
-                    if let Some(ep) = policy_epoch {
-                        state.policy_epoch = ep;
-                    }
-                    state.apply_revocation(reason);
-                }
-                SseMessage::Disconnected(reason) => {
-                    // Check whether the disconnect was triggered by a policy_epoch bump.
-                    match client.discover().await {
-                        Ok(env) if env.policy_epoch > state.policy_epoch => {
-                            state.policy_epoch = env.policy_epoch;
-                            state.apply_revocation(format!(
-                                "policy_epoch advanced to {}",
-                                env.policy_epoch
-                            ));
-                        }
-                        Err(err) if err.contains("409") => {
-                            state.apply_revocation(err);
-                        }
-                        _ => {
-                            state.sse_status = SseStatus::Reconnecting;
-                            state.status_message = reason;
-                        }
-                    }
-                }
-            }
+            handle_sse_message(&client, &mut state, &mut generic_view, msg).await;
         }
 
         terminal
@@ -616,195 +876,23 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
             })
             .map_err(|e| format!("terminal draw failed: {e}"))?;
 
-        let polled_event = tokio::task::spawn_blocking(|| {
-            if event::poll(Duration::from_millis(80))? {
-                Ok::<Option<Event>, io::Error>(Some(event::read()?))
-            } else {
-                Ok(None)
-            }
-        })
-        .await
-        .map_err(|e| format!("event poll task failed: {e}"))?
-        .map_err(|e| format!("event poll failed: {e}"))?;
-
-        if let Some(Event::Key(key)) = polled_event {
-            if let Some(prompt) = state.command_prompt.as_mut() {
-                match prompt.handle_key(key.code) {
-                    PromptAction::Continue => {}
-                    PromptAction::Cancel => {
-                        state.command_prompt = None;
-                    }
-                    PromptAction::Submit {
-                        contract_id,
-                        payload,
-                    } => match client.execute_command_raw(&contract_id, &payload).await {
-                        Ok(res) => {
-                            state.command_prompt = None;
-                            if let Some(tok) = res.commit_token {
-                                state.causal_token = Some(tok);
-                            }
-                            if let Some(ep) = res.policy_epoch {
-                                state.policy_epoch = ep;
-                            }
-                            load_active_schema(
-                                &client,
-                                &mut state,
-                                &mut generic_view,
-                                Some(format!("Executed {contract_id}")),
-                            )
-                            .await;
-                        }
-                        Err(err) => {
-                            if is_policy_epoch_stale_error(&err) {
-                                state.command_prompt = None;
-                                state.apply_revocation(err);
-                            } else if let Some(active_prompt) = state.command_prompt.as_mut() {
-                                active_prompt.set_error(err);
-                            }
-                        }
-                    },
-                }
+        if let Some(Event::Key(key)) = poll_terminal_event().await? {
+            if handle_prompt_key_event(&client, &mut state, &mut generic_view, key.code).await {
                 continue;
             }
-
-            match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => break,
-                KeyCode::Tab | KeyCode::BackTab => {
-                    let reverse = matches!(key.code, KeyCode::BackTab);
-                    let schemas = state.envelope.discovered_schemas();
-                    if let Some(next) = next_schema(&schemas, &state.active_schema, reverse) {
-                        state.active_schema = next;
-                        state.status_message.clear();
-                        load_active_schema(&client, &mut state, &mut generic_view, None).await;
-                    }
-                }
-                KeyCode::Char('c') => {
-                    state.open_command_prompt();
-                }
-                KeyCode::Char('j') | KeyCode::Down => {
-                    if state.active_schema == "desk" {
-                        state.select_next();
-                    } else if let Some(view) = generic_view.as_mut() {
-                        view.select_next();
-                    }
-                }
-                KeyCode::Char('k') | KeyCode::Up => {
-                    if state.active_schema == "desk" {
-                        state.select_prev();
-                    } else if let Some(view) = generic_view.as_mut() {
-                        view.select_prev();
-                    }
-                }
-                KeyCode::Char('n') if state.active_schema == "desk" => {
-                    let title = format!("TUI work item #{created_counter}");
-                    created_counter += 1;
-                    match client.create_work_item(&title, 2).await {
-                        Ok(res) => {
-                            if let Some(tok) = res.commit_token {
-                                state.causal_token = Some(tok);
-                            }
-                            if let Some(ep) = res.policy_epoch {
-                                state.policy_epoch = ep;
-                            }
-                            if let Ok(listed) = client.list_work_items(state.causal_token).await {
-                                state.work_items = listed.items;
-                                if let Some(tok) = listed.observed_token {
-                                    state.causal_token = Some(tok);
-                                }
-                            }
-                            state.status_message = format!("Created '{title}'");
-                        }
-                        Err(err) => {
-                            if is_policy_epoch_stale_error(&err) {
-                                state.apply_revocation(err);
-                            } else {
-                                state.status_message = err;
-                            }
-                        }
-                    }
-                }
-                KeyCode::Char('a') if state.active_schema == "desk" => {
-                    if let Some(item) = state.selected_item().cloned() {
-                        match client
-                            .assign_work_item(&item.work_item_id, "tui-operator", item.ledger_seq)
-                            .await
-                        {
-                            Ok(res) => {
-                                if let Some(tok) = res.commit_token {
-                                    state.causal_token = Some(tok);
-                                }
-                                if let Some(ep) = res.policy_epoch {
-                                    state.policy_epoch = ep;
-                                }
-                                if let Ok(listed) = client.list_work_items(state.causal_token).await
-                                {
-                                    state.work_items = listed.items;
-                                    if let Some(tok) = listed.observed_token {
-                                        state.causal_token = Some(tok);
-                                    }
-                                }
-                                state.status_message =
-                                    format!("Assigned '{}' -> tui-operator", item.title);
-                            }
-                            Err(err) => {
-                                if err.contains("409") {
-                                    state.apply_revocation(err);
-                                } else {
-                                    state.status_message = err;
-                                }
-                            }
-                        }
-                    }
-                }
-                KeyCode::Char('r') => {
-                    if let Some(h) = sse_handle.take() {
-                        h.abort();
-                    }
-                    state.revoked_notice = None;
-                    let mut fallback_notice: Option<String> = None;
-                    match client.discover().await {
-                        Ok(env) => {
-                            state.schema_version = env.schema_version.clone();
-                            state.policy_epoch = env.policy_epoch;
-                            let discovered = env.discovered_schemas();
-                            state.envelope = env;
-                            if !discovered.iter().any(|s| s == &state.active_schema) {
-                                if discovered.is_empty() {
-                                    return Err("no visible schemas for this principal".to_string());
-                                }
-                                let next = if discovered.iter().any(|s| s == "desk") {
-                                    "desk".to_string()
-                                } else {
-                                    discovered[0].clone()
-                                };
-                                let old = std::mem::replace(&mut state.active_schema, next);
-                                fallback_notice =
-                                    Some(format!("schema '{old}' is no longer visible"));
-                            }
-                        }
-                        Err(err) => {
-                            state.status_message = err;
-                        }
-                    }
-                    load_active_schema(&client, &mut state, &mut generic_view, None).await;
-                    match client
-                        .subscribe_events(&config.sse_contract_id, tx.clone())
-                        .await
-                    {
-                        Ok(h) => {
-                            state.sse_status = SseStatus::Connected;
-                            state.status_message = fallback_notice.unwrap_or_else(|| {
-                                format!("Re-discovered at epoch {}", state.policy_epoch)
-                            });
-                            sse_handle = Some(h);
-                        }
-                        Err(err) => {
-                            state.sse_status = SseStatus::Reconnecting;
-                            state.status_message = err;
-                        }
-                    }
-                }
-                _ => {}
+            let should_quit = handle_main_key_event(
+                &client,
+                &config,
+                &mut state,
+                &mut generic_view,
+                &tx,
+                &mut sse_handle,
+                &mut created_counter,
+                key.code,
+            )
+            .await?;
+            if should_quit {
+                break;
             }
         }
     }

@@ -403,6 +403,15 @@ impl FormaIR {
     }
 
     pub fn validate(&self) -> Result<(), FormaError> {
+        self.validate_package_and_domains()?;
+        self.validate_entities()?;
+        self.validate_queries()?;
+        self.validate_commands()?;
+        self.validate_events_and_policies()?;
+        Ok(())
+    }
+
+    fn validate_package_and_domains(&self) -> Result<(), FormaError> {
         validate_ident(&self.package.name, "package.name")?;
         validate_ident(&self.package.schema, "package.schema")?;
         if self.package.forma_ir_version.trim().is_empty() {
@@ -410,7 +419,6 @@ impl FormaIR {
                 "package.forma_ir_version must be non-empty".into(),
             ));
         }
-
         for (name, domain) in &self.domains {
             validate_ident(name, "domain")?;
             if domain.pg_type.trim().is_empty() || domain.check.trim().is_empty() {
@@ -420,115 +428,86 @@ impl FormaIR {
             }
             validate_pg_type(&domain.pg_type, &format!("domain.{name}.pg_type"))?;
         }
+        Ok(())
+    }
 
+    fn validate_entities(&self) -> Result<(), FormaError> {
         for (name, entity) in &self.entities {
             validate_ident(name, "entity")?;
-            for col in &entity.columns {
-                validate_ident(&col.name, "column")?;
-                if col.nullable {
+            validate_entity_columns(name, entity)?;
+            validate_entity_temporal_key(name, entity)?;
+            self.validate_entity_temporal_fks(name, entity)?;
+            validate_entity_sidecars(name, entity)?;
+            validate_entity_ledger(entity)?;
+        }
+        Ok(())
+    }
+
+    fn validate_entity_temporal_fks(
+        &self,
+        name: &str,
+        entity: &EntityDef,
+    ) -> Result<(), FormaError> {
+        for fk in &entity.temporal_foreign_keys {
+            if fk.columns.is_empty() || fk.columns.len() != fk.references_columns.len() {
+                return Err(FormaError::Validation(format!(
+                    "entity `{name}` temporal_foreign_keys must have non-empty matching columns and references_columns"
+                )));
+            }
+            for c in &fk.columns {
+                validate_ident(c, "temporal_foreign_keys.columns")?;
+                if !entity.columns.iter().any(|ec| ec.name == *c) {
                     return Err(FormaError::Validation(format!(
-                        "Axiom A3 forbids nullable column `{name}.{}`",
-                        col.name
+                        "entity `{name}` temporal foreign key column `{c}` not found on entity"
                     )));
-                }
-                let _ = col.resolved_pg_type()?;
-                if let Some(pg_type) = &col.pg_type {
-                    validate_pg_type(pg_type, &format!("entity.{name}.{}.pg_type", col.name))?;
-                }
-                if let Some(domain_ref) = &col.domain {
-                    validate_domain_ref(domain_ref, &format!("entity.{name}.{}.domain", col.name))?;
                 }
             }
-            if let Some(tk) = &entity.temporal_key {
-                if tk.key_columns.is_empty() {
-                    return Err(FormaError::Validation(format!(
-                        "entity `{name}` temporal_key requires at least one key column"
-                    )));
-                }
-                for kcol in &tk.key_columns {
-                    validate_ident(kcol, "temporal_key.key_columns")?;
-                }
-                validate_ident(&tk.range_column, "temporal_key.range_column")?;
+            validate_ident(&fk.range_column, "temporal_foreign_keys.range_column")?;
+            if !entity.columns.iter().any(|ec| ec.name == fk.range_column) {
+                return Err(FormaError::Validation(format!(
+                    "entity `{name}` temporal foreign key range column `{}` not found on entity",
+                    fk.range_column
+                )));
             }
-            for fk in &entity.temporal_foreign_keys {
-                if fk.columns.is_empty() || fk.columns.len() != fk.references_columns.len() {
-                    return Err(FormaError::Validation(format!(
-                        "entity `{name}` temporal_foreign_keys must have non-empty matching columns and references_columns"
-                    )));
-                }
-                for c in &fk.columns {
-                    validate_ident(c, "temporal_foreign_keys.columns")?;
-                    if !entity.columns.iter().any(|ec| ec.name == *c) {
-                        return Err(FormaError::Validation(format!(
-                            "entity `{name}` temporal foreign key column `{c}` not found on entity"
-                        )));
-                    }
-                }
-                validate_ident(&fk.range_column, "temporal_foreign_keys.range_column")?;
-                if !entity.columns.iter().any(|ec| ec.name == fk.range_column) {
-                    return Err(FormaError::Validation(format!(
-                        "entity `{name}` temporal foreign key range column `{}` not found on entity",
-                        fk.range_column
-                    )));
-                }
-                validate_ident(
-                    &fk.references_entity,
-                    "temporal_foreign_keys.references_entity",
-                )?;
-                let target = self.entities.get(&fk.references_entity).ok_or_else(|| {
-                    FormaError::Validation(format!(
-                        "entity `{name}` temporal foreign key references unknown entity `{}`",
-                        fk.references_entity
-                    ))
-                })?;
-                let target_tk = target.temporal_key.as_ref().ok_or_else(|| {
-                    FormaError::Validation(format!(
-                        "entity `{name}` temporal foreign key target `{}` must declare a `temporal_key` (WITHOUT OVERLAPS)",
-                        fk.references_entity
-                    ))
-                })?;
-                if target_tk.key_columns != fk.references_columns
-                    || target_tk.range_column != fk.references_range_column
-                {
-                    return Err(FormaError::Validation(format!(
-                        "entity `{name}` temporal foreign key target columns ({:?}, PERIOD {}) must match `{}` temporal_key ({:?}, PERIOD {})",
-                        fk.references_columns,
-                        fk.references_range_column,
-                        fk.references_entity,
-                        target_tk.key_columns,
-                        target_tk.range_column
-                    )));
-                }
-                if let Some(action) = &fk.on_delete {
-                    validate_fk_action(action, "on_delete", name)?;
-                }
-                if let Some(action) = &fk.on_update {
-                    validate_fk_action(action, "on_update", name)?;
-                }
+            validate_ident(
+                &fk.references_entity,
+                "temporal_foreign_keys.references_entity",
+            )?;
+            let target = self.entities.get(&fk.references_entity).ok_or_else(|| {
+                FormaError::Validation(format!(
+                    "entity `{name}` temporal foreign key references unknown entity `{}`",
+                    fk.references_entity
+                ))
+            })?;
+            let target_tk = target.temporal_key.as_ref().ok_or_else(|| {
+                FormaError::Validation(format!(
+                    "entity `{name}` temporal foreign key target `{}` must declare a `temporal_key` (WITHOUT OVERLAPS)",
+                    fk.references_entity
+                ))
+            })?;
+            if target_tk.key_columns != fk.references_columns
+                || target_tk.range_column != fk.references_range_column
+            {
+                return Err(FormaError::Validation(format!(
+                    "entity `{name}` temporal foreign key target columns ({:?}, PERIOD {}) must match `{}` temporal_key ({:?}, PERIOD {})",
+                    fk.references_columns,
+                    fk.references_range_column,
+                    fk.references_entity,
+                    target_tk.key_columns,
+                    target_tk.range_column
+                )));
             }
-            for sc in &entity.sidecars {
-                validate_ident(&sc.attribute, "sidecar.attribute")?;
-                validate_pg_type(
-                    &sc.pg_type,
-                    &format!("sidecar.{name}__{}.pg_type", sc.attribute),
-                )?;
+            if let Some(action) = &fk.on_delete {
+                validate_fk_action(action, "on_delete", name)?;
             }
-            if let Some(ledger) = &entity.ledger {
-                validate_ident(&ledger.table_name, "ledger.table_name")?;
-                if ledger.partitions.is_empty() {
-                    return Err(FormaError::Validation(format!(
-                        "ledger `{}` must declare at least one initial partition",
-                        ledger.table_name
-                    )));
-                }
-                for part in &ledger.partitions {
-                    validate_partition_suffix(&part.suffix)?;
-                    validate_partition_bound(&part.from, "partition.from")?;
-                    validate_partition_bound(&part.to, "partition.to")?;
-                }
+            if let Some(action) = &fk.on_update {
+                validate_fk_action(action, "on_update", name)?;
             }
         }
+        Ok(())
+    }
 
+    fn validate_queries(&self) -> Result<(), FormaError> {
         for (name, q) in &self.queries {
             validate_ident(name, "query")?;
             validate_mcp_tier(&q.mcp_tier, name)?;
@@ -549,7 +528,10 @@ impl FormaIR {
                 )?;
             }
         }
+        Ok(())
+    }
 
+    fn validate_commands(&self) -> Result<(), FormaError> {
         for (name, c) in &self.commands {
             validate_ident(name, "command")?;
             validate_mcp_tier(&c.mcp_tier, name)?;
@@ -579,27 +561,13 @@ impl FormaIR {
                     "command `{name}` outbox_ordering must be `strict_fifo` or `relaxed`"
                 )));
             }
-            for (col_name, expr) in &c.set_columns {
-                validate_ident(col_name, "command.set_columns")?;
-                if expr.trim().is_empty() {
-                    return Err(FormaError::Validation(format!(
-                        "command `{name}` set_columns `{col_name}` must have a non-empty SQL expression"
-                    )));
-                }
-                if !entity
-                    .columns
-                    .iter()
-                    .any(|col| col.name == *col_name && col.generated_virtual.is_none())
-                {
-                    return Err(FormaError::Validation(format!(
-                        "command `{name}` set_columns `{col_name}` does not map to a writable column on entity `{}`",
-                        c.entity
-                    )));
-                }
-            }
+            validate_command_set_columns(name, c, entity)?;
             validate_generic_command(name, c, entity)?;
         }
+        Ok(())
+    }
 
+    fn validate_events_and_policies(&self) -> Result<(), FormaError> {
         for (name, ev) in &self.events {
             validate_ident(name, "event")?;
             validate_mcp_tier(&ev.mcp_tier, name)?;
@@ -610,12 +578,10 @@ impl FormaIR {
                 )));
             }
         }
-
         for (name, p) in &self.policies {
             validate_ident(name, "policy")?;
             validate_mcp_tier(&p.mcp_tier, name)?;
         }
-
         Ok(())
     }
 
@@ -645,6 +611,97 @@ fn merge_unique<V>(
         if target.insert(k.clone(), v).is_some() {
             return Err(FormaError::Validation(format!(
                 "duplicate {kind} definition `{k}` across model files"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_entity_columns(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
+    for col in &entity.columns {
+        validate_ident(&col.name, "column")?;
+        if col.nullable {
+            return Err(FormaError::Validation(format!(
+                "Axiom A3 forbids nullable column `{name}.{}`",
+                col.name
+            )));
+        }
+        let _ = col.resolved_pg_type()?;
+        if let Some(pg_type) = &col.pg_type {
+            validate_pg_type(pg_type, &format!("entity.{name}.{}.pg_type", col.name))?;
+        }
+        if let Some(domain_ref) = &col.domain {
+            validate_domain_ref(domain_ref, &format!("entity.{name}.{}.domain", col.name))?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_entity_temporal_key(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
+    let Some(tk) = &entity.temporal_key else {
+        return Ok(());
+    };
+    if tk.key_columns.is_empty() {
+        return Err(FormaError::Validation(format!(
+            "entity `{name}` temporal_key requires at least one key column"
+        )));
+    }
+    for kcol in &tk.key_columns {
+        validate_ident(kcol, "temporal_key.key_columns")?;
+    }
+    validate_ident(&tk.range_column, "temporal_key.range_column")
+}
+
+fn validate_entity_sidecars(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
+    for sc in &entity.sidecars {
+        validate_ident(&sc.attribute, "sidecar.attribute")?;
+        validate_pg_type(
+            &sc.pg_type,
+            &format!("sidecar.{name}__{}.pg_type", sc.attribute),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_entity_ledger(entity: &EntityDef) -> Result<(), FormaError> {
+    let Some(ledger) = &entity.ledger else {
+        return Ok(());
+    };
+    validate_ident(&ledger.table_name, "ledger.table_name")?;
+    if ledger.partitions.is_empty() {
+        return Err(FormaError::Validation(format!(
+            "ledger `{}` must declare at least one initial partition",
+            ledger.table_name
+        )));
+    }
+    for part in &ledger.partitions {
+        validate_partition_suffix(&part.suffix)?;
+        validate_partition_bound(&part.from, "partition.from")?;
+        validate_partition_bound(&part.to, "partition.to")?;
+    }
+    Ok(())
+}
+
+fn validate_command_set_columns(
+    name: &str,
+    c: &CommandDef,
+    entity: &EntityDef,
+) -> Result<(), FormaError> {
+    for (col_name, expr) in &c.set_columns {
+        validate_ident(col_name, "command.set_columns")?;
+        if expr.trim().is_empty() {
+            return Err(FormaError::Validation(format!(
+                "command `{name}` set_columns `{col_name}` must have a non-empty SQL expression"
+            )));
+        }
+        if !entity
+            .columns
+            .iter()
+            .any(|col| col.name == *col_name && col.generated_virtual.is_none())
+        {
+            return Err(FormaError::Validation(format!(
+                "command `{name}` set_columns `{col_name}` does not map to a writable column on entity `{}`",
+                c.entity
             )));
         }
     }
