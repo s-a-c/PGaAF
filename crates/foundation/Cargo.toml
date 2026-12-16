@@ -4,13 +4,19 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+http-client = ["dep:reqwest", "dep:uuid", "tokio/rt"]
+
 [dependencies]
 async-trait = "0.1"
 futures-util = "0.3"
 pgaaf-core-axioms = { path = "../core-axioms" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls-native-roots"], optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "sync", "time"] }
+uuid = { version = "1", features = ["v7"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

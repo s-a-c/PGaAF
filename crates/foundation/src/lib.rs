@@ -1,5 +1,14 @@
 #![forbid(unsafe_code)]
 
+pub mod gateway_client;
+
+#[cfg(feature = "http-client")]
+pub use gateway_client::GatewayHttpClient;
+pub use gateway_client::{
+    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, HttpError, RawQueryResult, SseLineParser,
+    SseMessage,
+};
+
 use async_trait::async_trait;
 use futures_util::Stream;
 pub use pgaaf_core_axioms::{
@@ -197,6 +206,16 @@ fn split_top_level_commas(input: &str) -> Vec<&str> {
 /// into `(name, sql_type)` pairs, stripping `p_` prefixes and `DEFAULT` clauses while
 /// skipping `p_idempotency_key` / `idempotency_key`. Splits only on top-level commas.
 pub fn parse_operation_args(args: &str) -> Vec<CommandArgSpec> {
+    parse_operation_args_with_options(args, true)
+}
+
+/// Parses a `DiscoveredOperation::args` signature (with or without outer parentheses)
+/// into `(name, sql_type)` pairs, stripping `p_` prefixes and `DEFAULT` clauses.
+/// When `exclude_idempotency_key` is `true`, `p_idempotency_key` / `idempotency_key` are omitted.
+pub fn parse_operation_args_with_options(
+    args: &str,
+    exclude_idempotency_key: bool,
+) -> Vec<CommandArgSpec> {
     let trimmed_outer = args.trim();
     let inner = trimmed_outer.strip_prefix('(').unwrap_or(trimmed_outer);
     let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
@@ -212,7 +231,10 @@ pub fn parse_operation_args(args: &str) -> Vec<CommandArgSpec> {
         }
         let mut parts = trimmed.splitn(2, char::is_whitespace);
         let raw_name = parts.next().unwrap_or_default().trim();
-        if raw_name.is_empty() || raw_name == "p_idempotency_key" || raw_name == "idempotency_key" {
+        if raw_name.is_empty()
+            || (exclude_idempotency_key
+                && (raw_name == "p_idempotency_key" || raw_name == "idempotency_key"))
+        {
             continue;
         }
         let name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
@@ -873,6 +895,47 @@ mod tests {
         assert!(stream.next().await.is_none());
     }
 
+    #[tokio::test]
+    async fn coalesce_event_stream_ignores_non_increasing_epoch_and_other_principals() {
+        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(8);
+        let (evict_tx, evict_rx) = tokio::sync::broadcast::channel(8);
+        let principal = PrincipalId(Uuid::from_u128(10));
+        let other_principal = PrincipalId(Uuid::from_u128(11));
+
+        let mut stream = Box::pin(coalesce_event_stream(
+            principal,
+            5,
+            ev_rx,
+            evict_rx,
+            Duration::from_millis(20),
+        ));
+
+        // Same or lower epoch for this principal, and higher epoch for a different principal,
+        // must NOT evict the stream.
+        let _ = evict_tx.send((principal, 5));
+        let _ = evict_tx.send((principal, 4));
+        let _ = evict_tx.send((other_principal, 99));
+        let _ = ev_tx.send(EventNotification {
+            channel: "desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id: TenantId(Uuid::from_u128(1)),
+            app_instance_id: AppInstanceId(Uuid::from_u128(2)),
+            payload: json!({ "ok": true }),
+            causal_token: None,
+        });
+
+        let first = stream.next().await.expect("delta should arrive");
+        assert!(matches!(first, CoalescedEvent::Delta(ref batch) if batch.len() == 1));
+
+        // Strictly higher epoch for this principal immediately revokes and closes the stream.
+        let _ = evict_tx.send((principal, 6));
+        assert_eq!(
+            stream.next().await,
+            Some(CoalescedEvent::Revoked { policy_epoch: 6 })
+        );
+        assert!(stream.next().await.is_none());
+    }
+
     #[test]
     fn default_list_query_prefers_zero_arg_non_resource_over_alphabetically_earlier_param_query() {
         let make_op = |contract_id: &str, args: &str, is_resource: bool| DiscoveredOperation {
@@ -1039,6 +1102,14 @@ mod tests {
                 },
             ]
         );
+
+        let with_idem = parse_operation_args_with_options(
+            "(p_idempotency_key text, p_sku text, p_stock integer DEFAULT 2)",
+            false,
+        );
+        assert_eq!(with_idem.len(), 3);
+        assert_eq!(with_idem[0].name, "idempotency_key");
+        assert_eq!(with_idem[0].sql_type, "text");
 
         let mod_args = parse_operation_args(
             "(p_price numeric(12,2), p_label character varying (160))",

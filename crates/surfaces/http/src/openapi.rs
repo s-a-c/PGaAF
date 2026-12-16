@@ -1,4 +1,6 @@
-use pgaaf_foundation::{DiscoveredOperation, DiscoveryEnvelope};
+use pgaaf_foundation::{
+    DiscoveredOperation, DiscoveryEnvelope, parse_operation_args_with_options,
+};
 use serde_json::{Map, Value, json};
 
 /// Converts a PostgreSQL `pg_get_function_identity_arguments` string into a JSON Schema object.
@@ -7,24 +9,10 @@ pub fn parse_pg_args_to_json_schema(args: &str, exclude_idempotency_key: bool) -
     let mut properties = Map::new();
     let mut required = Vec::new();
 
-    for raw_arg in args.split(',') {
-        let trimmed = raw_arg.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.splitn(2, char::is_whitespace);
-        let raw_name = parts.next().unwrap_or_default().trim();
-        let raw_type = parts.next().unwrap_or("text").trim().to_ascii_lowercase();
-        if raw_name.is_empty() {
-            continue;
-        }
-        if exclude_idempotency_key && raw_name == "p_idempotency_key" {
-            continue;
-        }
-        let field_name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
-        let schema = pg_type_to_json_schema(&raw_type);
-        properties.insert(field_name.clone(), schema);
-        required.push(Value::String(field_name));
+    for spec in parse_operation_args_with_options(args, exclude_idempotency_key) {
+        let schema = pg_type_to_json_schema(&spec.sql_type);
+        properties.insert(spec.name.clone(), schema);
+        required.push(Value::String(spec.name));
     }
 
     json!({
@@ -36,8 +24,13 @@ pub fn parse_pg_args_to_json_schema(args: &str, exclude_idempotency_key: bool) -
 }
 
 fn pg_type_to_json_schema(pg_type: &str) -> Value {
-    match pg_type {
+    let base = pg_type
+        .split_once('(')
+        .map(|(b, _)| b.trim())
+        .unwrap_or(pg_type.trim());
+    match base {
         "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => json!({"type": "integer"}),
+        "numeric" | "real" | "double precision" | "float4" | "float8" => json!({"type": "number"}),
         "boolean" | "bool" => json!({"type": "boolean"}),
         "uuid" => json!({"type": "string", "format": "uuid"}),
         "jsonb" | "json" => json!({"type": "object"}),
@@ -273,5 +266,34 @@ fn add_operation_paths(paths: &mut Map<String, Value>, op: &DiscoveredOperation)
             );
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_pg_args_to_json_schema;
+    use serde_json::json;
+
+    #[test]
+    fn parse_pg_args_handles_modifiers_defaults_and_idempotency_flag() {
+        let args = "(p_idempotency_key text, p_price numeric(12,2) DEFAULT 0, p_item_id uuid)";
+        let excluded = parse_pg_args_to_json_schema(args, true);
+        assert_eq!(excluded["required"], json!(["price", "item_id"]));
+        assert_eq!(excluded["properties"]["price"], json!({"type": "number"}));
+        assert_eq!(
+            excluded["properties"]["item_id"],
+            json!({"type": "string", "format": "uuid"})
+        );
+        assert!(excluded["properties"].get("idempotency_key").is_none());
+
+        let included = parse_pg_args_to_json_schema(args, false);
+        assert_eq!(
+            included["required"],
+            json!(["idempotency_key", "price", "item_id"])
+        );
+        assert_eq!(
+            included["properties"]["idempotency_key"],
+            json!({"type": "string"})
+        );
     }
 }

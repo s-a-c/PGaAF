@@ -4,7 +4,7 @@ use pgaaf_foundation::{AppInstanceId, CausalToken, IdempotencyKey, PrincipalId, 
 use pgaaf_foundation::{
     AuthContext, CommandRequest, DiscoveredOperation, ProblemDetails, QueryRequest, SurfaceBackend,
     SurfaceEnvelope, SurfaceError, estimate_mcp_tokens, format_causal_token_header,
-    parse_causal_token_header,
+    parse_causal_token_header, parse_operation_args_with_options,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -1119,26 +1119,21 @@ fn iso_utc_now() -> String {
 fn operation_to_mcp_tool(op: &DiscoveredOperation) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    for raw_arg in op.args.split(',') {
-        let trimmed = raw_arg.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.splitn(2, char::is_whitespace);
-        let raw_name = parts.next().unwrap_or_default().trim();
-        let raw_type = parts.next().unwrap_or("text").trim().to_ascii_lowercase();
-        if raw_name.is_empty() {
-            continue;
-        }
-        let field_name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
-        let ty = match raw_type.as_str() {
+    for spec in parse_operation_args_with_options(&op.args, false) {
+        let base_type = spec
+            .sql_type
+            .split_once('(')
+            .map(|(b, _)| b.trim())
+            .unwrap_or(spec.sql_type.as_str());
+        let ty = match base_type {
             "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => "integer",
+            "numeric" | "real" | "double precision" | "float4" | "float8" => "number",
             "boolean" | "bool" => "boolean",
             _ => "string",
         };
-        properties.insert(field_name.clone(), json!({ "type": ty }));
-        if raw_name != "p_idempotency_key" {
-            required.push(Value::String(field_name));
+        properties.insert(spec.name.clone(), json!({ "type": ty }));
+        if spec.name != "idempotency_key" {
+            required.push(Value::String(spec.name));
         }
     }
 
