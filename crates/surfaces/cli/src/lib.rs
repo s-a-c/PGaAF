@@ -6,7 +6,8 @@ use clap::{Arg, ArgMatches, Command};
 use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{
     DiscoveredOperation, DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope,
-    format_causal_token_header, parse_causal_token_header,
+    coerce_sql_arg_value, format_causal_token_header, parse_causal_token_header,
+    parse_operation_args,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -327,21 +328,13 @@ pub struct DynamicInvocation {
 }
 
 fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
-    let mut specs = Vec::new();
-    for raw_arg in op.args.split(',') {
-        let trimmed = raw_arg.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let raw_name = trimmed.split_whitespace().next().unwrap_or_default();
-        if raw_name.is_empty() || raw_name == "p_idempotency_key" {
-            continue;
-        }
-        let param_name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
-        let flag = param_name.replace('_', "-");
-        specs.push((param_name, flag));
-    }
-    specs
+    parse_operation_args(&op.args)
+        .into_iter()
+        .map(|spec| {
+            let flag = spec.name.replace('_', "-");
+            (spec.name, flag)
+        })
+        .collect()
 }
 
 /// Augments an existing `clap::Command` with nested `<schema> <proc>` subcommands from `DiscoveryEnvelope`.
@@ -418,28 +411,13 @@ pub fn build_dynamic_cli(envelope: &DiscoveryEnvelope) -> Command {
 /// String-like SQL types (`text`, `varchar`, `uuid`, domains, ranges) stay JSON strings so numeric
 /// titles like `"12345"` are never coerced into JSON numbers.
 pub fn coerce_arg_value(op: Option<&DiscoveredOperation>, key: &str, raw: &str) -> Value {
-    if let Some(op) = op {
-        for raw_arg in op.args.split(',') {
-            let trimmed = raw_arg.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let mut parts = trimmed.splitn(2, char::is_whitespace);
-            let raw_name = parts.next().unwrap_or_default().trim();
-            let param_name = raw_name.strip_prefix("p_").unwrap_or(raw_name);
-            if param_name == key {
-                let sql_type = parts.next().unwrap_or("text").trim().to_ascii_lowercase();
-                return match sql_type.as_str() {
-                    "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
-                    | "numeric" | "real" | "double precision" | "float4" | "float8"
-                    | "boolean" | "bool" | "json" | "jsonb" => {
-                        serde_json::from_str::<Value>(raw)
-                            .unwrap_or_else(|_| Value::String(raw.to_string()))
-                    }
-                    _ => Value::String(raw.to_string()),
-                };
-            }
-        }
+    if let Some(op) = op
+        && let Some(spec) = parse_operation_args(&op.args)
+            .into_iter()
+            .find(|s| s.name == key)
+    {
+        return coerce_sql_arg_value(raw, &spec.sql_type)
+            .unwrap_or_else(|_| Value::String(raw.to_string()));
     }
     serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
 }
@@ -714,6 +692,26 @@ mod tests {
         let op = &env.operations[0];
         assert_eq!(coerce_arg_value(Some(op), "title", "12345"), json!("12345"));
         assert_eq!(coerce_arg_value(Some(op), "priority", "2"), json!(2));
+
+        // Parenthesized SQL types and DEFAULT clauses delegate cleanly via pgaaf-foundation
+        let mut op_with_mod = op.clone();
+        op_with_mod.args =
+            "p_idempotency_key text, p_price numeric(12,2) DEFAULT 0.00, p_active boolean".to_string();
+        assert_eq!(
+            operation_arg_specs(&op_with_mod),
+            vec![
+                ("price".to_string(), "price".to_string()),
+                ("active".to_string(), "active".to_string()),
+            ]
+        );
+        assert_eq!(
+            coerce_arg_value(Some(&op_with_mod), "price", "19.95"),
+            json!(19.95)
+        );
+        assert_eq!(
+            coerce_arg_value(Some(&op_with_mod), "active", "on"),
+            json!(true)
+        );
 
         let table = render_output(
             &json!([{"title": "Hello", "priority": 2}]),

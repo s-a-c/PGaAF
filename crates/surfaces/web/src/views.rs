@@ -1,18 +1,24 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
-use pgaaf_foundation::CausalToken;
-use pgaaf_foundation::{DiscoveredOperation, DiscoveryEnvelope, format_causal_token_header};
+use pgaaf_foundation::{
+    CausalToken, DiscoveredOperation, DiscoveryEnvelope, FormaPreviewRequest, FormaPreviewResult,
+    format_causal_token_header, json_to_generic_table, parse_operation_args,
+};
 use serde_json::Value;
-use std::collections::BTreeSet;
 
 /// Hard CI byte cap for the inline `<script type="module">` block (`0513` §2.2, §5).
 pub const INLINE_SCRIPT_MAX_BYTES: usize = 2_048;
 
-/// Minimal inline SSE fragment swapper + conditional invokers polyfill (~680 UTF-8 bytes).
+/// Minimal inline SSE fragment swapper + conditional invokers polyfill + Atelier preview intercept.
 pub const INLINE_JS: &str = r#"if(!('commandForElement' in HTMLButtonElement.prototype)){import('https://esm.run/invokers-polyfill');}
-const es=new EventSource('/web/events');
-es.addEventListener('board',e=>{const el=document.getElementById('board-region');if(el)el.innerHTML=e.data;});
-es.addEventListener('state',e=>{const el=document.getElementById('state-strip');if(el)el.innerHTML=e.data;});
-es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});"#;
+const schema=encodeURIComponent(document.body.dataset.schema||'desk');
+const es=new EventSource('/web/events?schema='+schema);
+const swap=(id,e)=>{const el=document.getElementById(id);if(el)el.innerHTML=e.data;};
+es.addEventListener('board',e=>swap('board-region',e));
+es.addEventListener('app',e=>swap('app-region',e));
+es.addEventListener('state',e=>swap('state-strip',e));
+es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});
+const f=document.getElementById('atelier-preview-form'),r=document.getElementById('atelier-preview-result');
+if(f&&r){let s=0;f.addEventListener('input',()=>{s++;r.textContent='';});f.addEventListener('submit',e=>{e.preventDefault();const n=++s;fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Requested-With':'fetch'}}).then(x=>x.text().then(t=>{if(n!==s)return;if(x.ok)r.innerHTML=t;else r.textContent=t;})).catch(()=>{if(n===s)f.submit();});});}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkItemRow {
@@ -71,7 +77,7 @@ impl WorkItemRow {
 
 pub fn render_state_strip(
     envelope: &DiscoveryEnvelope,
-    items: &[WorkItemRow],
+    row_count: usize,
     causal_token: Option<CausalToken>,
     last_event: &str,
 ) -> Markup {
@@ -86,7 +92,7 @@ pub fn render_state_strip(
             span class="pill" { "schema: " (envelope.schema_version) }
             span class="pill accent" { "Causal Token: " (token_str) }
             span class="pill" { "policy_epoch: " (envelope.policy_epoch) }
-            span class="pill" { "items: " (items.len()) }
+            span class="pill" { "items: " (row_count) }
             span class="pill muted" { "inline JS: " (js_bytes) " B · 0 bundler" }
             span class="last-event" { (last_event) }
         }
@@ -149,6 +155,39 @@ pub fn render_revoked_fragment(policy_epoch: i64) -> Markup {
     }
 }
 
+pub fn render_session_lost_fragment(reason: &str) -> Markup {
+    html! {
+        "Session unauthorized or forbidden: " (reason) ". Reload or re-authenticate."
+    }
+}
+
+pub fn render_atelier_preview_fragment(res: &FormaPreviewResult) -> Markup {
+    let sha = res.forma_ir_sha256.as_deref().unwrap_or("-");
+    html! {
+        div class="preview-summary" {
+            @if res.valid {
+                span class="badge ok" { "valid" }
+            } @else {
+                span class="badge danger" { "invalid" }
+            }
+            " forma_ir_sha256: " code { (sha) }
+            " · compiled_sql_units: " code { (res.compiled_sql_units) }
+        }
+        @if res.valid {
+            p class="sub" {
+                "Register this revision: copy forma_ir_sha256 into the atelier.register_revision dialog."
+            }
+        }
+        @if !res.diagnostics.is_empty() {
+            ul class="preview-diagnostics" {
+                @for diag in &res.diagnostics {
+                    li { (diag) }
+                }
+            }
+        }
+    }
+}
+
 pub fn render_variant_a_page(
     envelope: &DiscoveryEnvelope,
     items: &[WorkItemRow],
@@ -169,7 +208,7 @@ pub fn render_variant_a_page(
                 title { "PGaAF v3 · LedgerDesk (Wave 2 Hypermedia)" }
                 style { (PreEscaped(CSS)) }
             }
-            body {
+            body data-schema="desk" {
                 header class="topbar" {
                     div class="brand" {
                         h1 { "PGaAF v3 · LedgerDesk" }
@@ -187,7 +226,7 @@ pub fn render_variant_a_page(
                 (render_schema_switcher(envelope, "desk"))
 
                 div id="state-strip" {
-                    (render_state_strip(envelope, items, causal_token, "Connected — live 50ms coalesced SSE"))
+                    (render_state_strip(envelope, items.len(), causal_token, "Connected — live 50ms coalesced SSE"))
                 }
 
                 main id="board-region" {
@@ -232,70 +271,9 @@ pub fn render_variant_a_page(
     }
 }
 
-/// Parsed SQL parameter metadata extracted from `DiscoveredOperation::args`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CommandArgSpec {
-    pub name: String,
-    pub sql_type: String,
-}
-
-/// Parses a `DiscoveredOperation::args` signature (with or without outer parentheses)
-/// into `(param_name, sql_type)` pairs, stripping `p_` prefixes and skipping `idempotency_key`.
-pub fn parse_operation_args(args: &str) -> Vec<CommandArgSpec> {
-    let inner = args
-        .trim()
-        .strip_prefix('(')
-        .unwrap_or(args.trim());
-    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
-    if inner.is_empty() {
-        return Vec::new();
-    }
-
-    let mut specs = Vec::new();
-    for raw_arg in inner.split(',') {
-        let trimmed = raw_arg.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.splitn(2, char::is_whitespace);
-        let raw_name = parts.next().unwrap_or_default().trim();
-        if raw_name.is_empty() || raw_name == "p_idempotency_key" || raw_name == "idempotency_key" {
-            continue;
-        }
-        let name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
-        let raw_type = parts.next().unwrap_or("text").trim();
-        let sql_type = raw_type
-            .split_once(" DEFAULT ")
-            .or_else(|| raw_type.split_once(" default "))
-            .map(|(ty, _)| ty.trim())
-            .unwrap_or(raw_type)
-            .to_ascii_lowercase();
-        specs.push(CommandArgSpec {
-            name,
-            sql_type: if sql_type.is_empty() {
-                "text".to_string()
-            } else {
-                sql_type
-            },
-        });
-    }
-    specs
-}
-
-/// Returns the sorted list of unique schemas discovered in `envelope`.
-pub fn discovered_schemas(envelope: &DiscoveryEnvelope) -> Vec<String> {
-    let set: BTreeSet<String> = envelope
-        .operations
-        .iter()
-        .map(|op| op.schema.clone())
-        .filter(|s| !s.is_empty())
-        .collect();
-    set.into_iter().collect()
-}
-
 /// Renders a schema-switcher navigation bar when more than one schema is discovered.
 pub fn render_schema_switcher(envelope: &DiscoveryEnvelope, active_schema: &str) -> Markup {
-    let schemas = discovered_schemas(envelope);
+    let schemas = envelope.discovered_schemas();
     if schemas.len() <= 1 {
         return html! {};
     }
@@ -320,54 +298,6 @@ pub fn render_schema_switcher(envelope: &DiscoveryEnvelope, active_schema: &str)
     }
 }
 
-fn extract_dynamic_rows(payload: &Value) -> (Vec<String>, Vec<Vec<String>>) {
-    let items = match payload {
-        Value::Array(arr) => arr.as_slice(),
-        Value::Object(map) => map
-            .get("items")
-            .or_else(|| map.get("rows"))
-            .and_then(Value::as_array)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]),
-        _ => &[],
-    };
-
-    let mut columns: Vec<String> = Vec::new();
-    for item in items {
-        if let Some(obj) = item.as_object() {
-            for key in obj.keys() {
-                if !columns.iter().any(|c| c == key) {
-                    columns.push(key.clone());
-                }
-            }
-        }
-    }
-
-    let rows = items
-        .iter()
-        .filter_map(|item| {
-            let obj = item.as_object()?;
-            let cells = columns
-                .iter()
-                .map(|col| format_json_cell(obj.get(col)))
-                .collect();
-            Some(cells)
-        })
-        .collect();
-
-    (columns, rows)
-}
-
-fn format_json_cell(val: Option<&Value>) -> String {
-    match val {
-        None | Some(Value::Null) => "-".to_string(),
-        Some(Value::String(s)) => s.clone(),
-        Some(Value::Bool(b)) => b.to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        Some(other) => other.to_string(),
-    }
-}
-
 fn is_integer_sql_type(sql_type: &str) -> bool {
     matches!(
         sql_type,
@@ -379,6 +309,88 @@ fn is_boolean_sql_type(sql_type: &str) -> bool {
     matches!(sql_type, "boolean" | "bool")
 }
 
+fn sorted_schema_commands<'a>(
+    envelope: &'a DiscoveryEnvelope,
+    schema: &str,
+) -> Vec<&'a DiscoveredOperation> {
+    let mut commands: Vec<&DiscoveredOperation> = envelope
+        .operations
+        .iter()
+        .filter(|op| op.schema == schema && op.primitive == "command")
+        .collect();
+    commands.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
+    commands
+}
+
+fn render_app_region_inner(
+    envelope: &DiscoveryEnvelope,
+    schema: &str,
+    list_contract_id: Option<&str>,
+    payload: &Value,
+    query_error: Option<&str>,
+) -> Markup {
+    let (columns, rows) = json_to_generic_table(payload);
+    let commands = sorted_schema_commands(envelope, schema);
+
+    html! {
+        section class="table-panel" aria-label=(format!("{schema} Records")) {
+            div class="panel-head" {
+                h2 {
+                    (schema)
+                    @if let Some(cid) = list_contract_id {
+                        " · " code { (cid) }
+                    }
+                }
+                div class="actions" {
+                    @for (idx, op) in commands.iter().enumerate() {
+                        @let modal_id = format!("cmd-modal-{idx}");
+                        button type="button" class="btn primary" commandfor=(modal_id) command="show-modal" {
+                            "+ " (op.proc)
+                        }
+                    }
+                }
+            }
+            @if let Some(err_msg) = query_error {
+                div class="error-banner" role="alert" {
+                    strong { "Query unavailable: " }
+                    (err_msg)
+                }
+            } @else if rows.is_empty() {
+                p class="empty-state" { "No records yet. Use one of the discovered commands above." }
+            } @else {
+                table {
+                    thead {
+                        tr {
+                            @for col in &columns {
+                                th { (col) }
+                            }
+                        }
+                    }
+                    tbody {
+                        @for row in &rows {
+                            tr {
+                                @for cell in row {
+                                    td { (cell) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Renders only the inner `<section class="table-panel">` swapped into `#app-region` by `event: app`.
+pub fn render_app_region(
+    envelope: &DiscoveryEnvelope,
+    schema: &str,
+    list_contract_id: &str,
+    payload: &Value,
+) -> Markup {
+    render_app_region_inner(envelope, schema, Some(list_contract_id), payload, None)
+}
+
 /// Renders a generic Variant A page for any discovered application schema (`/web/apps/{schema}`).
 pub fn render_generic_app_page(
     envelope: &DiscoveryEnvelope,
@@ -386,21 +398,20 @@ pub fn render_generic_app_page(
     list_contract_id: Option<&str>,
     payload: &Value,
     causal_token: Option<CausalToken>,
+    query_error: Option<&str>,
+    preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
 ) -> Markup {
     let token_str = causal_token
         .map(format_causal_token_header)
         .unwrap_or_else(|| "none".to_string());
     let surface_json = serde_json::to_string_pretty(envelope).unwrap_or_default();
-    let (columns, rows) = extract_dynamic_rows(payload);
-
-    let mut commands: Vec<&DiscoveredOperation> = envelope
-        .operations
-        .iter()
-        .filter(|op| op.schema == schema && op.primitive == "command")
-        .collect();
-    commands.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
-
-    let js_bytes = INLINE_JS.len();
+    let (_, rows) = json_to_generic_table(payload);
+    let commands = sorted_schema_commands(envelope, schema);
+    let show_atelier_preview = schema == "atelier"
+        && envelope
+            .operations
+            .iter()
+            .any(|op| op.contract_id == "atelier.list_projects");
 
     html! {
         (DOCTYPE)
@@ -412,7 +423,7 @@ pub fn render_generic_app_page(
                 title { "PGaAF v3 · " (schema) " (Wave 4 Hypermedia)" }
                 style { (PreEscaped(CSS)) }
             }
-            body {
+            body data-schema=(schema) {
                 header class="topbar" {
                     div class="brand" {
                         h1 { "PGaAF v3 · " (schema) }
@@ -430,55 +441,38 @@ pub fn render_generic_app_page(
                 (render_schema_switcher(envelope, schema))
 
                 div id="state-strip" {
-                    div class="state-strip" {
-                        span class="pill ok" { "PGaAF v3 · Variant A" }
-                        span class="pill" { "app: " (schema) }
-                        span class="pill" { "schema: " (envelope.schema_version) }
-                        span class="pill accent" { "Causal Token: " (token_str) }
-                        span class="pill" { "policy_epoch: " (envelope.policy_epoch) }
-                        span class="pill" { "rows: " (rows.len()) }
-                        span class="pill muted" { "inline JS: " (js_bytes) " B · 0 bundler" }
-                    }
+                    (render_state_strip(envelope, rows.len(), causal_token, "Connected — live 50ms coalesced SSE"))
                 }
 
                 main id="app-region" {
-                    section class="table-panel" aria-label=(format!("{schema} Records")) {
-                        div class="panel-head" {
-                            h2 {
-                                (schema)
-                                @if let Some(cid) = list_contract_id {
-                                    " · " code { (cid) }
-                                }
+                    (render_app_region_inner(envelope, schema, list_contract_id, payload, query_error))
+                }
+
+                @if show_atelier_preview {
+                    section class="preview-panel" aria-label="Atelier TOML Preview" {
+                        h2 { "Atelier TOML Preview & 3VL Lint" }
+                        form id="atelier-preview-form" method="post" action="/web/apps/atelier/preview" class="modal-form" {
+                            label for="preview-manifest-toml" { "manifest_toml" }
+                            textarea id="preview-manifest-toml" name="manifest_toml" rows="8" required {
+                                (preview.map(|(req, _)| req.manifest_toml.as_str()).unwrap_or(""))
                             }
-                            div class="actions" {
-                                @for (idx, op) in commands.iter().enumerate() {
-                                    @let modal_id = format!("cmd-modal-{idx}");
-                                    button type="button" class="btn primary" commandfor=(modal_id) command="show-modal" {
-                                        "+ " (op.proc)
-                                    }
-                                }
+
+                            label for="preview-models-toml" { "models_toml" }
+                            textarea id="preview-models-toml" name="models_toml" rows="8" required {
+                                (preview.map(|(req, _)| req.models_toml.as_str()).unwrap_or(""))
+                            }
+
+                            label for="preview-expected-sha256" { "expected_sha256 (optional)" }
+                            input id="preview-expected-sha256" name="expected_sha256" type="text"
+                                  value=(preview.map(|(req, _)| req.expected_sha256.as_str()).unwrap_or(""));
+
+                            div class="modal-actions" {
+                                button type="submit" class="btn primary" { "Preview & 3VL Lint" }
                             }
                         }
-                        @if rows.is_empty() {
-                            p class="empty-state" { "No records yet. Use one of the discovered commands above." }
-                        } @else {
-                            table {
-                                thead {
-                                    tr {
-                                        @for col in &columns {
-                                            th { (col) }
-                                        }
-                                    }
-                                }
-                                tbody {
-                                    @for row in &rows {
-                                        tr {
-                                            @for cell in row {
-                                                td { (cell) }
-                                            }
-                                        }
-                                    }
-                                }
+                        div id="atelier-preview-result" class="preview-result" {
+                            @if let Some((_, res)) = preview {
+                                (render_atelier_preview_fragment(res))
                             }
                         }
                     }
@@ -507,8 +501,21 @@ pub fn render_generic_app_page(
                         form method="post" action=(action_url) class="modal-form" {
                             @for arg in &arg_specs {
                                 @let input_id = format!("cmd-{idx}-{}", arg.name);
+                                @let prefill = if op.contract_id == "atelier.register_revision" {
+                                    preview.and_then(|(req, _)| match arg.name.as_str() {
+                                        "manifest_toml" => Some(req.manifest_toml.as_str()),
+                                        "models_toml" => Some(req.models_toml.as_str()),
+                                        _ => None,
+                                    })
+                                } else {
+                                    None
+                                };
                                 label for=(input_id) { (arg.name) " (" (arg.sql_type) ")" }
-                                @if is_boolean_sql_type(&arg.sql_type) {
+                                @if arg.name.ends_with("_toml") {
+                                    textarea id=(input_id) name=(arg.name) rows="8" required {
+                                        (prefill.unwrap_or(""))
+                                    }
+                                } @else if is_boolean_sql_type(&arg.sql_type) {
                                     select id=(input_id) name=(arg.name) {
                                         option value="false" { "false" }
                                         option value="true" { "true" }
@@ -607,7 +614,13 @@ th { color: var(--muted); font-size: .8rem; text-transform: uppercase; }
 .kv dt { color: var(--muted); }
 .modal-form { display: flex; flex-direction: column; gap: .5rem; margin-top: .75rem; }
 .auth-panel { max-width: 480px; margin: 3rem auto; padding: 1.5rem; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; }
-input[type="text"], input[type="number"], input[type="password"], select { padding: .5rem .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+input[type="text"], input[type="number"], input[type="password"], select, textarea { padding: .5rem .65rem; border-radius: 6px; border: 1px solid var(--border); background: var(--card); color: var(--text); font: inherit; }
+textarea { font-family: ui-monospace, monospace; font-size: .85rem; }
+.error-banner { margin: .75rem 0; padding: .75rem 1rem; border-radius: 8px; border: 1px solid var(--danger); background: var(--surface); color: var(--danger); }
+.preview-panel { margin-top: 1.5rem; padding: 1rem 1.25rem; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; }
+.preview-result { margin-top: .75rem; }
+.badge.ok { border-color: var(--ok); color: var(--ok); }
+.badge.danger { border-color: var(--danger); color: var(--danger); }
 input:user-invalid { border-color: var(--danger); }
 .error-msg { display: none; color: var(--danger); font-size: .85rem; }
 input:user-invalid + .error-msg { display: block; }

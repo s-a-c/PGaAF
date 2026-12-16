@@ -134,6 +134,9 @@ enum Commands {
         /// Custom work item title for --smoke mode
         #[arg(long)]
         title: Option<String>,
+        /// Initial application schema to open (e.g. desk, atelier)
+        #[arg(long)]
+        schema: Option<String>,
     },
     /// Rex terminal host integration (init.lua emission and OSC 7501/7577)
     Rex {
@@ -865,7 +868,11 @@ async fn async_main(
             while in_flight.join_next().await.is_some() {}
             ExitCode::SUCCESS
         }
-        DispatchTarget::Static(Commands::Tui { smoke, title }) => {
+        DispatchTarget::Static(Commands::Tui {
+            smoke,
+            title,
+            schema,
+        }) => {
             let initial_causal_token = match &globals.causal_token {
                 Some(raw) => match parse_causal_token_header(raw) {
                     Ok(tok) => Some(tok),
@@ -881,6 +888,7 @@ async fn async_main(
             let mut config = pgaaf_surface_tui::TuiConfig::new(base, bearer);
             config.initial_causal_token = initial_causal_token;
             config.smoke_title = title;
+            config.schema = schema;
 
             if smoke {
                 match pgaaf_surface_tui::run_smoke(config).await {
@@ -1322,6 +1330,20 @@ mod tests {
             DispatchTarget::Static(Commands::Config {
                 action: ConfigAction::Set { .. }
             })
+        ));
+    }
+
+    #[test]
+    fn cli_parses_tui_schema_flag() {
+        let parsed = Cli::try_parse_from(["pgaaf", "tui", "--schema", "atelier", "--smoke"])
+            .expect("parse tui --schema --smoke");
+        assert!(matches!(
+            parsed.command,
+            Commands::Tui {
+                smoke: true,
+                title: None,
+                schema: Some(ref s),
+            } if s == "atelier"
         ));
     }
 }

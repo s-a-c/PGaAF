@@ -1,12 +1,13 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_forma::{FormaManifest, sha256_hex};
-use pgaaf_strata::connect_checked;
+use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, sha256_hex};
 use pgaaf_strata::tokio_postgres;
+use pgaaf_strata::{SchemaHashError, connect_checked, verify_schema_hash};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use uuid::Uuid;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -24,6 +25,9 @@ async fn main() -> ExitCode {
 
     let result = match args.as_slice() {
         [a, b, rest @ ..] if a == "migrate" && b == "apply" => cmd_migrate_apply(rest).await,
+        [a, b, rest @ ..] if a == "migrate" && b == "apply-atelier" => {
+            cmd_migrate_apply_atelier(rest).await
+        }
         [a, b, rest @ ..] if a == "outbox" && b == "replay" => {
             cmd_outbox_op(rest, "outbox_operator_replay").await
         }
@@ -36,7 +40,7 @@ async fn main() -> ExitCode {
             cmd_idempotency_ensure_partitions(rest).await
         }
         _ => Err(
-            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
+            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
                 .to_string(),
         ),
     };
@@ -70,43 +74,165 @@ fn is_safe_ident(ident: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
-async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
-    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
-    let pkg_dir = PathBuf::from(flag_value(args, "--package").ok_or("missing --package")?);
-    let manifest_path = pkg_dir.join("manifest.json");
-    let manifest_src = fs::read_to_string(&manifest_path)
-        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
-    let manifest: FormaManifest = serde_json::from_str(&manifest_src)
-        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevisionSelector {
+    Revision(Uuid),
+    Channel(String),
+}
 
-    let mut units = manifest.sql_units.clone();
-    units.sort_by_key(|u| u.order);
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyAtelierArgs {
+    pub dsn: String,
+    pub atelier_dsn: String,
+    pub project: Uuid,
+    pub selector: RevisionSelector,
+}
 
-    let mut core_sql_units = Vec::new();
-    for unit in units
-        .iter()
-        .filter(|u| !u.path.starts_with("04_migrations/"))
-    {
-        let unit_path = pkg_dir.join(&unit.path);
-        let sql = fs::read_to_string(&unit_path)
-            .map_err(|e| format!("read {}: {e}", unit_path.display()))?;
-        let actual_sha = sha256_hex(sql.as_bytes());
-        if actual_sha != unit.sha256 {
-            return Err(format!(
-                "unit {} checksum mismatch: manifest={} actual={actual_sha}",
-                unit.path, unit.sha256
-            ));
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Occupancy {
+    AlreadyApplied,
+    Proceed,
+}
+
+fn parse_apply_atelier_args(args: &[String]) -> Result<ApplyAtelierArgs, String> {
+    let dsn = flag_value(args, "--dsn")
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("missing --dsn")?;
+    let atelier_dsn = flag_value(args, "--atelier-dsn")
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("missing --atelier-dsn")?;
+    let project_raw = flag_value(args, "--project").ok_or("missing --project")?;
+    let project = Uuid::parse_str(&project_raw)
+        .map_err(|e| format!("invalid --project UUID `{project_raw}`: {e}"))?;
+
+    let revision = flag_value(args, "--revision");
+    let channel = flag_value(args, "--channel");
+    let selector = match (revision, channel) {
+        (Some(_), Some(_)) => {
+            return Err("specify exactly one of --revision or --channel, not both".to_string());
         }
-        core_sql_units.push((unit.path.clone(), sql));
+        (None, None) => return Err("missing --revision or --channel".to_string()),
+        (Some(rev_raw), None) => {
+            let rev = Uuid::parse_str(&rev_raw)
+                .map_err(|e| format!("invalid --revision UUID `{rev_raw}`: {e}"))?;
+            RevisionSelector::Revision(rev)
+        }
+        (None, Some(ch)) => {
+            if ch.trim().is_empty() {
+                return Err("--channel must be non-empty".to_string());
+            }
+            RevisionSelector::Channel(ch)
+        }
+    };
+
+    Ok(ApplyAtelierArgs {
+        dsn,
+        atelier_dsn,
+        project,
+        selector,
+    })
+}
+
+fn compile_and_verify_atelier_revision(
+    manifest_toml: &str,
+    models_toml: &str,
+    expected_sha256: &str,
+) -> Result<FormaPackage, String> {
+    if expected_sha256.trim().is_empty() {
+        return Err("expected forma_ir_sha256 must be non-empty".to_string());
     }
 
-    let client = connect_checked(&dsn).await?;
-    client
-        .batch_execute("BEGIN;")
-        .await
-        .map_err(|e| format!("BEGIN failed: {e}"))?;
+    let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
+        .map_err(|e| format!("FormaIR load failed: {e}"))?;
+    let pkg = FormaPackage::compile_ir(&ir).map_err(|e| format!("FormaPackage compile failed: {e}"))?;
 
-    for (path, sql) in &core_sql_units {
+    if pkg.manifest.package_sha256 != expected_sha256 {
+        return Err(format!(
+            "forma_ir_sha256 mismatch: expected {expected_sha256}, compiled {}",
+            pkg.manifest.package_sha256
+        ));
+    }
+
+    let schema = pkg.manifest.schema.as_str();
+    if matches!(
+        schema,
+        "runtime" | "atelier" | "desk" | "public" | "migration_staging" | "information_schema"
+    ) || schema.starts_with("pg_")
+    {
+        return Err(format!("reserved target schema '{schema}'"));
+    }
+
+    if !is_safe_ident(schema) {
+        return Err(format!(
+            "invalid target schema '{schema}'; use lowercase ASCII snake_case"
+        ));
+    }
+
+    Ok(pkg)
+}
+
+fn pick_release_revision(revision_ids: &[Uuid], channel: &str) -> Result<Uuid, String> {
+    match revision_ids {
+        [] => Err(format!("no active release window on channel '{channel}'")),
+        [id] => Ok(*id),
+        many => Err(format!(
+            "ambiguous active release windows on channel '{channel}': {} match",
+            many.len()
+        )),
+    }
+}
+
+fn ensure_target_schema(project_target: Option<&str>, package_schema: &str) -> Result<(), String> {
+    match project_target {
+        None => Err("project has no target_schema".to_string()),
+        Some(t) if t != package_schema => Err(format!(
+            "project target_schema '{t}' does not match package schema '{package_schema}'"
+        )),
+        Some(_) => Ok(()),
+    }
+}
+
+fn occupancy_outcome(
+    result: Result<(), SchemaHashError>,
+    schema_exists: bool,
+) -> Result<Occupancy, String> {
+    match result {
+        Ok(()) => Ok(Occupancy::AlreadyApplied),
+        Err(SchemaHashError::HashMismatch { schema, actual, .. }) => Err(format!(
+            "schema '{schema}' is already deployed with package_sha256 {actual}; in-place upgrades are deferred to M8.1"
+        )),
+        Err(SchemaHashError::MissingMigration { .. }) if !schema_exists => Ok(Occupancy::Proceed),
+        Err(SchemaHashError::MissingMigration { schema }) => Err(format!(
+            "schema '{schema}' exists without a runtime.schema_migrations row"
+        )),
+        Err(SchemaHashError::QueryFailed(e)) => Err(e),
+    }
+}
+
+fn atelier_core_units(pkg: &FormaPackage) -> Result<Vec<(String, String)>, String> {
+    let mut units = pkg.sql_units.clone();
+    units.sort_by_key(|u| u.order);
+    let mut core = Vec::with_capacity(units.len());
+    for unit in units {
+        if unit.path.starts_with("04_migrations/") {
+            return Err(format!(
+                "apply-atelier does not deploy sidecar units: {}; sidecar packages are deferred to M8.1",
+                unit.path
+            ));
+        }
+        core.push((unit.path, unit.content));
+    }
+    Ok(core)
+}
+
+async fn apply_compiled_sql_units(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    package_sha256: &str,
+    forma_ir_version: &str,
+    core_sql_units: &[(String, String)],
+) -> Result<String, String> {
+    for (path, sql) in core_sql_units {
         if let Err(e) = client.batch_execute(sql).await {
             let _ = client.batch_execute("ROLLBACK;").await;
             return Err(format!("apply {path} failed: {e}"));
@@ -156,7 +282,7 @@ async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
              WHERE n.nspname IN ('runtime', $1)
                AND l.lanname = 'plpgsql'
                AND p.prorettype <> 'trigger'::regtype",
-            &[&manifest.schema],
+            &[&schema],
         )
         .await;
 
@@ -179,11 +305,7 @@ async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
             "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver)
              VALUES ($1, $2, $3)
              ON CONFLICT (package_sha256) DO NOTHING",
-            &[
-                &manifest.package_sha256,
-                &manifest.schema,
-                &manifest.forma_ir_version,
-            ],
+            &[&package_sha256, &schema, &forma_ir_version],
         )
         .await;
     if let Err(e) = rec {
@@ -197,9 +319,251 @@ async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
         .map_err(|e| format!("COMMIT failed: {e}"))?;
 
     Ok(format!(
-        "dba-ops migrate apply ok: schema={} sha256={} contracts={meta_cnt}",
-        manifest.schema, manifest.package_sha256
+        "dba-ops migrate apply ok: schema={schema} sha256={package_sha256} contracts={meta_cnt}"
     ))
+}
+
+async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let pkg_dir = PathBuf::from(flag_value(args, "--package").ok_or("missing --package")?);
+    let manifest_path = pkg_dir.join("manifest.json");
+    let manifest_src = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+    let manifest: FormaManifest = serde_json::from_str(&manifest_src)
+        .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+
+    let mut units = manifest.sql_units.clone();
+    units.sort_by_key(|u| u.order);
+
+    let mut core_sql_units = Vec::new();
+    for unit in units
+        .iter()
+        .filter(|u| !u.path.starts_with("04_migrations/"))
+    {
+        let unit_path = pkg_dir.join(&unit.path);
+        let sql = fs::read_to_string(&unit_path)
+            .map_err(|e| format!("read {}: {e}", unit_path.display()))?;
+        let actual_sha = sha256_hex(sql.as_bytes());
+        if actual_sha != unit.sha256 {
+            return Err(format!(
+                "unit {} checksum mismatch: manifest={} actual={actual_sha}",
+                unit.path, unit.sha256
+            ));
+        }
+        core_sql_units.push((unit.path.clone(), sql));
+    }
+
+    let client = connect_checked(&dsn).await?;
+    client
+        .batch_execute("BEGIN;")
+        .await
+        .map_err(|e| format!("BEGIN failed: {e}"))?;
+
+    apply_compiled_sql_units(
+        &client,
+        &manifest.schema,
+        &manifest.package_sha256,
+        &manifest.forma_ir_version,
+        &core_sql_units,
+    )
+    .await
+}
+
+async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
+    let parsed = parse_apply_atelier_args(args)?;
+
+    // 1. Connect to --atelier-dsn under SYSTEM_USER FORCE RLS (never SET LOCAL ROLE pgaaf_migration_owner).
+    let atelier_client = connect_checked(&parsed.atelier_dsn).await?;
+    let atelier_role_row = atelier_client
+        .query_one(
+            "SELECT NOT r.rolsuper
+                    AND NOT r.rolbypassrls
+                    AND NOT pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER'),
+                    NOT pg_catalog.pg_has_role(current_user, 'pgaaf_gateway_role', 'MEMBER')
+                    AND SYSTEM_USER IS NOT NULL
+             FROM pg_catalog.pg_roles r
+             WHERE r.rolname = current_user",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("atelier role privilege check failed: {e}"))?;
+    let atelier_role_ok: bool = atelier_role_row.get(0);
+    let direct_identity_ok: bool = atelier_role_row.get(1);
+    if !atelier_role_ok {
+        return Err(
+            "--atelier-dsn must be a non-superuser, non-bypassrls role that is not a member of pgaaf_migration_owner"
+                .to_string(),
+        );
+    }
+    if !direct_identity_ok {
+        return Err(
+            "--atelier-dsn must use a direct SYSTEM_USER-bound login role (not pgaaf_gateway_role)"
+                .to_string(),
+        );
+    }
+
+    // 2. Read project, optional active release window, and revision inside one REPEATABLE READ READ ONLY tx.
+    atelier_client
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;")
+        .await
+        .map_err(|e| format!("BEGIN READ ONLY on --atelier-dsn failed: {e}"))?;
+
+    let project_row = atelier_client
+        .query_opt(
+            "SELECT target_schema FROM atelier.get_project($1)",
+            &[&parsed.project],
+        )
+        .await
+        .map_err(|e| format!("query atelier.get_project failed: {e}"))?;
+    let Some(project_row) = project_row else {
+        let _ = atelier_client.batch_execute("ROLLBACK;").await;
+        return Err(format!(
+            "project {} not found or not visible under FORCE RLS; confirm that the --atelier-dsn SYSTEM_USER is bound in runtime.principal_bindings",
+            parsed.project
+        ));
+    };
+    let project_target_schema: Option<String> = project_row.get(0);
+
+    let revision_id = match &parsed.selector {
+        RevisionSelector::Revision(id) => *id,
+        RevisionSelector::Channel(ch) => {
+            let rows = atelier_client
+                .query(
+                    "SELECT rw.revision_id
+                     FROM atelier.list_releases() rw
+                     WHERE rw.project_id = $1
+                       AND rw.channel = $2
+                       AND rw.active_during @> pg_catalog.clock_timestamp()",
+                    &[&parsed.project, ch],
+                )
+                .await
+                .map_err(|e| format!("query atelier.list_releases failed: {e}"))?;
+            let ids: Vec<Uuid> = rows.into_iter().map(|r| r.get(0)).collect();
+            match pick_release_revision(&ids, ch) {
+                Ok(id) => id,
+                Err(err) => {
+                    let _ = atelier_client.batch_execute("ROLLBACK;").await;
+                    return Err(err);
+                }
+            }
+        }
+    };
+
+    let rev_row = atelier_client
+        .query_opt(
+            "SELECT manifest_toml, models_toml, forma_ir_sha256
+             FROM atelier.list_revisions($1)
+             WHERE revision_id = $2",
+            &[&parsed.project, &revision_id],
+        )
+        .await
+        .map_err(|e| format!("query atelier.list_revisions failed: {e}"))?;
+    let Some(rev_row) = rev_row else {
+        let _ = atelier_client.batch_execute("ROLLBACK;").await;
+        return Err(format!(
+            "revision {revision_id} for project {} not found or not visible under FORCE RLS; confirm that the --atelier-dsn SYSTEM_USER is bound in runtime.principal_bindings",
+            parsed.project
+        ));
+    };
+    let manifest_toml: String = rev_row.get(0);
+    let models_toml: String = rev_row.get(1);
+    let forma_ir_sha256: String = rev_row.get(2);
+
+    atelier_client
+        .batch_execute("COMMIT;")
+        .await
+        .map_err(|e| format!("COMMIT READ ONLY on --atelier-dsn failed: {e}"))?;
+    drop(atelier_client);
+
+    // 3. Compile & verify in memory before opening --dsn (ADR-044).
+    let pkg = compile_and_verify_atelier_revision(&manifest_toml, &models_toml, &forma_ir_sha256)?;
+    ensure_target_schema(project_target_schema.as_deref(), &pkg.manifest.schema)?;
+    let core_units = atelier_core_units(&pkg)?;
+
+    // 4. Connect to --dsn and enforce non-superuser, non-bypassrls, INHERIT, CREATE, and role memberships.
+    let client = connect_checked(&parsed.dsn).await?;
+    let dsn_role_ok: bool = client
+        .query_one(
+            "SELECT NOT r.rolsuper
+                    AND NOT r.rolbypassrls
+                    AND r.rolinherit
+                    AND pg_catalog.has_database_privilege(current_user, current_database(), 'CREATE')
+                    AND pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER')
+                    AND pg_catalog.pg_has_role(current_user, 'pgaaf_kernel_exec', 'MEMBER')
+             FROM pg_catalog.pg_roles r
+             WHERE r.rolname = current_user",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("migration role privilege check failed: {e}"))?
+        .get(0);
+    if !dsn_role_ok {
+        return Err(
+            "--dsn must be a non-superuser, non-bypassrls role with INHERIT, the CREATE privilege on its database, and membership in both pgaaf_migration_owner and pgaaf_kernel_exec"
+                .to_string(),
+        );
+    }
+
+    // 5. Open BEGIN;, take per-schema advisory lock, and run occupancy probe before executing any DDL unit.
+    client
+        .batch_execute("BEGIN;")
+        .await
+        .map_err(|e| format!("BEGIN failed: {e}"))?;
+
+    if let Err(e) = client
+        .execute(
+            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pgaaf:migrate:' || $1, 0))",
+            &[&pkg.manifest.schema],
+        )
+        .await
+    {
+        let _ = client.batch_execute("ROLLBACK;").await;
+        return Err(format!("acquire migration advisory lock failed: {e}"));
+    }
+
+    let hash_res = verify_schema_hash(
+        &client,
+        &pkg.manifest.schema,
+        &pkg.manifest.package_sha256,
+    )
+    .await;
+    let schema_exists: bool = match client
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)",
+            &[&pkg.manifest.schema],
+        )
+        .await
+    {
+        Ok(row) => row.get(0),
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!("schema existence probe failed: {e}"));
+        }
+    };
+
+    match occupancy_outcome(hash_res, schema_exists) {
+        Ok(Occupancy::AlreadyApplied) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Ok(format!(
+                "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
+                pkg.manifest.schema, pkg.manifest.package_sha256
+            ));
+        }
+        Ok(Occupancy::Proceed) => {}
+        Err(err) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(err);
+        }
+    }
+
+    apply_compiled_sql_units(
+        &client,
+        &pkg.manifest.schema,
+        &pkg.manifest.package_sha256,
+        &pkg.manifest.forma_ir_version,
+        &core_units,
+    )
+    .await
 }
 
 async fn cmd_backfill(args: &[String]) -> Result<String, String> {
@@ -343,5 +707,307 @@ mod tests {
         );
         assert!(parse_days_ahead(&["--days-ahead".to_string(), "-1".to_string()]).is_err());
         assert!(parse_days_ahead(&["--days-ahead".to_string(), "366".to_string()]).is_err());
+    }
+
+    const B3ZL_IR_SHA256: &str =
+        "02348d8c39cdadce598649d91d961cf36ecd7b1154daad58489f03421a73b71b";
+
+    fn b3zl_toml_pair() -> (String, String) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let manifest =
+            fs::read_to_string(root.join("forma/b3zl/forma.toml")).expect("read b3zl forma.toml");
+        let models = fs::read_to_string(root.join("forma/b3zl/models/b3zl.toml"))
+            .expect("read b3zl models/b3zl.toml");
+        (manifest, models)
+    }
+
+    #[test]
+    fn parse_apply_atelier_args_validates_dual_dsn_and_mutually_exclusive_selector() {
+        let project_id = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap();
+        let rev_id = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000002").unwrap();
+        let s = |v: &str| v.to_string();
+
+        let ok_rev = parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--revision"),
+            rev_id.to_string(),
+        ])
+        .expect("valid --revision args");
+        assert_eq!(ok_rev.dsn, "postgres://mig@127.0.0.1/db");
+        assert_eq!(ok_rev.atelier_dsn, "postgres://op@127.0.0.1/db");
+        assert_eq!(ok_rev.project, project_id);
+        assert_eq!(ok_rev.selector, RevisionSelector::Revision(rev_id));
+
+        let ok_ch = parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--channel"),
+            s("prod"),
+        ])
+        .expect("valid --channel args");
+        assert_eq!(ok_ch.selector, RevisionSelector::Channel("prod".to_string()));
+
+        // Missing --dsn
+        assert!(parse_apply_atelier_args(&[
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--channel"),
+            s("prod"),
+        ])
+        .is_err());
+
+        // Missing --atelier-dsn
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--channel"),
+            s("prod"),
+        ])
+        .is_err());
+
+        // Missing --project
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--channel"),
+            s("prod"),
+        ])
+        .is_err());
+
+        // Empty --channel
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--channel"),
+            s(""),
+        ])
+        .is_err());
+
+        // Both --revision and --channel
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--revision"),
+            rev_id.to_string(),
+            s("--channel"),
+            s("prod"),
+        ])
+        .is_err());
+
+        // Neither selector
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+        ])
+        .is_err());
+
+        // Invalid UUID
+        assert!(parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            s("not-a-uuid"),
+            s("--channel"),
+            s("prod"),
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn compile_and_verify_atelier_revision_fails_closed_on_digest_mismatch_empty_reserved_or_3vl() {
+        let (manifest, models) = b3zl_toml_pair();
+
+        // Valid b3zl TOML + matching SHA-256
+        let pkg = compile_and_verify_atelier_revision(&manifest, &models, B3ZL_IR_SHA256)
+            .expect("valid b3zl revision must compile and verify");
+        assert!(pkg.sql_units.len() >= 3);
+
+        // Empty expected_sha256 fails closed
+        assert!(compile_and_verify_atelier_revision(&manifest, &models, "").is_err());
+
+        // Tampered expected_sha256 fails closed with forma_ir_sha256 mismatch
+        let err = compile_and_verify_atelier_revision(
+            &manifest,
+            &models,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )
+        .expect_err("tampered sha must fail");
+        assert!(
+            err.contains("forma_ir_sha256 mismatch"),
+            "unexpected error: {err}"
+        );
+
+        // Reserved target schemas
+        for reserved in [
+            "runtime",
+            "atelier",
+            "desk",
+            "public",
+            "migration_staging",
+            "information_schema",
+            "pg_temp",
+        ] {
+            let mutated_manifest = manifest.replace("schema = \"b3zl\"", &format!("schema = \"{reserved}\""));
+            let ir = pgaaf_forma::FormaIR::load_from_toml_strings(
+                &mutated_manifest,
+                &[("b3zl.toml", &models)],
+            )
+            .expect("mutated ir loads");
+            let compiled = pgaaf_forma::FormaPackage::compile_ir(&ir).expect("mutated ir compiles");
+            let err = compile_and_verify_atelier_revision(
+                &mutated_manifest,
+                &models,
+                &compiled.manifest.package_sha256,
+            )
+            .expect_err("reserved schema must fail");
+            assert!(
+                err.contains("reserved target schema"),
+                "expected 'reserved target schema' for {reserved}, got: {err}"
+            );
+        }
+
+        // 3VL LEFT JOIN query fails in memory
+        let bad_models = models.replace(
+            "WHERE b.public_id = p_bead_id",
+            "LEFT JOIN b3zl.bead b2 ON b2.id = b.id WHERE b.public_id = p_bead_id",
+        );
+        assert!(
+            compile_and_verify_atelier_revision(&manifest, &bad_models, B3ZL_IR_SHA256).is_err()
+        );
+    }
+
+    #[test]
+    fn pick_release_revision_and_ensure_target_schema_fail_closed() {
+        let id1 = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000010").unwrap();
+        let id2 = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000011").unwrap();
+
+        let err0 = pick_release_revision(&[], "prod").expect_err("zero rows must fail");
+        assert!(
+            err0.contains("no active release window"),
+            "unexpected error: {err0}"
+        );
+
+        let err2 = pick_release_revision(&[id1, id2], "prod").expect_err("two rows must fail");
+        assert!(err2.contains("ambiguous"), "unexpected error: {err2}");
+
+        assert_eq!(pick_release_revision(&[id1], "prod").unwrap(), id1);
+
+        let err_mismatch =
+            ensure_target_schema(Some("b3zl"), "inventory").expect_err("mismatch must fail");
+        assert!(
+            err_mismatch.contains("does not match"),
+            "unexpected error: {err_mismatch}"
+        );
+
+        let err_none = ensure_target_schema(None, "inventory").expect_err("None must fail");
+        assert!(
+            err_none.contains("no target_schema"),
+            "unexpected error: {err_none}"
+        );
+
+        ensure_target_schema(Some("inventory"), "inventory").expect("matching schema passes");
+
+        assert_eq!(
+            occupancy_outcome(Ok(()), true).unwrap(),
+            Occupancy::AlreadyApplied
+        );
+        assert_eq!(
+            occupancy_outcome(Ok(()), false).unwrap(),
+            Occupancy::AlreadyApplied
+        );
+
+        let err_hash = occupancy_outcome(
+            Err(pgaaf_strata::SchemaHashError::HashMismatch {
+                schema: "inventory".to_string(),
+                expected: "aaa".to_string(),
+                actual: "bbb".to_string(),
+            }),
+            true,
+        )
+        .expect_err("HashMismatch must fail");
+        assert!(
+            err_hash.contains("already deployed with package_sha256"),
+            "unexpected error: {err_hash}"
+        );
+
+        assert_eq!(
+            occupancy_outcome(
+                Err(pgaaf_strata::SchemaHashError::MissingMigration {
+                    schema: "inventory".to_string(),
+                }),
+                false,
+            )
+            .unwrap(),
+            Occupancy::Proceed
+        );
+
+        let err_untracked = occupancy_outcome(
+            Err(pgaaf_strata::SchemaHashError::MissingMigration {
+                schema: "inventory".to_string(),
+            }),
+            true,
+        )
+        .expect_err("existing schema without migration row must fail");
+        assert!(
+            err_untracked.contains("exists without a runtime.schema_migrations row"),
+            "unexpected error: {err_untracked}"
+        );
+
+        let err_query = occupancy_outcome(
+            Err(pgaaf_strata::SchemaHashError::QueryFailed("boom".to_string())),
+            false,
+        )
+        .expect_err("QueryFailed must propagate");
+        assert_eq!(err_query, "boom");
+    }
+
+    #[test]
+    fn atelier_core_units_fails_closed_on_sidecar_units() {
+        let (manifest, models) = b3zl_toml_pair();
+        let pkg = compile_and_verify_atelier_revision(&manifest, &models, B3ZL_IR_SHA256)
+            .expect("valid b3zl package");
+        let core = atelier_core_units(&pkg).expect("b3zl has no sidecar units");
+        assert_eq!(core.len(), pkg.sql_units.len());
+
+        let mut with_sidecar = pkg.clone();
+        with_sidecar.sql_units.push(pgaaf_forma::codegen_sql::GeneratedSqlUnit {
+            order: 40,
+            path: "04_migrations/item__note_01_expand.sql".to_string(),
+            content: "-- expand".to_string(),
+        });
+        let err = atelier_core_units(&with_sidecar).expect_err("sidecar unit must fail");
+        assert!(
+            err.contains("does not deploy sidecar units"),
+            "unexpected error: {err}"
+        );
     }
 }

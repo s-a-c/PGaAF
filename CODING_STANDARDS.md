@@ -5,7 +5,7 @@ Mechanical invariants (`A1`–`A8`, `#![forbid(unsafe_code)]`, `cargo-deny`, `cl
 ## 1. Async & Stream Correctness
 
 - **`watch::Sender::send_replace` over `send`:** Whenever a `tokio::sync::watch` channel drops its initial receiver, use `send_replace` and short-circuit terminal states before awaiting so late subscribers never hang.
-- **Exact `policy_epoch` on long-lived streams:** SSE and WebSocket handlers must match `event.policy_epoch == auth.policy_epoch` (never `>=`) and subscribe to policy-eviction signals to close revoked connections immediately.
+- **Immediate `policy_epoch` eviction on long-lived streams:** Domain `EventNotification` payloads are tenant/instance-scoped and carry no per-principal `policy_epoch`. Long-lived SSE and WebSocket handlers must subscribe to `subscribe_policy_evictions()` (backed by `LISTEN pgaaf_policy_epoch`) and immediately emit a revocation frame and close the stream whenever an eviction signal matches `evict_principal_id == auth.principal_id && evict_epoch > auth.policy_epoch` (never ignoring higher epochs or continuing to flush buffered deltas), paired with `409 Policy Epoch Stale` on stale-epoch requests.
 - **Per-subscriber contract filtering on multiplexed streams:** Never return an unfiltered shared `broadcast::Receiver` from `subscribe_events` (including `"all"`). Scope each subscriber to `(tenant_id, app_instance_id)` and the caller's `FORCE RLS`-visible contract set, and terminate the forwarder on receiver drop or policy-epoch eviction.
 - **Concurrent multiplexed proxies:** Any `stdio` or stream JSON-RPC proxy (such as `pgaaf mcp serve --stdio`) must dispatch requests concurrently so cancellation or status calls never stall behind long-running awaits.
 

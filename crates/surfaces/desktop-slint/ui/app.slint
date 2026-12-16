@@ -1,4 +1,4 @@
-import { AboutSlint, Button, HorizontalBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
+import { AboutSlint, Button, ComboBox, HorizontalBox, LineEdit, ListView, VerticalBox } from "std-widgets.slint";
 
 export struct WorkItemView {
     id: string,
@@ -7,6 +7,10 @@ export struct WorkItemView {
     priority: int,
     assignee: string,
     ledger-seq: int,
+}
+
+export struct GenericRowView {
+    cells: [string],
 }
 
 export component LedgerDeskWindow inherits Window {
@@ -24,12 +28,39 @@ export component LedgerDeskWindow inherits Window {
     in-out property <string> draft-title: "";
     in-out property <int> draft-priority: 2;
 
+    in-out property <[string]> discovered-schemas: [];
+    in-out property <string> active-schema: "desk";
+    in-out property <[string]> generic-headers: [];
+    in-out property <[GenericRowView]> generic-rows: [];
+    in-out property <[string]> discovered-commands: [];
+    in-out property <string> selected-command: "";
+    in-out property <string> command-payload-json: "";
+    in-out property <bool> show-command-bar: false;
+
     callback create-item(string, int);
     callback refresh-requested();
+    callback select-schema(string);
+    callback toggle-command-bar();
+    callback run-generic-command(string, string);
 
     VerticalBox {
         padding: 12px;
         spacing: 10px;
+
+        // Schema Switcher bar (shown when multiple schemas are discovered)
+        if root.discovered-schemas.length > 1: HorizontalBox {
+            spacing: 6px;
+
+            for schema in root.discovered-schemas: Button {
+                text: schema;
+                checkable: true;
+                checked: schema == root.active-schema;
+                enabled: !root.revoked;
+                clicked => {
+                    root.select-schema(schema);
+                }
+            }
+        }
 
         // Status strip: schema_version, policy_epoch, causal_token
         Rectangle {
@@ -88,18 +119,18 @@ export component LedgerDeskWindow inherits Window {
             }
         }
 
-        // Create work-item controls + Refresh action
+        // Action bar: desk quick-create inputs (desk only) + Refresh + conditional Commands toggle
         HorizontalBox {
             spacing: 8px;
 
-            LineEdit {
+            if root.active-schema == "desk": LineEdit {
                 placeholder-text: "New work item title...";
                 text <=> root.draft-title;
                 enabled: !root.revoked;
                 horizontal-stretch: 1;
             }
 
-            Button {
+            if root.active-schema == "desk": Button {
                 text: "Create Item";
                 enabled: !root.revoked && root.draft-title != "";
                 clicked => {
@@ -114,10 +145,46 @@ export component LedgerDeskWindow inherits Window {
                     root.refresh-requested();
                 }
             }
+
+            if root.discovered-commands.length > 0: Button {
+                text: "Commands";
+                checkable: true;
+                checked: root.show-command-bar;
+                enabled: !root.revoked;
+                clicked => {
+                    root.toggle-command-bar();
+                }
+            }
         }
 
-        // Work items table/list
-        Rectangle {
+        // Collapsible capability-gated command bar
+        if root.show-command-bar && root.discovered-commands.length > 0: HorizontalBox {
+            spacing: 8px;
+
+            ComboBox {
+                model: root.discovered-commands;
+                current-value <=> root.selected-command;
+                enabled: !root.revoked;
+            }
+
+            LineEdit {
+                placeholder-text: "JSON payload (default {})...";
+                text <=> root.command-payload-json;
+                enabled: !root.revoked;
+                horizontal-stretch: 1;
+            }
+
+            Button {
+                text: "Invoke";
+                enabled: !root.revoked;
+                clicked => {
+                    root.run-generic-command(root.selected-command, root.command-payload-json);
+                }
+            }
+        }
+
+        // Work items table/list (desk schema)
+        if root.active-schema == "desk": Rectangle {
             background: #181825;
             border-radius: 6px;
             vertical-stretch: 1;
@@ -165,6 +232,57 @@ export component LedgerDeskWindow inherits Window {
                             color: #9399b2;
                             width: 72px;
                             vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Generic table/list (non-desk schemas)
+        if root.active-schema != "desk": Rectangle {
+            background: #181825;
+            border-radius: 6px;
+            vertical-stretch: 1;
+
+            VerticalBox {
+                padding: 8px;
+                spacing: 6px;
+
+                if root.generic-headers.length > 0: HorizontalBox {
+                    padding: 6px;
+                    spacing: 12px;
+
+                    for header in root.generic-headers: Text {
+                        text: header;
+                        color: #89b4fa;
+                        font-weight: 700;
+                        overflow: elide;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                ListView {
+                    vertical-stretch: 1;
+
+                    for row in root.generic-rows: Rectangle {
+                        height: 36px;
+                        background: #313244;
+                        border-radius: 4px;
+
+                        HorizontalBox {
+                            padding: 6px;
+                            spacing: 12px;
+
+                            for cell in row.cells: Text {
+                                text: cell;
+                                color: #cdd6f4;
+                                overflow: elide;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                vertical-alignment: center;
+                            }
                         }
                     }
                 }

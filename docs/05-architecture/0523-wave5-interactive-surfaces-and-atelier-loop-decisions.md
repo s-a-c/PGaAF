@@ -120,7 +120,7 @@ Wave 4 (`0522`) shipped `Atelier` and `B3ZL` as **Leaf Consumer Apps**, added `D
 
 ### 4.2. Desktop-Slint Multi-App Switcher Layout (Q2)
 
-**Decision:** **Combined `A+B` (Capability-Gated) — Extend `LedgerDeskWindow` additively with a **Schema Switcher** bar (`discovered-schemas`, `active-schema`, `select-schema(string)`) and a default read-only generic table (`generic-headers: [string]`, `generic-rows: [GenericRowView { cells: [string] }]`) with live SSE refresh. Render the collapsible generic command bar (`discovered-commands`, JSON payload `LineEdit`, `invoke-generic-command(string, string)`) only when `DiscoveryEnvelope` exposes authorized commands for `active-schema`, collapsed by default. Keep typed `WorkItemView` on `desk`, preserve `AboutSlint`, add `execute_query_raw`/`execute_command_raw` to `DesktopClient`, and test both read-only and read-write states under `i-slint-backend-testing`.**
+**Decision:** **Combined `A+B` (Capability-Gated) — Extend `LedgerDeskWindow` additively with a **Schema Switcher** bar (`discovered-schemas`, `active-schema`, `select-schema(string)`) and a default read-only generic table (`generic-headers: [string]`, `generic-rows: [GenericRowView { cells: [string] }]`) with live SSE refresh. Render the collapsible generic command bar (`discovered-commands`, JSON payload `LineEdit`, `run-generic-command(string, string)`) only when `DiscoveryEnvelope` exposes authorized commands for `active-schema`, collapsed by default. Keep typed `WorkItemView` on `desk`, preserve `AboutSlint`, add `execute_query_raw`/`execute_command_raw` to `DesktopClient`, and test both read-only and read-write states under `i-slint-backend-testing`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -150,7 +150,7 @@ Wave 4 (`0522`) shipped `Atelier` and `B3ZL` as **Leaf Consumer Apps**, added `D
 
 ### 4.4. Live Atelier-to-dba-ops Deployment Seam (Q4)
 
-**Decision:** **Option A — Add `dba-ops migrate apply-atelier --dsn <MIGRATION_DSN> --atelier-dsn <OPERATOR_MTLS_DSN> --project <UUID> (--revision <UUID> | --channel <CHANNEL>)`. Read `manifest_toml`, `models_toml`, and `forma_ir_sha256` on `--atelier-dsn` through `atelier.list_revisions` or `atelier.list_releases` under `A2` `SYSTEM_USER` `FORCE RLS` without any RLS bypass for `pgaaf_migration_owner`. Compile in memory via `pgaaf-forma`, fail closed if computed `package_sha256 != forma_ir_sha256`, and apply the compiled SQL units transactionally on `--dsn` (`pgaaf_migration_owner`, `sslmode=verify-full`) through Gate 1 (`v_contract_realization`), Gate 2 (`plpgsql_check`), and `runtime.schema_migrations`.**
+**Decision:** **Option A — Add `dba-ops migrate apply-atelier --dsn <MIGRATION_DSN> --atelier-dsn <OPERATOR_DSN> --project <UUID> (--revision <UUID> | --channel <CHANNEL>)`. Client certificates are optional on `--atelier-dsn` (declared deviation from `<OPERATOR_MTLS_DSN>`). Read `manifest_toml`, `models_toml`, and `forma_ir_sha256` on `--atelier-dsn` through `atelier.list_revisions` or `atelier.list_releases` under `A2` `SYSTEM_USER` `FORCE RLS` without any RLS bypass for `pgaaf_migration_owner`. Compile in memory via `pgaaf-forma`, fail closed if computed `package_sha256 != forma_ir_sha256`, and apply the compiled SQL units transactionally on `--dsn` (`pgaaf_migration_owner`, `sslmode=verify-full`) through Gate 1 (`v_contract_realization`), Gate 2 (`plpgsql_check`), and `runtime.schema_migrations`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |

@@ -418,6 +418,7 @@ impl FormaIR {
                     "domain `{name}` requires non-empty pg_type and check"
                 )));
             }
+            validate_pg_type(&domain.pg_type, &format!("domain.{name}.pg_type"))?;
         }
 
         for (name, entity) in &self.entities {
@@ -431,6 +432,12 @@ impl FormaIR {
                     )));
                 }
                 let _ = col.resolved_pg_type()?;
+                if let Some(pg_type) = &col.pg_type {
+                    validate_pg_type(pg_type, &format!("entity.{name}.{}.pg_type", col.name))?;
+                }
+                if let Some(domain_ref) = &col.domain {
+                    validate_domain_ref(domain_ref, &format!("entity.{name}.{}.domain", col.name))?;
+                }
             }
             if let Some(tk) = &entity.temporal_key {
                 if tk.key_columns.is_empty() {
@@ -501,6 +508,10 @@ impl FormaIR {
             }
             for sc in &entity.sidecars {
                 validate_ident(&sc.attribute, "sidecar.attribute")?;
+                validate_pg_type(
+                    &sc.pg_type,
+                    &format!("sidecar.{name}__{}.pg_type", sc.attribute),
+                )?;
             }
             if let Some(ledger) = &entity.ledger {
                 validate_ident(&ledger.table_name, "ledger.table_name")?;
@@ -509,6 +520,11 @@ impl FormaIR {
                         "ledger `{}` must declare at least one initial partition",
                         ledger.table_name
                     )));
+                }
+                for part in &ledger.partitions {
+                    validate_partition_suffix(&part.suffix)?;
+                    validate_partition_bound(&part.from, "partition.from")?;
+                    validate_partition_bound(&part.to, "partition.to")?;
                 }
             }
         }
@@ -521,11 +537,30 @@ impl FormaIR {
                     "query `{name}` requires non-empty summary"
                 )));
             }
+            for p in &q.params {
+                validate_ident(&p.name, "query.param")?;
+                validate_pg_type(&p.pg_type, &format!("query.{name}.params.{}.pg_type", p.name))?;
+            }
+            for r in &q.returns {
+                validate_ident(&r.name, "query.return")?;
+                validate_pg_type(
+                    &r.pg_type,
+                    &format!("query.{name}.returns.{}.pg_type", r.name),
+                )?;
+            }
         }
 
         for (name, c) in &self.commands {
             validate_ident(name, "command")?;
             validate_mcp_tier(&c.mcp_tier, name)?;
+            validate_outbox_intent_type(&c.outbox_intent_type)?;
+            for p in &c.params {
+                validate_ident(&p.name, "command.param")?;
+                validate_pg_type(
+                    &p.pg_type,
+                    &format!("command.{name}.params.{}.pg_type", p.name),
+                )?;
+            }
             let entity = self.entities.get(&c.entity).ok_or_else(|| {
                 FormaError::Validation(format!(
                     "command `{name}` references unknown entity `{}`",
@@ -628,6 +663,114 @@ fn validate_ident(ident: &str, field: &str) -> Result<(), FormaError> {
     if !valid {
         return Err(FormaError::Validation(format!(
             "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case"
+        )));
+    }
+    Ok(())
+}
+
+fn is_bare_pg_type(s: &str) -> bool {
+    let trimmed = s.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if !trimmed.bytes().all(|b| {
+        b.is_ascii_lowercase()
+            || b.is_ascii_digit()
+            || matches!(b, b'_' | b' ' | b',' | b'(' | b')' | b'[' | b']')
+    }) {
+        return false;
+    }
+    let Ok(sqlparser::ast::Statement::Query(q)) =
+        crate::linter::parse_single_statement(&format!("SELECT CAST(NULL AS {trimmed})"))
+    else {
+        return false;
+    };
+    if q.with.is_some()
+        || q.limit.is_some()
+        || q.offset.is_some()
+        || q.fetch.is_some()
+        || q.order_by.is_some()
+        || !q.locks.is_empty()
+    {
+        return false;
+    }
+    let sqlparser::ast::SetExpr::Select(sel) = q.body.as_ref() else {
+        return false;
+    };
+    if sel.into.is_some()
+        || !sel.from.is_empty()
+        || sel.selection.is_some()
+        || sel.having.is_some()
+        || sel.distinct.is_some()
+        || !sel.named_window.is_empty()
+        || sel.projection.len() != 1
+    {
+        return false;
+    }
+    matches!(
+        &sel.projection[0],
+        sqlparser::ast::SelectItem::UnnamedExpr(sqlparser::ast::Expr::Cast { expr, .. })
+            if matches!(expr.as_ref(), sqlparser::ast::Expr::Value(sqlparser::ast::Value::Null))
+    )
+}
+
+fn validate_pg_type(pg_type: &str, field: &str) -> Result<(), FormaError> {
+    if !is_bare_pg_type(pg_type) {
+        return Err(FormaError::Validation(format!(
+            "invalid pg_type `{pg_type}` for {field}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_domain_ref(domain_ref: &str, field: &str) -> Result<(), FormaError> {
+    let parts: Vec<&str> = domain_ref.split('.').collect();
+    if parts.is_empty() || parts.len() > 2 {
+        return Err(FormaError::Validation(format!(
+            "invalid domain reference `{domain_ref}` for {field}"
+        )));
+    }
+    for part in parts {
+        validate_ident(part, field)?;
+    }
+    Ok(())
+}
+
+fn validate_partition_suffix(suffix: &str) -> Result<(), FormaError> {
+    let valid = !suffix.is_empty()
+        && suffix
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    if !valid {
+        return Err(FormaError::Validation(format!(
+            "invalid partition.suffix `{suffix}`"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_partition_bound(bound: &str, field: &str) -> Result<(), FormaError> {
+    let valid = (10..=25).contains(&bound.len())
+        && bound
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b'+' | b' '));
+    if !valid {
+        return Err(FormaError::Validation(format!(
+            "invalid {field} `{bound}`"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_outbox_intent_type(intent: &str) -> Result<(), FormaError> {
+    let parts: Vec<&str> = intent.split('.').collect();
+    if parts.is_empty()
+        || parts
+            .iter()
+            .any(|p| validate_ident(p, "outbox_intent_type").is_err())
+    {
+        return Err(FormaError::Validation(format!(
+            "invalid outbox_intent_type `{intent}`"
         )));
     }
     Ok(())
@@ -875,4 +1018,40 @@ pub fn forma_ir_json_schema() -> Value {
             "policies": { "type": "object" }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_bare_pg_type_accepts_bare_types_only() {
+        let valid = [
+            "text",
+            "uuid",
+            "smallint",
+            "numeric(12,2)",
+            "character varying (160)",
+            "timestamp with time zone",
+            "text[]",
+            "tstzrange",
+        ];
+        for ty in valid {
+            assert!(is_bare_pg_type(ty), "expected valid bare pg_type: `{ty}`");
+        }
+
+        let invalid = [
+            "text default now",
+            "text unique",
+            "text generated always as identity",
+            "tstzrange null",
+            "text[] default 'x'",
+            "\"text\"",
+            "pg_catalog.text",
+            "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL SECURITY; --",
+        ];
+        for ty in invalid {
+            assert!(!is_bare_pg_type(ty), "expected invalid pg_type: `{ty}`");
+        }
+    }
 }

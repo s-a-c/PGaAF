@@ -4433,6 +4433,7 @@ dependencies = [
  "pgaaf-strata",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -4549,9 +4550,11 @@ dependencies = [
  "async-trait",
  "futures-util",
  "pgaaf-core-axioms",
+ "reqwest",
  "serde",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
@@ -4605,10 +4608,8 @@ dependencies = [
 name = "pgaaf-surface-desktop-slint"
 version = "0.1.0"
 dependencies = [
- "futures-util",
  "i-slint-backend-testing",
  "pgaaf-foundation",
- "reqwest",
  "serde",
  "serde_json",
  "skia-safe",
@@ -4662,14 +4663,11 @@ name = "pgaaf-surface-tui"
 version = "0.1.0"
 dependencies = [
  "crossterm 0.28.1",
- "futures-util",
  "pgaaf-foundation",
  "ratatui",
- "reqwest",
  "serde",
  "serde_json",
  "tokio",
- "uuid",
 ]
 
 [[package]]

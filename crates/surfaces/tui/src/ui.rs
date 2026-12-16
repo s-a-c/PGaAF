@@ -1,14 +1,19 @@
-use pgaaf_foundation::CausalToken;
-use pgaaf_foundation::format_causal_token_header;
+use crossterm::event::KeyCode;
+use pgaaf_foundation::{
+    CausalToken, CommandArgSpec, DiscoveredOperation, DiscoveryEnvelope, coerce_sql_arg_value,
+    format_causal_token_header, json_to_generic_table, parse_operation_args,
+};
 use ratatui::{
     Frame,
-    layout::{Constraint, Direction, Layout},
+    layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, Paragraph, Row, Table, TableState, Wrap},
+    widgets::{
+        Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap,
+    },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 use std::fmt;
 
 /// Connection state of the TUI's Wave 1 SSE wakeup stream.
@@ -52,6 +57,178 @@ pub struct WorkItemRow {
     pub priority: i16,
 }
 
+fn authorized_commands_for_schema(
+    envelope: &DiscoveryEnvelope,
+    schema: &str,
+) -> Vec<DiscoveredOperation> {
+    let mut cmds: Vec<DiscoveredOperation> = envelope
+        .operations
+        .iter()
+        .filter(|op| op.schema == schema && op.primitive == "command")
+        .cloned()
+        .collect();
+    cmds.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
+    cmds
+}
+
+/// Action returned by `CommandPromptState::handle_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PromptAction {
+    Continue,
+    Cancel,
+    Submit { contract_id: String, payload: Value },
+}
+
+/// Interactive capability-gated command prompt state (`0523` q1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CommandPromptState {
+    SelectCommand {
+        commands: Vec<DiscoveredOperation>,
+        selected: usize,
+        error: Option<String>,
+    },
+    InputArgs {
+        contract_id: String,
+        args: Vec<CommandArgSpec>,
+        arg_index: usize,
+        input: String,
+        collected: Vec<(String, Value)>,
+        error: Option<String>,
+    },
+}
+
+impl CommandPromptState {
+    pub fn set_error(&mut self, msg: String) {
+        match self {
+            Self::SelectCommand { error, .. } | Self::InputArgs { error, .. } => {
+                *error = Some(msg);
+            }
+        }
+    }
+
+    pub fn handle_key(&mut self, code: KeyCode) -> PromptAction {
+        match self {
+            Self::SelectCommand {
+                commands,
+                selected,
+                error,
+            } => match code {
+                KeyCode::Esc => PromptAction::Cancel,
+                KeyCode::Down | KeyCode::Char('j') => {
+                    if !commands.is_empty() {
+                        *selected = (*selected + 1) % commands.len();
+                    }
+                    *error = None;
+                    PromptAction::Continue
+                }
+                KeyCode::Up | KeyCode::Char('k') => {
+                    if !commands.is_empty() {
+                        *selected = if *selected == 0 {
+                            commands.len() - 1
+                        } else {
+                            *selected - 1
+                        };
+                    }
+                    *error = None;
+                    PromptAction::Continue
+                }
+                KeyCode::Enter => {
+                    let Some(op) = commands.get(*selected) else {
+                        return PromptAction::Cancel;
+                    };
+                    let parsed = parse_operation_args(&op.args);
+                    if parsed.is_empty() {
+                        PromptAction::Submit {
+                            contract_id: op.contract_id.clone(),
+                            payload: json!({}),
+                        }
+                    } else {
+                        let contract_id = op.contract_id.clone();
+                        *self = Self::InputArgs {
+                            contract_id,
+                            args: parsed,
+                            arg_index: 0,
+                            input: String::new(),
+                            collected: Vec::new(),
+                            error: None,
+                        };
+                        PromptAction::Continue
+                    }
+                }
+                _ => PromptAction::Continue,
+            },
+            Self::InputArgs {
+                contract_id,
+                args,
+                arg_index,
+                input,
+                collected,
+                error,
+            } => match code {
+                KeyCode::Esc => PromptAction::Cancel,
+                KeyCode::Char(c) => {
+                    input.push(c);
+                    *error = None;
+                    PromptAction::Continue
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                    PromptAction::Continue
+                }
+                KeyCode::Enter => {
+                    let Some(spec) = args.get(*arg_index) else {
+                        let map: Map<String, Value> = collected.iter().cloned().collect();
+                        return PromptAction::Submit {
+                            contract_id: contract_id.clone(),
+                            payload: Value::Object(map),
+                        };
+                    };
+                    let is_final = *arg_index + 1 >= args.len();
+                    if input.trim().is_empty() {
+                        *error = None;
+                        if is_final {
+                            let map: Map<String, Value> = collected.iter().cloned().collect();
+                            PromptAction::Submit {
+                                contract_id: contract_id.clone(),
+                                payload: Value::Object(map),
+                            }
+                        } else {
+                            input.clear();
+                            *arg_index += 1;
+                            PromptAction::Continue
+                        }
+                    } else {
+                        match coerce_sql_arg_value(input, &spec.sql_type) {
+                            Err(msg) => {
+                                *error = Some(msg);
+                                PromptAction::Continue
+                            }
+                            Ok(val) => {
+                                *error = None;
+                                if is_final {
+                                    let mut map: Map<String, Value> =
+                                        collected.iter().cloned().collect();
+                                    map.insert(spec.name.clone(), val);
+                                    PromptAction::Submit {
+                                        contract_id: contract_id.clone(),
+                                        payload: Value::Object(map),
+                                    }
+                                } else {
+                                    collected.push((spec.name.clone(), val));
+                                    input.clear();
+                                    *arg_index += 1;
+                                    PromptAction::Continue
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => PromptAction::Continue,
+            },
+        }
+    }
+}
+
 /// Generic schema-driven table view for any discovered application schema.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenericAppView {
@@ -60,6 +237,10 @@ pub struct GenericAppView {
     pub headers: Vec<String>,
     pub rows: Vec<Vec<String>>,
     pub selected: usize,
+    #[serde(default)]
+    pub authorized_commands: Vec<DiscoveredOperation>,
+    #[serde(default)]
+    pub discovered_schemas: Vec<String>,
 }
 
 impl GenericAppView {
@@ -69,45 +250,7 @@ impl GenericAppView {
         list_contract_id: impl Into<String>,
         payload: &Value,
     ) -> Self {
-        let items = match payload {
-            Value::Array(arr) => arr.as_slice(),
-            Value::Object(map) => map
-                .get("items")
-                .or_else(|| map.get("rows"))
-                .and_then(Value::as_array)
-                .map(Vec::as_slice)
-                .unwrap_or(&[]),
-            _ => &[],
-        };
-
-        let mut headers: Vec<String> = Vec::new();
-        for item in items {
-            if let Some(obj) = item.as_object() {
-                for key in obj.keys() {
-                    if !headers.iter().any(|h| h == key) {
-                        headers.push(key.clone());
-                    }
-                }
-            }
-        }
-
-        let rows = items
-            .iter()
-            .filter_map(|item| {
-                let obj = item.as_object()?;
-                let cells = headers
-                    .iter()
-                    .map(|col| match obj.get(col) {
-                        None | Some(Value::Null) => "-".to_string(),
-                        Some(Value::String(s)) => s.clone(),
-                        Some(Value::Bool(b)) => b.to_string(),
-                        Some(Value::Number(n)) => n.to_string(),
-                        Some(other) => other.to_string(),
-                    })
-                    .collect();
-                Some(cells)
-            })
-            .collect();
+        let (headers, rows) = json_to_generic_table(payload);
 
         Self {
             schema: schema.into(),
@@ -115,7 +258,14 @@ impl GenericAppView {
             headers,
             rows,
             selected: 0,
+            authorized_commands: Vec::new(),
+            discovered_schemas: Vec::new(),
         }
+    }
+
+    pub fn apply_envelope(&mut self, envelope: &DiscoveryEnvelope) {
+        self.authorized_commands = authorized_commands_for_schema(envelope, &self.schema);
+        self.discovered_schemas = envelope.discovered_schemas();
     }
 
     pub fn select_next(&mut self) {
@@ -154,12 +304,23 @@ pub struct TuiState {
     pub work_items: Vec<WorkItemRow>,
     pub selected: usize,
     pub status_message: String,
+    pub active_schema: String,
+    pub envelope: DiscoveryEnvelope,
+    pub command_prompt: Option<CommandPromptState>,
 }
 
 impl TuiState {
     pub fn new(schema_version: impl Into<String>, policy_epoch: i64) -> Self {
+        let schema_version = schema_version.into();
+        let envelope = DiscoveryEnvelope {
+            schema_version: schema_version.clone(),
+            surface: "tui".to_string(),
+            policy_epoch,
+            operations: Vec::new(),
+            error_catalog: Vec::new(),
+        };
         Self {
-            schema_version: schema_version.into(),
+            schema_version,
             policy_epoch,
             causal_token: None,
             sse_status: SseStatus::Reconnecting,
@@ -167,7 +328,27 @@ impl TuiState {
             work_items: Vec::new(),
             selected: 0,
             status_message: String::new(),
+            active_schema: "desk".to_string(),
+            envelope,
+            command_prompt: None,
         }
+    }
+
+    pub fn authorized_commands(&self, schema: &str) -> Vec<DiscoveredOperation> {
+        authorized_commands_for_schema(&self.envelope, schema)
+    }
+
+    pub fn open_command_prompt(&mut self) -> bool {
+        let commands = self.authorized_commands(&self.active_schema);
+        if commands.is_empty() {
+            return false;
+        }
+        self.command_prompt = Some(CommandPromptState::SelectCommand {
+            commands,
+            selected: 0,
+            error: None,
+        });
+        true
     }
 
     pub fn select_next(&mut self) {
@@ -262,6 +443,75 @@ pub(crate) fn wrapped_line_count(text: &str, width: usize) -> u16 {
     total_lines.max(1).min(u16::MAX as usize) as u16
 }
 
+/// Renders the borderless 5-row command prompt panel shared by both TUI views.
+pub fn render_command_prompt(frame: &mut Frame, prompt: &CommandPromptState, area: Rect) {
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(1), Constraint::Min(0)])
+        .split(area);
+
+    match prompt {
+        CommandPromptState::SelectCommand {
+            commands,
+            selected,
+            error,
+        } => {
+            let schema = commands
+                .first()
+                .map(|c| c.schema.as_str())
+                .unwrap_or("");
+            let title = match error {
+                Some(msg) => Paragraph::new(format!("Commands for {schema} — {msg}"))
+                    .style(Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                None => Paragraph::new(format!("Commands for {schema} (Esc cancels)"))
+                    .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+            };
+            frame.render_widget(title, chunks[0]);
+
+            let items: Vec<ListItem> = commands
+                .iter()
+                .map(|cmd| ListItem::new(cmd.contract_id.as_str()))
+                .collect();
+            let list = List::new(items)
+                .highlight_symbol("> ")
+                .highlight_style(
+                    Style::default()
+                        .fg(Color::Yellow)
+                        .add_modifier(Modifier::BOLD),
+                );
+            let mut list_state = ListState::default();
+            if !commands.is_empty() {
+                list_state.select(Some((*selected).min(commands.len() - 1)));
+            }
+            frame.render_stateful_widget(list, chunks[1], &mut list_state);
+        }
+        CommandPromptState::InputArgs {
+            contract_id,
+            args,
+            arg_index,
+            input,
+            error,
+            ..
+        } => {
+            let title_text = match args.get(*arg_index) {
+                Some(spec) => format!("[{contract_id}] {} ({}): {input}", spec.name, spec.sql_type),
+                None => format!("[{contract_id}]: {input}"),
+            };
+            let title = Paragraph::new(title_text)
+                .style(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+            frame.render_widget(title, chunks[0]);
+
+            let body = match error {
+                Some(msg) => Paragraph::new(msg.as_str())
+                    .style(Style::default().fg(Color::Red))
+                    .wrap(Wrap { trim: true }),
+                None => Paragraph::new(""),
+            };
+            frame.render_widget(body, chunks[1]);
+        }
+    }
+}
+
 /// Pure render function for the PGaAF v3 Wave 2 Ratatui TUI (`0513` §3).
 ///
 /// Both the top wire-state bar and bottom key-hint bar use
@@ -288,8 +538,15 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     let header_rows = wrapped_line_count(&header_full_text, inner_w);
     let header_h = header_rows.saturating_add(2);
 
-    let footer_text = "[n] new  [a] assign  [r] refresh  [q] quit";
-    let footer_h = wrapped_line_count(footer_text, full_w);
+    let mut footer_parts = vec!["[n] new", "[a] assign", "[r] refresh", "[q] quit"];
+    if state.envelope.discovered_schemas().len() > 1 {
+        footer_parts.push("[Tab] switch");
+    }
+    if !state.authorized_commands(&state.active_schema).is_empty() {
+        footer_parts.push("[c] command");
+    }
+    let footer_text = footer_parts.join("  ");
+    let footer_h = wrapped_line_count(&footer_text, full_w);
 
     let revocation_text = state.revoked_notice.as_ref().map(|notice| {
         format!("REVOKED: {notice} — press [r] to re-discover /v3/surface and reconnect")
@@ -299,12 +556,15 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         .map(|txt| wrapped_line_count(txt, inner_w).saturating_add(2))
         .unwrap_or(0);
 
-    let mut constraints = Vec::with_capacity(4);
+    let mut constraints = Vec::with_capacity(5);
     constraints.push(Constraint::Length(header_h));
     if revocation_h > 0 {
         constraints.push(Constraint::Length(revocation_h));
     }
     constraints.push(Constraint::Min(4));
+    if state.command_prompt.is_some() {
+        constraints.push(Constraint::Length(5));
+    }
     constraints.push(Constraint::Length(footer_h));
 
     let chunks = Layout::default()
@@ -422,6 +682,11 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
     frame.render_stateful_widget(table, chunks[next_chunk], &mut table_state);
     next_chunk += 1;
 
+    if let Some(prompt) = state.command_prompt.as_ref() {
+        render_command_prompt(frame, prompt, chunks[next_chunk]);
+        next_chunk += 1;
+    }
+
     // 4. Bottom key-hint bar
     let footer = Paragraph::new(footer_text)
         .wrap(Wrap { trim: true })
@@ -451,8 +716,15 @@ pub fn render_generic_app(frame: &mut Frame, state: &TuiState, view: &mut Generi
     let header_rows = wrapped_line_count(&header_full_text, inner_w);
     let header_h = header_rows.saturating_add(2);
 
-    let footer_text = "[j/k] move  [r] refresh  [q] quit";
-    let footer_h = wrapped_line_count(footer_text, full_w);
+    let mut footer_parts = vec!["[j/k] move", "[r] refresh", "[q] quit"];
+    if view.discovered_schemas.len() > 1 {
+        footer_parts.push("[Tab] switch");
+    }
+    if !view.authorized_commands.is_empty() {
+        footer_parts.push("[c] command");
+    }
+    let footer_text = footer_parts.join("  ");
+    let footer_h = wrapped_line_count(&footer_text, full_w);
 
     let revocation_text = state.revoked_notice.as_ref().map(|notice| {
         format!("REVOKED: {notice} — press [r] to re-discover /v3/surface and reconnect")
@@ -462,12 +734,15 @@ pub fn render_generic_app(frame: &mut Frame, state: &TuiState, view: &mut Generi
         .map(|txt| wrapped_line_count(txt, inner_w).saturating_add(2))
         .unwrap_or(0);
 
-    let mut constraints = Vec::with_capacity(4);
+    let mut constraints = Vec::with_capacity(5);
     constraints.push(Constraint::Length(header_h));
     if revocation_h > 0 {
         constraints.push(Constraint::Length(revocation_h));
     }
     constraints.push(Constraint::Min(4));
+    if state.command_prompt.is_some() {
+        constraints.push(Constraint::Length(5));
+    }
     constraints.push(Constraint::Length(footer_h));
 
     let chunks = Layout::default()
@@ -578,6 +853,11 @@ pub fn render_generic_app(frame: &mut Frame, state: &TuiState, view: &mut Generi
         frame.render_stateful_widget(table, chunks[next_chunk], &mut table_state);
     }
     next_chunk += 1;
+
+    if let Some(prompt) = state.command_prompt.as_ref() {
+        render_command_prompt(frame, prompt, chunks[next_chunk]);
+        next_chunk += 1;
+    }
 
     let footer = Paragraph::new(footer_text)
         .wrap(Wrap { trim: true })

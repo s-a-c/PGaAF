@@ -2,18 +2,18 @@
 
 ## 1. System Overview
 
-PGaAF is a Rust (edition 2024, 17-crate Cargo workspace) and PostgreSQL 19 application framework organized around pure decision logic, least-privilege RLS-enforced database kernel DDL, causal LSN read-routing, fail-closed cross-surface envelopes/errors, and a local primary/standby PostgreSQL 19 replication harness.
+PGaAF is a Rust (edition 2024, 19-crate Cargo workspace) and PostgreSQL 19 application framework organized around pure decision logic, least-privilege RLS-enforced database kernel DDL, causal LSN read-routing, fail-closed cross-surface envelopes/errors, and a local primary/standby PostgreSQL 19 replication harness.
 
 ## 2. Subdirectories & System Boundaries
 
-- **crates**: [./crates/README.md](./crates/README.md) - Rust workspace crates covering core axioms (`pgaaf-core-axioms`), schema descriptors (`pgaaf-forma`), surface envelopes and error redaction (`pgaaf-foundation`), PostgreSQL pool/LSN helpers (`pgaaf-strata`), pure domain decisions (`pgaaf-decision-ledgerdesk`), eight surface adapters (`a2ui`, `cli`, `desktop-slint`, `http`, `mcp`, `rex`, `tui`, `web`), three executable binaries (`pgaaf-bin-cli`, `pgaaf-bin-dba-ops`, `pgaaf-bin-gateway`), and the conformance harness (`pgaaf-conformance`).
+- **crates**: [./crates/README.md](./crates/README.md) - Rust workspace crates covering core axioms (`pgaaf-core-axioms`), schema descriptors (`pgaaf-forma`), surface envelopes and error redaction (`pgaaf-foundation`), PostgreSQL pool/LSN helpers (`pgaaf-strata`), three pure domain decision crates (`pgaaf-decision-ledgerdesk`, `pgaaf-decision-atelier`, `pgaaf-decision-b3zl`), eight surface adapters (`a2ui`, `cli`, `desktop-slint`, `http`, `mcp`, `rex`, `tui`, `web`), three executable binaries (`pgaaf-bin-cli`, `pgaaf-bin-dba-ops`, `pgaaf-bin-gateway`), and the conformance harness (`pgaaf-conformance`).
 - **infra**: [./infra/README.md](./infra/README.md) - Local PostgreSQL 19 primary/standby streaming-replication Docker Compose harness and `postgres:19` + `plpgsql_check` v2.11.1 image build (`pg19-harness`).
 - **sql**: [./sql/README.md](./sql/README.md) - Ordered PostgreSQL 19 kernel DDL modules defining least-privilege roles, extensions (`btree_gist`, `plpgsql_check`), the RLS-enforced `runtime` substrate, and the `desk`/`migration_staging` LedgerDesk reference domain (`kernel`).
 
 ## 3. Global Invariants
 
-- **No unsafe Rust**: All 17 workspace crates enforce `#![forbid(unsafe_code)]` at their crate roots.
-- **Decision purity (Axiom A4)**: Pure decision crates (`crates/decisions/ledgerdesk`) statically forbid filesystem, network, process, environment, and wall-clock APIs via `clippy.toml` (`disallowed-types`, `disallowed-methods`) and depend only on `pgaaf-core-axioms`, `serde`, and `serde_json`.
+- **No unsafe Rust**: 17 of 19 workspace crates enforce `#![forbid(unsafe_code)]` at their crate roots; `crates/surfaces/rex` and `crates/surfaces/desktop-slint` use `#![deny(unsafe_code)]` around isolated `#[allow(unsafe_code)]` items (with `#[forbid(unsafe_code)]` on `desktop-slint`'s `client` module and binary).
+- **Decision purity (Axiom A4)**: Pure decision crates (`crates/decisions/{ledgerdesk,atelier,b3zl}`) statically forbid filesystem, network, process, environment, and wall-clock APIs via `clippy.toml` (`disallowed-types`, `disallowed-methods`) and depend only on `pgaaf-core-axioms`, `serde`, and `serde_json`.
 - **Validated LSN & causal routing**: `PgLsn::parse` validates two `/`-separated hex components (case-insensitive, up to 8 hex digits each) and formats canonical uppercase via `as_pg_literal`, `CausalToken::route_standby_or_primary` fences mismatched timelines to `ReadRoute::PrimaryFailoverFallback`, and `pgaaf-strata::format_wait_for_lsn` always emits `NO_THROW` using a validated `PgLsn`.
 - **Clean session recycling & bounded telemetry**: `pgaaf-strata::clean_recycling_method` and `clean_manager_config` enforce `deadpool_postgres::RecyclingMethod::Clean` (`RESET ALL`), and `format_application_name` caps output at 61 bytes with the `pgaaf:` prefix while stripping quotes and backslashes.
 - **Fail-closed surface boundaries**: Every surface crate (`cli`, `http`, `mcp`, plus Wave 2/3 stubs) depends solely on `pgaaf-foundation` (`SurfaceBackend` trait, zero PG drivers) and accepts a `SurfaceEnvelope` only when `env.surface == surface_id()`; unmapped SQLSTATEs fall back to `pgaaf-foundation::fallback_redacted_error` (`status=500`, `cli_exit_code=70`, `mcp_is_error=true`).
@@ -29,5 +29,5 @@ PGaAF is a Rust (edition 2024, 17-crate Cargo workspace) and PostgreSQL 19 appli
 
 ## 5. System Verification
 
-- Run (16 headless `default-members`, Axiom A8): `cargo test`
+- Run (18 headless `default-members`, Axiom A8): `cargo test`
 - Run (GUI surface lane): `cargo test -p pgaaf-surface-desktop-slint`

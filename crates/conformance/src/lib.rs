@@ -7,6 +7,8 @@
 //! - `tier1_axioms.rs` (Tier 1 live PG 19 template + SAVEPOINT A1-A5 falsification)
 //! - `tier2_distributed.rs` (Tier 2 live two-node PG 19 primary + standby A4/A6/REPACK)
 
+pub mod harness;
+
 pub const PRIMARY_DSN_ENV: &str = "PGAAF_PRIMARY_DSN";
 pub const STANDBY_DSN_ENV: &str = "PGAAF_STANDBY_DSN";
 pub const GATEWAY_PASSWORD_ENV: &str = "PGAAF_GATEWAY_PASSWORD";

@@ -28,7 +28,8 @@ use pgaaf_decision_ledgerdesk::{
 };
 use pgaaf_forma::{FormaIR, FormaPackage};
 use pgaaf_foundation::{
-    AuthContext, CommandRequest, ErrorCatalogEntry, QueryRequest, SurfaceError, resolve_sqlstate,
+    AuthContext, CommandRequest, ErrorCatalogEntry, FormaPreviewResult, QueryRequest, SurfaceError,
+    resolve_sqlstate,
 };
 use pgaaf_strata::tokio_postgres;
 use serde::Deserialize;
@@ -401,6 +402,66 @@ pub struct VerifiedFormaRevision {
     pub compiled_sql_units: usize,
 }
 
+/// Role-matching predicate shared by `PgGatewayBackend::verify_contract_roles` and
+/// `PgGatewayBackend::subscribe_events`.
+pub(crate) fn roles_allow(required_roles: &[String], caller_roles: &[String]) -> bool {
+    required_roles.is_empty() || required_roles.iter().any(|r| caller_roles.contains(r))
+}
+
+fn compile_and_check(
+    manifest_toml: &str,
+    models_toml: &str,
+    expected_sha256: &str,
+) -> Result<(FormaPackage, String), FormaPreviewResult> {
+    let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
+        .map_err(|e| FormaPreviewResult {
+            valid: false,
+            forma_ir_sha256: None,
+            compiled_sql_units: 0,
+            diagnostics: vec![format!("Forma IR validation failed: {e}")],
+        })?;
+    let pkg = FormaPackage::compile_ir(&ir).map_err(|e| FormaPreviewResult {
+        valid: false,
+        forma_ir_sha256: None,
+        compiled_sql_units: 0,
+        diagnostics: vec![format!("Forma compile/3VL lint failed: {e}")],
+    })?;
+
+    let computed_sha = pkg.manifest.package_sha256.clone();
+    let supplied_trimmed = expected_sha256.trim();
+    if !supplied_trimmed.is_empty() && supplied_trimmed != computed_sha {
+        return Err(FormaPreviewResult {
+            valid: false,
+            forma_ir_sha256: Some(computed_sha.clone()),
+            compiled_sql_units: pkg.sql_units.len(),
+            diagnostics: vec![format!(
+                "forma_ir_sha256 mismatch: caller supplied '{supplied_trimmed}', \
+                 compiled FormaIR digest is '{computed_sha}'"
+            )],
+        });
+    }
+
+    Ok((pkg, computed_sha))
+}
+
+/// Parses, 3VL-lints, and compiles `manifest_toml` + `models_toml` in memory via `pgaaf-forma`,
+/// returning a structured [`FormaPreviewResult`] without committing.
+pub(crate) fn preview_atelier_revision_forma(
+    manifest_toml: &str,
+    models_toml: &str,
+    expected_sha256: &str,
+) -> FormaPreviewResult {
+    match compile_and_check(manifest_toml, models_toml, expected_sha256) {
+        Ok((pkg, computed_sha)) => FormaPreviewResult {
+            valid: true,
+            forma_ir_sha256: Some(computed_sha),
+            compiled_sql_units: pkg.sql_units.len(),
+            diagnostics: Vec::new(),
+        },
+        Err(result) => result,
+    }
+}
+
 /// Parses, 3VL-lints, and compiles `manifest_toml` + `models_toml` in memory via `pgaaf-forma`.
 /// Fails closed with `400 Bad Request` on any parse, validation, lint, or digest mismatch error.
 #[allow(clippy::result_large_err)]
@@ -410,22 +471,15 @@ pub fn verify_atelier_revision_forma(
     supplied_sha256: &str,
     cid: &str,
 ) -> Result<VerifiedFormaRevision, SurfaceError> {
-    let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
-        .map_err(|e| SurfaceError::bad_request(format!("Forma IR validation failed: {e}"), cid))?;
-    let pkg = FormaPackage::compile_ir(&ir)
-        .map_err(|e| SurfaceError::bad_request(format!("Forma compile/3VL lint failed: {e}"), cid))?;
-
-    let computed_sha = pkg.manifest.package_sha256;
-    let supplied_trimmed = supplied_sha256.trim();
-    if !supplied_trimmed.is_empty() && supplied_trimmed != computed_sha {
-        return Err(SurfaceError::bad_request(
-            format!(
-                "forma_ir_sha256 mismatch: caller supplied '{supplied_trimmed}', \
-                 compiled FormaIR digest is '{computed_sha}'"
-            ),
-            cid,
-        ));
-    }
+    let (pkg, computed_sha) =
+        compile_and_check(manifest_toml, models_toml, supplied_sha256).map_err(|res| {
+            let detail = res
+                .diagnostics
+                .into_iter()
+                .next()
+                .unwrap_or_else(|| "Forma verification failed".to_string());
+            SurfaceError::bad_request(detail, cid)
+        })?;
 
     Ok(VerifiedFormaRevision {
         forma_ir_sha256: computed_sha,
@@ -1200,5 +1254,52 @@ mod tests {
                 .expect_err("3VL LEFT JOIN must fail closed");
         assert_eq!(lint_err.problem.status, 400);
         assert!(lint_err.problem.detail.contains("Forma compile/3VL lint failed"));
+    }
+
+    #[test]
+    fn atelier_preview_returns_structured_diagnostics_for_valid_3vl_and_mismatch() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let manifest_toml = std::fs::read_to_string(root.join("forma/b3zl/forma.toml"))
+            .expect("read b3zl forma.toml");
+        let models_toml = std::fs::read_to_string(root.join("forma/b3zl/models/b3zl.toml"))
+            .expect("read b3zl.toml");
+
+        let ok = preview_atelier_revision_forma(&manifest_toml, &models_toml, "");
+        assert!(ok.valid);
+        assert_eq!(ok.forma_ir_sha256.as_deref(), Some(B3ZL_IR_SHA256));
+        assert!(ok.compiled_sql_units >= 3);
+        assert!(ok.diagnostics.is_empty());
+
+        let bad_3vl_models = models_toml.replace(
+            "FROM b3zl.bead b\nORDER BY b.created_at DESC",
+            "FROM b3zl.bead b LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
+        );
+        assert_ne!(bad_3vl_models, models_toml);
+        let lint = preview_atelier_revision_forma(&manifest_toml, &bad_3vl_models, "");
+        assert!(!lint.valid);
+        assert!(lint.forma_ir_sha256.is_none());
+        assert_eq!(lint.compiled_sql_units, 0);
+        assert_eq!(lint.diagnostics.len(), 1);
+        assert!(lint.diagnostics[0].contains("Forma compile/3VL lint failed"));
+
+        let mismatch = preview_atelier_revision_forma(
+            &manifest_toml,
+            &models_toml,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        );
+        assert!(!mismatch.valid);
+        assert_eq!(mismatch.forma_ir_sha256.as_deref(), Some(B3ZL_IR_SHA256));
+        assert!(mismatch.compiled_sql_units >= 3);
+        assert_eq!(mismatch.diagnostics.len(), 1);
+        assert!(mismatch.diagnostics[0].contains("forma_ir_sha256 mismatch"));
+    }
+
+    #[test]
+    fn roles_allow_enforces_atelier_viewer_or_author() {
+        let req = vec!["atelier_viewer".to_string(), "atelier_author".to_string()];
+        assert!(!roles_allow(&req, &["desk_viewer".to_string()]));
+        assert!(roles_allow(&req, &["atelier_author".to_string()]));
+        assert!(roles_allow(&req, &["atelier_viewer".to_string()]));
+        assert!(roles_allow(&[], &["desk_viewer".to_string()]));
     }
 }

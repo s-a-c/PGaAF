@@ -29,8 +29,8 @@ mod tests {
     use pgaaf_foundation::{AppInstanceId, CausalToken, PgLsn, PrincipalId, TenantId};
     use pgaaf_foundation::{
         AuthContext, BearerTokenVerifier, CommandRequest, CommandResponse, DiscoveredOperation,
-        DiscoveryEnvelope, EventNotification, QueryRequest, QueryResponse, SurfaceBackend,
-        SurfaceError,
+        DiscoveryEnvelope, EventNotification, FormaPreviewRequest, FormaPreviewResult,
+        QueryRequest, QueryResponse, SurfaceBackend, SurfaceError,
     };
     use serde_json::json;
     use std::future::Future;
@@ -266,7 +266,11 @@ mod tests {
             script_body.len(),
             INLINE_SCRIPT_MAX_BYTES
         );
-        assert!(script_body.contains("EventSource('/web/events')"));
+        assert!(
+            html.contains(r#"<body data-schema="desk">"#),
+            "missing data-schema=\"desk\" on Variant A body"
+        );
+        assert!(script_body.contains("EventSource('/web/events?schema='"));
         assert!(script_body.contains("commandForElement"));
     }
 
@@ -534,6 +538,7 @@ mod tests {
         commands: Mutex<Vec<CommandRequest>>,
         event_tx: broadcast::Sender<EventNotification>,
         eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+        query_errors: Mutex<std::collections::VecDeque<Option<SurfaceError>>>,
     }
 
     impl MultiSchemaBackend {
@@ -550,7 +555,12 @@ mod tests {
                 commands: Mutex::new(Vec::new()),
                 event_tx,
                 eviction_tx,
+                query_errors: Mutex::new(std::collections::VecDeque::new()),
             }
+        }
+
+        fn push_query_error(&self, err: Option<SurfaceError>) {
+            self.query_errors.lock().unwrap().push_back(err);
         }
     }
 
@@ -671,6 +681,11 @@ mod tests {
             auth: &AuthContext,
             req: QueryRequest,
         ) -> Result<QueryResponse, SurfaceError> {
+            if let Some(maybe_err) = self.query_errors.lock().unwrap().pop_front()
+                && let Some(err) = maybe_err
+            {
+                return Err(err);
+            }
             let payload = if req.contract_id == "catalog.list_items" {
                 serde_json::Value::Array(self.catalog_items.lock().unwrap().clone())
             } else {
@@ -783,5 +798,658 @@ mod tests {
         assert_eq!(cmds[0].payload["stock"], json!(15));
         assert_eq!(cmds[0].payload["active"], json!(true));
         assert_eq!(cmds[0].payload["owner_id"], json!(owner_id));
+    }
+
+    struct PreviewBackend {
+        preview_outcome: Mutex<Result<FormaPreviewResult, SurfaceError>>,
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+    }
+
+    impl PreviewBackend {
+        fn with_result(result: Result<FormaPreviewResult, SurfaceError>) -> Self {
+            let (event_tx, _) = broadcast::channel(16);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                preview_outcome: Mutex::new(result),
+                event_tx,
+                eviction_tx,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for PreviewBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            surface: &str,
+            _major_version: i32,
+            _tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            Ok(DiscoveryEnvelope {
+                schema_version: "3.2".to_string(),
+                surface: surface.to_string(),
+                policy_epoch: auth.policy_epoch,
+                operations: vec![
+                    DiscoveredOperation {
+                        contract_id: "atelier.list_projects".to_string(),
+                        schema: "atelier".to_string(),
+                        proc: "list_projects".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "List Atelier projects".to_string(),
+                        args: "()".to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "atelier.register_revision".to_string(),
+                        schema: "atelier".to_string(),
+                        proc: "register_revision".to_string(),
+                        primitive: "command".to_string(),
+                        summary: "Register Atelier revision".to_string(),
+                        args: "(p_project_id uuid, p_manifest_toml text, p_models_toml text, p_forma_ir_sha256 text)"
+                            .to_string(),
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: false,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                ],
+                error_catalog: vec![],
+            })
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            _req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            Ok(CommandResponse {
+                payload: json!({ "status": "ok" }),
+                causal_token: CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                },
+                replayed: false,
+                policy_epoch: auth.policy_epoch,
+            })
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            _req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            Ok(QueryResponse {
+                payload: json!([{
+                    "project_id": "01950000-0000-7000-8000-000000000020",
+                    "slug": "inventory",
+                    "target_schema": "inventory"
+                }]),
+                causal_token: Some(CausalToken {
+                    timeline_id: 1,
+                    lsn: PgLsn::parse("0/016B3800").unwrap(),
+                }),
+                policy_epoch: auth.policy_epoch,
+                read_route: "primary".to_string(),
+            })
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+
+        async fn preview_forma_revision(
+            &self,
+            _auth: &AuthContext,
+            _req: FormaPreviewRequest,
+        ) -> Result<FormaPreviewResult, SurfaceError> {
+            self.preview_outcome.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn web_events_schema_param_streams_app_fragment_ignores_other_schemas_and_rejects_unknown()
+    {
+        let auth = test_auth();
+        let backend = Arc::new(MultiSchemaBackend::new());
+        let verifier = Arc::new(FakeVerifier { auth: auth.clone() });
+        let app = build_web_router(WebSurfaceState {
+            backend: backend.clone(),
+            verifier,
+        });
+
+        // Unknown schema -> 404 Not Found
+        let resp_unknown = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/web/events?schema=unknown")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_unknown.status(), StatusCode::NOT_FOUND);
+
+        // Valid non-desk schema -> 200 OK SSE
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/web/events?schema=catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body_stream = resp.into_body().into_data_stream();
+
+        // Publish unrelated desk notification -> must NOT emit event: state or event: board
+        let desk_notif = EventNotification {
+            channel: "pgaaf_work_item_created".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({ "title": "Unrelated desk item" }),
+            causal_token: None,
+        };
+        let _ = backend.event_tx.send(desk_notif);
+
+        let unexpected =
+            tokio::time::timeout(Duration::from_millis(150), StreamExt::next(&mut body_stream))
+                .await;
+        assert!(
+            unexpected.is_err(),
+            "unrelated schema notification must not emit any SSE frame before catalog notification"
+        );
+
+        // Publish catalog notification -> must emit event: app + event: state and NEVER event: board
+        let catalog_notif = EventNotification {
+            channel: "pgaaf_catalog_item_created".to_string(),
+            contract_id: "catalog.event_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({ "sku": "12345" }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/016B3900").unwrap(),
+            }),
+        };
+        let _ = backend.event_tx.send(catalog_notif);
+
+        let mut collected = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+                let chunk: Bytes = chunk;
+                collected.push_str(&String::from_utf8_lossy(&chunk));
+                if collected.contains("event: app") && collected.contains("event: state") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for catalog app + state events");
+
+        assert!(collected.contains("event: app"));
+        assert!(collected.contains("catalog.list_items"));
+        assert!(collected.contains("event: state"));
+        assert!(
+            !collected.contains("event: board"),
+            "catalog stream must never emit event: board"
+        );
+    }
+
+    #[tokio::test]
+    async fn web_app_uncompiled_schema_renders_inline_error_banner() {
+        let auth = test_auth();
+        let backend = Arc::new(MultiSchemaBackend::new());
+        backend.push_query_error(Some(SurfaceError::not_found(
+            "No compiled DomainModule for schema 'catalog'",
+            "uncompiled-schema",
+        )));
+        backend.push_query_error(Some(SurfaceError::forbidden(
+            "Role lacks catalog_viewer",
+            "forbidden-schema",
+        )));
+        let verifier = Arc::new(FakeVerifier { auth });
+        let app = build_web_router(WebSurfaceState { backend, verifier });
+
+        // 404 from execute_query -> 200 OK HTML with inline error banner
+        let resp_uncompiled = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/web/apps/catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_uncompiled.status(), StatusCode::OK);
+        let ct = resp_uncompiled
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert!(ct.contains("text/html"), "expected HTML, got {ct}");
+        let body = String::from_utf8(
+            to_bytes(resp_uncompiled.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("No compiled DomainModule for schema &#39;catalog&#39;") || body.contains("No compiled DomainModule for schema 'catalog'"));
+
+        // 403 from execute_query -> still returns problem_response
+        let resp_forbidden = app
+            .oneshot(
+                Request::builder()
+                    .uri("/web/apps/catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_forbidden.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            resp_forbidden.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+    }
+
+    #[tokio::test]
+    async fn generic_app_renders_textarea_for_toml_args_and_sets_body_data_schema() {
+        let auth = test_auth();
+        let backend = Arc::new(PreviewBackend::with_result(Ok(FormaPreviewResult {
+            valid: true,
+            forma_ir_sha256: Some("abc123".to_string()),
+            compiled_sql_units: 3,
+            diagnostics: vec![],
+        })));
+        let verifier = Arc::new(FakeVerifier { auth });
+        let app = build_web_router(WebSurfaceState { backend, verifier });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/web/apps/atelier")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(resp.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+
+        assert!(
+            html.contains(r#"<body data-schema="atelier">"#),
+            "missing data-schema=\"atelier\" on body"
+        );
+        assert!(
+            html.contains(r#"<textarea"#) && html.contains(r#"name="manifest_toml""#),
+            "missing <textarea> for manifest_toml"
+        );
+        assert!(
+            html.contains(r#"name="models_toml""#),
+            "missing <textarea> for models_toml"
+        );
+        // Verify both command dialog args render as <textarea>
+        let dialog_start = html
+            .find(r#"action="/web/commands/atelier.register_revision""#)
+            .expect("register_revision form");
+        let dialog_end = html[dialog_start..].find("</dialog>").expect("closing dialog") + dialog_start;
+        let dialog_html = &html[dialog_start..dialog_end];
+        assert!(
+            dialog_html.contains("<textarea")
+                && dialog_html.contains(r#"name="manifest_toml""#)
+                && dialog_html.contains(r#"name="models_toml""#),
+            "register_revision dialog must render <textarea> for *_toml args"
+        );
+
+        // Verify #atelier-preview-form renders OUTSIDE #app-region
+        let app_region_start = html.find(r#"id="app-region""#).expect("app-region");
+        let app_region_end = html[app_region_start..]
+            .find("</main>")
+            .expect("closing </main>")
+            + app_region_start;
+        let preview_form_pos = html
+            .find(r#"id="atelier-preview-form""#)
+            .expect("atelier-preview-form");
+        assert!(
+            preview_form_pos < app_region_start || preview_form_pos > app_region_end,
+            "#atelier-preview-form must render outside #app-region"
+        );
+
+        assert!(
+            INLINE_JS.len() <= INLINE_SCRIPT_MAX_BYTES,
+            "INLINE_JS is {} bytes, exceeds {} cap",
+            INLINE_JS.len(),
+            INLINE_SCRIPT_MAX_BYTES
+        );
+    }
+
+    #[tokio::test]
+    async fn atelier_preview_endpoint_returns_diagnostics_enforces_csrf_and_preserves_zero_js_fallback()
+    {
+        let auth = test_auth();
+        let cookie = format!("{SESSION_COOKIE_NAME}={VALID_TOKEN}");
+
+        // 1. Valid fetch POST -> 200 OK HTML fragment with sha256 and unit count
+        let valid_backend = Arc::new(PreviewBackend::with_result(Ok(FormaPreviewResult {
+            valid: true,
+            forma_ir_sha256: Some("deadbeef01234567".to_string()),
+            compiled_sql_units: 3,
+            diagnostics: vec![],
+        })));
+        let valid_app = build_web_router(WebSurfaceState {
+            backend: valid_backend,
+            verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
+        });
+
+        let resp_fetch = valid_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from(
+                        "manifest_toml=schema+%3D+%22inv%22&models_toml=%5Bentities%5D&expected_sha256=",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_fetch.status(), StatusCode::OK);
+        let frag = String::from_utf8(
+            to_bytes(resp_fetch.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(frag.contains("deadbeef01234567"));
+        assert!(frag.contains('3'));
+        assert!(!frag.contains("<!DOCTYPE html>"));
+
+        // 2. Cookie-authenticated POST without Origin -> 403 Forbidden
+        let resp_no_origin = valid_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::HOST, "127.0.0.1:8080")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("manifest_toml=a&models_toml=b"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_no_origin.status(), StatusCode::FORBIDDEN);
+
+        // 3. Cookie-authenticated POST with mismatched Origin -> 403 Forbidden
+        let resp_bad_origin = valid_app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::COOKIE, &cookie)
+                    .header(header::HOST, "127.0.0.1:8080")
+                    .header(header::ORIGIN, "https://evil.example")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("manifest_toml=a&models_toml=b"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_bad_origin.status(), StatusCode::FORBIDDEN);
+
+        // 4. Body of 256 KiB + 1 byte -> 413 Payload Too Large
+        let oversized = vec![b'a'; 256 * 1024 + 1];
+        let resp_too_large = valid_app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(oversized))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_too_large.status(), StatusCode::PAYLOAD_TOO_LARGE);
+
+        // 5. Zero-JS form POST with invalid 3VL preview -> 200 OK full page with diagnostic and preserved TOML
+        let invalid_backend = Arc::new(PreviewBackend::with_result(Ok(FormaPreviewResult {
+            valid: false,
+            forma_ir_sha256: None,
+            compiled_sql_units: 0,
+            diagnostics: vec!["3VL violation: OUTER JOIN is forbidden".to_string()],
+        })));
+        let invalid_app = build_web_router(WebSurfaceState {
+            backend: invalid_backend,
+            verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
+        });
+
+        let resp_zero_js = invalid_app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "manifest_toml=my_manifest_draft&models_toml=my_models_draft&expected_sha256=",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_zero_js.status(), StatusCode::OK);
+        let page = String::from_utf8(
+            to_bytes(resp_zero_js.into_body(), 1024 * 1024)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(page.contains("<!DOCTYPE html>"));
+        assert!(page.contains("3VL violation: OUTER JOIN is forbidden"));
+        assert!(page.contains("my_manifest_draft"));
+        assert!(page.contains("my_models_draft"));
+
+        // 6. Backend returning SurfaceError::forbidden -> 403 Forbidden application/problem+json
+        let forbidden_backend = Arc::new(PreviewBackend::with_result(Err(
+            SurfaceError::forbidden("Principal lacks atelier_viewer", "atelier-rbac"),
+        )));
+        let forbidden_app = build_web_router(WebSurfaceState {
+            backend: forbidden_backend,
+            verifier: Arc::new(FakeVerifier { auth }),
+        });
+
+        let resp_forbidden = forbidden_app
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/web/apps/atelier/preview")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("x-requested-with", "fetch")
+                    .body(Body::from("manifest_toml=a&models_toml=b"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_forbidden.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            resp_forbidden.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+    }
+
+    #[tokio::test]
+    async fn web_events_terminates_with_revoked_on_401_and_409() {
+        for (status_label, err, expected_text) in [
+            (
+                "401",
+                SurfaceError::unauthorized("Expired token", "sse-401"),
+                "Session unauthorized or forbidden:",
+            ),
+            (
+                "409",
+                SurfaceError::policy_epoch_stale("Stale epoch", "sse-409"),
+                "policy_epoch advanced to",
+            ),
+        ] {
+            let auth = test_auth();
+            let backend = Arc::new(MultiSchemaBackend::new());
+            backend.push_query_error(Some(err));
+            let verifier = Arc::new(FakeVerifier { auth: auth.clone() });
+            let app = build_web_router(WebSurfaceState {
+                backend: backend.clone(),
+                verifier,
+            });
+
+            let resp = app
+                .oneshot(
+                    Request::builder()
+                        .uri("/web/events?schema=catalog")
+                        .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let mut body_stream = resp.into_body().into_data_stream();
+
+            let _ = backend.event_tx.send(EventNotification {
+                channel: "pgaaf_catalog_item_created".to_string(),
+                contract_id: "catalog.event_item_created".to_string(),
+                tenant_id: auth.tenant_id,
+                app_instance_id: auth.app_instance_id,
+                payload: json!({}),
+                causal_token: None,
+            });
+
+            let mut buf = String::new();
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(chunk) = StreamExt::next(&mut body_stream).await {
+                    match chunk {
+                        Ok(bytes) => {
+                            let bytes: Bytes = bytes;
+                            buf.push_str(&String::from_utf8_lossy(&bytes));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for {status_label} stream termination"));
+
+            assert!(
+                buf.contains("event: revoked"),
+                "{status_label}: expected event: revoked, got: {buf}"
+            );
+            assert!(
+                buf.contains(expected_text),
+                "{status_label}: expected '{expected_text}', got: {buf}"
+            );
+        }
+
+        // Other status (e.g. 404) skips the tick and keeps the stream open
+        let auth = test_auth();
+        let backend = Arc::new(MultiSchemaBackend::new());
+        backend.push_query_error(Some(SurfaceError::not_found(
+            "Transient 404",
+            "sse-404",
+        )));
+        let verifier = Arc::new(FakeVerifier { auth: auth.clone() });
+        let app = build_web_router(WebSurfaceState {
+            backend: backend.clone(),
+            verifier,
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/web/events?schema=catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body_stream = resp.into_body().into_data_stream();
+
+        let notif = EventNotification {
+            channel: "pgaaf_catalog_item_created".to_string(),
+            contract_id: "catalog.event_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({}),
+            causal_token: None,
+        };
+        let _ = backend.event_tx.send(notif.clone());
+
+        // First tick hits 404 and skips without closing
+        let skipped =
+            tokio::time::timeout(Duration::from_millis(150), StreamExt::next(&mut body_stream))
+                .await;
+        assert!(skipped.is_err(), "404 tick should skip and keep stream open");
+
+        // Second tick succeeds and emits event: app
+        let _ = backend.event_tx.send(notif);
+        let mut buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+                let chunk: Bytes = chunk;
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                if buf.contains("event: app") {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("stream should remain open and emit event: app on next tick");
+        assert!(buf.contains("event: app"));
+        assert!(!buf.contains("event: revoked"));
     }
 }
