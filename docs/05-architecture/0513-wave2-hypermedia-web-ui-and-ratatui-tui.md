@@ -100,7 +100,7 @@ Pure zero-JS HTML cannot apply live DOM updates from Server-Sent Events (`0316` 
 
 1. **Zero JS build toolchain (`A8`):** The repository MUST NOT add `package.json`, `node_modules`, npm, Bun, Vite, or TypeScript to `crates/surfaces/web`.
 2. **Coalesced 50ms HTML fragments:** The gateway buffers burst delta wakeups over a 50ms window and streams `maud`-rendered HTML fragments (`event: board`, `event: state`, `event: revoked`) over `GET /web/events`.
-3. **Bounded inline listener (`<= 2 KB`):** `maud` embeds one inline `<script type="module">` (`~0.9 KB` in the prototype, hard cap `<= 2 KB` in CI). It opens `EventSource('/web/events')`, swaps `#board-region` and `#state-strip`, shows `#revoked-banner` on `policy_epoch` bump, and loads `invokers-polyfill` only when `'commandForElement'` is absent.
+3. **Bounded inline listener (`<= 2 KB`):** `maud` embeds one inline `<script type="module">` (`~0.9 KB` in the prototype, hard cap `<= 2 KB` in CI). It opens `EventSource('/web/events?schema=<schema>')` (Wave 5 parameterized `?schema=`, defaulting to `desk`), swaps `#board-region` (or `#app-region` on `/web/apps/{schema}`) and `#state-strip`, shows `#revoked-banner` on `policy_epoch` bump, and loads `invokers-polyfill` only when `'commandForElement'` is absent.
 
 ## 3. Ratified Ratatui TUI Contract
 

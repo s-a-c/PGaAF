@@ -132,7 +132,7 @@ Milestone `M0` locked the eight axioms (`A1`–`A8`), the `Gather-Decide-Commit`
 
 ## 5. Routine Choices
 
-- **Compiled `FormaPackage` layout and `dba-ops` apply contract (`q6` -> Option A):** Emit deterministic bundles under `forma/dist/<package_sha256>/` containing `manifest.json`, ordered `.sql` units (`01_domains.sql`, `02_tables_rls.sql`, `03_routines_metadata.sql`, `04_migrations/*.sql`), and `rust/generated.rs`. Apply packages exclusively through `crates/bin/dba-ops migrate apply` as `pgaaf_migration_owner` (`sslmode=verify-full`). Record each applied checksum in append-only `NOT NULL` `runtime.schema_migrations` and gate transaction commit on zero-orphan `runtime.v_contract_realization` and zero-error `plpgsql_check`.
+- **Compiled `FormaPackage` layout and `dba-ops` apply contract (`q6` -> Option A):** Emit deterministic bundles under `forma/dist/<package_sha256>/` containing `manifest.json`, ordered `.sql` units (`01_domains.sql`, `02_tables_rls.sql`, `03_routines_metadata.sql`, `04_migrations/*.sql`), and `rust/generated.rs`. Apply packages exclusively through `crates/bin/dba-ops migrate apply` as `pgaaf_migration_owner` (`sslmode=verify-full`), or `migrate apply-atelier` for a verified `Atelier` revision (where `--dsn` uses a non-superuser, non-bypassrls `LOGIN` role with `INHERIT` membership in `pgaaf_migration_owner` and `pgaaf_kernel_exec`, plus `GRANT CREATE ON DATABASE <db> TO <apply login>`). Record each applied checksum in append-only `NOT NULL` `runtime.schema_migrations` and gate transaction commit on zero-orphan `runtime.v_contract_realization` and zero-error `plpgsql_check`.
 
 ## 6. Normative Forma IR, Dual Codegen, and Migration Reference
 

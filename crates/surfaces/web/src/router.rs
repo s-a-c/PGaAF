@@ -1,20 +1,23 @@
 use crate::auth::{AuthSource, build_session_cookie_header, extract_token, verify_same_origin};
 use crate::views::{
-    WorkItemRow, parse_operation_args, render_board, render_generic_app_page, render_login_page,
-    render_revoked_fragment, render_state_strip, render_variant_a_page,
+    WorkItemRow, render_app_region, render_atelier_preview_fragment, render_board,
+    render_generic_app_page, render_login_page, render_revoked_fragment,
+    render_session_lost_fragment, render_state_strip, render_variant_a_page,
 };
-use axum::extract::{Form, FromRequest, Json, Path, Request, State};
+use axum::Router;
+use axum::extract::rejection::{BytesRejection, FailedToBufferBody, FormRejection};
+use axum::extract::{DefaultBodyLimit, Form, FromRequest, Json, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::Router;
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
     AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, DiscoveredOperation,
-    DiscoveryEnvelope, ProblemDetails, QueryRequest, SurfaceBackend, SurfaceError,
-    coalesce_event_stream,
+    FormaPreviewRequest, FormaPreviewResult, ProblemDetails, QueryRequest, SurfaceBackend,
+    SurfaceError, coalesce_event_stream, coerce_sql_arg_value, json_to_generic_table,
+    parse_operation_args,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -28,6 +31,7 @@ use uuid::Uuid;
 const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const DEFAULT_EVENTS_CONTRACT: &str = "all";
 const LIST_WORK_ITEMS_CONTRACT: &str = "desk.list_work_items";
+const ATELIER_PREVIEW_MAX_BODY_BYTES: usize = 256 * 1024;
 
 /// Deep-module state for `crates/surfaces/web` (`0518` q4).
 #[derive(Clone)]
@@ -42,6 +46,10 @@ pub fn build_web_router(state: WebSurfaceState) -> Router {
         .route("/web", get(handle_web_index))
         .route("/web/", get(handle_web_index))
         .route("/web/apps/{schema}", get(handle_web_app))
+        .route(
+            "/web/apps/atelier/preview",
+            post(handle_atelier_preview).layer(DefaultBodyLimit::max(ATELIER_PREVIEW_MAX_BODY_BYTES)),
+        )
         .route("/web/session", post(handle_session_bootstrap))
         .route("/web/commands/{contract_id}", post(handle_web_command))
         .route("/web/events", get(handle_web_events))
@@ -127,11 +135,70 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
         .into_response()
 }
 
-fn find_default_list_query<'a>(
-    envelope: &'a DiscoveryEnvelope,
+async fn render_app_page(
+    backend: &dyn SurfaceBackend,
+    auth: &AuthContext,
     schema: &str,
-) -> Option<&'a DiscoveredOperation> {
-    envelope.default_list_query(schema)
+    preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
+) -> Response {
+    let envelope = match backend.discover(auth, "web", 3, "all").await {
+        Ok(env) => env,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    if !envelope.discovered_schemas().iter().any(|s| s == schema) {
+        let err = SurfaceError::not_found(
+            format!("No discovered operations for schema '{schema}'"),
+            "web-app",
+        );
+        return problem_response(&err.problem);
+    }
+
+    let list_op = envelope.default_list_query(schema);
+    let (list_contract_id, payload, causal_token, query_error) = if let Some(op) = list_op {
+        match backend
+            .execute_query(
+                auth,
+                QueryRequest {
+                    contract_id: op.contract_id.clone(),
+                    params: json!({}),
+                    causal_token: None,
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(res) => (
+                Some(op.contract_id.as_str()),
+                res.payload,
+                res.causal_token,
+                None,
+            ),
+            Err(err) if err.problem.status == StatusCode::NOT_FOUND.as_u16() => (
+                Some(op.contract_id.as_str()),
+                json!([]),
+                None,
+                Some(err.problem.detail),
+            ),
+            Err(err) => return problem_response(&err.problem),
+        }
+    } else {
+        (None, json!([]), None, None)
+    };
+
+    (
+        StatusCode::OK,
+        render_generic_app_page(
+            &envelope,
+            schema,
+            list_contract_id,
+            &payload,
+            causal_token,
+            query_error.as_deref(),
+            preview,
+        ),
+    )
+        .into_response()
 }
 
 async fn handle_web_app(
@@ -148,46 +215,66 @@ async fn handle_web_app(
         Err(err) => return problem_response(&err.problem),
     };
 
-    let envelope = match state.backend.discover(&auth, "web", 3, "all").await {
-        Ok(env) => env,
+    render_app_page(state.backend.as_ref(), &auth, &schema, None).await
+}
+
+async fn handle_atelier_preview(State(state): State<WebSurfaceState>, req: Request) -> Response {
+    let headers = req.headers().clone();
+    let (auth, source) = match authenticate_request(&state, &headers).await {
+        Ok(res) => res,
         Err(err) => return problem_response(&err.problem),
     };
 
-    if !envelope.operations.iter().any(|op| op.schema == schema) {
-        let err = SurfaceError::not_found(
-            format!("No discovered operations for schema '{schema}'"),
-            "web-app",
-        );
+    if source == AuthSource::SessionCookie
+        && let Err(err) = verify_same_origin(&headers)
+    {
         return problem_response(&err.problem);
     }
 
-    let list_op = find_default_list_query(&envelope, &schema);
-    let (list_contract_id, payload, causal_token) = if let Some(op) = list_op {
-        match state
-            .backend
-            .execute_query(
-                &auth,
-                QueryRequest {
-                    contract_id: op.contract_id.clone(),
-                    params: json!({}),
-                    causal_token: None,
-                    resource_key: None,
-                },
-            )
-            .await
-        {
-            Ok(res) => (Some(op.contract_id.as_str()), res.payload, res.causal_token),
-            Err(err) => return problem_response(&err.problem),
+    let preview_req = match Form::<FormaPreviewRequest>::from_request(req, &state).await {
+        Ok(Form(payload)) => payload,
+        Err(rej) => {
+            if matches!(
+                rej,
+                FormRejection::BytesRejection(BytesRejection::FailedToBufferBody(
+                    FailedToBufferBody::LengthLimitError(_)
+                ))
+            ) {
+                return rej.into_response();
+            }
+            let err = SurfaceError::bad_request(
+                format!("Invalid preview form payload: {rej}"),
+                "web-atelier-preview",
+            );
+            return problem_response(&err.problem);
         }
-    } else {
-        (None, json!([]), None)
     };
 
-    (
-        StatusCode::OK,
-        render_generic_app_page(&envelope, &schema, list_contract_id, &payload, causal_token),
-    )
-        .into_response()
+    let result = match state
+        .backend
+        .preview_forma_revision(&auth, preview_req.clone())
+        .await
+    {
+        Ok(res) => res,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let is_fetch = headers
+        .get("x-requested-with")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.eq_ignore_ascii_case("fetch"));
+
+    if is_fetch {
+        (StatusCode::OK, render_atelier_preview_fragment(&result)).into_response()
+    } else {
+        render_app_page(
+            state.backend.as_ref(),
+            &auth,
+            "atelier",
+            Some((&preview_req, &result)),
+        )
+        .await
+    }
 }
 
 async fn handle_session_bootstrap(
@@ -330,48 +417,12 @@ async fn handle_web_command(
 }
 
 fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<SurfaceError>> {
-    match sql_type {
-        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => {
-            let parsed = raw.trim().parse::<i64>().map_err(|_| {
-                Box::new(SurfaceError::bad_request(
-                    format!("Invalid integer for '{key}'"),
-                    "web-cmd",
-                ))
-            })?;
-            Ok(Value::Number(parsed.into()))
-        }
-        "numeric" | "real" | "double precision" | "float4" | "float8" => {
-            let parsed = raw.trim().parse::<f64>().map_err(|_| {
-                Box::new(SurfaceError::bad_request(
-                    format!("Invalid number for '{key}'"),
-                    "web-cmd",
-                ))
-            })?;
-            let num = serde_json::Number::from_f64(parsed).ok_or_else(|| {
-                Box::new(SurfaceError::bad_request(
-                    format!("Invalid finite number for '{key}'"),
-                    "web-cmd",
-                ))
-            })?;
-            Ok(Value::Number(num))
-        }
-        "boolean" | "bool" => match raw.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "on" | "yes" => Ok(Value::Bool(true)),
-            "false" | "0" | "off" | "no" => Ok(Value::Bool(false)),
-            _ => Err(Box::new(SurfaceError::bad_request(
-                format!("Invalid boolean for '{key}'"),
-                "web-cmd",
-            ))),
-        },
-        "json" | "jsonb" => serde_json::from_str::<Value>(raw.trim()).map_err(|_| {
-            Box::new(SurfaceError::bad_request(
-                format!("Invalid JSON for '{key}'"),
-                "web-cmd",
-            ))
-        }),
-        // Keep text, varchar, uuid, domains, ranges, etc. as JSON strings so numeric titles stay strings.
-        _ => Ok(Value::String(raw.to_string())),
-    }
+    coerce_sql_arg_value(raw, sql_type).map_err(|msg| {
+        Box::new(SurfaceError::bad_request(
+            format!("invalid value for '{key}': {msg}"),
+            "web-cmd",
+        ))
+    })
 }
 
 fn form_to_command_payload(
@@ -466,19 +517,65 @@ fn form_to_command_payload(
     }
 }
 
+#[derive(Debug, Deserialize)]
+struct EventsQuery {
+    schema: Option<String>,
+}
+
 struct WebSseState {
     backend: Arc<dyn SurfaceBackend>,
     auth: AuthContext,
+    schema: String,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
     pending: VecDeque<Event>,
     terminated: bool,
 }
 
-async fn handle_web_events(State(state): State<WebSurfaceState>, headers: HeaderMap) -> Response {
+fn sse_terminal_error_event(st: &mut WebSseState, err: &SurfaceError) -> Option<Event> {
+    match err.problem.status {
+        401 | 403 => {
+            st.terminated = true;
+            let html = render_session_lost_fragment(&err.problem.title).into_string();
+            Some(Event::default().event("revoked").data(html))
+        }
+        409 => {
+            st.terminated = true;
+            let html = render_revoked_fragment(st.auth.policy_epoch).into_string();
+            Some(Event::default().event("revoked").data(html))
+        }
+        _ => None,
+    }
+}
+
+async fn handle_web_events(
+    State(state): State<WebSurfaceState>,
+    Query(params): Query<EventsQuery>,
+    headers: HeaderMap,
+) -> Response {
     let (auth, _) = match authenticate_request(&state, &headers).await {
         Ok(res) => res,
         Err(err) => return problem_response(&err.problem),
     };
+
+    let schema = params
+        .schema
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("desk")
+        .to_string();
+
+    let envelope = match state.backend.discover(&auth, "web", 3, "all").await {
+        Ok(env) => env,
+        Err(err) => return problem_response(&err.problem),
+    };
+    if !envelope.discovered_schemas().iter().any(|s| s == &schema) {
+        let err = SurfaceError::not_found(
+            format!("No discovered operations for schema '{schema}'"),
+            "web-events",
+        );
+        return problem_response(&err.problem);
+    }
 
     let events_rx = match state
         .backend
@@ -501,6 +598,7 @@ async fn handle_web_events(State(state): State<WebSurfaceState>, headers: Header
     let init = WebSseState {
         backend: state.backend,
         auth,
+        schema,
         coalesced,
         pending: VecDeque::new(),
         terminated: false,
@@ -513,6 +611,8 @@ async fn handle_web_events(State(state): State<WebSurfaceState>, headers: Header
         if st.terminated {
             return None;
         }
+
+        let schema_prefix = format!("{}.", st.schema);
 
         loop {
             match st.coalesced.next().await {
@@ -528,6 +628,7 @@ async fn handle_web_events(State(state): State<WebSurfaceState>, headers: Header
                         .filter(|ev| {
                             ev.tenant_id == st.auth.tenant_id
                                 && ev.app_instance_id == st.auth.app_instance_id
+                                && ev.contract_id.starts_with(&schema_prefix)
                         })
                         .collect();
                     if matched.is_empty() {
@@ -544,39 +645,100 @@ async fn handle_web_events(State(state): State<WebSurfaceState>, headers: Header
                             .unwrap_or("update")
                     );
 
-                    let Ok(envelope) = st.backend.discover(&st.auth, "web", 3, "all").await else {
+                    let envelope = match st.backend.discover(&st.auth, "web", 3, "all").await {
+                        Ok(env) => env,
+                        Err(err) => {
+                            if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
+                                return Some((Ok(ev), st));
+                            }
+                            continue;
+                        }
+                    };
+
+                    if st.schema == "desk" {
+                        let query_res = match st
+                            .backend
+                            .execute_query(
+                                &st.auth,
+                                QueryRequest {
+                                    contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                    params: json!({}),
+                                    causal_token: after_token,
+                                    resource_key: None,
+                                },
+                            )
+                            .await
+                        {
+                            Ok(res) => res,
+                            Err(err) => {
+                                if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
+                                    return Some((Ok(ev), st));
+                                }
+                                continue;
+                            }
+                        };
+
+                        let items = WorkItemRow::from_json_list(&query_res.payload);
+                        let board_html = render_board(&items).into_string();
+                        let strip_html = render_state_strip(
+                            &envelope,
+                            items.len(),
+                            query_res.causal_token.or(after_token),
+                            &summary,
+                        )
+                        .into_string();
+
+                        let board_ev = Event::default().event("board").data(board_html);
+                        let state_ev = Event::default().event("state").data(strip_html);
+                        st.pending.push_back(state_ev);
+                        return Some((Ok(board_ev), st));
+                    }
+
+                    let Some(list_op) = envelope.default_list_query(&st.schema) else {
                         continue;
                     };
-                    let Ok(query_res) = st
+                    let query_res = match st
                         .backend
                         .execute_query(
                             &st.auth,
                             QueryRequest {
-                                contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                                contract_id: list_op.contract_id.clone(),
                                 params: json!({}),
                                 causal_token: after_token,
                                 resource_key: None,
                             },
                         )
                         .await
-                    else {
-                        continue;
+                    {
+                        Ok(res) => res,
+                        Err(err) => {
+                            if let Some(ev) = sse_terminal_error_event(&mut st, &err) {
+                                return Some((Ok(ev), st));
+                            }
+                            continue;
+                        }
                     };
 
-                    let items = WorkItemRow::from_json_list(&query_res.payload);
-                    let board_html = render_board(&items).into_string();
+                    let (_, rows) = json_to_generic_table(&query_res.payload);
+                    let app_html = render_app_region(
+                        &envelope,
+                        &st.schema,
+                        &list_op.contract_id,
+                        &query_res.payload,
+                    )
+                    .into_string();
                     let strip_html = render_state_strip(
                         &envelope,
-                        &items,
+                        rows.len(),
                         query_res.causal_token.or(after_token),
                         &summary,
                     )
                     .into_string();
 
-                    let board_ev = Event::default().event("board").data(board_html);
+                    let app_ev = Event::default().event("app").data(app_html);
                     let state_ev = Event::default().event("state").data(strip_html);
                     st.pending.push_back(state_ev);
-                    return Some((Ok(board_ev), st));
+                    return Some((Ok(app_ev), st));
                 }
                 None => return None,
             }

@@ -8,6 +8,7 @@ use pgaaf_foundation::{
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::fmt;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -32,6 +33,39 @@ pub struct WorkItemListResult {
     pub observed_token: Option<CausalToken>,
     pub policy_epoch: Option<i64>,
 }
+
+/// Result of `GET /v3/queries/{contract_id}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawQueryResult {
+    pub payload: Value,
+    pub observed_token: Option<CausalToken>,
+    pub policy_epoch: Option<i64>,
+}
+
+/// Structured HTTP/transport error returned by raw `DesktopClient` methods.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpError {
+    pub status: u16,
+    pub title: String,
+    pub detail: String,
+}
+
+impl fmt::Display for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.status == 0 {
+            return f.write_str(&self.detail);
+        }
+        if !self.title.is_empty() {
+            write!(f, "{} ({}): {}", self.title, self.status, self.detail)
+        } else if self.detail.is_empty() {
+            write!(f, "HTTP {}", self.status)
+        } else {
+            write!(f, "HTTP {}: {}", self.status, self.detail)
+        }
+    }
+}
+
+impl std::error::Error for HttpError {}
 
 /// Result of `POST /v3/commands/*`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -183,6 +217,94 @@ impl DesktopClient {
             .map_err(|e| format!("invalid create_work_item JSON: {e}"))?;
         Ok(CommandCallResult {
             payload,
+            commit_token,
+            policy_epoch,
+        })
+    }
+
+    /// Calls `GET /v3/queries/{contract_id}` with optional `X-Pg-After-Token`.
+    pub async fn execute_query_raw(
+        &self,
+        contract_id: &str,
+        after_token: Option<CausalToken>,
+    ) -> Result<RawQueryResult, HttpError> {
+        let url = format!("{}/v3/queries/{contract_id}", self.base_url);
+        let mut req = self.apply_auth(self.http.get(&url));
+        if let Some(tok) = after_token {
+            req = req.header(AFTER_TOKEN_HEADER, format_causal_token_header(tok));
+        }
+        let resp = req.send().await.map_err(|e| HttpError {
+            status: 0,
+            title: String::new(),
+            detail: e.to_string(),
+        })?;
+        if !resp.status().is_success() {
+            return Err(parse_http_error(resp).await);
+        }
+        let observed_token = resp
+            .headers()
+            .get(OBSERVED_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| parse_causal_token_header(raw).ok());
+        let policy_epoch = resp
+            .headers()
+            .get(POLICY_EPOCH_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| raw.parse::<i64>().ok());
+        let payload: Value = resp.json().await.map_err(|e| HttpError {
+            status: 0,
+            title: String::new(),
+            detail: e.to_string(),
+        })?;
+        Ok(RawQueryResult {
+            payload,
+            observed_token,
+            policy_epoch,
+        })
+    }
+
+    /// Calls `POST /v3/commands/{contract_id}` with UUIDv7 `Idempotency-Key`.
+    pub async fn execute_command_raw(
+        &self,
+        contract_id: &str,
+        payload: &Value,
+    ) -> Result<CommandCallResult, HttpError> {
+        let url = format!("{}/v3/commands/{contract_id}", self.base_url);
+        let idem = Uuid::now_v7().to_string();
+        let resp = self
+            .apply_auth(
+                self.http
+                    .post(&url)
+                    .header(IDEMPOTENCY_KEY_HEADER, idem)
+                    .json(payload),
+            )
+            .send()
+            .await
+            .map_err(|e| HttpError {
+                status: 0,
+                title: String::new(),
+                detail: e.to_string(),
+            })?;
+        if !resp.status().is_success() {
+            return Err(parse_http_error(resp).await);
+        }
+        let commit_token = resp
+            .headers()
+            .get(COMMIT_TOKEN_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| parse_causal_token_header(raw).ok());
+        let policy_epoch = resp
+            .headers()
+            .get(POLICY_EPOCH_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|raw| raw.parse::<i64>().ok());
+        let body: Value = resp.json().await.map_err(|e| HttpError {
+            status: 0,
+            title: String::new(),
+            detail: e.to_string(),
+        })?;
+        Ok(CommandCallResult {
+            payload: body,
             commit_token,
             policy_epoch,
         })
@@ -432,6 +554,23 @@ pub fn parse_work_item_rows(body: &Value) -> Result<Vec<DesktopWorkItem>, String
     Ok(out)
 }
 
+async fn parse_http_error(resp: reqwest::Response) -> HttpError {
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    if let Ok(problem) = serde_json::from_str::<ProblemDetails>(&body) {
+        return HttpError {
+            status,
+            title: problem.title,
+            detail: problem.detail,
+        };
+    }
+    HttpError {
+        status,
+        title: String::new(),
+        detail: body.trim().to_string(),
+    }
+}
+
 async fn format_http_error(resp: reqwest::Response) -> String {
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
@@ -527,6 +666,59 @@ mod tests {
                             body
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /v3/queries/catalog.list_items ") {
+                        assert!(
+                            lower.contains("x-pg-after-token: 1:0/1000"),
+                            "missing X-Pg-After-Token header: {req}"
+                        );
+                        let body = json!([
+                            {
+                                "sku": "CAT-1",
+                                "name": "Sprocket"
+                            }
+                        ])
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nX-Pg-Observed-Token: 1:0/1030\r\nX-Pg-Policy-Epoch: 7\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("POST /v3/commands/catalog.create_item ") {
+                        let idem_line = req
+                            .lines()
+                            .find(|l| l.to_ascii_lowercase().starts_with("idempotency-key:"))
+                            .expect("Idempotency-Key header required");
+                        let idem_val = idem_line.split_once(':').expect("colon").1.trim();
+                        let parsed = Uuid::parse_str(idem_val).expect("UUID idempotency key");
+                        assert_eq!(parsed.get_version_num(), 7, "Idempotency-Key must be UUIDv7");
+
+                        let body = json!({ "sku": "CAT-1" }).to_string();
+                        let resp = format!(
+                            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nX-Pg-Commit-Token: 1:0/2005\r\nX-Pg-Policy-Epoch: 7\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /v3/queries/inventory.list_items ") {
+                        let problem = json!({
+                            "type": "urn:pgaaf:error:not_found",
+                            "title": "Not Found",
+                            "status": 404,
+                            "instance": "req-404",
+                            "cli_exit_code": 65,
+                            "mcp_is_error": true,
+                            "retryable": false,
+                            "detail": "uncompiled schema inventory",
+                            "correlation_id": "req-404"
+                        })
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 404 Not Found\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            problem.len(),
+                            problem
+                        );
+                        let _ = socket.write_all(resp.as_bytes()).await;
                     } else if first_line.starts_with("GET /v3/events/all ") {
                         let sse_body = concat!(
                             "event: delta\n",
@@ -582,6 +774,48 @@ mod tests {
         assert_eq!(
             cmd.commit_token.map(format_causal_token_header).as_deref(),
             Some("1:0/2000")
+        );
+
+        let raw_query = client
+            .execute_query_raw("catalog.list_items", Some(after))
+            .await
+            .expect("execute_query_raw");
+        assert_eq!(
+            raw_query.payload,
+            json!([{ "sku": "CAT-1", "name": "Sprocket" }])
+        );
+        assert_eq!(
+            raw_query
+                .observed_token
+                .map(format_causal_token_header)
+                .as_deref(),
+            Some("1:0/1030")
+        );
+        assert_eq!(raw_query.policy_epoch, Some(7));
+
+        let raw_cmd = client
+            .execute_command_raw("catalog.create_item", &json!({"sku": "CAT-1"}))
+            .await
+            .expect("execute_command_raw");
+        assert_eq!(raw_cmd.payload, json!({ "sku": "CAT-1" }));
+        assert_eq!(
+            raw_cmd
+                .commit_token
+                .map(format_causal_token_header)
+                .as_deref(),
+            Some("1:0/2005")
+        );
+
+        let missing_err = client
+            .execute_query_raw("inventory.list_items", None)
+            .await
+            .expect_err("404 problem must return HttpError");
+        assert_eq!(missing_err.status, 404);
+        assert_eq!(missing_err.title, "Not Found");
+        assert_eq!(missing_err.detail, "uncompiled schema inventory");
+        assert_eq!(
+            missing_err.to_string(),
+            "Not Found (404): uncompiled schema inventory"
         );
 
         let (tx, mut rx) = mpsc::unbounded_channel();

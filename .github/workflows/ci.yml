@@ -73,6 +73,10 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test wave4_consumer_apps -- --test-threads=1 --nocapture
 
+      - name: Run Wave 5 Interactive Atelier Conformance Matrix (0523)
+        run: |
+          cargo test --package pgaaf-conformance --test wave5_interactive_atelier -- --test-threads=1 --nocapture
+
       - name: Tear down PG 19 Harness
         if: always()
         run: |

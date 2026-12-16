@@ -1,12 +1,12 @@
-use crate::registry::DomainRegistry;
+use crate::registry::{DomainRegistry, preview_atelier_revision_forma, roles_allow};
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
     AppInstanceId, DecisionContext, IdempotencyKey, PrincipalId, TenantId, Uuid,
 };
 use pgaaf_foundation::{
     AuthContext, CommandRequest, CommandResponse, DiscoveryEnvelope, ErrorCatalogEntry,
-    EventNotification, QueryRequest, QueryResponse, SurfaceBackend, SurfaceError,
-    resolve_sqlstate,
+    EventNotification, FormaPreviewRequest, FormaPreviewResult, QueryRequest, QueryResponse,
+    SurfaceBackend, SurfaceError, resolve_sqlstate,
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
@@ -218,7 +218,7 @@ impl PgGatewayBackend {
         };
 
         let required_roles: Vec<String> = row.get(0);
-        if !required_roles.is_empty() && !required_roles.iter().any(|r| auth.roles.contains(r)) {
+        if !roles_allow(&required_roles, &auth.roles) {
             return Err(SurfaceError::forbidden(
                 format!(
                     "Caller lacks required role for {primitive_kind} contract '{contract_id}'"
@@ -493,9 +493,7 @@ impl SurfaceBackend for PgGatewayBackend {
                 .filter_map(|row| {
                     let cid_val: String = row.get(0);
                     let required_roles: Vec<String> = row.get(1);
-                    if required_roles.is_empty()
-                        || required_roles.iter().any(|r| auth.roles.contains(r))
-                    {
+                    if roles_allow(&required_roles, &auth.roles) {
                         Some(cid_val)
                     } else {
                         None
@@ -555,6 +553,44 @@ impl SurfaceBackend for PgGatewayBackend {
             "authorization_servers": [self.issuer_url],
             "bearer_methods_supported": ["header"],
             "scopes_supported": self.registry.all_scopes()
+        })
+    }
+
+    async fn preview_forma_revision(
+        &self,
+        auth: &AuthContext,
+        req: FormaPreviewRequest,
+    ) -> Result<FormaPreviewResult, SurfaceError> {
+        let cid = Uuid::now_v7().to_string();
+        let mut client = self.router.primary().await.map_err(|_| {
+            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
+        })?;
+        let tx = client
+            .build_transaction()
+            .read_only(true)
+            .start()
+            .await
+            .map_err(|e| self.map_pg_err(&e, &cid))?;
+        Self::set_pooled_ctx(&tx, auth, &cid)
+            .await
+            .map_err(|e| self.map_pg_err(&e, &cid))?;
+
+        self.verify_contract_roles(&tx, auth, "atelier.list_projects", "query", &cid)
+            .await?;
+
+        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+        drop(client);
+
+        tokio::task::spawn_blocking(move || {
+            preview_atelier_revision_forma(
+                &req.manifest_toml,
+                &req.models_toml,
+                &req.expected_sha256,
+            )
+        })
+        .await
+        .map_err(|_| {
+            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
         })
     }
 }

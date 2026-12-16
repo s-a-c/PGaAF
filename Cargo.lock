@@ -4433,6 +4433,7 @@ dependencies = [
  "pgaaf-strata",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

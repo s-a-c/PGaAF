@@ -4,6 +4,10 @@ PGaAF v3 is an axiomatically strict application platform built exclusively on se
 
 ## Language
 
+**Atelier Deployment Pull**:
+`dba-ops migrate apply-atelier`, which reads a verified `Atelier` revision over an RLS-enforced connection and applies its DDL over a separate role.
+_Avoid_: auto-DDL daemon, RLS bypass migration
+
 **Axiom Core**:
 The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants (`A1`–`A8`) governing every kernel and workspace crate.
 _Avoid_: CORE profile, v2 baseline
@@ -39,6 +43,10 @@ _Avoid_: fifth primitive, ad-hoc JSONB hint
 **Error Catalog**:
 The pruned v3 table mapping PostgreSQL `SQLSTATE` codes deterministically to CLI exit codes, HTTP `RFC 9457` Problem Details, and MCP `isError` flags.
 _Avoid_: exception table, v2 error enum
+
+**Forma Preview Seam**:
+The `SurfaceBackend::preview_forma_revision` method that compiles and 3VL-lints an `Atelier` revision in memory before an author registers it.
+_Avoid_: browser compiler, direct forma dep
 
 **FormaIR**:
 Canonical typed intermediate representation parsed from declarative model sources before PostgreSQL 19 SQL and Rust code generation.
@@ -83,6 +91,10 @@ _Avoid_: demo app, prod tenant
 **Rejection Gate**:
 The five-step mechanical gate that blocks any proposed capability outside the **Axiom Core** unless impossibility, minimality, falsifiability, and containment pass.
 _Avoid_: soft guideline, optional rule
+
+**Schema Switcher**:
+The control in the `TUI`, `Desktop-Slint`, and `Web` surfaces that selects which discovered schema the live view shows.
+_Avoid_: hardcoded tab, app router
 
 **Sidecar Migration Table**:
 A 1:1 primary-keyed `NOT NULL` staging table used to backfill new attributes without introducing nullable domain columns.

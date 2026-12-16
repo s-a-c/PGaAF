@@ -5,9 +5,13 @@ pub mod ui;
 
 pub use client::{
     CommandCallResult, DEFAULT_SSE_CONTRACT_ID, GatewayClient, RawQueryResult, SmokeReport,
-    SseMessage, TuiClient, TuiConfig, WorkItemListResult, run_interactive, run_smoke,
+    SseMessage, SseRefreshDecision, TuiClient, TuiConfig, WorkItemListResult, next_schema,
+    run_interactive, run_smoke, sse_refresh_decision,
 };
-pub use ui::{GenericAppView, SseStatus, TuiState, WorkItemRow, render, render_generic_app};
+pub use ui::{
+    CommandPromptState, GenericAppView, PromptAction, SseStatus, TuiState, WorkItemRow, render,
+    render_command_prompt, render_generic_app,
+};
 
 use pgaaf_foundation::SurfaceEnvelope;
 
@@ -234,6 +238,339 @@ mod tests {
             assert!(
                 rendered.contains(expected),
                 "expected `{expected}` in generic TUI buffer:\n{rendered}"
+            );
+        }
+    }
+
+    fn sample_op(schema: &str, proc: &str, primitive: &str, args: &str) -> pgaaf_foundation::DiscoveredOperation {
+        pgaaf_foundation::DiscoveredOperation {
+            contract_id: format!("{schema}.{proc}"),
+            schema: schema.to_string(),
+            proc: proc.to_string(),
+            primitive: primitive.to_string(),
+            summary: format!("{schema} {proc}"),
+            args: args.to_string(),
+            returns: "jsonb".to_string(),
+            idempotent: primitive == "command",
+            read_only: primitive == "query",
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: false,
+            mcp_tier: "core".to_string(),
+        }
+    }
+
+    fn sample_envelope(ops: Vec<pgaaf_foundation::DiscoveredOperation>) -> pgaaf_foundation::DiscoveryEnvelope {
+        pgaaf_foundation::DiscoveryEnvelope {
+            schema_version: "3.2".to_string(),
+            surface: "tui".to_string(),
+            policy_epoch: 7,
+            operations: ops,
+            error_catalog: vec![],
+        }
+    }
+
+    #[test]
+    fn generic_app_view_capability_gates_command_hint_at_60x20() {
+        let viewer_env = sample_envelope(vec![
+            sample_op("desk", "list_work_items", "query", ""),
+            sample_op("catalog", "list_items", "query", ""),
+        ]);
+        let payload = serde_json::json!([{"sku": "CAT-1", "stock": 5}]);
+        let mut view = GenericAppView::from_json_array("catalog", "catalog.list_items", &payload);
+        view.apply_envelope(&viewer_env);
+
+        let mut state = TuiState::new("3.2", 7);
+        state.active_schema = "catalog".to_string();
+        state.envelope = viewer_env.clone();
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render_generic_app(frame, &state, &mut view))
+            .expect("draw viewer generic view");
+        let rendered_viewer = buffer_text(&terminal);
+        assert!(
+            !rendered_viewer.contains("[c] command"),
+            "viewer view must omit `[c] command`:\n{rendered_viewer}"
+        );
+        assert!(
+            rendered_viewer.contains("[Tab] switch"),
+            "multi-schema viewer view must show `[Tab] switch`:\n{rendered_viewer}"
+        );
+
+        // Operator envelope authorizes catalog.create_item
+        let operator_env = sample_envelope(vec![
+            sample_op("desk", "list_work_items", "query", ""),
+            sample_op("catalog", "list_items", "query", ""),
+            sample_op("catalog", "create_item", "command", "p_sku text, p_stock integer"),
+        ]);
+        view.apply_envelope(&operator_env);
+        state.envelope = operator_env;
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render_generic_app(frame, &state, &mut view))
+            .expect("draw operator generic view");
+        let rendered_op = buffer_text(&terminal);
+        for token in ["[Tab] switch", "[c] command", "[r] refresh", "[q] quit"] {
+            assert!(
+                rendered_op.contains(token),
+                "expected `{token}` in 60x20 operator buffer:\n{rendered_op}"
+            );
+        }
+
+        // Desk operator vs desk viewer
+        let mut desk_op_state = TuiState::new("3.2", 7);
+        desk_op_state.active_schema = "desk".to_string();
+        desk_op_state.envelope = sample_envelope(vec![
+            sample_op("desk", "list_work_items", "query", ""),
+            sample_op("desk", "create_work_item", "command", "p_title text"),
+        ]);
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render(frame, &mut desk_op_state))
+            .expect("draw desk operator");
+        let rendered_desk_op = buffer_text(&terminal);
+        assert!(
+            rendered_desk_op.contains("[c] command"),
+            "desk operator must show `[c] command`:\n{rendered_desk_op}"
+        );
+
+        let mut desk_viewer_state = TuiState::new("3.2", 7);
+        desk_viewer_state.active_schema = "desk".to_string();
+        desk_viewer_state.envelope = viewer_env;
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render(frame, &mut desk_viewer_state))
+            .expect("draw desk viewer");
+        let rendered_desk_viewer = buffer_text(&terminal);
+        assert!(
+            !rendered_desk_viewer.contains("[c] command"),
+            "desk viewer must omit `[c] command`:\n{rendered_desk_viewer}"
+        );
+    }
+
+    #[test]
+    fn tui_command_prompt_captures_keys_cancels_on_esc_and_validates_coercion() {
+        use crossterm::event::KeyCode;
+
+        let cmd = sample_op(
+            "catalog",
+            "create_item",
+            "command",
+            "p_idempotency_key text, p_sku text, p_note text, p_qty integer",
+        );
+        let mut prompt = CommandPromptState::SelectCommand {
+            commands: vec![cmd],
+            selected: 0,
+            error: None,
+        };
+
+        // Enter transitions SelectCommand -> InputArgs for p_sku
+        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        // 'q' and 'r' append to input instead of quitting or refreshing
+        assert_eq!(prompt.handle_key(KeyCode::Char('q')), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Char('r')), PromptAction::Continue);
+        match &prompt {
+            CommandPromptState::InputArgs { input, .. } => assert_eq!(input, "qr"),
+            other => panic!("expected InputArgs, got {other:?}"),
+        }
+
+        // Advance to p_note
+        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        // Empty Enter omits `note` from the payload map and advances to p_qty
+        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+
+        // Invalid integer "abc" sets error and stays in InputArgs
+        for ch in ['a', 'b', 'c'] {
+            assert_eq!(prompt.handle_key(KeyCode::Char(ch)), PromptAction::Continue);
+        }
+        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        match &prompt {
+            CommandPromptState::InputArgs {
+                arg_index, error, ..
+            } => {
+                assert_eq!(*arg_index, 2);
+                assert!(error.is_some(), "expected coercion error for non-integer");
+            }
+            other => panic!("expected InputArgs, got {other:?}"),
+        }
+
+        // Clear "abc" via Backspace, type "42", and submit
+        for _ in 0..3 {
+            assert_eq!(prompt.handle_key(KeyCode::Backspace), PromptAction::Continue);
+        }
+        for ch in ['4', '2'] {
+            assert_eq!(prompt.handle_key(KeyCode::Char(ch)), PromptAction::Continue);
+        }
+        assert_eq!(
+            prompt.handle_key(KeyCode::Enter),
+            PromptAction::Submit {
+                contract_id: "catalog.create_item".to_string(),
+                payload: serde_json::json!({
+                    "sku": "qr",
+                    "qty": 42
+                }),
+            }
+        );
+
+        // Esc cancels without quitting
+        assert_eq!(prompt.handle_key(KeyCode::Esc), PromptAction::Cancel);
+    }
+
+    #[test]
+    fn generic_app_view_renders_wide_schema_and_keeps_footer_tokens_at_60x20() {
+        let env = sample_envelope(vec![
+            sample_op("desk", "list_work_items", "query", ""),
+            sample_op("catalog", "list_items", "query", ""),
+            sample_op("catalog", "create_item", "command", "p_sku text"),
+        ]);
+        let payload = serde_json::json!([
+            {
+                "col_a": "alpha-long-value",
+                "col_b": "bravo-long-value",
+                "col_c": "charlie",
+                "col_d": 1001,
+                "col_e": true,
+                "col_f": "foxtrot",
+                "col_g": "golf",
+                "col_h": "hotel"
+            },
+            {
+                "col_a": "a2",
+                "col_b": "b2",
+                "col_c": "c2",
+                "col_d": 2002,
+                "col_e": false,
+                "col_f": "f2",
+                "col_g": "g2",
+                "col_h": "h2"
+            }
+        ]);
+        let mut view = GenericAppView::from_json_array("catalog", "catalog.list_items", &payload);
+        assert_eq!(view.headers.len(), 8);
+        assert_eq!(view.rows.len(), 2);
+        view.apply_envelope(&env);
+
+        let mut state = TuiState::new("3.2", 7);
+        state.active_schema = "catalog".to_string();
+        state.envelope = env;
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render_generic_app(frame, &state, &mut view))
+            .expect("draw wide 8-column generic view");
+        let rendered = buffer_text(&terminal);
+        for token in ["[Tab] switch", "[c] command"] {
+            assert!(
+                rendered.contains(token),
+                "expected footer token `{token}` in 60x20 wide buffer:\n{rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn tui_skips_cross_schema_sse_delta() {
+        let desk_delta = serde_json::json!({
+            "events": [{"contract_id": "desk.work_item_created"}]
+        });
+        let catalog_delta = serde_json::json!({
+            "events": [{"contract_id": "catalog.item_created"}]
+        });
+        assert_eq!(
+            sse_refresh_decision(&desk_delta, "catalog"),
+            SseRefreshDecision::Skip
+        );
+        assert_eq!(
+            sse_refresh_decision(&catalog_delta, "catalog"),
+            SseRefreshDecision::Refresh
+        );
+    }
+
+    #[test]
+    fn next_schema_cycles_forward_and_reverse() {
+        let pair = vec!["a".to_string(), "b".to_string()];
+        assert_eq!(next_schema(&pair, "a", false).as_deref(), Some("b"));
+        assert_eq!(next_schema(&pair, "b", true).as_deref(), Some("a"));
+        assert_eq!(next_schema(&pair, "b", false).as_deref(), Some("a"));
+        assert_eq!(next_schema(&pair, "a", true).as_deref(), Some("b"));
+
+        let single = vec!["a".to_string()];
+        assert_eq!(next_schema(&single, "a", false), None);
+        assert_eq!(next_schema(&single, "a", true), None);
+        assert_eq!(next_schema(&pair, "missing", false), None);
+    }
+
+    #[test]
+    fn tui_open_command_prompt_is_a_no_op_without_authorized_commands() {
+        let mut state = TuiState::new("3.2", 7);
+        state.active_schema = "catalog".to_string();
+        state.envelope = sample_envelope(vec![sample_op("catalog", "list_items", "query", "")]);
+
+        assert!(!state.open_command_prompt());
+        assert_eq!(state.command_prompt, None);
+
+        state.envelope = sample_envelope(vec![
+            sample_op("catalog", "list_items", "query", ""),
+            sample_op("catalog", "create_item", "command", "p_sku text"),
+        ]);
+        assert!(state.open_command_prompt());
+        assert!(matches!(
+            state.command_prompt,
+            Some(CommandPromptState::SelectCommand { selected: 0, .. })
+        ));
+    }
+
+    #[test]
+    fn generic_app_view_renders_open_prompt_at_60x20() {
+        let env = sample_envelope(vec![
+            sample_op("desk", "list_work_items", "query", ""),
+            sample_op("catalog", "list_items", "query", ""),
+            sample_op("catalog", "cmd_alpha", "command", ""),
+            sample_op("catalog", "cmd_bravo", "command", ""),
+            sample_op("catalog", "cmd_charlie", "command", ""),
+            sample_op("catalog", "cmd_delta", "command", ""),
+        ]);
+        let payload = serde_json::json!([{"sku": "CAT-1", "stock": 10}]);
+        let mut view = GenericAppView::from_json_array("catalog", "catalog.list_items", &payload);
+        view.apply_envelope(&env);
+
+        let mut state = TuiState::new("3.2", 7);
+        state.active_schema = "catalog".to_string();
+        state.envelope = env;
+        let commands = state.authorized_commands("catalog");
+        assert_eq!(commands.len(), 4);
+        state.command_prompt = Some(CommandPromptState::SelectCommand {
+            commands,
+            selected: 3,
+            error: None,
+        });
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render_generic_app(frame, &state, &mut view))
+            .expect("draw open command prompt at 60x20");
+        let rendered = buffer_text(&terminal);
+
+        for cid in [
+            "catalog.cmd_alpha",
+            "catalog.cmd_bravo",
+            "catalog.cmd_charlie",
+            "catalog.cmd_delta",
+        ] {
+            assert!(
+                rendered.contains(cid),
+                "expected `{cid}` in open prompt buffer:\n{rendered}"
+            );
+        }
+        assert!(
+            rendered.contains("> catalog.cmd_delta"),
+            "expected `> ` selection marker on fourth row:\n{rendered}"
+        );
+        for token in ["[Tab] switch", "[c] command", "[r] refresh", "[q] quit"] {
+            assert!(
+                rendered.contains(token),
+                "expected footer token `{token}` with open prompt:\n{rendered}"
             );
         }
     }
