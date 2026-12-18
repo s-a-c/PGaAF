@@ -1,47 +1,32 @@
-# Stage 5 — Zoom Out & Inventive Catalyst Report (Re-Audit Pass 3)
+# Stage 5 — Initial Zoom Out Review Report
 
-Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/main/docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md` (lines 1–426)
-Standard: `zoom-out-standard.md`
-
----
-
-## Zoom Out Audit (`egm-zoom-out`)
-
-**Verdict:** 0 Blockers, 1 Major, 2 Nits.
-**Zero-Issue Categories:** Context Sufficiency, Root Problem Focus, Simplicity & Extensibility (YAGNI / Premature Optimization / Minimalist Data Flow / Architectural Dead-Ends), Anti-Weeds (Altitude Control & Right Placement).
-
-### Findings
-
-- **`S5-ZO-01` [Major] — Promoting existing `web` helpers to `crates/foundation` without deleting local duplicates, plus a coercion regression**
-  - **Affected Scope:** `Proposed Architecture` (L29), `Task 1` (L111–114, L135), `Task 4` (L271, L294–316).
-  - **Simplicity / Reuse Rationale:** `crates/surfaces/web/src/views.rs` already implements `CommandArgSpec`, `parse_operation_args`, `discovered_schemas`, and `extract_dynamic_rows` + `format_json_cell`, and `crates/surfaces/web/src/router.rs` implements `coerce_form_value` (which handles floating-point SQL types `numeric`/`real`/`double precision`/`float4`/`float8` and HTML boolean synonyms `1`/`on`/`yes`, `0`/`off`/`no`). Task 1's `coerce_sql_arg_value` spec omits those types/synonyms, and Task 4's steps omit deleting the local duplicates and delegating `extract_dynamic_rows` to `json_to_generic_table`.
-  - **Suggested Fix:** Make `pgaaf_foundation::coerce_sql_arg_value` a superset of `coerce_form_value`, add `json_to_generic_table` to Task 4's consumed interfaces, and instruct Task 4 to remove the local duplicates in `web/{views,router}.rs`.
-
-- **`S5-ZO-02` [Nit] — `MockIdp` + ephemeral PG 19 conformance harness will be copy-pasted in Task 6**
-  - **Affected Scope:** `Task 6` (L382–392).
-  - **Simplicity / Reuse Rationale:** `Wave4Env`/`MockIdp` live privately in `wave4_consumer_apps.rs`; consider extracting to `crates/conformance/src/lib.rs` (or `tests/common/mod.rs`) if ownership permits, or note as accepted test-harness duplication.
-
-- **`S5-ZO-03` [Nit] — Pure `SseLineParser`/`SseMessage` framing remains duplicated across `tui` and `desktop-slint`**
-  - **Affected Scope:** `File Structure` (L35), `Task 3` (L211, L242).
-  - **Simplicity / Reuse Rationale:** Deferring `TuiClient`/`DesktopClient` HTTP wrapper deduplication is justified by `A7`, though pure `SseLineParser`/`SseMessage` framing has zero `reqwest` dependency for future cleanup. No Wave 5 change required.
+Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/cdt/build/egm_artefacts/concepts_brief.md`
+Reviewers: `egm-zoom-out`, `egm-inventive-catalyst`
 
 ---
 
-## Inventive Catalyst Audit (`egm-inventive-catalyst`)
+## Part A: `egm-zoom-out` (Simplicity & YAGNI)
 
-**Verdict:** 0 Blockers, 2 Majors, 1 Nit.
+1. **[Blocker] Contradictory Dual Source of Truth for `TypeCatalog` + Over-Engineered 10-Operator `FormaTypeRef` Constraint Algebra** (`Overview` L10, `M2` L26, `TRIZ` L41, `Goals` L48/51, `Wave 2` L76):
+   - Claiming `FormaTypeRef` compiles into `$defs` JSON Schema while `discover_surface()` also emits `$defs` from `pg_catalog` violates `A5` and cannot cover `runtime` or dynamic `Atelier` apps.
+   - Half of the 10 AST operators (`octet_len`, `no_null_elements`, `no_null_jsonb_object`, `bounded_tstzrange`) belong strictly to hand-authored `runtime.*` kernel SQL; only 4 app text domains remain once `atelier.sha256_hex` moves to `runtime.sha256_bytes`.
+2. **[Major] Triple-Redundant Pool Cache Invalidation (`B2`)** (L19, L40, L79):
+   - Stacking `clear_type_cache()`, `statement_cache.clear()`, and pool rotation is redundant; swapping the pool already yields fresh caches, and `PolicyEpochCoordinator` already owns `LISTEN`.
+3. **[Major] Reinventing Existing `SidecarConvergence::VerticalExtension` (`M6`)** (L30, L49, L78):
+   - `crates/forma/src/ir.rs:119-138` already defines `SidecarConvergence::VerticalExtension` and `0502` §4.1 already establishes permanent 1:1 vertical extension tables.
+4. **[Major] Premature Optimization: Parallel Dynamic Binary Codec for `Atelier` (`M4`)** (L28, L79):
+   - Dual static + dynamic binary codecs in `crates/strata` add maintenance weight with no proven bottleneck; dynamic `Atelier` calls can use text/JSON binding until measured.
+5. **[Major] Altitude Drops, Unmotivated `PgEnumLabel`, and Unbounded Payload Size Cap** (L18-31, L42, L75-79):
+   - Keep the brief at architecture altitude, justify or drop `PgEnumLabel`, and address `serde_json` `Option<T>` `null` friction before adding an unspecified payload size cap.
+6. **[Major] Unnecessary Kernel SQL Helpers Reinventing `encode()`/`decode()` (`M5`)** (L29, L77):
+   - `runtime.sha256_to_hex()` and `runtime.sha256_from_hex()` wrap built-in `pg_catalog.encode`/`decode` and fail `0502` Gate 3 minimality.
+7. **[Nit] Dangling Review Process Metadata (`M8`, missing `M9`/Nits)** (L14, L25-31, L73).
 
-### `S5-IC-1` [Major] — Cross-Crate Implicit Coupling on `atelier.list_projects` as Preview RBAC Proxy
-- **Affected Scope:** Proposed Architecture (L29), Risks & Limits (L82), Task 1 (L140), Task 4 (L315).
-- **False Compromise:** Proxying preview RBAC through `atelier.list_projects` in `gateway/src/backend.rs` and duplicating that heuristic (`atelier.list_projects` discovered) in `web/src/views.rs` creates cross-crate drift if grants change.
-- **Proposed Resolution:** Add `#[serde(default)] pub forma_preview_enabled: bool` to `DiscoveryEnvelope` in `crates/foundation/src/lib.rs`, computed solely by `PgGatewayBackend::discover`, and gate `#atelier-preview-form` on `envelope.forma_preview_enabled`.
+---
 
-### `S5-IC-2` [Major] — Unnecessary $2N$ DB Transaction Amplification in Schema-Scoped Web SSE
-- **Affected Scope:** Risks & Limits (L79), Global Constraints (L54), Task 4 (L298–303).
-- **False Compromise:** Re-running `discover_surface()` on every 50 ms delta tick per Web SSE subscriber doubles DB load ($2N$ txs) when `handle_web_events` already discovers upfront and `execute_query()` enforces `FORCE RLS`.
-- **Proposed Resolution:** Resolve `default_list_query(&schema)` once at SSE connection establishment and run only `execute_query()` on matching deltas (re-discovering only if `execute_query()` returns `404`), cutting DB txs from $2N$ to $N$.
+## Part B: `egm-inventive-catalyst` (TRIZ Contradictions)
 
-### `S5-IC-3` [Nit] — Unbounded `spawn_blocking` Fan-In for Viewer-Accessible `Forma` Compilation
-- **Affected Scope:** Global Constraints (L52), Risks & Limits (L80), Task 1 (L140).
-- **False Compromise:** Deferring any concurrency cap on `spawn_blocking` for viewer-accessible preview leaves Tokio's blocking pool unbounded under bursts.
-- **Proposed Resolution:** Guard `spawn_blocking` with a lightweight process-local `tokio::sync::Semaphore` using `try_acquire_owned()`, returning `503`/`429` when saturated.
+1. **[Major] `M2` vs `M3` `pg_get_constraintdef()` Contradiction:** `pg_catalog.pg_constraint` only exposes raw SQL strings, contradicting `M2`'s refusal to parse SQL for JSON Schema. **Transform (Preliminary Action):** Pre-compile `FormaTypeRef` domain facets into `runtime.contract_metadata` (keyed by `pg_type.oid` and parity-checked by the Contract Realization View against live `pg_constraint`), joined with live `pg_type`/`pg_enum` in `discover_surface()`.
+2. **[Major] `M1` Orphan `pg_enum` Label Leak on Tx 2 Rollback:** Gating `discover_surface()` on `contract_metadata` revisions does not hide a newly committed `pg_enum` label on an existing enum type. **Transform (Beforehand Cushioning):** Intersect `discover_surface()`'s `pg_enum` projection against committed active labels in `contract_metadata` and run pre-flight `plpgsql_check` before committing `01_types.sql`.
+3. **[Major] `M4`/`B3` Dual Static + Dynamic Codec Duplication:** **Transform (Inversion + Intermediary):** Use one single `pg_type` `Kind`-driven wire engine in `crates/strata` for all enums/domains, adapting to static Rust ADTs via `TryFrom` in `core_axioms` and to dynamic values for runtime `Atelier` apps; reserve bespoke composite codecs strictly for fixed kernel contracts (`runtime.command_receipt_v1`).
+4. **[Nit] `B2` Async `schema_type_epoch` Race Window:** **Transform (Blessing in Disguise):** Treat `SQLSTATE 0A000` / OID mismatch in `crates/strata` as a self-healing trigger (flush connection caches + one bounded pre-execution retry) while piggybacking `schema_type_epoch` onto the existing `S-1002` `PolicyEpochCoordinator` `LISTEN` channel.

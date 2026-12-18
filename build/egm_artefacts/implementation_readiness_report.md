@@ -1,46 +1,45 @@
-# Stage 9 — Detailed Implementation Readiness, Codebase Details & Style Report (Re-Audit Pass 3)
+# Stage 9 — Implementation Readiness & Codebase Details Report
 
-Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/main/docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md` (DetailedRange: lines 94–426)
-Standard: `implementation-readiness-standard.md`
-
----
-
-## Implementation Readiness (`egm-implementation-readiness`)
-
-**Verdict:** 0 Blockers, 4 Majors, 3 Nits.
-
-- **`S9-IR-1` [Major] (L112, L135, L271, L294–315):** `coerce_sql_arg_value` omits floating-point SQL types (`numeric`/`real`/`double precision`/`float4`/`float8` -> finite `f64`) and HTML boolean spellings (`true|1|on|yes` / `false|0|off|no`) currently supported by `web/src/router.rs::coerce_form_value`, and Task 4 omits instructions to delete the duplicate helpers in `web/{views,router}.rs`.
-- **`S9-IR-2` [Major] (L163, L182, L184, L192):** `CommandPromptState` needs explicit `error: Option<String>` support on both `SelectCommand` (for zero-arg submit errors) and `InputArgs`, explicit `Backspace`/`Char`/`Enter` transitions, and `#[serde(skip)]` on `GenericAppView::command_prompt`.
-- **`S9-IR-3` [Major] (L219, L238, L244, L253):** Specify Slint cell elision attributes (`overflow: elide; horizontal-stretch: 1; min-width: 0px;`), `ComboBox` binding (`model`/`current-value`/`enabled`), and empty/whitespace `payload_json` defaulting to `json!({})` (since clearing `command-payload-json` to `""` would fail `serde_json::from_str("")`).
-- **`S9-IR-4` [Major] (L296, L304–308, L313, L315):** Specify `#atelier-preview-form` input names (`manifest_toml`, `models_toml`, `expected_sha256`), `INLINE_JS` `URLSearchParams(new FormData(f))` encoding (avoiding `multipart/form-data` `415`), non-`2xx` `textContent` error rendering, and `SurfaceError::bad_request` on `Json`/`Form` extraction failure.
-- **`S9-IR-5` [Nit] (L361):** Specify that `runtime.schema_migrations` idempotency probe runs before `BEGIN;` (or rolls back before returning).
-- **`S9-IR-6` [Nit] (L125, L139):** Clarify `compiled_sql_units` is `0` on parse/3VL error and `pkg.sql_units.len()` on digest mismatch.
-- **`S9-IR-7` [Nit] (L219, L225, L253):** Note the intentional rename from `0523` §4.2's `invoke-generic-command` to `run-generic-command` (avoids Slint `invoke_invoke_generic_command`).
+Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/cdt/build/egm_artefacts/concepts_brief.md` (`DetailedRange`: lines 71–79, full brief audited)
+Reviewers: `egm-implementation-readiness`, `egm-codebase-details`
 
 ---
 
-## Codebase Details (`egm-codebase-details`)
+## Part A: `egm-codebase-details` (Verified Against Live Codebase in `cdt/`)
 
-**Verdict:** 0 Blockers, 3 Majors, 4 Nits. All existing file paths, SQL grants, crate dependencies, and conformance test names verified clean.
+### Blockers
+1. **[Blocker] `crates/forma/src/linter.rs:377-390` Unconditionally Bans Every `LEFT JOIN`:** `walk_table_with_joins` emits `LintViolationKind::OuterJoinForbidden` on all `JoinOperator::LeftOuter(_)`, blocking `q8`'s 1:1 Optional Companion Tables until `linter.rs` explicitly exempts declared optional companion tables while keeping `migration_staging` sidecars forbidden.
+2. **[Blocker] `dba-ops` Advisory-Lock Atomicity & `bundle_core_sql` Break Under `01_types.sql` Split (`M1`, Wave 2):**
+   - `crates/forma/src/codegen_sql/mod.rs:27` currently emits `01_domains.sql`.
+   - `cmd_migrate_apply_atelier` (`crates/bin/dba-ops/src/main.rs:515`) uses transaction-scoped `pg_advisory_xact_lock(...)`. Pre-committing `01_types.sql` in Tx 1 releases the advisory lock before Tx 2 begins, creating a migration race unless switched to session-scoped `pg_advisory_lock`/`pg_advisory_unlock`.
+   - `bundle_core_sql()` (`codegen_sql/mod.rs:63-75`) concatenates units into single files executed via one `batch_execute()` in `tier1_axioms.rs:149-151`, which will still hit `SQLSTATE 55P04` on additive enum migrations.
+3. **[Blocker] `runtime.sha256_bytes` (`bytea`) Breaks Unlisted `String`/`btrim()` Call Sites Outside `crates/strata` (`q4`, Waves 3–4):**
+   - `crates/bin/dba-ops/src/main.rs:184-187` binds hex `&str` into `runtime.schema_migrations.package_sha256`.
+   - `crates/bin/dba-ops/src/main.rs:454, 470` reads `atelier.list_revisions($1)` `forma_ir_sha256` as `String`.
+   - `crates/conformance/tests/tier1_axioms.rs:106, 153` executes `SELECT pg_catalog.btrim(package_sha256)` and inserts hex `String`.
+4. **[Blocker] Dynamic `Atelier Deployment Pull` (`M4`, Wave 5) Has No Dynamic Dispatch Path in `DomainRegistry`:** `crates/bin/gateway/src/registry.rs:88-94` registers only 3 compiled modules (`LedgerDesk`, `Atelier`, `B3zl`), and `backend.rs:367, 418` returns `404 Not Found` for any other schema.
 
-- **`S9-CD-1` [Major] (L112, L121, L135, L271):** Same as `S5-ZO-01` / `S9-IR-1`: preserve `web/src/router.rs:332-375` float/numeric coercion and HTML boolean aliases in `pgaaf_foundation::coerce_sql_arg_value`, and explicitly delete duplicates in `web/{views,router}.rs`.
-- **`S9-CD-2` [Major] (L80, L140; `crates/bin/gateway/src/backend.rs:333-355`):** In `PgGatewayBackend::preview_forma_revision`, `tx.commit().await?` consumes `tx`, but the pooled `deadpool_postgres::Object` (`client`) remains checked out until explicitly dropped (`drop(client);`) before `tokio::task::spawn_blocking`.
-- **`S9-CD-3` [Major] (L401; `sql/kernel/02_runtime_schema.sql:35,57,84`):** In PostgreSQL 19, `SYSTEM_USER` returns `<auth_method>:<identity>` (never bare `'pgaaf_direct_operator'`). Task 6 must connect as `pgaaf_direct_operator`, query `SELECT SYSTEM_USER`, and seed that exact string into `runtime.principal_bindings.system_user_dn`.
-- **`S9-CD-4` [Nit] (L163, L182):** `GenericAppView` derives `Serialize, Deserialize`, so `CommandPromptState` needs `Debug, Clone, PartialEq, Eq` + `#[serde(skip)]` on `command_prompt`, and `from_json_array` must initialize new fields.
-- **`S9-CD-5` [Nit] (L219–220, L242–243):** Re-export `RawQueryResult` from `crates/surfaces/desktop-slint/src/lib.rs`, and note the `run-generic-command` vs `0523` §4.2 `invoke-generic-command` naming difference.
-- **`S9-CD-6` [Nit] (L302):** Specify `st.auth.policy_epoch` when calling `render_revoked_fragment(policy_epoch: i64)` on `401`/`403`/`409` stream errors.
-- **`S9-CD-7` [Nit] (L361):** Place the `runtime.schema_migrations` idempotency probe before `BEGIN;` (or `ROLLBACK;` on early return).
+### Majors
+1. **[Major] `'attempt_id'` Sentinel Exists in 4 of 6 Templates (Not 6 of 6, Never Returned):** Present only in `AssignWorkItem`, `ReserveSlot`, `UpdateEntity`, `InsertTemporal` (`routines.rs`, `commands.rs`), overwritten before `RETURN`.
+2. **[Major] `sqlparser = "0.53"` Is Already a Dependency of `crates/forma`:** `crates/forma/Cargo.toml:16` and `linter.rs:174` already parse domain `CHECK` expressions; the real reason for a closed constraint AST is cross-engine semantic parity, not lack of a parser.
+3. **[Major] Pool Cache Invalidation Omits `standby_pool`, `PolicyEpochCoordinator`, and Direct `postgres-types`/`bytes` Deps:** `CausalReadRouter` (`strata/src/lib.rs:362-367`) owns both `primary_pool` and `standby_pool`; `PolicyEpochCoordinator` (`strata/src/lib.rs:496-580`) already owns `LISTEN`; `crates/strata/Cargo.toml` does not yet declare `postgres-types` or `bytes` directly.
+4. **[Major] `tier1_axioms.rs` Schema Filter Misses `atelier` and `b3zl`:** `load_kernel_sql` (`tier1_axioms.rs:28-40`) loads only `01`–`03`, and `count_nullable` (L463) checks only `runtime`, `desk`, `migration_staging`.
+5. **[Major] Missing Explicit `Create`/`Modify`/`Delete` File Allowlist Across Waves 1–5.**
+
+### Nits
+1. **[Nit] Cargo Crate Identifiers Use `pgaaf-*` Prefix (`pgaaf_core_axioms`, `pgaaf_foundation`, `pgaaf_strata`, `pgaaf_forma`).**
+2. **[Nit] Existing Discovery Symbols:** Reference `pgaaf_foundation::DiscoveryEnvelope`, `MCP_CORE_TOKEN_CAP = 4_000`, `pgaaf_foundation::estimate_mcp_tokens`, and `operation_to_mcp_tool`.
 
 ---
 
-## Detail Style Critic (`egm-style`)
+## Part B: `egm-implementation-readiness` (Zero-Decision Audit)
 
-**Verdict:** 0 Blockers, 0 Majors, 7 Nits.
-
-- **`S9-STY-01` [Nit] (L102):** Calibrate `already exposes preview_atelier_revision_forma` -> `already exposes the registry module, so adding pub fn preview_atelier_revision_forma requires no lib.rs edit`.
-- **`S9-STY-02` [Nit] (L193):** Split 73-word semicolon-chained keybinding sentence into sub-bullets.
-- **`S9-STY-03` [Nit] (L238):** Remove `elision`/`elide` tautology.
-- **`S9-STY-04` [Nit] (L275):** Relabel `INLINE_JS.len() <= INLINE_SCRIPT_MAX_BYTES` as an internal constraint rather than a Task 6 interface.
-- **`S9-STY-05` [Nit] (L313):** Drop `"progressively"` in `"progressively intercept"`.
-- **`S9-STY-06` [Nit] (L370):** Replace `"Filter non-04_migrations/ units"` with `"Exclude 04_migrations/ units (...), sort the remaining units by order"`.
-- **`S9-STY-07` [Nit] (L405–406):** Replace `"short-circuiting cleanly"` with `"exiting 0 with (already applied) without re-executing DDL"` and `"immediately exposes"` with `"exposes"`.
+**Verdict:** FAIL as an implementation plan (acceptable as a Concepts Brief prior to `/egm-draft`, but must lock 6 contracts before Phase 5 coding):
+1. **[Blocker]** Exact repository-relative file allowlist (`Create`/`Modify`/`Delete`) per wave.
+2. **[Blocker]** Exact ordered PG attributes, domain-over-composite `CHECK`, Rust `CommandReceiptV1` fields, and flat `runtime.command_idempotency` DDL for `q6`.
+3. **[Blocker]** Concrete `schema_type_epoch` storage/delivery/rotation mechanism, exact `core_axioms` traits behind `PgWire<T>`, and dynamic `Atelier` codec path.
+4. **[Blocker]** Exact `FormaIR` `[domains]`/`[enums]` TOML schema, SQL/Rust/JSON Schema mappings, idempotent `DO` block pattern for `CREATE TYPE`/`CREATE DOMAIN`, and `dba-ops` partial-rollback ledger behavior.
+5. **[Blocker]** Exact `runtime` enum label sets, `no_null_jsonb_object` byte/depth cap, `seam_partman` assignment, and exact Wave 4 1:1 Optional Companion Table inventory + RLS templates.
+6. **[Blocker]** Exact `discover_surface()` JSON schema (`$defs`/`$ref`, `arg_specs`, revision gating) and `foundation::TypeCatalog` interface.
+7. **[Major]** Complete per-wave Test Plan (including `pg_temp` composite test in Wave 1 and in-place vs reset upgrade rule for `02_runtime_schema.sql` in Wave 3).
+8. **[Nit]** Enumerate exact `GLOSSARY.md` terms in Wave 1 and expand Waves 1–5 into a formal Technical Design via `/egm-draft`.

@@ -3,10 +3,10 @@ type: index
 title: Research Semantic Index and Glossary
 description: Alphabetical topic index and normative glossary for the PGaAF v2 adversarial review research suite.
 tags: [research, index, glossary]
-timestamp: 2026-12-14
+timestamp: 2026-12-18
 provenance: agent
 status: draft
-related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0324]
+related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0324, docs/0326, docs/0328, docs/0329]
 ---
 
 # Research Semantic Index and Glossary
@@ -35,6 +35,9 @@ related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0
 - **Gateway Connection Semaphore (`S-1002`):** [Gateway Connection Semaphore and Recycling Safety](0319-gateway-semaphore-listen-and-causal-routing.md#2-gateway-connection-semaphore-and-recycling-safety), [Sharded Rust Listener Coordinator](0319-gateway-semaphore-listen-and-causal-routing.md#3-sharded-rust-listener-coordinator)
 - **Gateway Causal Routing & Telemetry (`S-1002`):** [Failover-Safe (TLI, LSN) Causal Routing](0319-gateway-semaphore-listen-and-causal-routing.md#4-failover-safe-tli-lsn-causal-routing), [Observability Contract and A3 Fact-Ledger Partitioning](0319-gateway-semaphore-listen-and-causal-routing.md#5-observability-contract-and-a3-fact-ledger-partitioning)
 - **Linear Initiative Blueprint:** [Linear Hierarchy Replacing v2 Split Trackers](0313-stage2-grill-and-wayfinder-seed.md#41-linear-hierarchy-replacing-v2-split-trackers)
+- **PG 19 Custom Datatypes Evaluation:** [Taxonomy and Rejection Gate fit](0326-pg19-custom-datatypes-research.md#2-pg-190-custom-datatype-taxonomy-and-rejection-gate-fit), [3VL composite NULL trap](0326-pg19-custom-datatypes-research.md#31-three-valued-logic-composite-null-trap), [Live-measured storage overhead](0326-pg19-custom-datatypes-research.md#51-live-measured-storage-overhead), [Archify ERD schema audit](0326-pg19-custom-datatypes-research.md#6-archify-erd-schema-audit-at-head-f275fdc)
+- **PG 19 Custom Datatypes Grill Decisions (q1–q8):** [Locked decisions](0328-pg19-custom-datatypes-grill-decisions.md#4-locked-decisions)
+- **PG 19 Custom Datatypes EGM Review Resolutions (q1–q6):** [Locked decisions](0329-pg19-custom-datatypes-egm-resolution.md#4-locked-decisions)
 - **PG 19 Hazards:** [Operational and Security Hazards Remaining on Server-Only PG 19](0307-pg19-server-only-relational-invariants.md#4-operational-and-security-hazards-remaining-on-server-only-pg-19)
 - **PG 19 Top 20 Extensions Evaluation:** [Summary comparison table](0323-pg19-top-20-extensions-evaluation.md#3-summary-comparison-table), [Candidate core extensions](0323-pg19-top-20-extensions-evaluation.md#4-candidate-core-extensions), [Optional adapter seam extensions](0323-pg19-top-20-extensions-evaluation.md#5-optional-adapter-seam-extensions)
 - **PG 19 Extensions Grill Decisions (q1–q9):** [Locked decisions](0324-pg19-extensions-grill-decisions.md#4-locked-decisions)
