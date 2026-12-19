@@ -76,6 +76,7 @@ deny = [
     { name = "pq-sys" },
     { name = "libdbus-sys" },
     { name = "openssl-sys" },
+    { name = "postgres-types", wrappers = ["pgaaf-strata", "pgaaf-conformance", "tokio-postgres"] },
 ]
 
 [sources]

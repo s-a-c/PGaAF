@@ -1499,6 +1499,9 @@ name = "deranged"
 version = "0.5.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "derive_more"
@@ -4429,6 +4432,7 @@ dependencies = [
 name = "pgaaf-bin-dba-ops"
 version = "0.1.0"
 dependencies = [
+ "pgaaf-core-axioms",
  "pgaaf-forma",
  "pgaaf-strata",
  "serde_json",
@@ -4501,6 +4505,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "time",
  "uuid",
 ]
 
@@ -4509,6 +4514,7 @@ name = "pgaaf-decision-atelier"
 version = "0.1.0"
 dependencies = [
  "pgaaf-core-axioms",
+ "regex",
  "serde",
  "serde_json",
 ]
@@ -4561,9 +4567,12 @@ dependencies = [
 name = "pgaaf-strata"
 version = "0.1.0"
 dependencies = [
+ "bytes",
+ "deadpool",
  "deadpool-postgres",
  "futures-util",
  "pgaaf-core-axioms",
+ "postgres-types",
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
@@ -5028,7 +5037,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6443,6 +6452,7 @@ dependencies = [
  "powerfmt",
  "serde_core",
  "time-core",
+ "time-macros",
 ]
 
 [[package]]
@@ -6450,6 +6460,16 @@ name = "time-core"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+[[package]]
+name = "time-macros"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+dependencies = [
+ "num-conv",
+ "time-core",
+]
 
 [[package]]
 name = "tiny-skia"

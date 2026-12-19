@@ -28,6 +28,10 @@ _Avoid_: dedup cache, retry token
 A runnable binary crate that connects **Leaf Surface Crates** and runtime libraries for deployment or operator tasks.
 _Avoid_: monolith, surface driver
 
+**Contract-Seam Composite**:
+A PostgreSQL composite type used exclusively as a PL/pgSQL routine parameter or return contract (such as `runtime.command_receipt_v1`) and never stored as a physical table column (`relkind IN ('r', 'p')`).
+_Avoid_: stored composite column, entity struct column
+
 **Contract Realization View**:
 The read-only view that joins contract metadata to live PostgreSQL catalog tables so orphaned metadata fails visibly.
 _Avoid_: cached manifest table, static schema registry
@@ -60,6 +64,10 @@ _Avoid_: schema blob, raw AST
 Content-addressed deterministic bundle containing a `sha256` manifest, ordered native PostgreSQL 19 SQL units, and generated Rust structs.
 _Avoid_: migration folder, SQL dump
 
+**FormaTypeRef**:
+The single canonical `FormaIR` type reference (`Builtin | Domain | Enum`) compiled into PostgreSQL 19 DDL, Rust ADTs, and JSON Schema facets.
+_Avoid_: raw SQL type string, untyped column spec
+
 **Headless Workspace Partition**:
 The default member set of the single workspace that runs all non-GUI tests inside a minimal Rust and PostgreSQL 19 container.
 _Avoid_: multi-repo workspace, split lockfile
@@ -71,6 +79,10 @@ _Avoid_: adapter host, fat client
 **Null-Impossible Domain**:
 A domain attribute that forbids `NULL` at both type and column level so absence projects explicitly through typed wrappers.
 _Avoid_: nullable core column
+
+**Optional Extension Table**:
+A permanent 1:1 primary-keyed table in an owning domain schema holding an optional `NOT NULL` attribute (`DELETE`-to-clear) instead of a nullable column or empty-string sentinel, distinct from temporary `migration_staging` **Sidecar Migration Tables**.
+_Avoid_: nullable attribute column, empty-string sentinel
 
 **Outbox Lease**:
 A time-bounded ownership token granted to an outbox worker that expires automatically if the worker crashes.
@@ -101,9 +113,9 @@ The control in the `TUI`, `Desktop-Slint`, and `Web` surfaces that selects which
 _Avoid_: hardcoded tab, app router
 
 **Sidecar Migration Table**:
-A 1:1 primary-keyed `NOT NULL` staging table used to backfill new attributes without introducing nullable domain columns.
+A temporary 1:1 primary-keyed `NOT NULL` staging table in `migration_staging` used to backfill mandatory attributes without introducing nullable domain columns; permanent optional domain attributes belong in **Optional Extension Tables**.
 _Avoid_: nullable staging column
 
 **Surface Discovery Envelope**:
-The versioned JSON document returned by `discover_surface()` containing `schema_version`, `policy_epoch`, operations, derived projections, and error mappings.
+The versioned JSON document returned by `discover_surface()` containing `schema_version`, `policy_epoch`, scoped `pg_type` `$defs` (`types` and `arg_specs`), operations, derived projections, and error mappings.
 _Avoid_: OpenAPI dump, unversioned metadata blob

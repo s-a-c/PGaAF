@@ -9,6 +9,69 @@ GRANT USAGE ON SCHEMA runtime TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_ou
 SET LOCAL ROLE pgaaf_migration_owner;
 
 -- ---------------------------------------------------------------------------
+-- 0. Core kernel custom types & domains (0526 §7.1, §7.5, §7.6)
+-- ---------------------------------------------------------------------------
+
+CREATE TYPE runtime.contract_type_kind AS ENUM ('domain', 'enum', 'range');
+CREATE TYPE runtime.surface_kind AS ENUM ('cli', 'http', 'mcp', 'web', 'tui', 'desktop-slint', 'a2ui', 'rex');
+CREATE TYPE runtime.subscription_tier AS ENUM ('starter', 'free', 'pro', 'enterprise');
+CREATE TYPE runtime.instance_status AS ENUM ('active', 'suspended', 'archived');
+CREATE TYPE runtime.surface_tier AS ENUM ('kernel', 'gateway', 'domain');
+
+CREATE DOMAIN runtime.sha256_bytes AS bytea
+    NOT NULL
+    CHECK (pg_catalog.octet_length(VALUE) = 32);
+
+CREATE DOMAIN runtime.bounded_tstzrange AS tstzrange
+    NOT NULL
+    CHECK (
+        NOT pg_catalog.isempty(VALUE)
+        AND NOT pg_catalog.lower_inf(VALUE)
+        AND NOT pg_catalog.upper_inf(VALUE)
+        AND pg_catalog.lower_inc(VALUE)
+        AND NOT pg_catalog.upper_inc(VALUE)
+    );
+
+CREATE DOMAIN runtime.no_null_jsonb_object AS jsonb
+    NOT NULL
+    CHECK (
+        VALUE IS JSON OBJECT
+        AND pg_catalog.octet_length(VALUE::text) <= 65536
+        AND NOT pg_catalog.jsonb_path_exists(VALUE, '$.**{9}')
+        AND NOT pg_catalog.jsonb_path_exists(VALUE, '$.** ? (@ == null)')
+    );
+
+CREATE TYPE runtime.command_receipt_v1 AS (
+    public_id  uuid,
+    ledger_seq bigint,
+    replayed   boolean,
+    detail     runtime.no_null_jsonb_object
+);
+
+CREATE DOMAIN runtime.strict_command_receipt_v1 AS runtime.command_receipt_v1
+    NOT NULL
+    CHECK (pg_catalog.num_nulls(
+        (VALUE).public_id,
+        (VALUE).ledger_seq,
+        (VALUE).replayed,
+        (VALUE).detail
+    ) = 0);
+
+GRANT USAGE ON TYPE runtime.command_receipt_v1 TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT USAGE ON DOMAIN runtime.strict_command_receipt_v1 TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+
+CREATE DOMAIN runtime.no_null_ident_array AS text[]
+    NOT NULL
+    CHECK (pg_catalog.array_position(VALUE, NULL) IS NULL);
+
+CREATE DOMAIN runtime.surface_visibility_list AS runtime.surface_kind[]
+    NOT NULL
+    CHECK (
+        pg_catalog.cardinality(VALUE) > 0
+        AND pg_catalog.array_position(VALUE, NULL) IS NULL
+    );
+
+-- ---------------------------------------------------------------------------
 -- 1. Dual-path session trust, principal_bindings & composite context (A2, 0504 §6.4, 0507 §5.1, 0515 q8)
 -- ---------------------------------------------------------------------------
 
@@ -32,9 +95,9 @@ CREATE TABLE runtime.principal_bindings (
     tenant_id       uuid        NOT NULL,
     app_instance_id uuid        NOT NULL,
     principal_id    uuid        NOT NULL,
-    system_user_dn  text        NOT NULL UNIQUE,
-    role_grants     text[]      NOT NULL DEFAULT '{}'::text[],
-    policy_epoch    bigint      NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
+    system_user_dn  text                          NOT NULL UNIQUE,
+    role_grants     runtime.no_null_ident_array   NOT NULL DEFAULT '{}'::text[],
+    policy_epoch    bigint                        NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
     updated_at      timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
     PRIMARY KEY (tenant_id, app_instance_id, principal_id)
 );
@@ -146,7 +209,7 @@ BEGIN ATOMIC
         ELSE
             COALESCE(
                 (
-                    SELECT pb.role_grants
+                    SELECT pb.role_grants::text[]
                     FROM runtime.principal_bindings pb
                     WHERE pb.system_user_dn = SYSTEM_USER
                     LIMIT 1
@@ -197,11 +260,11 @@ $$;
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE runtime.tenant_entitlements (
-    tenant_id                 uuid        PRIMARY KEY,
-    subscription_tier         text        NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(subscription_tier)) > 0),
-    max_app_instances         integer     NOT NULL CHECK (max_app_instances >= 1),
-    max_entities_per_instance bigint      NOT NULL CHECK (max_entities_per_instance >= 1),
-    updated_at                timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+    tenant_id                 uuid                      PRIMARY KEY,
+    subscription_tier         runtime.subscription_tier NOT NULL,
+    max_app_instances         integer                   NOT NULL CHECK (max_app_instances >= 1),
+    max_entities_per_instance bigint                    NOT NULL CHECK (max_entities_per_instance >= 1),
+    updated_at                timestamptz               NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
 
 ALTER TABLE runtime.tenant_entitlements ENABLE ROW LEVEL SECURITY;
@@ -227,9 +290,9 @@ CREATE TABLE runtime.app_instances (
     tenant_id       uuid        NOT NULL,
     app_instance_id uuid        NOT NULL DEFAULT pg_catalog.uuidv7(),
     app_slug        text        NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(app_slug)) > 0),
-    instance_name   text        NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(instance_name)) > 0),
-    status          text        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'archived')),
-    created_at      timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+    instance_name   text                    NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(instance_name)) > 0),
+    status          runtime.instance_status NOT NULL DEFAULT 'active'::runtime.instance_status,
+    created_at      timestamptz             NOT NULL DEFAULT pg_catalog.clock_timestamp(),
     PRIMARY KEY (tenant_id, app_instance_id),
     FOREIGN KEY (tenant_id)
         REFERENCES runtime.tenant_entitlements (tenant_id)
@@ -254,6 +317,53 @@ GRANT SELECT ON TABLE runtime.app_instances TO pgaaf_gateway_role, pgaaf_direct_
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.app_instances TO pgaaf_kernel_exec;
 
 -- ---------------------------------------------------------------------------
+-- 2b. schema_type_epoch & contract_type_facets (0526 §7.5, §7.6)
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE runtime.schema_type_epoch (
+    id              smallint PRIMARY KEY CHECK (id = 1),
+    epoch           bigint   NOT NULL DEFAULT 1 CHECK (epoch >= 1),
+    ddl_timeline_id integer  NOT NULL DEFAULT 1 CHECK (ddl_timeline_id >= 1),
+    ddl_lsn         pg_lsn   NOT NULL DEFAULT '0/0'::pg_lsn
+);
+
+ALTER TABLE runtime.schema_type_epoch ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runtime.schema_type_epoch FORCE ROW LEVEL SECURITY;
+
+GRANT SELECT ON TABLE runtime.schema_type_epoch TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT ALL ON TABLE runtime.schema_type_epoch TO pgaaf_migration_owner;
+
+CREATE POLICY schema_type_epoch_read ON runtime.schema_type_epoch
+    FOR SELECT TO pgaaf_gateway_role, pgaaf_direct_operator USING (true);
+CREATE POLICY schema_type_epoch_write ON runtime.schema_type_epoch
+    FOR ALL TO pgaaf_migration_owner USING (true) WITH CHECK (true);
+
+INSERT INTO runtime.schema_type_epoch (id, epoch, ddl_timeline_id, ddl_lsn)
+VALUES (1, 1, 1, '0/0'::pg_lsn)
+ON CONFLICT (id) DO NOTHING;
+
+CREATE TABLE runtime.contract_type_facets (
+    type_schema           text                         NOT NULL,
+    type_name             text                         NOT NULL,
+    type_kind             runtime.contract_type_kind   NOT NULL,
+    facets_json           runtime.no_null_jsonb_object NOT NULL,
+    active_enum_labels    runtime.no_null_ident_array  NOT NULL DEFAULT '{}',
+    constraint_def_sha256 runtime.sha256_bytes         NOT NULL,
+    PRIMARY KEY (type_schema, type_name)
+);
+
+ALTER TABLE runtime.contract_type_facets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runtime.contract_type_facets FORCE ROW LEVEL SECURITY;
+
+GRANT SELECT ON TABLE runtime.contract_type_facets TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT ALL ON TABLE runtime.contract_type_facets TO pgaaf_migration_owner;
+
+CREATE POLICY contract_type_facets_read ON runtime.contract_type_facets
+    FOR SELECT TO pgaaf_gateway_role, pgaaf_direct_operator USING (true);
+CREATE POLICY contract_type_facets_write ON runtime.contract_type_facets
+    FOR ALL TO pgaaf_migration_owner USING (true) WITH CHECK (true);
+
+-- ---------------------------------------------------------------------------
 -- 3. Typed contract_metadata, zero-NULL contract_task_bindings, v_contract_realization & discover_surface (A5, 0507, 0516 q3)
 -- ---------------------------------------------------------------------------
 
@@ -261,17 +371,17 @@ CREATE TYPE runtime.primitive_kind AS ENUM ('command', 'query', 'event', 'policy
 CREATE TYPE runtime.mcp_tier AS ENUM ('core', 'extended', 'hidden');
 
 CREATE TABLE runtime.contract_metadata (
-    contract_id          text                   PRIMARY KEY,
-    proc_oid             regprocedure           NOT NULL UNIQUE,
-    primitive_kind       runtime.primitive_kind NOT NULL,
-    summary              text                   NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(summary)) > 0),
-    required_roles       text[]                 NOT NULL DEFAULT '{}'::text[],
-    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}'::text[],
-    mcp_tier             runtime.mcp_tier       NOT NULL DEFAULT 'extended',
-    idempotent           boolean                NOT NULL DEFAULT false,
-    read_only            boolean                NOT NULL DEFAULT false,
-    resource_key_columns text[]                 NOT NULL DEFAULT '{}'::text[],
-    min_schema_minor     smallint               NOT NULL DEFAULT 0 CHECK (min_schema_minor >= 0),
+    contract_id          text                            PRIMARY KEY,
+    proc_oid             regprocedure                    NOT NULL UNIQUE,
+    primitive_kind       runtime.primitive_kind          NOT NULL,
+    summary              text                            NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(summary)) > 0),
+    required_roles       runtime.no_null_ident_array     NOT NULL DEFAULT '{}'::text[],
+    surface_visibility   runtime.surface_visibility_list NOT NULL DEFAULT ARRAY['cli', 'http', 'mcp', 'web', 'tui', 'desktop-slint', 'a2ui', 'rex']::runtime.surface_kind[],
+    mcp_tier             runtime.mcp_tier                NOT NULL DEFAULT 'extended',
+    idempotent           boolean                         NOT NULL DEFAULT false,
+    read_only            boolean                         NOT NULL DEFAULT false,
+    resource_key_columns runtime.no_null_ident_array     NOT NULL DEFAULT '{}'::text[],
+    min_schema_minor     smallint                        NOT NULL DEFAULT 0 CHECK (min_schema_minor >= 0),
     CONSTRAINT chk_query_read_only
         CHECK (primitive_kind <> 'query' OR read_only = true),
     CONSTRAINT chk_resource_derives_from_query
@@ -285,7 +395,7 @@ CREATE POLICY contract_metadata_visibility ON runtime.contract_metadata
     FOR SELECT
     USING (
         pg_catalog.cardinality(required_roles) = 0
-        OR required_roles && runtime.caller_roles()
+        OR required_roles::text[] && runtime.caller_roles()
     );
 
 CREATE POLICY contract_metadata_migration_owner ON runtime.contract_metadata
@@ -384,7 +494,83 @@ SELECT
             FROM runtime.contract_task_bindings tb
             WHERE tb.command_proc_oid = cm.proc_oid
         )
-    ) AS is_task
+    ) AS is_task,
+    COALESCE(
+        (
+            SELECT pg_catalog.bool_and(
+                ctf.type_name IS NOT NULL
+                AND (
+                    (
+                        t.typtype = 'd'
+                        AND ctf.type_kind = 'domain'::runtime.contract_type_kind
+                        AND ctf.constraint_def_sha256 = pg_catalog.sha256(
+                            pg_catalog.convert_to(
+                                COALESCE(
+                                    (
+                                        SELECT pg_catalog.string_agg(
+                                            pg_catalog.pg_get_constraintdef(c.oid), E'\n'
+                                            ORDER BY pg_catalog.pg_get_constraintdef(c.oid)
+                                        )
+                                        FROM pg_catalog.pg_constraint c
+                                        WHERE c.contypid = t.oid
+                                          AND c.contype IN ('c', 'n')
+                                    ),
+                                    ''
+                                ),
+                                'UTF8'
+                            )
+                        )
+                    )
+                    OR (
+                        t.typtype = 'e'
+                        AND ctf.type_kind = 'enum'::runtime.contract_type_kind
+                        AND ctf.constraint_def_sha256 = pg_catalog.sha256(''::bytea)
+                        AND ctf.active_enum_labels::text[] = COALESCE(
+                            (
+                                SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+                                FROM pg_catalog.pg_enum e
+                                WHERE e.enumtypid = t.oid
+                            ),
+                            '{}'::text[]
+                        )
+                    )
+                )
+            )
+            FROM (
+                SELECT DISTINCT cand.type_oid
+                FROM (
+                    SELECT
+                        CASE
+                            WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                            ELSE t0.oid
+                        END AS type_oid
+                    FROM pg_catalog.unnest(
+                        COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]
+                    ) AS raw_oid
+                    JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                    UNION
+                    SELECT t1.typbasetype AS type_oid
+                    FROM pg_catalog.unnest(
+                        COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]
+                    ) AS raw_oid
+                    JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                    JOIN pg_catalog.pg_type t1 ON t1.oid = CASE
+                        WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                        ELSE t0.oid
+                    END
+                    WHERE t1.typtype = 'd' AND t1.typbasetype <> 0
+                ) cand
+            ) u
+            JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
+            JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+            LEFT JOIN runtime.contract_type_facets ctf
+                ON ctf.type_schema = tn.nspname
+               AND ctf.type_name = t.typname
+            WHERE tn.nspname NOT IN ('pg_catalog', 'information_schema', 'runtime')
+              AND t.typtype IN ('d', 'e')
+        ),
+        true
+    ) AS constraint_hash_matches
 FROM runtime.contract_metadata cm
 INNER JOIN pg_catalog.pg_proc p ON p.oid = cm.proc_oid
 INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace;
@@ -404,8 +590,8 @@ CREATE TABLE runtime.error_catalog (
     retryable        boolean  NOT NULL DEFAULT false,
     problem_type_uri text     NOT NULL,
     title            text     NOT NULL,
-    detail_template  text     NOT NULL,
-    surface_tier     text     NOT NULL CHECK (surface_tier IN ('kernel', 'gateway', 'domain')),
+    detail_template  text                 NOT NULL,
+    surface_tier     runtime.surface_tier NOT NULL,
     CONSTRAINT chk_no_pruned_v2_codes
         CHECK (sqlstate NOT IN ('P0008', 'P0014'))
 );
@@ -452,6 +638,7 @@ AS $$
 DECLARE
     v_epoch bigint;
     v_ops   jsonb;
+    v_types jsonb;
     v_errs  jsonb;
 BEGIN
     IF p_client_major <> 3 THEN
@@ -472,6 +659,40 @@ BEGIN
                 'primitive', v.primitive_kind,
                 'summary', v.summary,
                 'args', v.identity_args,
+                'arg_specs', COALESCE(
+                    (
+                        SELECT pg_catalog.jsonb_agg(
+                            pg_catalog.jsonb_build_object(
+                                'name', pg_catalog.regexp_replace(
+                                    COALESCE(p.proargnames[a.ord], 'arg' || a.ord::text),
+                                    '^p_',
+                                    ''
+                                ),
+                                'type_ref', CASE
+                                    WHEN tn.nspname = 'pg_catalog' THEN pg_catalog.format_type(t.oid, NULL)
+                                    WHEN t.typlen = -1 AND t.typelem <> 0 AND t.typcategory = 'A' THEN
+                                        (
+                                            SELECT CASE
+                                                WHEN en.nspname = 'pg_catalog' THEN pg_catalog.format_type(et.oid, NULL) || '[]'
+                                                ELSE en.nspname || '.' || et.typname || '[]'
+                                            END
+                                            FROM pg_catalog.pg_type et
+                                            JOIN pg_catalog.pg_namespace en ON en.oid = et.typnamespace
+                                            WHERE et.oid = t.typelem
+                                        )
+                                    ELSE tn.nspname || '.' || t.typname
+                                END,
+                                'required', (a.ord <= (p.pronargs - p.pronargdefaults))
+                            ) ORDER BY a.ord
+                        )
+                        FROM pg_catalog.pg_proc p
+                        CROSS JOIN LATERAL pg_catalog.unnest(p.proargtypes::oid[]) WITH ORDINALITY AS a(arg_oid, ord)
+                        JOIN pg_catalog.pg_type t ON t.oid = a.arg_oid
+                        JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+                        WHERE p.oid = v.proc_oid
+                    ),
+                    '[]'::jsonb
+                ),
                 'returns', v.return_type,
                 'idempotent', v.idempotent,
                 'read_only', v.read_only,
@@ -485,8 +706,76 @@ BEGIN
     )
       INTO v_ops
       FROM runtime.v_contract_realization v
-     WHERE (p_surface = 'all' OR p_surface = ANY(v.surface_visibility))
+     WHERE (p_surface = 'all' OR p_surface::runtime.surface_kind = ANY(v.surface_visibility))
        AND (p_surface <> 'mcp' OR p_mcp_tier = 'all' OR v.mcp_tier::text = p_mcp_tier);
+
+    SELECT COALESCE(
+        pg_catalog.jsonb_object_agg(
+            ref_types.type_ref,
+            pg_catalog.jsonb_strip_nulls(
+                pg_catalog.jsonb_build_object(
+                    'kind', CASE ref_types.typtype
+                        WHEN 'd' THEN 'domain'
+                        WHEN 'e' THEN 'enum'
+                        WHEN 'r' THEN 'range'
+                        ELSE 'other'
+                    END,
+                    'base', CASE
+                        WHEN ref_types.typtype = 'd' THEN pg_catalog.format_type(ref_types.typbasetype, NULL)
+                        ELSE NULL
+                    END,
+                    'enum', CASE
+                        WHEN ref_types.typtype = 'e' THEN COALESCE(
+                            (
+                                SELECT pg_catalog.jsonb_agg(e.enumlabel ORDER BY e.enumsortorder)
+                                FROM pg_catalog.pg_enum e
+                                WHERE e.enumtypid = ref_types.type_oid
+                                  AND (
+                                      ref_types.type_schema = 'runtime'
+                                      OR (
+                                          ref_types.active_enum_labels IS NOT NULL
+                                          AND e.enumlabel::text = ANY(ref_types.active_enum_labels::text[])
+                                      )
+                                  )
+                            ),
+                            '[]'::jsonb
+                        )
+                        ELSE NULL
+                    END,
+                    'facets', COALESCE(ref_types.facets_json::jsonb, '{}'::jsonb)
+                )
+            )
+            ORDER BY ref_types.type_ref
+        ),
+        '{}'::jsonb
+    )
+      INTO v_types
+      FROM (
+          SELECT DISTINCT
+              t.oid AS type_oid,
+              tn.nspname AS type_schema,
+              tn.nspname || '.' || t.typname AS type_ref,
+              t.typtype,
+              t.typbasetype,
+              ctf.facets_json,
+              ctf.active_enum_labels
+          FROM runtime.v_contract_realization v
+          JOIN pg_catalog.pg_proc p ON p.oid = v.proc_oid
+          CROSS JOIN LATERAL pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[])) AS raw_oid
+          JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+          JOIN pg_catalog.pg_type t ON t.oid = CASE
+              WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+              ELSE t0.oid
+          END
+          JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+          LEFT JOIN runtime.contract_type_facets ctf
+              ON ctf.type_schema = tn.nspname
+             AND ctf.type_name = t.typname
+          WHERE (p_surface = 'all' OR p_surface::runtime.surface_kind = ANY(v.surface_visibility))
+            AND (p_surface <> 'mcp' OR p_mcp_tier = 'all' OR v.mcp_tier::text = p_mcp_tier)
+            AND tn.nspname NOT IN ('pg_catalog', 'information_schema')
+            AND t.typtype IN ('d', 'e', 'r')
+      ) ref_types;
 
     SELECT COALESCE(
         pg_catalog.jsonb_agg(
@@ -507,10 +796,11 @@ BEGIN
       FROM runtime.error_catalog e;
 
     RETURN pg_catalog.jsonb_build_object(
-        'schema_version', '3.2',
+        'schema_version', '3.3',
         'surface', p_surface,
         'policy_epoch', v_epoch,
         'operations', v_ops,
+        'types', v_types,
         'error_catalog', v_errs
     );
 END;
@@ -524,14 +814,17 @@ GRANT EXECUTE ON FUNCTION runtime.discover_surface(text, integer, text)
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE runtime.command_idempotency (
-    tenant_id       uuid        NOT NULL,
-    app_instance_id uuid        NOT NULL,
-    aggregate_key   text        NOT NULL,
-    idempotency_key text        NOT NULL,
-    bucket_day      date        NOT NULL DEFAULT (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date,
-    request_sha256  bytea       NOT NULL CHECK (pg_catalog.octet_length(request_sha256) = 32),
-    receipt_json    jsonb       NOT NULL,
-    created_at      timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+    tenant_id       uuid                         NOT NULL,
+    app_instance_id uuid                         NOT NULL,
+    aggregate_key   text                         NOT NULL,
+    idempotency_key text                         NOT NULL,
+    bucket_day      date                         NOT NULL DEFAULT (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date,
+    request_sha256  runtime.sha256_bytes         NOT NULL,
+    attempt_id      uuid                         NOT NULL,
+    public_id       uuid                         NOT NULL,
+    ledger_seq      bigint                       NOT NULL,
+    detail          runtime.no_null_jsonb_object NOT NULL,
+    created_at      timestamptz                  NOT NULL DEFAULT pg_catalog.clock_timestamp(),
     PRIMARY KEY (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
 ) PARTITION BY RANGE (bucket_day);
 
@@ -582,9 +875,9 @@ CREATE TABLE runtime.outbox (
     app_instance_id uuid                    NOT NULL,
     aggregate_key   text                    NOT NULL,
     intent_type     text                    NOT NULL,
-    ordering        runtime.outbox_ordering NOT NULL DEFAULT 'strict_fifo',
-    payload_json    jsonb                   NOT NULL,
-    status          runtime.outbox_status   NOT NULL DEFAULT 'pending',
+    ordering        runtime.outbox_ordering      NOT NULL DEFAULT 'strict_fifo',
+    payload_json    runtime.no_null_jsonb_object NOT NULL,
+    status          runtime.outbox_status        NOT NULL DEFAULT 'pending',
     attempt_count   integer                 NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     max_attempts    integer                 NOT NULL DEFAULT 10 CHECK (max_attempts > 0),
     available_at    timestamptz             NOT NULL DEFAULT pg_catalog.clock_timestamp(),
@@ -705,13 +998,50 @@ $$;
 -- ---------------------------------------------------------------------------
 
 CREATE TABLE runtime.schema_migrations (
-    migration_seq  bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    package_sha256 char(64)    NOT NULL UNIQUE CHECK (package_sha256 ~ '^[0-9a-f]{64}$'),
-    schema_name    text        NOT NULL,
-    forma_ir_ver   text        NOT NULL,
-    applied_by     text        NOT NULL DEFAULT SYSTEM_USER,
-    applied_at     timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+    migration_seq  bigint               GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    package_sha256 runtime.sha256_bytes NOT NULL UNIQUE,
+    schema_name    text                 NOT NULL,
+    forma_ir_ver   text                 NOT NULL,
+    applied_by     text                 NOT NULL DEFAULT SYSTEM_USER,
+    applied_at     timestamptz          NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
+
+-- Idempotent upgrade path for pre-Wave-3 char(64) package_sha256 columns (0526 §13.1.3)
+DO $$
+DECLARE
+    v_conname text;
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'runtime'
+          AND c.relname = 'schema_migrations'
+          AND a.attname = 'package_sha256'
+          AND a.atttypid = 'pg_catalog.bpchar'::regtype
+    ) THEN
+        FOR v_conname IN
+            SELECT con.conname
+            FROM pg_catalog.pg_constraint con
+            JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'runtime'
+              AND c.relname = 'schema_migrations'
+              AND con.contype = 'c'
+              AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '%package_sha256%'
+        LOOP
+            EXECUTE pg_catalog.format(
+                'ALTER TABLE runtime.schema_migrations DROP CONSTRAINT %I',
+                v_conname
+            );
+        END LOOP;
+        ALTER TABLE runtime.schema_migrations
+            ALTER COLUMN package_sha256 TYPE runtime.sha256_bytes
+            USING pg_catalog.decode(pg_catalog.btrim(package_sha256), 'hex');
+    END IF;
+END;
+$$;
 
 GRANT SELECT ON TABLE runtime.schema_migrations
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
@@ -904,7 +1234,7 @@ BEGIN
         o.aggregate_key,
         o.intent_type,
         o.ordering,
-        o.payload_json,
+        o.payload_json::jsonb,
         o.attempt_count,
         o.max_attempts,
         o.lease_token;
