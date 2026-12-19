@@ -190,7 +190,7 @@ jobs:
 
       - name: Run blocking Archify Rust code-analysis check
         run: |
-          node "${RUNNER_TEMP}/archify/bin/archify.mjs" code-analysis check . \
+          node "${RUNNER_TEMP}/archify/archify/bin/archify.mjs" code-analysis check . \
             --language rust \
             --config archify.config.json \
             --baseline analysis-baseline.json \

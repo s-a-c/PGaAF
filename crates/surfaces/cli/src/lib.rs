@@ -327,12 +327,34 @@ pub struct DynamicInvocation {
 }
 
 fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
-    op.arg_specs
-        .iter()
-        .filter(|spec| spec.name != "idempotency_key")
-        .map(|spec| {
-            let flag = spec.name.replace('_', "-");
-            (spec.name.clone(), flag)
+    if !op.arg_specs.is_empty() {
+        return op
+            .arg_specs
+            .iter()
+            .filter(|spec| spec.name != "idempotency_key")
+            .map(|spec| {
+                let flag = spec.name.replace('_', "-");
+                (spec.name.clone(), flag)
+            })
+            .collect();
+    }
+    // Legacy v3.2 cached surface.json fallback so pre-upgrade CLI invocations parse dynamic
+    // flags cleanly before run_contract refreshes the 3.3 envelope from the gateway.
+    op.args
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split(',')
+        .filter_map(|seg| {
+            let raw_name = seg.split_whitespace().next()?.trim();
+            if raw_name.is_empty() {
+                return None;
+            }
+            let name = raw_name.strip_prefix("p_").unwrap_or(raw_name);
+            if name == "idempotency_key" {
+                return None;
+            }
+            Some((name.to_string(), name.replace('_', "-")))
         })
         .collect()
 }
@@ -765,5 +787,17 @@ mod tests {
         );
         assert!(table.contains("priority | title"));
         assert!(table.contains("2 | Hello"));
+
+        // Legacy v3.2 surface.json cache (empty arg_specs, populated args) must still expose flags.
+        let mut legacy_op = op.clone();
+        legacy_op.args = "(p_idempotency_key text, p_title text, p_priority smallint)".to_string();
+        legacy_op.arg_specs = vec![];
+        assert_eq!(
+            operation_arg_specs(&legacy_op),
+            vec![
+                ("title".to_string(), "title".to_string()),
+                ("priority".to_string(), "priority".to_string()),
+            ]
+        );
     }
 }

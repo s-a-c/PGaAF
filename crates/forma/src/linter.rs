@@ -555,47 +555,133 @@ fn expr_references_aliases(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
             }
             false
         }
-        Expr::BinaryOp { left, right, .. } => {
-            expr_references_aliases(left, aliases) || expr_references_aliases(right, aliases)
+        Expr::BinaryOp { left, right, .. }
+        | Expr::AnyOp { left, right, .. }
+        | Expr::AllOp { left, right, .. }
+        | Expr::IsDistinctFrom(left, right)
+        | Expr::IsNotDistinctFrom(left, right)
+        | Expr::Like {
+            expr: left,
+            pattern: right,
+            ..
         }
+        | Expr::ILike {
+            expr: left,
+            pattern: right,
+            ..
+        }
+        | Expr::SimilarTo {
+            expr: left,
+            pattern: right,
+            ..
+        }
+        | Expr::RLike {
+            expr: left,
+            pattern: right,
+            ..
+        }
+        | Expr::AtTimeZone {
+            timestamp: left,
+            time_zone: right,
+        }
+        | Expr::Position {
+            expr: left,
+            r#in: right,
+        }
+        | Expr::InUnnest {
+            expr: left,
+            array_expr: right,
+            ..
+        } => expr_references_aliases(left, aliases) || expr_references_aliases(right, aliases),
         Expr::UnaryOp { expr: inner, .. }
         | Expr::Nested(inner)
         | Expr::Cast { expr: inner, .. }
         | Expr::IsNull(inner)
         | Expr::IsNotNull(inner)
-        | Expr::IsDistinctFrom(inner, _) => expr_references_aliases(inner, aliases),
+        | Expr::IsTrue(inner)
+        | Expr::IsNotTrue(inner)
+        | Expr::IsFalse(inner)
+        | Expr::IsNotFalse(inner)
+        | Expr::IsUnknown(inner)
+        | Expr::IsNotUnknown(inner)
+        | Expr::Extract { expr: inner, .. }
+        | Expr::Collate { expr: inner, .. }
+        | Expr::Ceil { expr: inner, .. }
+        | Expr::Floor { expr: inner, .. }
+        | Expr::InSubquery { expr: inner, .. }
+        | Expr::CompositeAccess { expr: inner, .. }
+        | Expr::JsonAccess { value: inner, .. } => expr_references_aliases(inner, aliases),
+        Expr::Function(func) => function_references_aliases(func, aliases),
+        other => expr_compound_children_reference_aliases(other, aliases),
+    }
+}
+
+fn any_expr_references_aliases<'a>(
+    exprs: impl IntoIterator<Item = &'a Expr>,
+    aliases: &BTreeSet<String>,
+) -> bool {
+    exprs
+        .into_iter()
+        .any(|e| expr_references_aliases(e, aliases))
+}
+
+fn expr_compound_children_reference_aliases(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
+    match expr {
         Expr::Between {
             expr: inner,
             low,
             high,
             ..
-        } => {
-            expr_references_aliases(inner, aliases)
-                || expr_references_aliases(low, aliases)
-                || expr_references_aliases(high, aliases)
-        }
+        } => any_expr_references_aliases([inner.as_ref(), low.as_ref(), high.as_ref()], aliases),
         Expr::InList {
             expr: inner, list, ..
-        } => {
-            expr_references_aliases(inner, aliases)
-                || list.iter().any(|e| expr_references_aliases(e, aliases))
-        }
+        } => expr_references_aliases(inner, aliases) || any_expr_references_aliases(list, aliases),
         Expr::Case {
             operand,
             conditions,
             results,
             else_result,
         } => {
-            operand
-                .as_ref()
-                .is_some_and(|e| expr_references_aliases(e, aliases))
-                || conditions.iter().any(|e| expr_references_aliases(e, aliases))
-                || results.iter().any(|e| expr_references_aliases(e, aliases))
-                || else_result
-                    .as_ref()
-                    .is_some_and(|e| expr_references_aliases(e, aliases))
+            any_expr_references_aliases(operand.as_deref(), aliases)
+                || any_expr_references_aliases(conditions, aliases)
+                || any_expr_references_aliases(results, aliases)
+                || any_expr_references_aliases(else_result.as_deref(), aliases)
         }
-        Expr::Function(func) => function_references_aliases(func, aliases),
+        Expr::Substring {
+            expr: inner,
+            substring_from,
+            substring_for,
+            ..
+        } => {
+            expr_references_aliases(inner, aliases)
+                || any_expr_references_aliases(substring_from.as_deref(), aliases)
+                || any_expr_references_aliases(substring_for.as_deref(), aliases)
+        }
+        Expr::Trim {
+            expr: inner,
+            trim_what,
+            trim_characters,
+            ..
+        } => {
+            expr_references_aliases(inner, aliases)
+                || any_expr_references_aliases(trim_what.as_deref(), aliases)
+                || trim_characters
+                    .as_deref()
+                    .is_some_and(|cs| any_expr_references_aliases(cs, aliases))
+        }
+        Expr::Overlay {
+            expr: inner,
+            overlay_what,
+            overlay_from,
+            overlay_for,
+        } => {
+            any_expr_references_aliases(
+                [inner.as_ref(), overlay_what.as_ref(), overlay_from.as_ref()],
+                aliases,
+            ) || any_expr_references_aliases(overlay_for.as_deref(), aliases)
+        }
+        Expr::Tuple(elems) => any_expr_references_aliases(elems, aliases),
+        Expr::Array(arr) => any_expr_references_aliases(&arr.elem, aliases),
         _ => false,
     }
 }
@@ -786,9 +872,36 @@ fn walk_expr(
                 walk_expr(ctx, el, allowed_ext, out);
             }
         }
-        Expr::BinaryOp { left, right, .. } => {
+        Expr::BinaryOp { left, right, .. }
+        | Expr::AnyOp { left, right, .. }
+        | Expr::AllOp { left, right, .. }
+        | Expr::IsDistinctFrom(left, right)
+        | Expr::IsNotDistinctFrom(left, right) => {
             walk_expr(ctx, left, allowed_ext, out);
             walk_expr(ctx, right, allowed_ext, out);
+        }
+        Expr::Like {
+            expr: inner,
+            pattern,
+            ..
+        }
+        | Expr::ILike {
+            expr: inner,
+            pattern,
+            ..
+        }
+        | Expr::SimilarTo {
+            expr: inner,
+            pattern,
+            ..
+        }
+        | Expr::RLike {
+            expr: inner,
+            pattern,
+            ..
+        } => {
+            walk_expr(ctx, inner, allowed_ext, out);
+            walk_expr(ctx, pattern, allowed_ext, out);
         }
         Expr::UnaryOp { expr: inner, .. }
         | Expr::Nested(inner)
@@ -907,6 +1020,10 @@ mod tests {
             "SELECT wi.public_id, COALESCE(a.assignee, '') FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee::text FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee = 'bob'",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee LIKE 'bob%'",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee ILIKE 'bob%'",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee SIMILAR TO 'bob%'",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE 'bob' IS DISTINCT FROM a.assignee",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE assignee = 'bob'",
             "SELECT wi.public_id, assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id ORDER BY assignee",
