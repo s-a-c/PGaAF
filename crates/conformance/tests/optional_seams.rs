@@ -197,7 +197,7 @@ async fn s1014_wave1_optional_seams_gate4_and_gate5_falsifiers() {
     set_pooled_ctx(&gw, tenant_a, inst, principal).await;
     gw.execute(
         "INSERT INTO seam_partman.audit_fact (tenant_id, app_instance_id, recorded_at, payload_hash)
-         VALUES ($1, $2, now(), encode(public.digest('fact-1', 'sha256'), 'hex'))",
+         VALUES ($1, $2, now(), public.digest('fact-1', 'sha256'))",
         &[&tenant_a, &inst],
     )
     .await

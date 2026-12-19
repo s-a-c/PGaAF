@@ -200,11 +200,14 @@ impl TestEnv {
             admin.batch_execute(&s3).await.expect("apply 03");
             admin
         };
+        let desk_sha = pgaaf_strata::PgWire(
+            pgaaf_core_axioms::Sha256Digest::from_hex(FORMA_IR_SHA256).expect("desk sha"),
+        );
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
                  VALUES ($1, $2, '3.2')",
-                &[&FORMA_IR_SHA256, &FORMA_SCHEMA_NAME],
+                &[&desk_sha, &FORMA_SCHEMA_NAME],
             )
             .await
             .expect("seed schema_migrations");
@@ -393,7 +396,7 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         .expect("GET /web");
     assert_eq!(index_resp.status().as_u16(), 200);
     let html = index_resp.text().await.expect("GET /web body");
-    assert!(html.contains("3.2"), "expected schema_version 3.2 in /web");
+    assert!(html.contains("3.3"), "expected schema_version 3.3 in /web");
     assert!(
         html.contains(r#"<dialog id="create-modal""#),
         "expected Variant A native <dialog id=\"create-modal\">"
@@ -539,7 +542,7 @@ async fn tui_smoke_pushes_coalesced_html_sse_to_web_under_200ms() {
 
     let report = run_smoke(cfg).await.expect("pgaaf_surface_tui::run_smoke");
     assert_eq!(report.marker, "PGAAF_TUI_SMOKE_OK");
-    assert_eq!(report.schema_version, "3.2");
+    assert_eq!(report.schema_version, "3.3");
     assert!(report.sse_event_received);
 
     // Confirm /web/events received the coalesced `event: board` HTML fragment containing smoke_title

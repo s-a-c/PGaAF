@@ -213,11 +213,14 @@ impl TestEnv {
             admin.batch_execute(&s3).await.expect("apply 03");
             admin
         };
+        let desk_sha = pgaaf_strata::PgWire(
+            pgaaf_core_axioms::Sha256Digest::from_hex(FORMA_IR_SHA256).expect("desk sha"),
+        );
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
                  VALUES ($1, $2, '3.2')",
-                &[&FORMA_IR_SHA256, &FORMA_SCHEMA_NAME],
+                &[&desk_sha, &FORMA_SCHEMA_NAME],
             )
             .await
             .expect("seed schema_migrations");
@@ -376,7 +379,7 @@ async fn a2ui_live_stream_action_and_policy_epoch_revocation() {
     assert!(initial_frames[0]["agent_to_renderer"]["createSurface"].is_object());
     assert_eq!(
         initial_frames[0]["agent_to_renderer"]["createSurface"]["schemaVersion"],
-        "3.2"
+        "3.3"
     );
     assert!(initial_frames[1]["agent_to_renderer"]["updateComponents"].is_object());
     assert!(initial_frames[2]["agent_to_renderer"]["updateDataModel"].is_object());
@@ -549,12 +552,12 @@ async fn rex_cli_emit_lua_and_osc7501_live_discovery() {
         .expect("GET /v3/surface?surface=rex&tier=all");
     assert_eq!(disc_resp.status().as_u16(), 200);
     let envelope: DiscoveryEnvelope = disc_resp.json().await.expect("parse rex DiscoveryEnvelope");
-    assert_eq!(envelope.schema_version, "3.2");
+    assert_eq!(envelope.schema_version, "3.3");
     assert_eq!(envelope.surface, "rex");
     assert_eq!(
         envelope.operations.len(),
-        7,
-        "expected 7 LedgerDesk operations for rex surface, got {:?}",
+        8,
+        "expected 8 LedgerDesk operations for rex surface, got {:?}",
         envelope.operations
     );
 
@@ -664,12 +667,12 @@ async fn desktop_slint_live_discovery_3_2() {
         .json()
         .await
         .expect("parse desktop-slint DiscoveryEnvelope");
-    assert_eq!(envelope.schema_version, "3.2");
+    assert_eq!(envelope.schema_version, "3.3");
     assert_eq!(envelope.surface, "desktop-slint");
     assert_eq!(
         envelope.operations.len(),
-        7,
-        "expected 7 LedgerDesk operations for desktop-slint surface, got {:?}",
+        8,
+        "expected 8 LedgerDesk operations for desktop-slint surface, got {:?}",
         envelope.operations
     );
 
