@@ -2,9 +2,13 @@
 aggregate_head = true
 columns = [
   { name = "label", domain = "b3zl.bead_label" },
-  { name = "state", type = "text", default = "'open'" },
-  { name = "owner", type = "text", default = "''" },
+  { name = "state", enum = "b3zl.bead_state", default = "'open'" },
 ]
+
+[[entities.bead.extensions]]
+table_name = "bead_ownership"
+column_name = "owner"
+type_ref = { kind = "domain", name = "b3zl.owner_name" }
 
 [entities.bead.ledger]
 table_name = "bead_fact"
@@ -20,15 +24,15 @@ aggregate_head = false
 columns = [
   { name = "source_bead_id", type = "uuid" },
   { name = "target_bead_id", type = "uuid" },
-  { name = "relation", domain = "b3zl.relation_kind" },
+  { name = "relation", enum = "b3zl.relation_kind" },
 ]
 
 [entities.warp_window]
 aggregate_head = false
 columns = [
   { name = "bead_id", type = "uuid" },
-  { name = "scheduled_during", type = "tstzrange" },
-  { name = "strand", type = "text" },
+  { name = "scheduled_during", domain = "runtime.bounded_tstzrange" },
+  { name = "strand", enum = "b3zl.warp_strand" },
 ]
 
 [entities.warp_window.temporal_key]
@@ -44,19 +48,23 @@ resource_key_columns = []
 params = []
 returns = [
   { name = "bead_id", pg_type = "uuid" },
-  { name = "label", pg_type = "text" },
-  { name = "state", pg_type = "text" },
-  { name = "owner", pg_type = "text" },
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "state", enum = "b3zl.bead_state" },
+  { name = "owner", domain = "b3zl.owner_name", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
 ]
 sql_body = """
 SELECT
     b.public_id,
-    b.label::text,
+    b.label,
     b.state,
-    b.owner,
+    bo.owner,
     b.ledger_seq
 FROM b3zl.bead b
+LEFT JOIN b3zl.bead_ownership bo
+    ON bo.tenant_id = b.tenant_id
+   AND bo.app_instance_id = b.app_instance_id
+   AND bo.id = b.id
 ORDER BY b.created_at DESC
 """
 
@@ -71,19 +79,23 @@ params = [
 ]
 returns = [
   { name = "bead_id", pg_type = "uuid" },
-  { name = "label", pg_type = "text" },
-  { name = "state", pg_type = "text" },
-  { name = "owner", pg_type = "text" },
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "state", enum = "b3zl.bead_state" },
+  { name = "owner", domain = "b3zl.owner_name", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
 ]
 sql_body = """
 SELECT
     b.public_id,
-    b.label::text,
+    b.label,
     b.state,
-    b.owner,
+    bo.owner,
     b.ledger_seq
 FROM b3zl.bead b
+LEFT JOIN b3zl.bead_ownership bo
+    ON bo.tenant_id = b.tenant_id
+   AND bo.app_instance_id = b.app_instance_id
+   AND bo.id = b.id
 WHERE b.public_id = p_bead_id
 """
 
@@ -98,14 +110,14 @@ returns = [
   { name = "link_id", pg_type = "uuid" },
   { name = "source_bead_id", pg_type = "uuid" },
   { name = "target_bead_id", pg_type = "uuid" },
-  { name = "relation", pg_type = "text" },
+  { name = "relation", enum = "b3zl.relation_kind" },
 ]
 sql_body = """
 SELECT
     l.public_id,
     l.source_bead_id,
     l.target_bead_id,
-    l.relation::text
+    l.relation
 FROM b3zl.lattice_link l
 ORDER BY l.id DESC
 """
@@ -144,9 +156,14 @@ outbox_intent_type = "b3zl.bead.created"
 outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
-  { name = "label", pg_type = "text" },
-  { name = "owner", pg_type = "text" },
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "owner", domain = "b3zl.owner_name" },
 ]
+
+[commands.create_bead.extension_mutation]
+extension = "bead_ownership"
+op = "upsert"
+param = "owner"
 
 [commands.transition_bead]
 summary = "Transition an existing bead state and owner under ledger_seq optimistic concurrency."
@@ -162,14 +179,43 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "bead_id", pg_type = "uuid" },
-  { name = "state", pg_type = "text" },
-  { name = "owner", pg_type = "text" },
+  { name = "state", enum = "b3zl.bead_state" },
+  { name = "owner", domain = "b3zl.owner_name" },
   { name = "expected_ledger_seq", pg_type = "bigint" },
 ]
 
 [commands.transition_bead.precondition]
 entity = "bead"
 lock = "for_update"
+
+[commands.transition_bead.extension_mutation]
+extension = "bead_ownership"
+op = "upsert"
+param = "owner"
+
+[commands.clear_bead_owner]
+summary = "Clear the optional owner on a bead under ledger_seq optimistic concurrency."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+entity = "bead"
+kind = "update_entity"
+outbox_intent_type = "b3zl.bead.owner_cleared"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "expected_ledger_seq", pg_type = "bigint" },
+]
+
+[commands.clear_bead_owner.precondition]
+entity = "bead"
+lock = "for_update"
+
+[commands.clear_bead_owner.extension_mutation]
+extension = "bead_ownership"
+op = "clear"
 
 [commands.link_beads]
 summary = "Create a typed lattice link between two distinct beads."
@@ -186,7 +232,7 @@ params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "source_bead_id", pg_type = "uuid" },
   { name = "target_bead_id", pg_type = "uuid" },
-  { name = "relation", pg_type = "text" },
+  { name = "relation", enum = "b3zl.relation_kind" },
 ]
 
 [commands.schedule_warp]
@@ -202,6 +248,6 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "bead_id", pg_type = "uuid" },
-  { name = "scheduled_during", pg_type = "tstzrange" },
-  { name = "strand", pg_type = "text" },
+  { name = "scheduled_during", domain = "runtime.bounded_tstzrange" },
+  { name = "strand", enum = "b3zl.warp_strand" },
 ]

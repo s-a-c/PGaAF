@@ -5,5 +5,20 @@ forma_ir_version = "3.0"
 rust_crate = "crates/decisions/ledgerdesk"
 
 [domains.work_title]
-pg_type = "text"
-check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 200"
+base = "text"
+trim = true
+min_len = 1
+max_len = 200
+
+[domains.work_priority]
+base = "smallint"
+int_range = [0, 4]
+
+[domains.assignee_name]
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
+
+[enums.work_item_status]
+labels = ["open", "assigned", "in_progress", "done", "archived"]

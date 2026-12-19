@@ -2,9 +2,13 @@
 aggregate_head = true
 columns = [
   { name = "title", domain = "desk.work_title" },
-  { name = "status", type = "text", default = "'open'" },
-  { name = "assignee", type = "text", default = "''" },
+  { name = "status", enum = "desk.work_item_status", default = "'open'" },
 ]
+
+[[entities.work_item.extensions]]
+table_name = "work_item_assignment"
+column_name = "assignee"
+type_ref = { kind = "domain", name = "desk.assignee_name" }
 
 [[entities.work_item.sidecars]]
 attribute = "priority"
@@ -35,7 +39,7 @@ partitions = [
 aggregate_head = false
 columns = [
   { name = "resource_id", type = "uuid" },
-  { name = "valid_during", type = "tstzrange" },
+  { name = "valid_during", domain = "runtime.bounded_tstzrange" },
   { name = "holder", type = "text" },
 ]
 
@@ -52,18 +56,18 @@ resource_key_columns = []
 params = []
 returns = [
   { name = "work_item_id", pg_type = "uuid" },
-  { name = "title", pg_type = "text" },
-  { name = "status", pg_type = "text" },
-  { name = "assignee", pg_type = "text" },
+  { name = "title", domain = "desk.work_title" },
+  { name = "status", enum = "desk.work_item_status" },
+  { name = "assignee", domain = "desk.assignee_name", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
   { name = "priority", pg_type = "smallint" },
 ]
 sql_body = """
 SELECT
     wi.public_id,
-    wi.title::text,
+    wi.title,
     wi.status,
-    wi.assignee,
+    wa.assignee,
     wi.ledger_seq,
     wp.priority
 FROM desk.work_item wi
@@ -71,6 +75,10 @@ INNER JOIN migration_staging.work_item__priority wp
     ON wp.tenant_id = wi.tenant_id
    AND wp.app_instance_id = wi.app_instance_id
    AND wp.id = wi.id
+LEFT JOIN desk.work_item_assignment wa
+    ON wa.tenant_id = wi.tenant_id
+   AND wa.app_instance_id = wi.app_instance_id
+   AND wa.id = wi.id
 ORDER BY wi.created_at DESC
 """
 
@@ -85,18 +93,18 @@ params = [
 ]
 returns = [
   { name = "work_item_id", pg_type = "uuid" },
-  { name = "title", pg_type = "text" },
-  { name = "status", pg_type = "text" },
-  { name = "assignee", pg_type = "text" },
+  { name = "title", domain = "desk.work_title" },
+  { name = "status", enum = "desk.work_item_status" },
+  { name = "assignee", domain = "desk.assignee_name", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
   { name = "priority", pg_type = "smallint" },
 ]
 sql_body = """
 SELECT
     wi.public_id,
-    wi.title::text,
+    wi.title,
     wi.status,
-    wi.assignee,
+    wa.assignee,
     wi.ledger_seq,
     wp.priority
 FROM desk.work_item wi
@@ -104,6 +112,10 @@ INNER JOIN migration_staging.work_item__priority wp
     ON wp.tenant_id = wi.tenant_id
    AND wp.app_instance_id = wi.app_instance_id
    AND wp.id = wi.id
+LEFT JOIN desk.work_item_assignment wa
+    ON wa.tenant_id = wi.tenant_id
+   AND wa.app_instance_id = wi.app_instance_id
+   AND wa.id = wi.id
 WHERE wi.public_id = p_work_item_id
 """
 
@@ -134,8 +146,8 @@ outbox_intent_type = "ledgerdesk.work_item.created"
 outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
-  { name = "title", pg_type = "text" },
-  { name = "priority", pg_type = "smallint", default = "2" },
+  { name = "title", domain = "desk.work_title" },
+  { name = "priority", domain = "desk.work_priority", default = "2" },
 ]
 
 [commands.assign_work_item]
@@ -152,13 +164,43 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "work_item_id", pg_type = "uuid" },
-  { name = "assignee", pg_type = "text" },
+  { name = "assignee", domain = "desk.assignee_name" },
   { name = "expected_ledger_seq", pg_type = "bigint" },
 ]
 
 [commands.assign_work_item.precondition]
 entity = "work_item"
 lock = "for_update"
+
+[commands.assign_work_item.extension_mutation]
+extension = "work_item_assignment"
+op = "upsert"
+param = "assignee"
+
+[commands.unassign_work_item]
+summary = "Clear the optional assignment on a work item and return it to open status."
+required_roles = ["desk_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "core"
+idempotent = true
+entity = "work_item"
+kind = "update_entity"
+outbox_intent_type = "ledgerdesk.work_item.unassigned"
+outbox_ordering = "strict_fifo"
+set_columns = { status = "'open'" }
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "work_item_id", pg_type = "uuid" },
+  { name = "expected_ledger_seq", pg_type = "bigint" },
+]
+
+[commands.unassign_work_item.precondition]
+entity = "work_item"
+lock = "for_update"
+
+[commands.unassign_work_item.extension_mutation]
+extension = "work_item_assignment"
+op = "clear"
 
 [commands.reserve_slot]
 summary = "Reserve a non-overlapping temporal slot for a resource."
@@ -173,6 +215,6 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "resource_id", pg_type = "uuid" },
-  { name = "valid_during", pg_type = "tstzrange" },
+  { name = "valid_during", domain = "runtime.bounded_tstzrange" },
   { name = "holder", pg_type = "text" },
 ]

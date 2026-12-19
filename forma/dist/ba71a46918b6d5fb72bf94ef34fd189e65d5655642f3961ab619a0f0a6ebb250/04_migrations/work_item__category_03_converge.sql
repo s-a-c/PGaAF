@@ -14,14 +14,13 @@ $$;
 
 SET LOCAL ROLE pgaaf_migration_owner;
 
-CREATE TABLE desk.work_item__next_f40d8e35 (
+CREATE TABLE desk.work_item__next_ba71a469 (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
     tenant_id uuid NOT NULL,
     app_instance_id uuid NOT NULL,
     public_id uuid NOT NULL DEFAULT pg_catalog.uuidv7(),
     title desk.work_title NOT NULL,
-    status text NOT NULL DEFAULT 'open',
-    assignee text NOT NULL DEFAULT '',
+    status desk.work_item_status NOT NULL DEFAULT 'open',
     ledger_seq bigint NOT NULL DEFAULT 0,
     created_by uuid NOT NULL,
     created_at timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
@@ -30,23 +29,23 @@ CREATE TABLE desk.work_item__next_f40d8e35 (
     UNIQUE (tenant_id, app_instance_id, public_id)
 );
 
-INSERT INTO desk.work_item__next_f40d8e35 (id, tenant_id, app_instance_id, public_id, title, status, assignee, ledger_seq, created_by, created_at, category)
+INSERT INTO desk.work_item__next_ba71a469 (id, tenant_id, app_instance_id, public_id, title, status, ledger_seq, created_by, created_at, category)
 OVERRIDING SYSTEM VALUE
-SELECT b.id, b.tenant_id, b.app_instance_id, b.public_id, b.title, b.status, b.assignee, b.ledger_seq, b.created_by, b.created_at, s.category
+SELECT b.id, b.tenant_id, b.app_instance_id, b.public_id, b.title, b.status, b.ledger_seq, b.created_by, b.created_at, s.category
 FROM desk.work_item b
 INNER JOIN migration_staging.work_item__category s
     ON s.tenant_id = b.tenant_id
    AND s.app_instance_id = b.app_instance_id
    AND s.id = b.id;
 
-SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_f40d8e35'::regclass, 'work_item_tenant_instance_isolation');
+SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_ba71a469'::regclass, 'work_item_tenant_instance_isolation');
 
-GRANT SELECT ON TABLE desk.work_item__next_f40d8e35 TO pgaaf_gateway_role, pgaaf_direct_operator;
-GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_f40d8e35 TO pgaaf_kernel_exec;
+GRANT SELECT ON TABLE desk.work_item__next_ba71a469 TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_ba71a469 TO pgaaf_kernel_exec;
 
 SET LOCAL lock_timeout = '2s';
-ALTER TABLE desk.work_item RENAME TO work_item__prev_f40d8e35;
-ALTER TABLE desk.work_item__next_f40d8e35 RENAME TO work_item;
+ALTER TABLE desk.work_item RENAME TO work_item__prev_ba71a469;
+ALTER TABLE desk.work_item__next_ba71a469 RENAME TO work_item;
 
 DO $$
 DECLARE
@@ -67,12 +66,18 @@ ALTER TABLE migration_staging.work_item__priority ADD CONSTRAINT work_item__prio
     REFERENCES desk.work_item (tenant_id, app_instance_id, id)
     ON DELETE RESTRICT;
 
+ALTER TABLE desk.work_item_assignment DROP CONSTRAINT IF EXISTS work_item_assignment_tenant_id_app_instance_id_id_fkey;
+ALTER TABLE desk.work_item_assignment ADD CONSTRAINT work_item_assignment_tenant_id_app_instance_id_id_fkey
+    FOREIGN KEY (tenant_id, app_instance_id, id)
+    REFERENCES desk.work_item (tenant_id, app_instance_id, id)
+    ON DELETE RESTRICT;
+
 CREATE OR REPLACE FUNCTION desk.get_work_item(p_work_item_id uuid)
 RETURNS TABLE (
     work_item_id uuid,
-    title text,
-    status text,
-    assignee text,
+    title desk.work_title,
+    status desk.work_item_status,
+    assignee desk.assignee_name,
     ledger_seq bigint,
     priority smallint
 )
@@ -83,9 +88,9 @@ SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
     SELECT
     wi.public_id,
-    wi.title::text,
+    wi.title,
     wi.status,
-    wi.assignee,
+    wa.assignee,
     wi.ledger_seq,
     wp.priority
 FROM desk.work_item wi
@@ -93,6 +98,10 @@ INNER JOIN migration_staging.work_item__priority wp
     ON wp.tenant_id = wi.tenant_id
    AND wp.app_instance_id = wi.app_instance_id
    AND wp.id = wi.id
+LEFT JOIN desk.work_item_assignment wa
+    ON wa.tenant_id = wi.tenant_id
+   AND wa.app_instance_id = wi.app_instance_id
+   AND wa.id = wi.id
 WHERE wi.public_id = p_work_item_id;
 END;
 
@@ -101,9 +110,9 @@ GRANT EXECUTE ON FUNCTION desk.get_work_item(uuid) TO pgaaf_gateway_role, pgaaf_
 CREATE OR REPLACE FUNCTION desk.list_work_items()
 RETURNS TABLE (
     work_item_id uuid,
-    title text,
-    status text,
-    assignee text,
+    title desk.work_title,
+    status desk.work_item_status,
+    assignee desk.assignee_name,
     ledger_seq bigint,
     priority smallint
 )
@@ -114,9 +123,9 @@ SET search_path = pg_catalog, pg_temp
 BEGIN ATOMIC
     SELECT
     wi.public_id,
-    wi.title::text,
+    wi.title,
     wi.status,
-    wi.assignee,
+    wa.assignee,
     wi.ledger_seq,
     wp.priority
 FROM desk.work_item wi
@@ -124,6 +133,10 @@ INNER JOIN migration_staging.work_item__priority wp
     ON wp.tenant_id = wi.tenant_id
    AND wp.app_instance_id = wi.app_instance_id
    AND wp.id = wi.id
+LEFT JOIN desk.work_item_assignment wa
+    ON wa.tenant_id = wi.tenant_id
+   AND wa.app_instance_id = wi.app_instance_id
+   AND wa.id = wi.id
 ORDER BY wi.created_at DESC;
 END;
 

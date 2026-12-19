@@ -2,6 +2,6 @@
 SET LOCAL ROLE pgaaf_migration_owner;
 
 DROP TABLE IF EXISTS migration_staging.work_item__category;
-DROP TABLE IF EXISTS desk.work_item__prev_f40d8e35;
+DROP TABLE IF EXISTS desk.work_item__prev_ba71a469;
 
 RESET ROLE;

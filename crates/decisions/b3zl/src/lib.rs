@@ -3,29 +3,21 @@
 pub mod generated;
 
 use generated::{
-    BeadFact, BeadSlice, CreateBeadCommand, LinkBeadsCommand, ScheduleWarpCommand,
-    TransitionBeadCommand,
+    BeadFact, BeadSlice, ClearBeadOwnerCommand, CreateBeadCommand, LinkBeadsCommand, RelationKind,
+    ScheduleWarpCommand, TransitionBeadCommand, WarpStrand,
 };
 use pgaaf_core_axioms::{
     AggregateKey, AppInstanceId, DecisionContext, DecisionOutput, IntentType, OutboxIntent,
-    OutboxOrdering, PreconditionProof, PureDecide, TenantId, Uuid,
+    OutboxOrdering, PgDomainValue, PgEnumLabel, PgTstzRange, PreconditionProof, PureDecide,
+    TenantId, Uuid,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub const ALLOWED_BEAD_STATES: &[&str] = &["open", "active", "done", "archived"];
-pub const ALLOWED_RELATION_KINDS: &[&str] = &["depends_on", "blocks", "refines", "relates_to"];
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum B3zlError {
-    EmptyLabel,
-    LabelTooLong,
-    InvalidState(String),
     PreconditionMismatch { expected: i64, actual: i64 },
     SelfLink { bead_id: Uuid },
-    InvalidRelation(String),
-    EmptyScheduledDuring,
-    EmptyStrand,
 }
 
 /// Creation decision slice carrying caller-supplied proofs (if any) and target public ID.
@@ -48,14 +40,8 @@ impl PureDecide for CreateBead {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let label = cmd.label.trim();
-        if label.is_empty() {
-            return Err(B3zlError::EmptyLabel);
-        }
-        if label.chars().count() > 160 {
-            return Err(B3zlError::LabelTooLong);
-        }
-        let owner = cmd.owner.trim();
+        let label = cmd.label.as_base().as_str();
+        let owner = cmd.owner.as_base().as_str();
 
         let aggregate_key = AggregateKey(format!("b3zl.bead:{}", slice.proposed_public_id));
         let fact = BeadFact {
@@ -109,18 +95,15 @@ impl PureDecide for TransitionBead {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let state = cmd.state.trim();
-        if !ALLOWED_BEAD_STATES.contains(&state) {
-            return Err(B3zlError::InvalidState(cmd.state));
-        }
         if slice.ledger_seq != cmd.expected_ledger_seq {
             return Err(B3zlError::PreconditionMismatch {
                 expected: cmd.expected_ledger_seq,
                 actual: slice.ledger_seq,
             });
         }
-        let owner = cmd.owner.trim();
 
+        let state = cmd.state.as_pg_label();
+        let owner = cmd.owner.as_base().as_str();
         let next_seq = slice.ledger_seq + 1;
         let aggregate_key = AggregateKey(format!("b3zl.bead:{}", cmd.bead_id));
         let proof = PreconditionProof {
@@ -162,6 +145,63 @@ impl PureDecide for TransitionBead {
     }
 }
 
+pub struct ClearBeadOwner;
+
+impl PureDecide for ClearBeadOwner {
+    type Slice = BeadSlice;
+    type Command = ClearBeadOwnerCommand;
+    type Fact = BeadFact;
+    type Error = B3zlError;
+
+    fn decide(
+        slice: &Self::Slice,
+        cmd: Self::Command,
+        ctx: &DecisionContext,
+    ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
+        if slice.ledger_seq != cmd.expected_ledger_seq {
+            return Err(B3zlError::PreconditionMismatch {
+                expected: cmd.expected_ledger_seq,
+                actual: slice.ledger_seq,
+            });
+        }
+
+        let next_seq = slice.ledger_seq + 1;
+        let aggregate_key = AggregateKey(format!("b3zl.bead:{}", cmd.bead_id));
+        let proof = PreconditionProof {
+            aggregate_key: aggregate_key.clone(),
+            expected_ledger_seq: cmd.expected_ledger_seq,
+        };
+
+        let fact = BeadFact {
+            tenant_id: ctx.tenant_id,
+            app_instance_id: ctx.app_instance_id,
+            entity_public_id: cmd.bead_id,
+            ledger_seq: next_seq,
+            event_type: "bead.clear_bead_owner".to_string(),
+            logical_clock_ms: ctx.logical_clock_ms,
+            payload_json: json!({
+                "actor": ctx.principal_id.0,
+            }),
+        };
+
+        let intent = OutboxIntent {
+            aggregate_key,
+            intent_type: IntentType("b3zl.bead.owner_cleared".to_string()),
+            ordering: OutboxOrdering::StrictFifo,
+            payload_json: json!({
+                "tenant_id": ctx.tenant_id.0,
+                "app_instance_id": ctx.app_instance_id.0,
+                "bead_id": cmd.bead_id,
+                "ledger_seq": next_seq,
+                "actor": ctx.principal_id.0,
+                "logical_clock_ms": ctx.logical_clock_ms,
+            }),
+        };
+
+        Ok(DecisionOutput::new(vec![fact], vec![intent], vec![proof]))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LatticeLinkFact {
     pub tenant_id: TenantId,
@@ -169,7 +209,7 @@ pub struct LatticeLinkFact {
     pub link_public_id: Uuid,
     pub source_bead_id: Uuid,
     pub target_bead_id: Uuid,
-    pub relation: String,
+    pub relation: RelationKind,
     pub logical_clock_ms: i64,
 }
 
@@ -197,10 +237,6 @@ impl PureDecide for LinkBeads {
                 bead_id: cmd.source_bead_id,
             });
         }
-        let relation = cmd.relation.trim();
-        if !ALLOWED_RELATION_KINDS.contains(&relation) {
-            return Err(B3zlError::InvalidRelation(cmd.relation));
-        }
 
         let aggregate_key = AggregateKey(format!("b3zl.lattice_link:{}", slice.proposed_public_id));
         let fact = LatticeLinkFact {
@@ -209,7 +245,7 @@ impl PureDecide for LinkBeads {
             link_public_id: slice.proposed_public_id,
             source_bead_id: cmd.source_bead_id,
             target_bead_id: cmd.target_bead_id,
-            relation: relation.to_string(),
+            relation: cmd.relation,
             logical_clock_ms: ctx.logical_clock_ms,
         };
 
@@ -223,7 +259,7 @@ impl PureDecide for LinkBeads {
                 "link_id": slice.proposed_public_id,
                 "source_bead_id": cmd.source_bead_id,
                 "target_bead_id": cmd.target_bead_id,
-                "relation": relation,
+                "relation": cmd.relation.as_pg_label(),
                 "actor": ctx.principal_id.0,
                 "logical_clock_ms": ctx.logical_clock_ms,
             }),
@@ -243,8 +279,8 @@ pub struct WarpWindowFact {
     pub app_instance_id: AppInstanceId,
     pub warp_window_public_id: Uuid,
     pub bead_id: Uuid,
-    pub scheduled_during: String,
-    pub strand: String,
+    pub scheduled_during: PgTstzRange,
+    pub strand: WarpStrand,
     pub logical_clock_ms: i64,
 }
 
@@ -267,23 +303,14 @@ impl PureDecide for ScheduleWarp {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let scheduled_during = cmd.scheduled_during.trim();
-        if scheduled_during.is_empty() {
-            return Err(B3zlError::EmptyScheduledDuring);
-        }
-        let strand = cmd.strand.trim();
-        if strand.is_empty() {
-            return Err(B3zlError::EmptyStrand);
-        }
-
         let aggregate_key = AggregateKey(format!("b3zl.warp_window:{}", cmd.bead_id));
         let fact = WarpWindowFact {
             tenant_id: ctx.tenant_id,
             app_instance_id: ctx.app_instance_id,
             warp_window_public_id: slice.proposed_public_id,
             bead_id: cmd.bead_id,
-            scheduled_during: scheduled_during.to_string(),
-            strand: strand.to_string(),
+            scheduled_during: cmd.scheduled_during,
+            strand: cmd.strand,
             logical_clock_ms: ctx.logical_clock_ms,
         };
 
@@ -296,8 +323,8 @@ impl PureDecide for ScheduleWarp {
                 "app_instance_id": ctx.app_instance_id.0,
                 "warp_window_id": slice.proposed_public_id,
                 "bead_id": cmd.bead_id,
-                "scheduled_during": scheduled_during,
-                "strand": strand,
+                "scheduled_during": cmd.scheduled_during,
+                "strand": cmd.strand.as_pg_label(),
                 "actor": ctx.principal_id.0,
                 "logical_clock_ms": ctx.logical_clock_ms,
             }),
@@ -314,6 +341,7 @@ impl PureDecide for ScheduleWarp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generated::{BeadLabel, BeadState, OwnerName};
     use pgaaf_core_axioms::{IdempotencyKey, PrincipalId};
 
     fn sample_ctx() -> DecisionContext {
@@ -334,9 +362,9 @@ mod tests {
             app_instance_id: AppInstanceId(Uuid::from_u128(2)),
             internal_id: 42,
             public_id: bead_id,
-            label: "Initial bead".into(),
-            state: "open".into(),
-            owner: "alice".into(),
+            label: BeadLabel::try_from("Initial bead".to_string()).unwrap(),
+            state: BeadState::Open,
+            owner: Some(OwnerName::try_from("alice".to_string()).unwrap()),
             ledger_seq,
             created_by: PrincipalId(Uuid::from_u128(3)),
         }
@@ -349,33 +377,14 @@ mod tests {
             proofs: vec![],
         };
 
-        let empty_err = CreateBead::decide(
-            &slice,
-            CreateBeadCommand {
-                label: "   ".into(),
-                owner: "alice".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(empty_err, B3zlError::EmptyLabel);
-
-        let long_err = CreateBead::decide(
-            &slice,
-            CreateBeadCommand {
-                label: "a".repeat(161),
-                owner: "alice".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(long_err, B3zlError::LabelTooLong);
+        assert!(BeadLabel::try_from("   ".to_string()).is_err());
+        assert!(BeadLabel::try_from("a".repeat(161)).is_err());
 
         let out = CreateBead::decide(
             &slice,
             CreateBeadCommand {
-                label: "  Build lattice indexer  ".into(),
-                owner: "  alice ".into(),
+                label: BeadLabel::try_from("Build lattice indexer".to_string()).unwrap(),
+                owner: OwnerName::try_from("alice".to_string()).unwrap(),
             },
             &sample_ctx(),
         )
@@ -390,29 +399,16 @@ mod tests {
     }
 
     #[test]
-    fn transition_bead_validates_state_and_ledger_seq() {
+    fn transition_bead_and_clear_owner_enforce_ledger_seq() {
         let bead_id = Uuid::from_u128(11);
         let slice = sample_bead_slice(bead_id, 2);
-
-        let bad_state = TransitionBead::decide(
-            &slice,
-            TransitionBeadCommand {
-                bead_id,
-                state: "blocked".into(),
-                owner: "bob".into(),
-                expected_ledger_seq: 2,
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(bad_state, B3zlError::InvalidState("blocked".into()));
 
         let seq_err = TransitionBead::decide(
             &slice,
             TransitionBeadCommand {
                 bead_id,
-                state: "active".into(),
-                owner: "bob".into(),
+                state: BeadState::Active,
+                owner: OwnerName::try_from("bob".to_string()).unwrap(),
                 expected_ledger_seq: 1,
             },
             &sample_ctx(),
@@ -426,13 +422,18 @@ mod tests {
             }
         );
 
-        for allowed in ALLOWED_BEAD_STATES {
+        for state in [
+            BeadState::Open,
+            BeadState::Active,
+            BeadState::Done,
+            BeadState::Archived,
+        ] {
             let out = TransitionBead::decide(
                 &slice,
                 TransitionBeadCommand {
                     bead_id,
-                    state: (*allowed).into(),
-                    owner: "bob".into(),
+                    state,
+                    owner: OwnerName::try_from("bob".to_string()).unwrap(),
                     expected_ledger_seq: 2,
                 },
                 &sample_ctx(),
@@ -440,15 +441,27 @@ mod tests {
             .expect("allowed transition");
             assert_eq!(out.facts[0].ledger_seq, 3);
             assert_eq!(out.facts[0].event_type, "bead.transitioned");
-            assert_eq!(out.facts[0].payload_json["state"], *allowed);
+            assert_eq!(out.facts[0].payload_json["state"], state.as_pg_label());
             assert_eq!(out.intents[0].intent_type.0, "b3zl.bead.transitioned");
             assert_eq!(out.proofs.len(), 1);
             assert_eq!(out.proofs[0].expected_ledger_seq, 2);
         }
+
+        let clear_out = ClearBeadOwner::decide(
+            &slice,
+            ClearBeadOwnerCommand {
+                bead_id,
+                expected_ledger_seq: 2,
+            },
+            &sample_ctx(),
+        )
+        .expect("valid clear_bead_owner");
+        assert_eq!(clear_out.facts[0].ledger_seq, 3);
+        assert_eq!(clear_out.intents[0].intent_type.0, "b3zl.bead.owner_cleared");
     }
 
     #[test]
-    fn link_beads_rejects_self_link_and_invalid_relation() {
+    fn link_beads_rejects_self_link_and_emits_typed_relation() {
         let slice = LinkBeadsSlice {
             proposed_public_id: Uuid::from_u128(20),
             proofs: vec![],
@@ -461,32 +474,25 @@ mod tests {
             LinkBeadsCommand {
                 source_bead_id: a,
                 target_bead_id: a,
-                relation: "depends_on".into(),
+                relation: RelationKind::DependsOn,
             },
             &sample_ctx(),
         )
         .unwrap_err();
         assert_eq!(self_err, B3zlError::SelfLink { bead_id: a });
 
-        let rel_err = LinkBeads::decide(
-            &slice,
-            LinkBeadsCommand {
-                source_bead_id: a,
-                target_bead_id: b,
-                relation: "duplicates".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(rel_err, B3zlError::InvalidRelation("duplicates".into()));
-
-        for rel in ALLOWED_RELATION_KINDS {
+        for rel in [
+            RelationKind::DependsOn,
+            RelationKind::Blocks,
+            RelationKind::Refines,
+            RelationKind::RelatesTo,
+        ] {
             let out = LinkBeads::decide(
                 &slice,
                 LinkBeadsCommand {
                     source_bead_id: a,
                     target_bead_id: b,
-                    relation: (*rel).into(),
+                    relation: rel,
                 },
                 &sample_ctx(),
             )
@@ -494,60 +500,37 @@ mod tests {
             assert_eq!(out.facts.len(), 1);
             assert_eq!(out.facts[0].source_bead_id, a);
             assert_eq!(out.facts[0].target_bead_id, b);
-            assert_eq!(out.facts[0].relation, *rel);
+            assert_eq!(out.facts[0].relation, rel);
             assert_eq!(out.intents[0].intent_type.0, "b3zl.beads.linked");
         }
     }
 
     #[test]
-    fn schedule_warp_validates_range_and_strand() {
+    fn schedule_warp_emits_typed_range_and_strand() {
         let slice = ScheduleWarpSlice {
             proposed_public_id: Uuid::from_u128(30),
             proofs: vec![],
         };
         let bead_id = Uuid::from_u128(31);
-
-        let range_err = ScheduleWarp::decide(
-            &slice,
-            ScheduleWarpCommand {
-                bead_id,
-                scheduled_during: "   ".into(),
-                strand: "primary".into(),
-            },
-            &sample_ctx(),
+        let range = PgTstzRange::parse_pg_literal(
+            "[2026-07-01 09:00:00+00,2026-07-01 11:00:00+00)",
         )
-        .unwrap_err();
-        assert_eq!(range_err, B3zlError::EmptyScheduledDuring);
-
-        let strand_err = ScheduleWarp::decide(
-            &slice,
-            ScheduleWarpCommand {
-                bead_id,
-                scheduled_during: "[2026-07-01 09:00:00+00,2026-07-01 11:00:00+00)".into(),
-                strand: "".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(strand_err, B3zlError::EmptyStrand);
+        .expect("valid range");
 
         let out = ScheduleWarp::decide(
             &slice,
             ScheduleWarpCommand {
                 bead_id,
-                scheduled_during: " [2026-07-01 09:00:00+00,2026-07-01 11:00:00+00) ".into(),
-                strand: " primary ".into(),
+                scheduled_during: range,
+                strand: WarpStrand::Primary,
             },
             &sample_ctx(),
         )
         .expect("valid schedule_warp");
         assert_eq!(out.facts.len(), 1);
         assert_eq!(out.facts[0].bead_id, bead_id);
-        assert_eq!(
-            out.facts[0].scheduled_during,
-            "[2026-07-01 09:00:00+00,2026-07-01 11:00:00+00)"
-        );
-        assert_eq!(out.facts[0].strand, "primary");
+        assert_eq!(out.facts[0].scheduled_during, range);
+        assert_eq!(out.facts[0].strand, WarpStrand::Primary);
         assert_eq!(out.intents[0].intent_type.0, "b3zl.warp.scheduled");
     }
 }
