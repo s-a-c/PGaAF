@@ -588,6 +588,7 @@ impl FormaIR {
                 )));
             }
             merge_unique(&mut ir.domains, frag.domains, "domain")?;
+            merge_unique(&mut ir.enums, frag.enums, "enum")?;
             merge_unique(&mut ir.entities, frag.entities, "entity")?;
             merge_unique(&mut ir.queries, frag.queries, "query")?;
             merge_unique(&mut ir.commands, frag.commands, "command")?;
@@ -1313,4 +1314,35 @@ fn ensure_idempotency_key_param(name: &str, cmd: &CommandDef) -> Result<(), Form
         )));
     }
     Ok(())
+}
+
+
+#[cfg(test)]
+mod fragment_enum_tests {
+    use super::FormaIR;
+
+    #[test]
+    fn load_from_toml_strings_merges_fragment_enums_and_rejects_duplicates() {
+        let manifest = r#"
+[package]
+name = "sample"
+schema = "sample"
+forma_ir_version = "3.0"
+rust_crate = "pgaaf-decision-sample"
+"#;
+        let model = r#"
+[enums.item_state]
+labels = ["open", "closed"]
+"#;
+        let ir = FormaIR::load_from_toml_strings(manifest, &[("models/item.toml", model)])
+            .expect("fragment enum must merge in load_from_toml_strings");
+        assert!(ir.enums.contains_key("item_state"));
+
+        let dup_err = FormaIR::load_from_toml_strings(
+            manifest,
+            &[("models/a.toml", model), ("models/b.toml", model)],
+        )
+        .expect_err("duplicate enum across fragments must fail");
+        assert!(dup_err.to_string().contains("item_state"));
+    }
 }

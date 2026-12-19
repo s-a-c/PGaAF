@@ -735,10 +735,11 @@ fn walk_table_with_joins(
                 if let Some(ext_aliases) =
                     match_allowed_extension_table(&join.relation, allowed_ext)
                 {
-                    left_ext_aliases.extend(ext_aliases);
                     if let JoinConstraint::On(on_expr) = constraint {
                         walk_expr(ctx, on_expr, allowed_ext, out);
+                        reject_ext_alias_in_clause(ctx, on_expr, left_ext_aliases, "JOIN ON", out);
                     }
+                    left_ext_aliases.extend(ext_aliases);
                 } else {
                     out.push(LintViolation {
                         kind: LintViolationKind::OuterJoinForbidden,
@@ -746,6 +747,10 @@ fn walk_table_with_joins(
                         detail: "Outer/semi/anti JOIN is forbidden under Axiom A3 3VL ban; use INNER JOIN or EXISTS".to_string(),
                     });
                 }
+            }
+            JoinOperator::Inner(JoinConstraint::On(on_expr)) => {
+                walk_expr(ctx, on_expr, allowed_ext, out);
+                reject_ext_alias_in_clause(ctx, on_expr, left_ext_aliases, "JOIN ON", out);
             }
             JoinOperator::RightOuter(_)
             | JoinOperator::FullOuter(_)
@@ -1024,6 +1029,7 @@ mod tests {
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee ILIKE 'bob%'",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee SIMILAR TO 'bob%'",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE 'bob' IS DISTINCT FROM a.assignee",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id INNER JOIN desk.work_item other ON other.title = a.assignee",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE assignee = 'bob'",
             "SELECT wi.public_id, assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id ORDER BY assignee",

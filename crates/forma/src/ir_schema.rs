@@ -151,6 +151,8 @@ fn scan_ascii_pattern_tokens(bytes: &[u8], pat: &str, field: &str) -> Result<(),
             "invalid {field} `{pat}`: unbalanced `[...]` or `(...)`"
         ));
     }
+    regex::Regex::new(pat)
+        .map_err(|e| format!("invalid {field} `{pat}`: invalid regex syntax: {e}"))?;
     Ok(())
 }
 
@@ -412,7 +414,16 @@ mod quantifier_tests {
 
     #[test]
     fn ascii_pattern_rejects_malformed_quantifiers_and_accepts_valid_ones() {
-        for bad in ["^a{1,2,3}$", "^a{,2}$", "^a{5,2}$", "^a{}$", "^a{1,,2}$"] {
+        for bad in [
+            "^a{1,2,3}$",
+            "^a{,2}$",
+            "^a{5,2}$",
+            "^a{}$",
+            "^a{1,,2}$",
+            "^[z-a]$",
+            "^(*a)$",
+            "^[]$",
+        ] {
             assert!(
                 validate_ascii_pattern_msg(bad, "ascii_pattern").is_err(),
                 "expected malformed quantifier `{bad}` to be rejected"
