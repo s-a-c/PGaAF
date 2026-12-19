@@ -28,6 +28,9 @@ CREATE DOMAIN runtime.bounded_tstzrange AS tstzrange
         NOT pg_catalog.isempty(VALUE)
         AND NOT pg_catalog.lower_inf(VALUE)
         AND NOT pg_catalog.upper_inf(VALUE)
+        AND pg_catalog.isfinite(pg_catalog.lower(VALUE))
+        AND pg_catalog.isfinite(pg_catalog.upper(VALUE))
+        AND pg_catalog.upper(VALUE) <= '9999-12-31 23:59:59.999999+00'::timestamptz
         AND pg_catalog.lower_inc(VALUE)
         AND NOT pg_catalog.upper_inc(VALUE)
     );

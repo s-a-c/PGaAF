@@ -536,6 +536,11 @@ fn is_bare_ext_column(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
 
 fn expr_references_aliases(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
     match expr {
+        Expr::Identifier(ident) => {
+            // Unqualified non-parameter identifiers in a SELECT with a LEFT JOIN optional
+            // extension could resolve to a nullable extension column (e.g., `WHERE assignee = 'bob'`).
+            !ident.value.to_ascii_lowercase().starts_with("p_")
+        }
         Expr::CompoundIdentifier(idents) => {
             if idents.len() >= 2 && aliases.contains(&idents[0].value.to_ascii_lowercase()) {
                 return true;
@@ -884,7 +889,8 @@ mod tests {
         let ok_sql = "SELECT wi.public_id, a.assignee \
             FROM desk.work_item wi \
             LEFT JOIN desk.work_item_assignment a \
-              ON a.tenant_id = wi.tenant_id AND a.app_instance_id = wi.app_instance_id AND a.id = wi.id";
+              ON a.tenant_id = wi.tenant_id AND a.app_instance_id = wi.app_instance_id AND a.id = wi.id \
+            WHERE wi.public_id = p_work_item_id";
         assert!(
             lint_single_statement_with_extensions("q.list", ok_sql, &allowed).is_empty(),
             "bare projection on declared extension table must pass"
@@ -901,6 +907,9 @@ mod tests {
             "SELECT wi.public_id, COALESCE(a.assignee, '') FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee::text FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee = 'bob'",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE assignee = 'bob'",
+            "SELECT wi.public_id, assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id ORDER BY assignee",
             "SELECT wi.public_id, CASE WHEN a.assignee = 'bob' THEN 1 ELSE 0 END FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
             "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id GROUP BY wi.public_id, a.assignee",
             "SELECT wi.public_id FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id GROUP BY wi.public_id HAVING count(a.assignee) > 0",

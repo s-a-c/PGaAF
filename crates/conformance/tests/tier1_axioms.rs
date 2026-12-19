@@ -2081,6 +2081,32 @@ async fn w5_strict_command_receipt_v1_partial_null_concurrent_p0010_and_replay()
         .expect_err("NULL detail in strict_command_receipt_v1 must fail with 23502");
     assert_eq!(err_null_detail.code().map(|c| c.code()), Some("23502"));
 
+    // 1b. runtime.bounded_tstzrange rejects explicit infinite timestamps and >9999 upper bounds.
+    for (label, sql) in [
+        (
+            "upper_infinity",
+            "SELECT tstzrange('2026-01-01T00:00:00Z'::timestamptz, 'infinity'::timestamptz, '[)')::runtime.bounded_tstzrange",
+        ),
+        (
+            "lower_neg_infinity",
+            "SELECT tstzrange('-infinity'::timestamptz, '2026-01-01T00:00:00Z'::timestamptz, '[)')::runtime.bounded_tstzrange",
+        ),
+        (
+            "upper_year_20000",
+            "SELECT tstzrange('2026-01-01T00:00:00Z'::timestamptz, '20000-01-01T00:00:00Z'::timestamptz, '[)')::runtime.bounded_tstzrange",
+        ),
+    ] {
+        let err = gw
+            .query_one(sql, &[])
+            .await
+            .expect_err(&format!("expected 23514 for {label}"));
+        assert_eq!(
+            err.code().map(|c| c.code()),
+            Some("23514"),
+            "expected SQLSTATE 23514 for {label}"
+        );
+    }
+
     // 2. Typed binary decode + replay + P0010 conflict check on desk.create_work_item.
     let tenant = Uuid::now_v7();
     let instance = Uuid::now_v7();

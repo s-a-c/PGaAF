@@ -191,6 +191,26 @@ fn consume_quantifier_braces(
             "invalid {field} `{pat}`: unbalanced or empty quantifier `{{...}}`"
         ));
     }
+    let inner = &pat[start + 1..j];
+    let parts: Vec<&str> = inner.split(',').collect();
+    if parts.len() > 2 {
+        return Err(format!(
+            "invalid {field} `{pat}`: quantifier `{{{inner}}}` has too many commas"
+        ));
+    }
+    let min_val: u32 = parts[0].parse().map_err(|_| {
+        format!("invalid {field} `{pat}`: quantifier `{{{inner}}}` requires a numeric lower bound")
+    })?;
+    if parts.len() == 2 && !parts[1].is_empty() {
+        let max_val: u32 = parts[1].parse().map_err(|_| {
+            format!("invalid {field} `{pat}`: quantifier `{{{inner}}}` has invalid upper bound")
+        })?;
+        if max_val < min_val {
+            return Err(format!(
+                "invalid {field} `{pat}`: quantifier `{{{inner}}}` has upper bound < lower bound"
+            ));
+        }
+    }
     Ok(j + 1)
 }
 
@@ -380,6 +400,28 @@ mod tests {
             assert!(
                 validate_ascii_pattern_msg(pat, "test").is_err(),
                 "expected invalid pattern `{pat}` to be rejected"
+            );
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod quantifier_tests {
+    use super::validate_ascii_pattern_msg;
+
+    #[test]
+    fn ascii_pattern_rejects_malformed_quantifiers_and_accepts_valid_ones() {
+        for bad in ["^a{1,2,3}$", "^a{,2}$", "^a{5,2}$", "^a{}$", "^a{1,,2}$"] {
+            assert!(
+                validate_ascii_pattern_msg(bad, "ascii_pattern").is_err(),
+                "expected malformed quantifier `{bad}` to be rejected"
+            );
+        }
+        for good in ["^a{2}$", "^a{2,}$", "^a{2,5}$", "^[a-z]{1,64}$"] {
+            assert!(
+                validate_ascii_pattern_msg(good, "ascii_pattern").is_ok(),
+                "expected valid quantifier `{good}` to pass"
             );
         }
     }

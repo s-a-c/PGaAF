@@ -60,10 +60,10 @@ BEGIN
 END
 $$;
 
--- Allow gateway role to inspect timeline and WAL LSN for causal tokens (A6)
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role;
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role;
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_last_wal_replay_lsn() TO pgaaf_gateway_role;
+-- Allow gateway and migration roles to inspect timeline and WAL LSN for causal/epoch tokens (A6, 0526 §7.5)
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role, pgaaf_migration_owner;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_last_wal_replay_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
 
 -- Core introspection privileges strictly scoped to pgaaf_direct_operator (S-1013, 0324 q7, A2)
 GRANT pg_read_all_stats TO pgaaf_direct_operator WITH INHERIT TRUE;

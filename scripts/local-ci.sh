@@ -218,7 +218,7 @@ run_gui_slint_lane() {
     cargo deny check
 }
 
-run_pg19_lane() {
+ensure_pg19_harness() {
     if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55432 && port_open 127.0.0.1 55433; then
         echo ">>> [pg19] Reusing healthy PG 19 primary (55432) and standby (55433)"
     else
@@ -226,7 +226,9 @@ run_pg19_lane() {
         docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
         STARTED_PG19_COMPOSE=1
     fi
+}
 
+run_pg19_lane() {
     local suite
     for suite in \
         tier1_axioms \
@@ -241,7 +243,7 @@ run_pg19_lane() {
     done
 }
 
-run_seams_lane() {
+ensure_seams_harness() {
     if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55434; then
         echo ">>> [seams] Reusing healthy PG 19 optional seams container (55434)"
     else
@@ -249,9 +251,25 @@ run_seams_lane() {
         docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
         STARTED_SEAMS_COMPOSE=1
     fi
+}
 
+run_seams_lane() {
     echo ">>> [seams] cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1"
     cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1
+}
+
+run_lane_body() {
+    case "$1" in
+        static)    run_static_lane ;;
+        archify)   run_archify_lane ;;
+        gui-slint) run_gui_slint_lane ;;
+        pg19)      run_pg19_lane ;;
+        seams)     run_seams_lane ;;
+        *)
+            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams)" >&2
+            return 2
+            ;;
+    esac
 }
 
 LANE_NAMES=()
@@ -264,16 +282,30 @@ for lane in "${SELECTED_LANES[@]}"; do
     start_ts="$(date +%s)"
     rc=0
     case "$lane" in
-        static)    run_static_lane    || rc=$? ;;
-        archify)   run_archify_lane   || rc=$? ;;
-        gui-slint) run_gui_slint_lane || rc=$? ;;
-        pg19)      run_pg19_lane      || rc=$? ;;
-        seams)     run_seams_lane     || rc=$? ;;
+        static|archify|gui-slint|pg19|seams) ;;
         *)
             echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams)" >&2
             exit 2
             ;;
     esac
+
+    if [ "$lane" = "pg19" ]; then
+        ensure_pg19_harness || rc=$?
+    elif [ "$lane" = "seams" ]; then
+        ensure_seams_harness || rc=$?
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        # Disable errexit in parent while running lane in a strict subshell so every
+        # intermediate failing command aborts the lane immediately and propagates its exit code.
+        set +e
+        (
+            set -euo pipefail
+            run_lane_body "$lane"
+        )
+        rc=$?
+        set -e
+    fi
     end_ts="$(date +%s)"
     elapsed="$((end_ts - start_ts))"
     LANE_NAMES+=("$lane")

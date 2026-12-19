@@ -11,6 +11,7 @@ use pgaaf_conformance::{
     gateway_password, operator_password, primary_dsn, standby_dsn, worker_password,
 };
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
+use pgaaf_foundation::{AFTER_TOKEN_HEADER, COMMIT_TOKEN_HEADER};
 use pgaaf_surface_tui::{DEFAULT_SSE_CONTRACT_ID, TuiClient, TuiConfig, run_smoke};
 use reqwest::header;
 use reqwest::redirect::Policy;
@@ -472,10 +473,20 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         "303 Location must redirect to /web"
     );
 
-    // 6. Subsequent GET /web shows the created work item
-    let after_resp = http
+    let commit_token = ok_post
+        .headers()
+        .get(COMMIT_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    // 6. Subsequent GET /web shows the created work item (passing causal commit token when present)
+    let mut after_req = http
         .get(format!("{base}/web"))
-        .header(header::COOKIE, &cookie_pair)
+        .header(header::COOKIE, &cookie_pair);
+    if let Some(tok) = commit_token {
+        after_req = after_req.header(AFTER_TOKEN_HEADER, tok);
+    }
+    let after_resp = after_req
         .send()
         .await
         .expect("GET /web after PRG");

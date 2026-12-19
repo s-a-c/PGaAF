@@ -183,7 +183,10 @@ jobs:
 
       - name: Fetch pinned Archify CLI
         run: |
-          git clone --depth 1 --branch "${ARCHIFY_REF}" https://github.com/tt-a1i/archify.git "${RUNNER_TEMP}/archify"
+          mkdir -p "${RUNNER_TEMP}/archify"
+          git -C "${RUNNER_TEMP}/archify" init -q
+          git -C "${RUNNER_TEMP}/archify" fetch --depth 1 https://github.com/tt-a1i/archify.git "refs/tags/${ARCHIFY_REF}"
+          git -C "${RUNNER_TEMP}/archify" checkout -q --detach FETCH_HEAD
 
       - name: Run blocking Archify Rust code-analysis check
         run: |

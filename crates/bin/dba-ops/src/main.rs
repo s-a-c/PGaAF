@@ -198,13 +198,16 @@ fn ensure_target_schema(project_target: Option<&str>, package_schema: &str) -> R
 fn occupancy_outcome(
     result: Result<(), SchemaHashError>,
     schema_exists: bool,
+    tx1_resumable: bool,
 ) -> Result<Occupancy, String> {
     match result {
         Ok(()) => Ok(Occupancy::AlreadyApplied),
         Err(SchemaHashError::HashMismatch { schema, actual, .. }) => Err(format!(
             "schema '{schema}' is already deployed with package_sha256 {actual}; in-place upgrades are deferred to M8.1"
         )),
-        Err(SchemaHashError::MissingMigration { .. }) if !schema_exists => Ok(Occupancy::Proceed),
+        Err(SchemaHashError::MissingMigration { .. }) if !schema_exists || tx1_resumable => {
+            Ok(Occupancy::Proceed)
+        }
         Err(SchemaHashError::MissingMigration { schema }) => Err(format!(
             "schema '{schema}' exists without a runtime.schema_migrations row"
         )),
@@ -259,6 +262,19 @@ async fn release_schema_migration_lock(client: &tokio_postgres::Client, schema: 
 async fn bump_schema_type_epoch(
     client: &tokio_postgres::Client,
 ) -> Result<(i64, i32, String), String> {
+    // Capture checkpoint timeline + WAL LSN before switching to pgaaf_migration_owner so both
+    // freshly-bootstrapped DBs (with explicit migration-owner grants) and pre-existing DBs succeed.
+    let ckpt_row = client
+        .query_one(
+            "SELECT timeline_id, pg_catalog.pg_current_wal_lsn()::text \
+             FROM pg_catalog.pg_control_checkpoint()",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("read pg_control_checkpoint failed: {e}"))?;
+    let ckpt_tli: i32 = ckpt_row.get(0);
+    let ckpt_lsn: String = ckpt_row.get(1);
+
     client
         .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
         .await
@@ -268,11 +284,11 @@ async fn bump_schema_type_epoch(
         .query_one(
             "UPDATE runtime.schema_type_epoch
                 SET epoch = epoch + 1,
-                    ddl_timeline_id = (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()),
-                    ddl_lsn = pg_catalog.pg_current_wal_lsn()
+                    ddl_timeline_id = $1,
+                    ddl_lsn = $2::text::pg_lsn
               WHERE id = 1
              RETURNING epoch, ddl_timeline_id, ddl_lsn::text",
-            &[],
+            &[&ckpt_tli, &ckpt_lsn],
         )
         .await
     {
@@ -343,6 +359,16 @@ async fn apply_compiled_sql_units(
             if let Err(e) = client.batch_execute(sql).await {
                 let _ = client.batch_execute("ROLLBACK;").await;
                 return Err(format!("apply Tx 1 {path} failed: {e}"));
+            }
+        }
+        // Mark schema as Tx 1 pending so retries after a crash/rollback before Tx 2 can resume safely.
+        if is_safe_ident(schema) && package_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let mark_sql = format!(
+                "SET LOCAL ROLE pgaaf_migration_owner; COMMENT ON SCHEMA {schema} IS 'pgaaf:tx1_pending:{package_sha256}'; RESET ROLE;"
+            );
+            if let Err(e) = client.batch_execute(&mark_sql).await {
+                let _ = client.batch_execute("ROLLBACK;").await;
+                return Err(format!("mark Tx 1 pending comment failed: {e}"));
             }
         }
         client
@@ -443,6 +469,15 @@ async fn apply_compiled_sql_units(
     if let Err(e) = rec {
         let _ = client.batch_execute("ROLLBACK;").await;
         return Err(format!("record runtime.schema_migrations failed: {e}"));
+    }
+    if is_safe_ident(schema) && package_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let deployed_sql = format!(
+            "SET LOCAL ROLE pgaaf_migration_owner; COMMENT ON SCHEMA {schema} IS 'pgaaf:deployed:{package_sha256}'; RESET ROLE;"
+        );
+        if let Err(e) = client.batch_execute(&deployed_sql).await {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!("update deployed schema comment failed: {e}"));
+        }
     }
 
     client
@@ -650,16 +685,21 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
             &pkg.manifest.package_sha256,
         )
         .await;
-        let schema_exists: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)",
+        let schema_row = client
+            .query_opt(
+                "SELECT pg_catalog.obj_description(n.oid, 'pg_namespace') \
+                 FROM pg_catalog.pg_namespace n \
+                 WHERE n.nspname = $1",
                 &[&pkg.manifest.schema],
             )
             .await
-            .map_err(|e| format!("schema existence probe failed: {e}"))?
-            .get(0);
+            .map_err(|e| format!("schema existence probe failed: {e}"))?;
+        let schema_exists = schema_row.is_some();
+        let schema_comment: Option<String> = schema_row.and_then(|r| r.get(0));
+        let expected_pending = format!("pgaaf:tx1_pending:{}", pkg.manifest.package_sha256);
+        let tx1_resumable = schema_comment.as_deref() == Some(expected_pending.as_str());
 
-        match occupancy_outcome(hash_res, schema_exists)? {
+        match occupancy_outcome(hash_res, schema_exists, tx1_resumable)? {
             Occupancy::AlreadyApplied => Ok(format!(
                 "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
                 pkg.manifest.schema, pkg.manifest.package_sha256
@@ -1048,11 +1088,11 @@ mod tests {
         ensure_target_schema(Some("inventory"), "inventory").expect("matching schema passes");
 
         assert_eq!(
-            occupancy_outcome(Ok(()), true).unwrap(),
+            occupancy_outcome(Ok(()), true, false).unwrap(),
             Occupancy::AlreadyApplied
         );
         assert_eq!(
-            occupancy_outcome(Ok(()), false).unwrap(),
+            occupancy_outcome(Ok(()), false, false).unwrap(),
             Occupancy::AlreadyApplied
         );
 
@@ -1063,6 +1103,7 @@ mod tests {
                 actual: "bbb".to_string(),
             }),
             true,
+            false,
         )
         .expect_err("HashMismatch must fail");
         assert!(
@@ -1076,6 +1117,19 @@ mod tests {
                     schema: "inventory".to_string(),
                 }),
                 false,
+                false,
+            )
+            .unwrap(),
+            Occupancy::Proceed
+        );
+
+        assert_eq!(
+            occupancy_outcome(
+                Err(pgaaf_strata::SchemaHashError::MissingMigration {
+                    schema: "inventory".to_string(),
+                }),
+                true,
+                true,
             )
             .unwrap(),
             Occupancy::Proceed
@@ -1086,6 +1140,7 @@ mod tests {
                 schema: "inventory".to_string(),
             }),
             true,
+            false,
         )
         .expect_err("existing schema without migration row must fail");
         assert!(
@@ -1095,6 +1150,7 @@ mod tests {
 
         let err_query = occupancy_outcome(
             Err(pgaaf_strata::SchemaHashError::QueryFailed("boom".to_string())),
+            false,
             false,
         )
         .expect_err("QueryFailed must propagate");
