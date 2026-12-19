@@ -1,10 +1,12 @@
 use sqlparser::ast::{
-    ColumnOption, Expr, GroupByExpr, JoinOperator, Query, Select, SelectItem, SetExpr, Statement,
-    TableFactor, TableWithJoins,
+    ColumnOption, Distinct, Expr, FunctionArg, FunctionArgExpr, FunctionArguments, GroupByExpr,
+    JoinConstraint, JoinOperator, Query, Select, SelectItem, SetExpr, Statement, TableFactor,
+    TableWithJoins, WindowType,
 };
 use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::Token;
+use std::collections::BTreeSet;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,7 +121,17 @@ fn has_dollar_quote_opener(sql: &str) -> bool {
 /// Runs `lint_sql` and additionally enforces that `sql` has no dollar-quote opener and parses as
 /// exactly one fully-consumed SQL statement.
 pub(crate) fn lint_single_statement(context: &str, sql: &str) -> Vec<LintViolation> {
-    let mut violations = lint_sql(context, sql);
+    lint_single_statement_with_extensions(context, sql, &BTreeSet::new())
+}
+
+/// Runs single-statement 3VL linting while permitting `LEFT JOIN` strictly for declared
+/// `OptionalExtensionDef` tables whose right-side columns appear only as bare `SELECT` projections (`0526 §7.3`).
+pub fn lint_single_statement_with_extensions(
+    context: &str,
+    sql: &str,
+    allowed_ext_tables: &BTreeSet<String>,
+) -> Vec<LintViolation> {
+    let mut violations = lint_sql_with_extensions(context, sql, allowed_ext_tables);
     let gate_detail = if has_dollar_quote_opener(sql) {
         Some("must be exactly one SQL statement: dollar-quote opener is forbidden".to_string())
     } else {
@@ -198,6 +210,14 @@ pub fn lint_check_expr(context: &str, expr_sql: &str) -> Vec<LintViolation> {
 
 /// Pure-Rust AST SQL 3VL + dynamic `EXECUTE` + reverted PG 19 Beta 4 linter (`0508` §6.3).
 pub fn lint_sql(context: &str, sql: &str) -> Vec<LintViolation> {
+    lint_sql_with_extensions(context, sql, &BTreeSet::new())
+}
+
+fn lint_sql_with_extensions(
+    context: &str,
+    sql: &str,
+    allowed_ext_tables: &BTreeSet<String>,
+) -> Vec<LintViolation> {
     let mut violations = Vec::new();
     let lower = normalize_whitespace_lower(sql);
 
@@ -223,7 +243,7 @@ pub fn lint_sql(context: &str, sql: &str) -> Vec<LintViolation> {
     match Parser::parse_sql(&dialect, sql) {
         Ok(stmts) => {
             for stmt in &stmts {
-                walk_statement(context, stmt, &mut violations);
+                walk_statement(context, stmt, allowed_ext_tables, &mut violations);
             }
         }
         Err(err) => {
@@ -272,9 +292,14 @@ fn contains_plpgsql_dynamic_execute(normalized_lower: &str) -> bool {
     false
 }
 
-fn walk_statement(ctx: &str, stmt: &Statement, out: &mut Vec<LintViolation>) {
+fn walk_statement(
+    ctx: &str,
+    stmt: &Statement,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
     match stmt {
-        Statement::Query(q) => walk_query(ctx, q, out),
+        Statement::Query(q) => walk_query(ctx, q, allowed_ext, out),
         Statement::Execute { .. } => out.push(LintViolation {
             kind: LintViolationKind::DynamicExecuteForbidden,
             context: ctx.to_string(),
@@ -282,7 +307,7 @@ fn walk_statement(ctx: &str, stmt: &Statement, out: &mut Vec<LintViolation>) {
         }),
         Statement::Insert(ins) => {
             if let Some(src) = &ins.source {
-                walk_query(ctx, src, out);
+                walk_query(ctx, src, allowed_ext, out);
             }
         }
         Statement::Update {
@@ -292,20 +317,21 @@ fn walk_statement(ctx: &str, stmt: &Statement, out: &mut Vec<LintViolation>) {
             selection,
             ..
         } => {
-            walk_table_with_joins(ctx, table, out);
+            let mut ignored = BTreeSet::new();
+            walk_table_with_joins(ctx, table, allowed_ext, &mut ignored, out);
             for a in assignments {
-                walk_expr(ctx, &a.value, out);
+                walk_expr(ctx, &a.value, allowed_ext, out);
             }
             if let Some(from_table) = from {
-                walk_table_with_joins(ctx, from_table, out);
+                walk_table_with_joins(ctx, from_table, allowed_ext, &mut ignored, out);
             }
             if let Some(sel) = selection {
-                walk_expr(ctx, sel, out);
+                walk_expr(ctx, sel, allowed_ext, out);
             }
         }
         Statement::Delete(del) => {
             if let Some(sel) = &del.selection {
-                walk_expr(ctx, sel, out);
+                walk_expr(ctx, sel, allowed_ext, out);
             }
         }
         Statement::CreateTable(ct) => {
@@ -319,64 +345,318 @@ fn walk_statement(ctx: &str, stmt: &Statement, out: &mut Vec<LintViolation>) {
                         });
                     }
                     if let ColumnOption::Check(expr) = &opt.option {
-                        walk_expr(ctx, expr, out);
+                        walk_expr(ctx, expr, allowed_ext, out);
                     }
                 }
             }
         }
-        Statement::CreateView { query, .. } => walk_query(ctx, query, out),
+        Statement::CreateView { query, .. } => walk_query(ctx, query, allowed_ext, out),
         _ => {}
     }
 }
 
-fn walk_query(ctx: &str, q: &Query, out: &mut Vec<LintViolation>) {
+fn walk_query(
+    ctx: &str,
+    q: &Query,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
     if let Some(with) = &q.with {
         for cte in &with.cte_tables {
-            walk_query(ctx, &cte.query, out);
+            walk_query(ctx, &cte.query, allowed_ext, out);
         }
     }
-    walk_set_expr(ctx, &q.body, out);
-}
-
-fn walk_set_expr(ctx: &str, body: &SetExpr, out: &mut Vec<LintViolation>) {
-    match body {
-        SetExpr::Select(sel) => walk_select(ctx, sel, out),
-        SetExpr::Query(q) => walk_query(ctx, q, out),
-        SetExpr::SetOperation { left, right, .. } => {
-            walk_set_expr(ctx, left, out);
-            walk_set_expr(ctx, right, out);
-        }
-        _ => {}
-    }
-}
-
-fn walk_select(ctx: &str, sel: &Select, out: &mut Vec<LintViolation>) {
-    for item in &sel.projection {
-        match item {
-            sqlparser::ast::SelectItem::UnnamedExpr(e)
-            | sqlparser::ast::SelectItem::ExprWithAlias { expr: e, .. } => {
-                walk_expr(ctx, e, out);
+    let left_ext_aliases = walk_set_expr(ctx, &q.body, allowed_ext, out);
+    if let Some(order_by) = &q.order_by {
+        for oe in &order_by.exprs {
+            walk_expr(ctx, &oe.expr, allowed_ext, out);
+            if !left_ext_aliases.is_empty() && expr_references_aliases(&oe.expr, &left_ext_aliases)
+            {
+                out.push(LintViolation {
+                    kind: LintViolationKind::OuterJoinForbidden,
+                    context: ctx.to_string(),
+                    detail: "LEFT JOIN extension column is forbidden in ORDER BY".to_string(),
+                });
             }
-            _ => {}
         }
     }
+}
+
+fn walk_set_expr(
+    ctx: &str,
+    body: &SetExpr,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) -> BTreeSet<String> {
+    match body {
+        SetExpr::Select(sel) => walk_select(ctx, sel, allowed_ext, out),
+        SetExpr::Query(q) => {
+            walk_query(ctx, q, allowed_ext, out);
+            BTreeSet::new()
+        }
+        SetExpr::SetOperation { left, right, .. } => {
+            let mut aliases = walk_set_expr(ctx, left, allowed_ext, out);
+            aliases.extend(walk_set_expr(ctx, right, allowed_ext, out));
+            aliases
+        }
+        _ => BTreeSet::new(),
+    }
+}
+
+fn walk_select(
+    ctx: &str,
+    sel: &Select,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) -> BTreeSet<String> {
+    let mut left_ext_aliases = BTreeSet::new();
     for twj in &sel.from {
-        walk_table_with_joins(ctx, twj, out);
+        walk_table_with_joins(ctx, twj, allowed_ext, &mut left_ext_aliases, out);
+    }
+
+    for item in &sel.projection {
+        check_select_item(ctx, item, allowed_ext, &left_ext_aliases, out);
     }
     if let Some(where_expr) = &sel.selection {
-        walk_expr(ctx, where_expr, out);
+        walk_expr(ctx, where_expr, allowed_ext, out);
+        reject_ext_alias_in_clause(ctx, where_expr, &left_ext_aliases, "WHERE", out);
+    }
+    if let GroupByExpr::Expressions(exprs, _) = &sel.group_by {
+        for g in exprs {
+            walk_expr(ctx, g, allowed_ext, out);
+            reject_ext_alias_in_clause(ctx, g, &left_ext_aliases, "GROUP BY", out);
+        }
     }
     if let Some(having) = &sel.having {
-        walk_expr(ctx, having, out);
+        walk_expr(ctx, having, allowed_ext, out);
+        reject_ext_alias_in_clause(ctx, having, &left_ext_aliases, "HAVING", out);
+    }
+    if let Some(Distinct::On(exprs)) = &sel.distinct {
+        for d in exprs {
+            walk_expr(ctx, d, allowed_ext, out);
+            reject_ext_alias_in_clause(ctx, d, &left_ext_aliases, "DISTINCT ON", out);
+        }
+    }
+    if let Some(qualify) = &sel.qualify {
+        walk_expr(ctx, qualify, allowed_ext, out);
+        reject_ext_alias_in_clause(ctx, qualify, &left_ext_aliases, "QUALIFY", out);
+    }
+    for win in &sel.named_window {
+        if let sqlparser::ast::NamedWindowExpr::WindowSpec(spec) = &win.1 {
+            for p in &spec.partition_by {
+                reject_ext_alias_in_clause(ctx, p, &left_ext_aliases, "WINDOW", out);
+            }
+            for o in &spec.order_by {
+                reject_ext_alias_in_clause(ctx, &o.expr, &left_ext_aliases, "WINDOW", out);
+            }
+        }
+    }
+    left_ext_aliases
+}
+
+fn check_select_item(
+    ctx: &str,
+    item: &SelectItem,
+    allowed_ext: &BTreeSet<String>,
+    left_ext_aliases: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
+    match item {
+        SelectItem::UnnamedExpr(e) | SelectItem::ExprWithAlias { expr: e, .. } => {
+            walk_expr(ctx, e, allowed_ext, out);
+            if !left_ext_aliases.is_empty()
+                && !is_bare_ext_column(e, left_ext_aliases)
+                && expr_references_aliases(e, left_ext_aliases)
+            {
+                out.push(LintViolation {
+                    kind: LintViolationKind::OuterJoinForbidden,
+                    context: ctx.to_string(),
+                    detail: "LEFT JOIN extension column may appear only as a bare SELECT projection"
+                        .to_string(),
+                });
+            }
+        }
+        SelectItem::Wildcard(_) => {
+            if !left_ext_aliases.is_empty() {
+                out.push(LintViolation {
+                    kind: LintViolationKind::OuterJoinForbidden,
+                    context: ctx.to_string(),
+                    detail: "Wildcard SELECT * is forbidden with LEFT JOIN extension tables"
+                        .to_string(),
+                });
+            }
+        }
+        SelectItem::QualifiedWildcard(obj, _) => {
+            let qual = obj.to_string().to_ascii_lowercase();
+            if left_ext_aliases.contains(&qual) {
+                out.push(LintViolation {
+                    kind: LintViolationKind::OuterJoinForbidden,
+                    context: ctx.to_string(),
+                    detail: "Qualified wildcard on LEFT JOIN extension table is forbidden"
+                        .to_string(),
+                });
+            }
+        }
     }
 }
 
-fn walk_table_with_joins(ctx: &str, twj: &TableWithJoins, out: &mut Vec<LintViolation>) {
-    walk_table_factor(ctx, &twj.relation, out);
+fn reject_ext_alias_in_clause(
+    ctx: &str,
+    expr: &Expr,
+    left_ext_aliases: &BTreeSet<String>,
+    clause: &str,
+    out: &mut Vec<LintViolation>,
+) {
+    if !left_ext_aliases.is_empty() && expr_references_aliases(expr, left_ext_aliases) {
+        out.push(LintViolation {
+            kind: LintViolationKind::OuterJoinForbidden,
+            context: ctx.to_string(),
+            detail: format!("LEFT JOIN extension column is forbidden in {clause}"),
+        });
+    }
+}
+
+fn is_bare_ext_column(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
+    let Expr::CompoundIdentifier(idents) = expr else {
+        return false;
+    };
+    if idents.len() == 2 {
+        return aliases.contains(&idents[0].value.to_ascii_lowercase());
+    }
+    if idents.len() == 3 {
+        let qual = format!(
+            "{}.{}",
+            idents[0].value.to_ascii_lowercase(),
+            idents[1].value.to_ascii_lowercase()
+        );
+        return aliases.contains(&qual);
+    }
+    false
+}
+
+fn expr_references_aliases(expr: &Expr, aliases: &BTreeSet<String>) -> bool {
+    match expr {
+        Expr::CompoundIdentifier(idents) => {
+            if idents.len() >= 2 && aliases.contains(&idents[0].value.to_ascii_lowercase()) {
+                return true;
+            }
+            if idents.len() >= 3 {
+                let qual = format!(
+                    "{}.{}",
+                    idents[0].value.to_ascii_lowercase(),
+                    idents[1].value.to_ascii_lowercase()
+                );
+                return aliases.contains(&qual);
+            }
+            false
+        }
+        Expr::BinaryOp { left, right, .. } => {
+            expr_references_aliases(left, aliases) || expr_references_aliases(right, aliases)
+        }
+        Expr::UnaryOp { expr: inner, .. }
+        | Expr::Nested(inner)
+        | Expr::Cast { expr: inner, .. }
+        | Expr::IsNull(inner)
+        | Expr::IsNotNull(inner)
+        | Expr::IsDistinctFrom(inner, _) => expr_references_aliases(inner, aliases),
+        Expr::Between {
+            expr: inner,
+            low,
+            high,
+            ..
+        } => {
+            expr_references_aliases(inner, aliases)
+                || expr_references_aliases(low, aliases)
+                || expr_references_aliases(high, aliases)
+        }
+        Expr::InList {
+            expr: inner, list, ..
+        } => {
+            expr_references_aliases(inner, aliases)
+                || list.iter().any(|e| expr_references_aliases(e, aliases))
+        }
+        Expr::Case {
+            operand,
+            conditions,
+            results,
+            else_result,
+        } => {
+            operand
+                .as_ref()
+                .is_some_and(|e| expr_references_aliases(e, aliases))
+                || conditions.iter().any(|e| expr_references_aliases(e, aliases))
+                || results.iter().any(|e| expr_references_aliases(e, aliases))
+                || else_result
+                    .as_ref()
+                    .is_some_and(|e| expr_references_aliases(e, aliases))
+        }
+        Expr::Function(func) => function_references_aliases(func, aliases),
+        _ => false,
+    }
+}
+
+fn function_references_aliases(func: &sqlparser::ast::Function, aliases: &BTreeSet<String>) -> bool {
+    let args_hit = match &func.args {
+        FunctionArguments::List(arg_list) => arg_list.args.iter().any(|arg| match arg {
+            FunctionArg::Unnamed(FunctionArgExpr::Expr(e))
+            | FunctionArg::Named {
+                arg: FunctionArgExpr::Expr(e),
+                ..
+            } => expr_references_aliases(e, aliases),
+            _ => false,
+        }),
+        _ => false,
+    };
+    if args_hit {
+        return true;
+    }
+    if let Some(filter) = &func.filter
+        && expr_references_aliases(filter, aliases)
+    {
+        return true;
+    }
+    if let Some(WindowType::WindowSpec(spec)) = &func.over
+        && (spec
+            .partition_by
+            .iter()
+            .any(|e| expr_references_aliases(e, aliases))
+            || spec
+                .order_by
+                .iter()
+                .any(|o| expr_references_aliases(&o.expr, aliases)))
+    {
+        return true;
+    }
+    false
+}
+
+fn walk_table_with_joins(
+    ctx: &str,
+    twj: &TableWithJoins,
+    allowed_ext: &BTreeSet<String>,
+    left_ext_aliases: &mut BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
+    walk_table_factor(ctx, &twj.relation, allowed_ext, out);
     for join in &twj.joins {
         match &join.join_operator {
-            JoinOperator::LeftOuter(_)
-            | JoinOperator::RightOuter(_)
+            JoinOperator::LeftOuter(constraint) => {
+                if let Some(ext_aliases) =
+                    match_allowed_extension_table(&join.relation, allowed_ext)
+                {
+                    left_ext_aliases.extend(ext_aliases);
+                    if let JoinConstraint::On(on_expr) = constraint {
+                        walk_expr(ctx, on_expr, allowed_ext, out);
+                    }
+                } else {
+                    out.push(LintViolation {
+                        kind: LintViolationKind::OuterJoinForbidden,
+                        context: ctx.to_string(),
+                        detail: "Outer/semi/anti JOIN is forbidden under Axiom A3 3VL ban; use INNER JOIN or EXISTS".to_string(),
+                    });
+                }
+            }
+            JoinOperator::RightOuter(_)
             | JoinOperator::FullOuter(_)
             | JoinOperator::LeftSemi(_)
             | JoinOperator::RightSemi(_)
@@ -390,17 +670,55 @@ fn walk_table_with_joins(ctx: &str, twj: &TableWithJoins, out: &mut Vec<LintViol
             }
             _ => {}
         }
-        walk_table_factor(ctx, &join.relation, out);
+        walk_table_factor(ctx, &join.relation, allowed_ext, out);
     }
 }
 
-fn walk_table_factor(ctx: &str, tf: &TableFactor, out: &mut Vec<LintViolation>) {
+fn match_allowed_extension_table(
+    tf: &TableFactor,
+    allowed_ext: &BTreeSet<String>,
+) -> Option<Vec<String>> {
+    let TableFactor::Table { name, alias, .. } = tf else {
+        return None;
+    };
+    let parts: Vec<String> = name
+        .0
+        .iter()
+        .map(|ident| ident.value.to_ascii_lowercase())
+        .collect();
+    let qualified = parts.join(".");
+    if qualified.starts_with("migration_staging.") || !allowed_ext.contains(&qualified) {
+        return None;
+    }
+    let mut qualifiers = Vec::new();
+    if let Some(a) = alias {
+        qualifiers.push(a.name.value.to_ascii_lowercase());
+    } else {
+        qualifiers.push(qualified);
+        if let Some(last) = parts.last() {
+            qualifiers.push(last.clone());
+        }
+    }
+    Some(qualifiers)
+}
+
+fn walk_table_factor(
+    ctx: &str,
+    tf: &TableFactor,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
     if let TableFactor::Derived { subquery, .. } = tf {
-        walk_query(ctx, subquery, out);
+        walk_query(ctx, subquery, allowed_ext, out);
     }
 }
 
-fn walk_expr(ctx: &str, expr: &Expr, out: &mut Vec<LintViolation>) {
+fn walk_expr(
+    ctx: &str,
+    expr: &Expr,
+    allowed_ext: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
     match expr {
         Expr::InList {
             expr: inner,
@@ -415,9 +733,9 @@ fn walk_expr(ctx: &str, expr: &Expr, out: &mut Vec<LintViolation>) {
                         .to_string(),
                 });
             }
-            walk_expr(ctx, inner, out);
+            walk_expr(ctx, inner, allowed_ext, out);
             for item in list {
-                walk_expr(ctx, item, out);
+                walk_expr(ctx, item, allowed_ext, out);
             }
         }
         Expr::InSubquery {
@@ -433,8 +751,8 @@ fn walk_expr(ctx: &str, expr: &Expr, out: &mut Vec<LintViolation>) {
                         .to_string(),
                 });
             }
-            walk_expr(ctx, inner, out);
-            walk_query(ctx, subquery, out);
+            walk_expr(ctx, inner, allowed_ext, out);
+            walk_query(ctx, subquery, allowed_ext, out);
         }
         Expr::Case {
             operand,
@@ -451,50 +769,50 @@ fn walk_expr(ctx: &str, expr: &Expr, out: &mut Vec<LintViolation>) {
                 });
             }
             if let Some(op) = operand {
-                walk_expr(ctx, op, out);
+                walk_expr(ctx, op, allowed_ext, out);
             }
             for c in conditions {
-                walk_expr(ctx, c, out);
+                walk_expr(ctx, c, allowed_ext, out);
             }
             for r in results {
-                walk_expr(ctx, r, out);
+                walk_expr(ctx, r, allowed_ext, out);
             }
             if let Some(el) = else_result {
-                walk_expr(ctx, el, out);
+                walk_expr(ctx, el, allowed_ext, out);
             }
         }
         Expr::BinaryOp { left, right, .. } => {
-            walk_expr(ctx, left, out);
-            walk_expr(ctx, right, out);
+            walk_expr(ctx, left, allowed_ext, out);
+            walk_expr(ctx, right, allowed_ext, out);
         }
         Expr::UnaryOp { expr: inner, .. }
         | Expr::Nested(inner)
         | Expr::Cast { expr: inner, .. }
         | Expr::IsNull(inner)
-        | Expr::IsNotNull(inner) => walk_expr(ctx, inner, out),
+        | Expr::IsNotNull(inner) => walk_expr(ctx, inner, allowed_ext, out),
         Expr::Between {
             expr: inner,
             low,
             high,
             ..
         } => {
-            walk_expr(ctx, inner, out);
-            walk_expr(ctx, low, out);
-            walk_expr(ctx, high, out);
+            walk_expr(ctx, inner, allowed_ext, out);
+            walk_expr(ctx, low, allowed_ext, out);
+            walk_expr(ctx, high, allowed_ext, out);
         }
-        Expr::Subquery(q) | Expr::Exists { subquery: q, .. } => walk_query(ctx, q, out),
+        Expr::Subquery(q) | Expr::Exists { subquery: q, .. } => {
+            walk_query(ctx, q, allowed_ext, out)
+        }
         Expr::Function(func) => {
-            if let sqlparser::ast::FunctionArguments::List(arg_list) = &func.args {
+            if let FunctionArguments::List(arg_list) = &func.args {
                 for arg in &arg_list.args {
-                    if let sqlparser::ast::FunctionArg::Unnamed(
-                        sqlparser::ast::FunctionArgExpr::Expr(e),
-                    )
-                    | sqlparser::ast::FunctionArg::Named {
-                        arg: sqlparser::ast::FunctionArgExpr::Expr(e),
+                    if let FunctionArg::Unnamed(FunctionArgExpr::Expr(e))
+                    | FunctionArg::Named {
+                        arg: FunctionArgExpr::Expr(e),
                         ..
                     } = arg
                     {
-                        walk_expr(ctx, e, out);
+                        walk_expr(ctx, e, allowed_ext, out);
                     }
                 }
             }
@@ -555,5 +873,50 @@ mod tests {
                 .any(|v| v.kind == LintViolationKind::ParseError),
             "bare regex `$` must stay legal, got: {regex_dollar:?}"
         );
+    }
+
+    #[test]
+    fn left_join_extension_rule_allows_bare_projection_and_rejects_3vl_uses() {
+        let mut allowed = BTreeSet::new();
+        allowed.insert("desk.work_item_assignment".to_string());
+        allowed.insert("migration_staging.work_item__priority".to_string());
+
+        let ok_sql = "SELECT wi.public_id, a.assignee \
+            FROM desk.work_item wi \
+            LEFT JOIN desk.work_item_assignment a \
+              ON a.tenant_id = wi.tenant_id AND a.app_instance_id = wi.app_instance_id AND a.id = wi.id";
+        assert!(
+            lint_single_statement_with_extensions("q.list", ok_sql, &allowed).is_empty(),
+            "bare projection on declared extension table must pass"
+        );
+        // Empty allowed set (standalone lint_sql) must still reject LEFT JOIN.
+        assert!(
+            lint_sql("q.list", ok_sql)
+                .iter()
+                .any(|v| v.kind == LintViolationKind::OuterJoinForbidden)
+        );
+
+        let rejected = [
+            "SELECT wi.public_id, p.priority FROM desk.work_item wi LEFT JOIN migration_staging.work_item__priority p ON p.id = wi.id",
+            "SELECT wi.public_id, COALESCE(a.assignee, '') FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee::text FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id WHERE a.assignee = 'bob'",
+            "SELECT wi.public_id, CASE WHEN a.assignee = 'bob' THEN 1 ELSE 0 END FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id GROUP BY wi.public_id, a.assignee",
+            "SELECT wi.public_id FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id GROUP BY wi.public_id HAVING count(a.assignee) > 0",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id ORDER BY a.assignee",
+            "SELECT wi.public_id, ROW_NUMBER() OVER (PARTITION BY a.assignee) FROM desk.work_item wi LEFT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi RIGHT JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, a.assignee FROM desk.work_item wi FULL OUTER JOIN desk.work_item_assignment a ON a.id = wi.id",
+            "SELECT wi.public_id, b.other FROM desk.work_item wi LEFT JOIN desk.undeclared_ext b ON b.id = wi.id",
+        ];
+        for bad in rejected {
+            let vs = lint_single_statement_with_extensions("q.bad", bad, &allowed);
+            assert!(
+                vs.iter()
+                    .any(|v| v.kind == LintViolationKind::OuterJoinForbidden),
+                "expected OuterJoinForbidden for `{bad}`, got {vs:?}"
+            );
+        }
     }
 }

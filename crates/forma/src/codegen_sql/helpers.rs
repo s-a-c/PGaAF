@@ -3,16 +3,20 @@ use sha2::{Digest, Sha256};
 pub(crate) fn format_command_params_sig(params: &[crate::ir::ParamDef]) -> String {
     params
         .iter()
-        .map(|p| match &p.default {
-            Some(def) => format!("    p_{} {} DEFAULT {def}", p.name, p.pg_type),
-            None => format!("    p_{} {}", p.name, p.pg_type),
+        .map(|p| {
+            let ty = p.resolved_pg_type().expect("validated param type");
+            match &p.default {
+                Some(def) => format!("    p_{} {ty} DEFAULT {def}", p.name),
+                None => format!("    p_{} {ty}", p.name),
+            }
         })
         .collect::<Vec<_>>()
         .join(",\n")
 }
 
 pub(crate) fn format_param_as_text(p: &crate::ir::ParamDef) -> String {
-    if p.pg_type.trim().eq_ignore_ascii_case("text") {
+    let ty = p.resolved_pg_type().expect("validated param type");
+    if ty.trim().eq_ignore_ascii_case("text") {
         format!("p_{}", p.name)
     } else {
         format!("p_{}::text", p.name)
@@ -47,8 +51,16 @@ pub(crate) fn format_domain_event_notify(
 pub(crate) fn format_ledger_payload_jsonb(params: &[&crate::ir::ParamDef]) -> String {
     let mut args = vec!["'actor', v_principal_id".to_string()];
     for p in params {
-        if p.pg_type.trim().eq_ignore_ascii_case("tstzrange") {
+        let ty = p.resolved_pg_type().expect("validated param type");
+        if ty.trim().eq_ignore_ascii_case("tstzrange")
+            || ty.trim().eq_ignore_ascii_case("runtime.bounded_tstzrange")
+        {
             args.push(format!("'{}', p_{}::text", p.name, p.name));
+        } else if ty.trim().eq_ignore_ascii_case("runtime.sha256_bytes") {
+            args.push(format!(
+                "'{}', pg_catalog.encode(p_{}, 'hex')",
+                p.name, p.name
+            ));
         } else {
             args.push(format!("'{}', p_{}", p.name, p.name));
         }
@@ -60,7 +72,7 @@ pub(crate) fn format_ledger_payload_jsonb(params: &[&crate::ir::ParamDef]) -> St
 pub(crate) fn format_arg_types(params: &[crate::ir::ParamDef]) -> String {
     params
         .iter()
-        .map(|p| p.pg_type.as_str())
+        .map(|p| p.resolved_pg_type().expect("validated param type"))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -75,6 +87,18 @@ pub(crate) fn format_pg_text_array(items: &[String]) -> String {
         .collect::<Vec<_>>()
         .join(", ");
     format!("ARRAY[{inner}]::text[]")
+}
+
+pub(crate) fn format_pg_surface_kind_array(items: &[String]) -> String {
+    if items.is_empty() {
+        return "'{}'::runtime.surface_kind[]".to_string();
+    }
+    let inner = items
+        .iter()
+        .map(|s| format!("'{}'", escape_sql_literal(s)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("ARRAY[{inner}]::runtime.surface_kind[]")
 }
 
 pub(crate) fn escape_sql_literal(s: &str) -> String {

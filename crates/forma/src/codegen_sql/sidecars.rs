@@ -134,6 +134,19 @@ ON CONFLICT (tenant_id, app_instance_id, id) DO NOTHING;
                 )
                 .unwrap();
             }
+            for ext in &entity.extensions {
+                let ext_tbl = format!("{schema}.{}", ext.table_name);
+                let fk_name = format!("{}_tenant_id_app_instance_id_id_fkey", ext.table_name);
+                writeln!(
+                    rebind_sql,
+                    "ALTER TABLE {ext_tbl} DROP CONSTRAINT IF EXISTS {fk_name};\n\
+                     ALTER TABLE {ext_tbl} ADD CONSTRAINT {fk_name}\n    \
+                     FOREIGN KEY (tenant_id, app_instance_id, id)\n    \
+                     REFERENCES {schema}.{entity_name} (tenant_id, app_instance_id, id)\n    \
+                     ON DELETE RESTRICT;\n"
+                )
+                .unwrap();
+            }
             for (q_name, q) in &ir.queries {
                 emit_query_function(&mut rebind_sql, schema, q_name, q);
             }

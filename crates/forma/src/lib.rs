@@ -3,14 +3,19 @@
 pub mod codegen_rust;
 pub mod codegen_sql;
 pub mod ir;
+mod ir_schema;
 pub mod linter;
 pub mod package;
 
 pub use ir::{
-    COMPILER_VERSION, CommandKind, FormaError, FormaIR, TemporalForeignKeyDef, TemporalKeyDef,
+    COMPILER_VERSION, CommandKind, EnumDef, ExtensionMutationDef, ExtensionMutationMode,
+    FormaError, FormaIR, FormaTypeRef, OptionalExtensionDef, TemporalForeignKeyDef, TemporalKeyDef,
     forma_ir_json_schema,
 };
-pub use linter::{LintViolation, LintViolationKind, lint_check_expr, lint_sql};
+pub use linter::{
+    LintViolation, LintViolationKind, lint_check_expr, lint_single_statement_with_extensions,
+    lint_sql,
+};
 pub use package::{FormaManifest, FormaPackage, sha256_hex};
 
 use pgaaf_core_axioms::TenantId;
@@ -49,9 +54,11 @@ mod tests {
         domains.insert(
             "work_title".to_string(),
             DomainDef {
-                pg_type: "text".to_string(),
-                check: "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 200"
-                    .to_string(),
+                base: Some("text".to_string()),
+                trim: true,
+                min_len: Some(1),
+                max_len: Some(200),
+                ..Default::default()
             },
         );
 
@@ -76,6 +83,7 @@ mod tests {
                         name: "title".to_string(),
                         pg_type: None,
                         domain: Some("desk.work_title".to_string()),
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -85,6 +93,7 @@ mod tests {
                         name: "status".to_string(),
                         pg_type: Some("text".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: Some("'open'".to_string()),
                         check: None,
                         generated_virtual: None,
@@ -94,6 +103,7 @@ mod tests {
                         name: "title_upper".to_string(),
                         pg_type: Some("text".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: Some("pg_catalog.upper(title::text)".to_string()),
@@ -118,6 +128,7 @@ mod tests {
                         live_in_base: false,
                     },
                 ],
+                extensions: vec![],
             },
         );
 
@@ -143,7 +154,10 @@ mod tests {
                 returns: vec![ParamDef {
                     name: "work_item_id".to_string(),
                     pg_type: "uuid".to_string(),
+                    domain: None,
+                    enum_ref: None,
                     default: None,
+                    nullable: false,
                 }],
                 sql_body: "SELECT wi.public_id FROM desk.work_item wi INNER JOIN migration_staging.work_item__priority wp ON wp.tenant_id = wi.tenant_id AND wp.app_instance_id = wi.app_instance_id AND wp.id = wi.id".to_string(),
             },
@@ -196,22 +210,32 @@ mod tests {
                     ParamDef {
                         name: "idempotency_key".into(),
                         pg_type: "text".into(),
+                        domain: None,
+                        enum_ref: None,
                         default: None,
+                        nullable: false,
                     },
                     ParamDef {
                         name: "title".into(),
                         pg_type: "text".into(),
+                        domain: None,
+                        enum_ref: None,
                         default: None,
+                        nullable: false,
                     },
                     ParamDef {
                         name: "priority".into(),
                         pg_type: "smallint".into(),
+                        domain: None,
+                        enum_ref: None,
                         default: Some("2".into()),
+                        nullable: false,
                     },
                 ],
                 outbox_intent_type: "ledgerdesk.work_item.created".to_string(),
                 outbox_ordering: "strict_fifo".to_string(),
                 set_columns: BTreeMap::new(),
+                extension_mutation: None,
             },
         );
 
@@ -223,6 +247,7 @@ mod tests {
                 rust_crate: "crates/decisions/ledgerdesk".to_string(),
             },
             domains,
+            enums: BTreeMap::new(),
             entities,
             queries,
             commands,
@@ -370,6 +395,7 @@ mod tests {
                         name: "resource_id".to_string(),
                         pg_type: Some("uuid".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -379,6 +405,7 @@ mod tests {
                         name: "valid_during".to_string(),
                         pg_type: Some("tstzrange".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -386,6 +413,7 @@ mod tests {
                     },
                 ],
                 sidecars: vec![],
+                extensions: vec![],
             },
         );
         // Child name sorts before parent (`allocation` < `resource_window`) to verify order independence.
@@ -412,6 +440,7 @@ mod tests {
                         name: "resource_id".to_string(),
                         pg_type: Some("uuid".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -421,6 +450,7 @@ mod tests {
                         name: "valid_during".to_string(),
                         pg_type: Some("tstzrange".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -428,6 +458,7 @@ mod tests {
                     },
                 ],
                 sidecars: vec![],
+                extensions: vec![],
             },
         );
 
@@ -498,7 +529,7 @@ mod tests {
             .expect("compile LedgerDesk manifest");
         assert_eq!(
             pkg.manifest.package_sha256,
-            "f40d8e35a12432cc4e6a1356613ff72b32dabd9bbe6bbd6dff1b6fb60190753b"
+            "ba71a46918b6d5fb72bf94ef34fd189e65d5655642f3961ab619a0f0a6ebb250"
         );
 
         // Verify load_from_toml_strings + compile_ir produces the exact same package.
@@ -529,8 +560,10 @@ forma_ir_version = "3.0"
 rust_crate = "crates/decisions/catalog"
 
 [domains.item_name]
-pg_type = "text"
-check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 120"
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
 "#;
 
         let model_toml = r#"
@@ -681,7 +714,10 @@ params = [
             .push(ParamDef {
                 name: "nonexistent".into(),
                 pg_type: "text".into(),
+                domain: None,
+                enum_ref: None,
                 default: None,
+                nullable: false,
             });
         assert!(matches!(
             bad_param.validate(),
@@ -745,5 +781,154 @@ params = [
         let err = FormaIR::load_from_toml_strings(manifest_toml, &[("dup.toml", manifest_toml)])
             .expect_err("redefining [package] must fail");
         assert!(matches!(err, FormaError::Validation(msg) if msg.contains("[package]")));
+    }
+
+    #[test]
+    fn structured_domains_enums_optional_extensions_and_01_types_compile() {
+        let manifest_toml = r#"
+[package]
+name = "tracker"
+schema = "tracker"
+forma_ir_version = "3.0"
+rust_crate = "crates/decisions/tracker"
+
+[domains.item_title]
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
+
+[domains.item_slug]
+base = "text"
+ascii_pattern = "^[a-z][a-z0-9_-]{1,31}$"
+
+[domains.item_priority]
+base = "smallint"
+int_range = [0, 4]
+
+[enums.item_status]
+labels = ["open", "assigned", "done"]
+"#;
+
+        let model_toml = r#"
+[entities.item]
+aggregate_head = true
+
+[[entities.item.columns]]
+name = "title"
+domain = "tracker.item_title"
+
+[[entities.item.columns]]
+name = "slug"
+domain = "tracker.item_slug"
+
+[[entities.item.columns]]
+name = "priority"
+domain = "tracker.item_priority"
+
+[[entities.item.columns]]
+name = "status"
+enum = "tracker.item_status"
+default = "'open'"
+
+[[entities.item.extensions]]
+table_name = "item_assignment"
+column_name = "assignee"
+type_ref = { kind = "domain", name = "tracker.item_title" }
+
+[queries.list_items]
+summary = "List items with optional assignee."
+params = []
+returns = [
+  { name = "item_id", pg_type = "uuid" },
+  { name = "assignee", domain = "tracker.item_title", nullable = true }
+]
+sql_body = """
+SELECT i.public_id, a.assignee
+FROM tracker.item i
+LEFT JOIN tracker.item_assignment a
+  ON a.tenant_id = i.tenant_id
+ AND a.app_instance_id = i.app_instance_id
+ AND a.id = i.id
+"""
+
+[events.item_assigned]
+summary = "Item assigned."
+entity = "item"
+
+[commands.assign_item]
+summary = "Assign item."
+idempotent = true
+task_event = "item_assigned"
+entity = "item"
+kind = "update_entity"
+outbox_intent_type = "tracker.item.assigned"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "item_id", pg_type = "uuid" },
+  { name = "assignee", domain = "tracker.item_title" },
+  { name = "expected_ledger_seq", pg_type = "bigint" }
+]
+[commands.assign_item.set_columns]
+status = "'assigned'"
+[commands.assign_item.extension_mutation]
+extension = "item_assignment"
+op = "upsert"
+param = "assignee"
+
+[commands.unassign_item]
+summary = "Clear item assignment."
+idempotent = true
+task_event = "item_assigned"
+entity = "item"
+kind = "update_entity"
+outbox_intent_type = "tracker.item.unassigned"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "item_id", pg_type = "uuid" },
+  { name = "expected_ledger_seq", pg_type = "bigint" }
+]
+[commands.unassign_item.set_columns]
+status = "'open'"
+[commands.unassign_item.extension_mutation]
+extension = "item_assignment"
+op = "clear"
+"#;
+
+        let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("tracker.toml", model_toml)])
+            .expect("structured IR loads and validates");
+        let pkg = FormaPackage::compile_ir(&ir).expect("structured IR compiles");
+
+        // Unit 1 is enum-only 01_types.sql with pre_commit_tx = true
+        assert_eq!(pkg.sql_units[0].path, "01_types.sql");
+        assert!(pkg.sql_units[0].pre_commit_tx);
+        assert!(pkg.sql_units[0].content.contains("CREATE TYPE tracker.item_status AS ENUM"));
+        assert!(pkg.sql_units[0].content.contains("ADD VALUE IF NOT EXISTS 'assigned'"));
+        assert!(!pkg.sql_units[0].content.contains("CREATE DOMAIN"));
+
+        // Unit 2 holds CREATE DOMAIN + OptionalExtensionDef table + ensure_tenant_instance_rls + DELETE grant
+        assert_eq!(pkg.sql_units[1].path, "02_tables_rls.sql");
+        assert!(!pkg.sql_units[1].pre_commit_tx);
+        assert!(pkg.sql_units[1].content.contains("CREATE DOMAIN tracker.item_title AS text"));
+        assert!(pkg.sql_units[1].content.contains("btrim(VALUE, E' \\t\\n\\r')"));
+        assert!(pkg.sql_units[1].content.contains("CREATE TABLE tracker.item_assignment"));
+        assert!(pkg.sql_units[1].content.contains("runtime.ensure_tenant_instance_rls('tracker.item_assignment'::regclass"));
+        assert!(pkg.sql_units[1].content.contains("GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE tracker.item_assignment TO pgaaf_kernel_exec;"));
+
+        // Unit 3 holds Upsert/Clear extension SQL + contract_type_facets upserts
+        assert!(pkg.sql_units[2].content.contains("INSERT INTO tracker.item_assignment"));
+        assert!(pkg.sql_units[2].content.contains("DELETE FROM tracker.item_assignment"));
+        assert!(pkg.sql_units[2].content.contains("INSERT INTO runtime.contract_type_facets"));
+        assert!(pkg.sql_units[2].content.contains("\"minLength\":1"));
+        assert!(pkg.sql_units[2].content.contains("\"maximum\":4"));
+
+        // Rust codegen emits PgEnumLabel, PgDomainValue, conditional OnceLock<Regex>, Option<ItemTitle>
+        assert!(pkg.rust_module.contains("pub enum ItemStatus"));
+        assert!(pkg.rust_module.contains("impl PgEnumLabel for ItemStatus"));
+        assert!(pkg.rust_module.contains("pub struct ItemTitle(String);"));
+        assert!(pkg.rust_module.contains("impl PgDomainValue for ItemTitle"));
+        assert!(pkg.rust_module.contains("pub struct ItemPriority(i16);"));
+        assert!(pkg.rust_module.contains("use regex::Regex;"));
+        assert!(pkg.rust_module.contains("pub assignee: Option<ItemTitle>,"));
     }
 }

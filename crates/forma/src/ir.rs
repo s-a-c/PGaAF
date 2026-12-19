@@ -1,7 +1,9 @@
+pub use crate::ir_schema::forma_ir_json_schema;
+use crate::ir_schema::{is_bare_pg_type, validate_ascii_pattern_msg, validate_ident_msg};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -47,10 +49,110 @@ pub struct PackageMeta {
     pub rust_crate: String,
 }
 
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// Canonical resolved FormaIR type reference (`0526 §7.4`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "name", rename_all = "snake_case")]
+pub enum FormaTypeRef {
+    Builtin(String),
+    Domain(String),
+    Enum(String),
+}
+
+impl FormaTypeRef {
+    pub fn as_pg_sql(&self) -> &str {
+        match self {
+            Self::Builtin(s) | Self::Domain(s) | Self::Enum(s) => s.as_str(),
+        }
+    }
+}
+
+/// Declarative PostgreSQL finite-state enum definition (`[enums.<name>]`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnumDef {
+    pub labels: Vec<String>,
+}
+
+/// Declarative PostgreSQL domain definition using the 4-constraint structured algebra (`0526 §7.4`).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct DomainDef {
-    pub pg_type: String,
-    pub check: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trim: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_len: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_len: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ascii_pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub int_range: Option<[i64; 2]>,
+}
+
+impl DomainDef {
+    pub fn is_structured(&self) -> bool {
+        self.base.is_some()
+            || self.trim
+            || self.min_len.is_some()
+            || self.max_len.is_some()
+            || self.ascii_pattern.is_some()
+            || self.int_range.is_some()
+    }
+
+    pub fn resolved_base_type(&self) -> &str {
+        self.base.as_deref().unwrap_or("text")
+    }
+
+    pub fn synthesized_check_sql(&self) -> String {
+        let mut clauses = Vec::new();
+        if self.trim {
+            clauses.push("VALUE = pg_catalog.btrim(VALUE, E' \\t\\n\\r')".to_string());
+        }
+        match (self.min_len, self.max_len) {
+            (Some(min), Some(max)) => {
+                clauses.push(format!("pg_catalog.char_length(VALUE) BETWEEN {min} AND {max}"));
+            }
+            (Some(min), None) => {
+                clauses.push(format!("pg_catalog.char_length(VALUE) >= {min}"));
+            }
+            (None, Some(max)) => {
+                clauses.push(format!("pg_catalog.char_length(VALUE) <= {max}"));
+            }
+            (None, None) => {}
+        }
+        if let Some(pat) = &self.ascii_pattern {
+            let escaped = pat.replace('\'', "''");
+            clauses.push(format!("VALUE ~ '{escaped}'"));
+        }
+        if let Some([min, max]) = self.int_range {
+            clauses.push(format!("VALUE BETWEEN {min} AND {max}"));
+        }
+        clauses.join(" AND ")
+    }
+
+    /// Returns camelCase JSON Schema facets for `runtime.contract_type_facets.facets_json`.
+    /// `trim` stays server/Rust-enforced and is intentionally omitted from JSON Schema (`0526 §7.4`).
+    pub fn facets_json(&self) -> Value {
+        let mut map = serde_json::Map::new();
+        if let Some(min) = self.min_len {
+            map.insert("minLength".to_string(), json!(min));
+        }
+        if let Some(max) = self.max_len {
+            map.insert("maxLength".to_string(), json!(max));
+        }
+        if let Some(pat) = &self.ascii_pattern {
+            map.insert("pattern".to_string(), json!(pat));
+        }
+        if let Some([min, max]) = self.int_range {
+            map.insert("minimum".to_string(), json!(min));
+            map.insert("maximum".to_string(), json!(max));
+        }
+        Value::Object(map)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +162,8 @@ pub struct ColumnDef {
     pub pg_type: Option<String>,
     #[serde(default)]
     pub domain: Option<String>,
+    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    pub enum_ref: Option<String>,
     #[serde(default)]
     pub default: Option<String>,
     #[serde(default)]
@@ -71,12 +175,25 @@ pub struct ColumnDef {
 }
 
 impl ColumnDef {
-    pub fn resolved_pg_type(&self) -> Result<&str, FormaError> {
-        match (&self.domain, &self.pg_type) {
-            (Some(d), None) => Ok(d.as_str()),
-            (None, Some(t)) => Ok(t.as_str()),
+    pub fn resolved_type_ref(&self) -> Result<FormaTypeRef, FormaError> {
+        match (&self.pg_type, &self.domain, &self.enum_ref) {
+            (Some(t), None, None) => Ok(FormaTypeRef::Builtin(t.clone())),
+            (None, Some(d), None) => Ok(FormaTypeRef::Domain(d.clone())),
+            (None, None, Some(e)) => Ok(FormaTypeRef::Enum(e.clone())),
             _ => Err(FormaError::Validation(format!(
-                "column `{}` must specify exactly one of `type` or `domain`",
+                "column `{}` must specify exactly one of `type`, `domain`, or `enum`",
+                self.name
+            ))),
+        }
+    }
+
+    pub fn resolved_pg_type(&self) -> Result<&str, FormaError> {
+        match (&self.pg_type, &self.domain, &self.enum_ref) {
+            (Some(t), None, None) => Ok(t.as_str()),
+            (None, Some(d), None) => Ok(d.as_str()),
+            (None, None, Some(e)) => Ok(e.as_str()),
+            _ => Err(FormaError::Validation(format!(
+                "column `{}` must specify exactly one of `type`, `domain`, or `enum`",
                 self.name
             ))),
         }
@@ -137,6 +254,32 @@ pub struct SidecarDef {
     pub live_in_base: bool,
 }
 
+/// Permanent 1:1 optional extension table in the owning domain schema (`0526 §7.3`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OptionalExtensionDef {
+    pub table_name: String,
+    pub column_name: String,
+    pub type_ref: FormaTypeRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ExtensionMutationMode {
+    Upsert { param: String },
+    Clear,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExtensionMutationDef {
+    pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_entity: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id_param: Option<String>,
+    #[serde(flatten)]
+    pub mode: ExtensionMutationMode,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntityDef {
     #[serde(default)]
@@ -151,14 +294,59 @@ pub struct EntityDef {
     pub columns: Vec<ColumnDef>,
     #[serde(default)]
     pub sidecars: Vec<SidecarDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extensions: Vec<OptionalExtensionDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ParamDef {
     pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub pg_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(rename = "enum", default, skip_serializing_if = "Option::is_none")]
+    pub enum_ref: Option<String>,
     #[serde(default)]
     pub default: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub nullable: bool,
+}
+
+impl ParamDef {
+    pub fn resolved_type_ref(&self) -> Result<FormaTypeRef, FormaError> {
+        let builtin = if self.pg_type.trim().is_empty() {
+            None
+        } else {
+            Some(self.pg_type.as_str())
+        };
+        match (builtin, &self.domain, &self.enum_ref) {
+            (Some(t), None, None) => Ok(FormaTypeRef::Builtin(t.to_string())),
+            (None, Some(d), None) => Ok(FormaTypeRef::Domain(d.clone())),
+            (None, None, Some(e)) => Ok(FormaTypeRef::Enum(e.clone())),
+            _ => Err(FormaError::Validation(format!(
+                "param `{}` must specify exactly one of `pg_type`, `domain`, or `enum`",
+                self.name
+            ))),
+        }
+    }
+
+    pub fn resolved_pg_type(&self) -> Result<&str, FormaError> {
+        let builtin = if self.pg_type.trim().is_empty() {
+            None
+        } else {
+            Some(self.pg_type.as_str())
+        };
+        match (builtin, &self.domain, &self.enum_ref) {
+            (Some(t), None, None) => Ok(t),
+            (None, Some(d), None) => Ok(d.as_str()),
+            (None, None, Some(e)) => Ok(e.as_str()),
+            _ => Err(FormaError::Validation(format!(
+                "param `{}` must specify exactly one of `pg_type`, `domain`, or `enum`",
+                self.name
+            ))),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -218,6 +406,8 @@ pub struct CommandDef {
     pub outbox_ordering: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub set_columns: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extension_mutation: Option<ExtensionMutationDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -262,6 +452,8 @@ struct ModelFragment {
     #[serde(default)]
     domains: BTreeMap<String, DomainDef>,
     #[serde(default)]
+    enums: BTreeMap<String, EnumDef>,
+    #[serde(default)]
     entities: BTreeMap<String, EntityDef>,
     #[serde(default)]
     queries: BTreeMap<String, QueryDef>,
@@ -278,6 +470,8 @@ struct ModelFragment {
 pub struct FormaIR {
     pub package: PackageMeta,
     pub domains: BTreeMap<String, DomainDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub enums: BTreeMap<String, EnumDef>,
     pub entities: BTreeMap<String, EntityDef>,
     pub queries: BTreeMap<String, QueryDef>,
     pub commands: BTreeMap<String, CommandDef>,
@@ -306,6 +500,7 @@ impl FormaIR {
         let mut ir = Self {
             package,
             domains: root.domains,
+            enums: root.enums,
             entities: root.entities,
             queries: root.queries,
             commands: root.commands,
@@ -338,6 +533,7 @@ impl FormaIR {
                         )));
                     }
                     merge_unique(&mut ir.domains, frag.domains, "domain")?;
+                    merge_unique(&mut ir.enums, frag.enums, "enum")?;
                     merge_unique(&mut ir.entities, frag.entities, "entity")?;
                     merge_unique(&mut ir.queries, frag.queries, "query")?;
                     merge_unique(&mut ir.commands, frag.commands, "command")?;
@@ -370,6 +566,7 @@ impl FormaIR {
         let mut ir = Self {
             package,
             domains: root.domains,
+            enums: root.enums,
             entities: root.entities,
             queries: root.queries,
             commands: root.commands,
@@ -421,12 +618,11 @@ impl FormaIR {
         }
         for (name, domain) in &self.domains {
             validate_ident(name, "domain")?;
-            if domain.pg_type.trim().is_empty() || domain.check.trim().is_empty() {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` requires non-empty pg_type and check"
-                )));
-            }
-            validate_pg_type(&domain.pg_type, &format!("domain.{name}.pg_type"))?;
+            validate_domain_def(name, domain)?;
+        }
+        for (name, enum_def) in &self.enums {
+            validate_ident(name, "enum")?;
+            validate_enum_def(name, enum_def)?;
         }
         Ok(())
     }
@@ -438,6 +634,7 @@ impl FormaIR {
             validate_entity_temporal_key(name, entity)?;
             self.validate_entity_temporal_fks(name, entity)?;
             validate_entity_sidecars(name, entity)?;
+            validate_entity_extensions(name, entity)?;
             validate_entity_ledger(entity)?;
         }
         Ok(())
@@ -518,14 +715,11 @@ impl FormaIR {
             }
             for p in &q.params {
                 validate_ident(&p.name, "query.param")?;
-                validate_pg_type(&p.pg_type, &format!("query.{name}.params.{}.pg_type", p.name))?;
+                validate_param_type(p, &format!("query.{name}.params.{}", p.name))?;
             }
             for r in &q.returns {
                 validate_ident(&r.name, "query.return")?;
-                validate_pg_type(
-                    &r.pg_type,
-                    &format!("query.{name}.returns.{}.pg_type", r.name),
-                )?;
+                validate_param_type(r, &format!("query.{name}.returns.{}", r.name))?;
             }
         }
         Ok(())
@@ -538,10 +732,7 @@ impl FormaIR {
             validate_outbox_intent_type(&c.outbox_intent_type)?;
             for p in &c.params {
                 validate_ident(&p.name, "command.param")?;
-                validate_pg_type(
-                    &p.pg_type,
-                    &format!("command.{name}.params.{}.pg_type", p.name),
-                )?;
+                validate_param_type(p, &format!("command.{name}.params.{}", p.name))?;
             }
             let entity = self.entities.get(&c.entity).ok_or_else(|| {
                 FormaError::Validation(format!(
@@ -562,6 +753,7 @@ impl FormaIR {
                 )));
             }
             validate_command_set_columns(name, c, entity)?;
+            self.validate_command_extension_mutation(name, c)?;
             validate_generic_command(name, c, entity)?;
         }
         Ok(())
@@ -581,6 +773,61 @@ impl FormaIR {
         for (name, p) in &self.policies {
             validate_ident(name, "policy")?;
             validate_mcp_tier(&p.mcp_tier, name)?;
+        }
+        Ok(())
+    }
+
+    fn validate_command_extension_mutation(
+        &self,
+        cmd_name: &str,
+        cmd: &CommandDef,
+    ) -> Result<(), FormaError> {
+        let Some(ext_mut) = &cmd.extension_mutation else {
+            return Ok(());
+        };
+        validate_ident(&ext_mut.extension, "command.extension_mutation.extension")?;
+        let target_entity_name = ext_mut.parent_entity.as_deref().unwrap_or(&cmd.entity);
+        validate_ident(target_entity_name, "command.extension_mutation.parent_entity")?;
+        let target_entity = self.entities.get(target_entity_name).ok_or_else(|| {
+            FormaError::Validation(format!(
+                "command `{cmd_name}` extension_mutation references unknown entity `{target_entity_name}`"
+            ))
+        })?;
+        if !target_entity
+            .extensions
+            .iter()
+            .any(|e| e.table_name == ext_mut.extension)
+        {
+            return Err(FormaError::Validation(format!(
+                "command `{cmd_name}` extension_mutation references unknown extension `{}` on entity `{target_entity_name}`",
+                ext_mut.extension
+            )));
+        }
+        if target_entity_name != cmd.entity {
+            let pid_param = ext_mut.parent_id_param.as_deref().ok_or_else(|| {
+                FormaError::Validation(format!(
+                    "command `{cmd_name}` cross-entity extension_mutation requires `parent_id_param`"
+                ))
+            })?;
+            validate_ident(pid_param, "command.extension_mutation.parent_id_param")?;
+            let valid_pid = cmd.params.iter().any(|p| {
+                p.name == pid_param
+                    && p.resolved_pg_type()
+                        .is_ok_and(|t| t.trim().eq_ignore_ascii_case("uuid"))
+            });
+            if !valid_pid {
+                return Err(FormaError::Validation(format!(
+                    "command `{cmd_name}` extension_mutation parent_id_param `{pid_param}` must be a `uuid` parameter"
+                )));
+            }
+        }
+        if let ExtensionMutationMode::Upsert { param } = &ext_mut.mode {
+            validate_ident(param, "command.extension_mutation.param")?;
+            if !cmd.params.iter().any(|p| p.name == *param) {
+                return Err(FormaError::Validation(format!(
+                    "command `{cmd_name}` extension_mutation param `{param}` not found in command params"
+                )));
+            }
         }
         Ok(())
     }
@@ -626,12 +873,15 @@ fn validate_entity_columns(name: &str, entity: &EntityDef) -> Result<(), FormaEr
                 col.name
             )));
         }
-        let _ = col.resolved_pg_type()?;
+        let _ = col.resolved_type_ref()?;
         if let Some(pg_type) = &col.pg_type {
             validate_pg_type(pg_type, &format!("entity.{name}.{}.pg_type", col.name))?;
         }
         if let Some(domain_ref) = &col.domain {
             validate_domain_ref(domain_ref, &format!("entity.{name}.{}.domain", col.name))?;
+        }
+        if let Some(enum_ref) = &col.enum_ref {
+            validate_domain_ref(enum_ref, &format!("entity.{name}.{}.enum", col.name))?;
         }
     }
     Ok(())
@@ -650,6 +900,146 @@ fn validate_entity_temporal_key(name: &str, entity: &EntityDef) -> Result<(), Fo
         validate_ident(kcol, "temporal_key.key_columns")?;
     }
     validate_ident(&tk.range_column, "temporal_key.range_column")
+}
+
+fn validate_domain_def(name: &str, domain: &DomainDef) -> Result<(), FormaError> {
+    if !domain.is_structured() {
+        return Err(FormaError::Validation(format!(
+            "domain `{name}` must declare at least one structured constraint"
+        )));
+    }
+    validate_structured_domain_def(name, domain)
+}
+
+fn validate_structured_domain_def(name: &str, domain: &DomainDef) -> Result<(), FormaError> {
+    let base = domain.base.as_deref().unwrap_or("text").trim();
+    match base {
+        "text" => {
+            if domain.int_range.is_some() {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` with base `text` cannot declare `int_range`"
+                )));
+            }
+            if !domain.trim
+                && domain.min_len.is_none()
+                && domain.max_len.is_none()
+                && domain.ascii_pattern.is_none()
+            {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` with base `text` requires at least one of trim, min_len, max_len, or ascii_pattern"
+                )));
+            }
+            if let (Some(min), Some(max)) = (domain.min_len, domain.max_len)
+                && min > max
+            {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` min_len ({min}) exceeds max_len ({max})"
+                )));
+            }
+            if let Some(pat) = &domain.ascii_pattern {
+                validate_ascii_pattern(pat, &format!("domain.{name}.ascii_pattern"))?;
+            }
+            Ok(())
+        }
+        "smallint" | "integer" | "bigint" => {
+            if domain.trim
+                || domain.min_len.is_some()
+                || domain.max_len.is_some()
+                || domain.ascii_pattern.is_some()
+            {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` with integer base `{base}` cannot declare string constraints"
+                )));
+            }
+            let Some([min, max]) = domain.int_range else {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` with integer base `{base}` requires `int_range = [min, max]`"
+                )));
+            };
+            if min > max {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` int_range min ({min}) exceeds max ({max})"
+                )));
+            }
+            let (type_min, type_max) = match base {
+                "smallint" => (i64::from(i16::MIN), i64::from(i16::MAX)),
+                "integer" => (i64::from(i32::MIN), i64::from(i32::MAX)),
+                _ => (i64::MIN, i64::MAX),
+            };
+            if min < type_min || max > type_max {
+                return Err(FormaError::Validation(format!(
+                    "domain `{name}` int_range [{min}, {max}] exceeds `{base}` bounds [{type_min}, {type_max}]"
+                )));
+            }
+            Ok(())
+        }
+        other => Err(FormaError::Validation(format!(
+            "domain `{name}` has unsupported structured base `{other}`; expected text|smallint|integer|bigint"
+        ))),
+    }
+}
+
+fn validate_enum_def(name: &str, enum_def: &EnumDef) -> Result<(), FormaError> {
+    if enum_def.labels.is_empty() {
+        return Err(FormaError::Validation(format!(
+            "enum `{name}` must declare at least one label"
+        )));
+    }
+    let mut seen = BTreeSet::new();
+    for label in &enum_def.labels {
+        validate_ident(label, &format!("enum.{name}.labels"))?;
+        if !seen.insert(label.as_str()) {
+            return Err(FormaError::Validation(format!(
+                "enum `{name}` contains duplicate label `{label}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn validate_entity_extensions(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
+    let mut seen_tables = BTreeSet::new();
+    let mut seen_cols = BTreeSet::new();
+    for ext in &entity.extensions {
+        validate_ident(&ext.table_name, &format!("entity.{name}.extensions.table_name"))?;
+        validate_ident(&ext.column_name, &format!("entity.{name}.extensions.column_name"))?;
+        if !seen_tables.insert(ext.table_name.as_str()) {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` declares duplicate extension table `{}`",
+                ext.table_name
+            )));
+        }
+        if !seen_cols.insert(ext.column_name.as_str())
+            || entity.columns.iter().any(|c| c.name == ext.column_name)
+        {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` extension column `{}` collides with an existing column",
+                ext.column_name
+            )));
+        }
+        validate_type_ref(
+            &ext.type_ref,
+            &format!("entity.{name}.extensions.{}.type_ref", ext.table_name),
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_type_ref(tr: &FormaTypeRef, field: &str) -> Result<(), FormaError> {
+    match tr {
+        FormaTypeRef::Builtin(t) => validate_pg_type(t, field),
+        FormaTypeRef::Domain(d) | FormaTypeRef::Enum(d) => validate_domain_ref(d, field),
+    }
+}
+
+fn validate_param_type(p: &ParamDef, field: &str) -> Result<(), FormaError> {
+    let tr = p.resolved_type_ref()?;
+    validate_type_ref(&tr, &format!("{field}.pg_type"))
+}
+
+/// Hand-written portable ASCII regex validator (`0526 §7.4`, zero `regex` dependency in `pgaaf-forma`).
+pub fn validate_ascii_pattern(pat: &str, field: &str) -> Result<(), FormaError> {
+    validate_ascii_pattern_msg(pat, field).map_err(FormaError::Validation)
 }
 
 fn validate_entity_sidecars(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
@@ -709,66 +1099,7 @@ fn validate_command_set_columns(
 }
 
 fn validate_ident(ident: &str, field: &str) -> Result<(), FormaError> {
-    let valid = !ident.is_empty()
-        && ident
-            .bytes()
-            .next()
-            .is_some_and(|b| b.is_ascii_lowercase() || b == b'_')
-        && ident
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if !valid {
-        return Err(FormaError::Validation(format!(
-            "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case"
-        )));
-    }
-    Ok(())
-}
-
-fn is_bare_pg_type(s: &str) -> bool {
-    let trimmed = s.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
-    if !trimmed.bytes().all(|b| {
-        b.is_ascii_lowercase()
-            || b.is_ascii_digit()
-            || matches!(b, b'_' | b' ' | b',' | b'(' | b')' | b'[' | b']')
-    }) {
-        return false;
-    }
-    let Ok(sqlparser::ast::Statement::Query(q)) =
-        crate::linter::parse_single_statement(&format!("SELECT CAST(NULL AS {trimmed})"))
-    else {
-        return false;
-    };
-    if q.with.is_some()
-        || q.limit.is_some()
-        || q.offset.is_some()
-        || q.fetch.is_some()
-        || q.order_by.is_some()
-        || !q.locks.is_empty()
-    {
-        return false;
-    }
-    let sqlparser::ast::SetExpr::Select(sel) = q.body.as_ref() else {
-        return false;
-    };
-    if sel.into.is_some()
-        || !sel.from.is_empty()
-        || sel.selection.is_some()
-        || sel.having.is_some()
-        || sel.distinct.is_some()
-        || !sel.named_window.is_empty()
-        || sel.projection.len() != 1
-    {
-        return false;
-    }
-    matches!(
-        &sel.projection[0],
-        sqlparser::ast::SelectItem::UnnamedExpr(sqlparser::ast::Expr::Cast { expr, .. })
-            if matches!(expr.as_ref(), sqlparser::ast::Expr::Value(sqlparser::ast::Value::Null))
-    )
+    validate_ident_msg(ident, field).map_err(FormaError::Validation)
 }
 
 fn validate_pg_type(pg_type: &str, field: &str) -> Result<(), FormaError> {
@@ -854,11 +1185,22 @@ fn validate_fk_action(action: &str, field: &str, entity: &str) -> Result<(), For
     }
 }
 
+fn ext_mutation_param(cmd: &CommandDef) -> Option<&str> {
+    match &cmd.extension_mutation {
+        Some(em) => match &em.mode {
+            ExtensionMutationMode::Upsert { param } => Some(param.as_str()),
+            ExtensionMutationMode::Clear => None,
+        },
+        None => None,
+    }
+}
+
 fn validate_generic_command(
     name: &str,
     cmd: &CommandDef,
     entity: &EntityDef,
 ) -> Result<(), FormaError> {
+    let ext_param = ext_mutation_param(cmd);
     match cmd.kind {
         CommandKind::CreateWorkItem | CommandKind::AssignWorkItem | CommandKind::ReserveSlot => {
             Ok(())
@@ -867,7 +1209,7 @@ fn validate_generic_command(
             ensure_idempotency_key_param(name, cmd)?;
             for p in &cmd.params {
                 validate_ident(&p.name, "command.param")?;
-                if p.name == "idempotency_key" {
+                if p.name == "idempotency_key" || ext_param == Some(p.name.as_str()) {
                     continue;
                 }
                 if !entity
@@ -893,7 +1235,9 @@ fn validate_generic_command(
             ensure_idempotency_key_param(name, cmd)?;
             let target_id_param = format!("{}_id", cmd.entity);
             let has_target_id = cmd.params.iter().any(|p| {
-                p.name == target_id_param && p.pg_type.trim().eq_ignore_ascii_case("uuid")
+                p.name == target_id_param
+                    && p.resolved_pg_type()
+                        .is_ok_and(|t| t.trim().eq_ignore_ascii_case("uuid"))
             });
             if !has_target_id {
                 return Err(FormaError::Validation(format!(
@@ -902,10 +1246,9 @@ fn validate_generic_command(
             }
             let has_expected_seq = cmd.params.iter().any(|p| {
                 p.name == "expected_ledger_seq"
-                    && matches!(
-                        p.pg_type.trim().to_ascii_lowercase().as_str(),
-                        "bigint" | "int8"
-                    )
+                    && p.resolved_pg_type().is_ok_and(|t| {
+                        matches!(t.trim().to_ascii_lowercase().as_str(), "bigint" | "int8")
+                    })
             });
             if !has_expected_seq {
                 return Err(FormaError::Validation(format!(
@@ -917,6 +1260,7 @@ fn validate_generic_command(
                 if p.name == "idempotency_key"
                     || p.name == target_id_param
                     || p.name == "expected_ledger_seq"
+                    || ext_param == Some(p.name.as_str())
                 {
                     continue;
                 }
@@ -943,7 +1287,7 @@ fn validate_generic_command(
             ensure_idempotency_key_param(name, cmd)?;
             for p in &cmd.params {
                 validate_ident(&p.name, "command.param")?;
-                if p.name == "idempotency_key" {
+                if p.name == "idempotency_key" || ext_param == Some(p.name.as_str()) {
                     continue;
                 }
                 if !entity
@@ -969,146 +1313,4 @@ fn ensure_idempotency_key_param(name: &str, cmd: &CommandDef) -> Result<(), Form
         )));
     }
     Ok(())
-}
-
-/// Exports Draft 2020-12 JSON Schema for `forma.toml` and `models/*.toml` editor completions (`0508` §4.1).
-pub fn forma_ir_json_schema() -> Value {
-    json!({
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://pgaaf.local/schemas/forma-ir-3.0.schema.json",
-        "title": "PGaAF FormaIR TOML Schema (v3.0)",
-        "type": "object",
-        "properties": {
-            "package": {
-                "type": "object",
-                "required": ["name", "schema", "forma_ir_version", "rust_crate"],
-                "properties": {
-                    "name": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
-                    "schema": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
-                    "forma_ir_version": { "type": "string" },
-                    "rust_crate": { "type": "string" }
-                }
-            },
-            "domains": {
-                "type": "object",
-                "additionalProperties": {
-                    "type": "object",
-                    "required": ["pg_type", "check"],
-                    "properties": {
-                        "pg_type": { "type": "string" },
-                        "check": { "type": "string" }
-                    }
-                }
-            },
-            "entities": {
-                "type": "object",
-                "additionalProperties": {
-                    "type": "object",
-                    "properties": {
-                        "aggregate_head": { "type": "boolean" },
-                        "temporal_key": {
-                            "type": "object",
-                            "required": ["key_columns", "range_column"],
-                            "properties": {
-                                "key_columns": { "type": "array", "items": { "type": "string" } },
-                                "range_column": { "type": "string" }
-                            }
-                        },
-                        "temporal_foreign_keys": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": [
-                                    "columns",
-                                    "range_column",
-                                    "references_entity",
-                                    "references_columns",
-                                    "references_range_column"
-                                ],
-                                "properties": {
-                                    "columns": { "type": "array", "items": { "type": "string" } },
-                                    "range_column": { "type": "string" },
-                                    "references_entity": { "type": "string" },
-                                    "references_columns": { "type": "array", "items": { "type": "string" } },
-                                    "references_range_column": { "type": "string" },
-                                    "on_delete": { "type": "string" },
-                                    "on_update": { "type": "string" }
-                                }
-                            }
-                        },
-                        "columns": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": ["name"],
-                                "properties": {
-                                    "name": { "type": "string" },
-                                    "type": { "type": "string" },
-                                    "domain": { "type": "string" },
-                                    "default": { "type": "string" },
-                                    "check": { "type": "string" },
-                                    "nullable": { "type": "boolean", "const": false }
-                                }
-                            }
-                        },
-                        "sidecars": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "required": ["attribute", "pg_type", "default"],
-                                "properties": {
-                                    "attribute": { "type": "string" },
-                                    "pg_type": { "type": "string" },
-                                    "default": { "type": "string" },
-                                    "check": { "type": "string" },
-                                    "convergence": { "enum": ["shadow_swap", "vertical_extension"] },
-                                    "live_in_base": { "type": "boolean" }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            "queries": { "type": "object" },
-            "commands": { "type": "object" },
-            "events": { "type": "object" },
-            "policies": { "type": "object" }
-        }
-    })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn is_bare_pg_type_accepts_bare_types_only() {
-        let valid = [
-            "text",
-            "uuid",
-            "smallint",
-            "numeric(12,2)",
-            "character varying (160)",
-            "timestamp with time zone",
-            "text[]",
-            "tstzrange",
-        ];
-        for ty in valid {
-            assert!(is_bare_pg_type(ty), "expected valid bare pg_type: `{ty}`");
-        }
-
-        let invalid = [
-            "text default now",
-            "text unique",
-            "text generated always as identity",
-            "tstzrange null",
-            "text[] default 'x'",
-            "\"text\"",
-            "pg_catalog.text",
-            "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL SECURITY; --",
-        ];
-        for ty in invalid {
-            assert!(!is_bare_pg_type(ty), "expected invalid pg_type: `{ty}`");
-        }
-    }
 }

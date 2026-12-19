@@ -2,11 +2,12 @@ use crate::codegen_rust::generate_rust_module;
 use crate::codegen_sql::{GeneratedSqlUnit, bundle_core_sql, generate_sql_units};
 use crate::ir::{COMPILER_VERSION, FormaError, FormaIR};
 use crate::linter::{
-    LintViolation, LintViolationKind, lint_check_expr, lint_single_statement,
+    LintViolation, LintViolationKind, lint_check_expr, lint_single_statement_with_extensions,
     parse_single_statement,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,8 @@ pub struct ManifestSqlUnit {
     pub order: usize,
     pub path: String,
     pub sha256: String,
+    #[serde(default)]
+    pub pre_commit_tx: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,13 +60,18 @@ impl FormaPackage {
 
         // Stage 1: pure-Rust SQL 3VL + Beta-4 + dynamic EXECUTE lint across all IR SQL expressions
         let mut all_violations = Vec::new();
+        let mut allowed_ext_tables = BTreeSet::new();
         for (domain_name, domain) in &ir.domains {
+            let check_sql = domain.synthesized_check_sql();
             all_violations.extend(lint_check_expr(
                 &format!("domain.{domain_name}.check"),
-                &domain.check,
+                &check_sql,
             ));
         }
         for (entity_name, entity) in &ir.entities {
+            for ext in &entity.extensions {
+                allowed_ext_tables.insert(format!("{}.{}", ir.package.schema, ext.table_name));
+            }
             for col in &entity.columns {
                 if let Some(def) = &col.default {
                     all_violations.extend(lint_check_expr(
@@ -107,7 +115,11 @@ impl FormaPackage {
                 }
             }
             let context = format!("query.{query_name}.sql_body");
-            let mut vs = lint_single_statement(&context, &query.sql_body);
+            let mut vs = lint_single_statement_with_extensions(
+                &context,
+                &query.sql_body,
+                &allowed_ext_tables,
+            );
             if !vs.iter().any(|v| v.kind == LintViolationKind::ParseError)
                 && let Ok(stmt) = parse_single_statement(&query.sql_body)
                 && !matches!(stmt, sqlparser::ast::Statement::Query(_))
@@ -151,6 +163,7 @@ impl FormaPackage {
                 order: u.order,
                 path: u.path.clone(),
                 sha256: sha256_hex(u.content.as_bytes()),
+                pre_commit_tx: u.pre_commit_tx,
             })
             .collect();
 
@@ -312,8 +325,10 @@ forma_ir_version = "3.0"
 rust_crate = "crates/decisions/inventory"
 
 [domains.item_name]
-pg_type = "text"
-check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 120"
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
 "#
     }
 
@@ -490,8 +505,9 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
         domains.insert(
             "item_name".to_string(),
             DomainDef {
-                pg_type: "text".to_string(),
-                check: "pg_catalog.char_length(VALUE) > 0".to_string(),
+                base: Some("text".to_string()),
+                min_len: Some(1),
+                ..Default::default()
             },
         );
 
@@ -511,6 +527,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "resource_id".to_string(),
                         pg_type: Some("uuid".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -520,6 +537,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "valid_during".to_string(),
                         pg_type: Some("tstzrange".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -527,6 +545,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     },
                 ],
                 sidecars: vec![],
+                extensions: vec![],
             },
         );
         entities.insert(
@@ -560,6 +579,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "resource_id".to_string(),
                         pg_type: Some("uuid".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -569,6 +589,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "valid_during".to_string(),
                         pg_type: Some("tstzrange".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -578,6 +599,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "name".to_string(),
                         pg_type: None,
                         domain: Some("inventory.item_name".to_string()),
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: None,
@@ -587,6 +609,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "status".to_string(),
                         pg_type: Some("text".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: Some("'open'".to_string()),
                         check: Some("status <> ''".to_string()),
                         generated_virtual: None,
@@ -596,6 +619,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                         name: "status_upper".to_string(),
                         pg_type: Some("text".to_string()),
                         domain: None,
+                        enum_ref: None,
                         default: None,
                         check: None,
                         generated_virtual: Some("pg_catalog.upper(status)".to_string()),
@@ -610,6 +634,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     convergence: SidecarConvergence::ShadowSwap,
                     live_in_base: false,
                 }],
+                extensions: vec![],
             },
         );
 
@@ -625,12 +650,18 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                 params: vec![ParamDef {
                     name: "lim".to_string(),
                     pg_type: "integer".to_string(),
+                    domain: None,
+                    enum_ref: None,
                     default: Some("10".to_string()),
+                    nullable: false,
                 }],
                 returns: vec![ParamDef {
                     name: "val".to_string(),
                     pg_type: "integer".to_string(),
+                    domain: None,
+                    enum_ref: None,
                     default: None,
+                    nullable: false,
                 }],
                 sql_body: "SELECT 1".to_string(),
             },
@@ -668,27 +699,40 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     ParamDef {
                         name: "idempotency_key".to_string(),
                         pg_type: "text".to_string(),
+                        domain: None,
+                        enum_ref: None,
                         default: None,
+                        nullable: false,
                     },
                     ParamDef {
                         name: "item_id".to_string(),
                         pg_type: "uuid".to_string(),
+                        domain: None,
+                        enum_ref: None,
                         default: None,
+                        nullable: false,
                     },
                     ParamDef {
                         name: "expected_ledger_seq".to_string(),
                         pg_type: "bigint".to_string(),
+                        domain: None,
+                        enum_ref: None,
                         default: None,
+                        nullable: false,
                     },
                     ParamDef {
                         name: "status".to_string(),
                         pg_type: "text".to_string(),
+                        domain: None,
+                        enum_ref: None,
                         default: Some("'open'".to_string()),
+                        nullable: false,
                     },
                 ],
                 outbox_intent_type: "inventory.item.updated".to_string(),
                 outbox_ordering: "strict_fifo".to_string(),
                 set_columns,
+                extension_mutation: None,
             },
         );
 
@@ -711,6 +755,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                 rust_crate: "crates/decisions/inventory".to_string(),
             },
             domains,
+            enums: BTreeMap::new(),
             entities,
             queries,
             commands,
@@ -827,8 +872,8 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     .outbox_intent_type = p.to_string();
             }),
             // Token class
-            ("DomainDef.pg_type", |ir, p| {
-                ir.domains.get_mut("item_name").unwrap().pg_type = p.to_string();
+            ("DomainDef.base", |ir, p| {
+                ir.domains.get_mut("item_name").unwrap().base = Some(p.to_string());
             }),
             ("ColumnDef.pg_type", |ir, p| {
                 ir.entities.get_mut("item").unwrap().columns[3].pg_type = Some(p.to_string());
@@ -876,8 +921,8 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     .to = p.to_string();
             }),
             // Expression class
-            ("DomainDef.check", |ir, p| {
-                ir.domains.get_mut("item_name").unwrap().check = p.to_string();
+            ("DomainDef.ascii_pattern", |ir, p| {
+                ir.domains.get_mut("item_name").unwrap().ascii_pattern = Some(p.to_string());
             }),
             ("ColumnDef.check", |ir, p| {
                 ir.entities.get_mut("item").unwrap().columns[3].check = Some(p.to_string());

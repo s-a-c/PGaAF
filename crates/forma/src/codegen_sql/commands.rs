@@ -2,11 +2,76 @@ use super::helpers::{
     escape_sql_literal, format_command_params_sig, format_domain_event_notify,
     format_ledger_payload_jsonb, format_param_as_text, format_request_hash_expr,
 };
-use crate::ir::{CommandDef, EntityDef};
+use crate::ir::{CommandDef, EntityDef, ExtensionMutationMode, FormaIR};
 use std::fmt::Write;
+
+fn extension_upsert_param(cmd: &CommandDef) -> Option<&str> {
+    match &cmd.extension_mutation {
+        Some(em) => match &em.mode {
+            ExtensionMutationMode::Upsert { param } => Some(param.as_str()),
+            ExtensionMutationMode::Clear => None,
+        },
+        None => None,
+    }
+}
+
+fn format_extension_mutation_block(ir: &FormaIR, schema: &str, cmd: &CommandDef) -> (bool, bool, String) {
+    let Some(em) = &cmd.extension_mutation else {
+        return (false, false, String::new());
+    };
+    let parent_entity_name = em.parent_entity.as_deref().unwrap_or(&cmd.entity);
+    let cross_entity = parent_entity_name != cmd.entity;
+    let parent_entity = ir
+        .entities
+        .get(parent_entity_name)
+        .expect("validated extension_mutation parent_entity");
+    let ext = parent_entity
+        .extensions
+        .iter()
+        .find(|e| e.table_name == em.extension)
+        .expect("validated extension_mutation extension");
+
+    let mut block = String::new();
+    let target_id_var = if cross_entity {
+        let pid_param = em
+            .parent_id_param
+            .as_deref()
+            .expect("validated parent_id_param");
+        writeln!(
+            block,
+            "\n    SELECT p.id\n      INTO v_ext_parent_id\n      FROM {schema}.{parent_entity_name} p\n     WHERE p.tenant_id = v_tenant_id\n       AND p.app_instance_id = v_app_instance_id\n       AND p.public_id = p_{pid_param};\n    IF NOT FOUND THEN\n        RAISE EXCEPTION '{parent_entity_name} % not found', p_{pid_param}\n            USING ERRCODE = 'P0002';\n    END IF;"
+        )
+        .unwrap();
+        "v_ext_parent_id"
+    } else {
+        "v_internal_id"
+    };
+
+    match &em.mode {
+        ExtensionMutationMode::Upsert { param } => {
+            writeln!(
+                block,
+                "\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, id, {}\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, {target_id_var}, p_{param}\n    )\n    ON CONFLICT (tenant_id, app_instance_id, id)\n    DO UPDATE SET {} = EXCLUDED.{};\n",
+                ext.table_name, ext.column_name, ext.column_name, ext.column_name
+            )
+            .unwrap();
+        }
+        ExtensionMutationMode::Clear => {
+            writeln!(
+                block,
+                "\n    DELETE FROM {schema}.{}\n     WHERE tenant_id = v_tenant_id\n       AND app_instance_id = v_app_instance_id\n       AND id = {target_id_var};\n",
+                ext.table_name
+            )
+            .unwrap();
+        }
+    }
+
+    (cross_entity, !cross_entity, block)
+}
 
 pub(crate) fn emit_create_entity_function(
     sql: &mut String,
+    ir: &FormaIR,
     schema: &str,
     name: &str,
     cmd: &CommandDef,
@@ -21,8 +86,11 @@ pub(crate) fn emit_create_entity_function(
         .filter(|p| p.name != "idempotency_key")
         .collect();
     let hash_expr = format_request_hash_expr(schema, name, &non_idem);
+    let ext_param = extension_upsert_param(cmd);
+    let (needs_ext_parent_id, ext_needs_internal_id, ext_block) =
+        format_extension_mutation_block(ir, schema, cmd);
     let needs_principal = entity.aggregate_head || entity.ledger.is_some();
-    let has_ledger = entity.ledger.is_some();
+    let needs_internal_id = entity.ledger.is_some() || ext_needs_internal_id;
 
     let mut declare_lines = vec![
         "    v_tenant_id uuid;".to_string(),
@@ -36,15 +104,22 @@ pub(crate) fn emit_create_entity_function(
         "    v_today date;".to_string(),
         "    v_request_sha256 bytea;".to_string(),
         "    v_receipt_digest text;".to_string(),
+        "    v_attempt_id uuid;".to_string(),
         "    v_existing_hash bytea;".to_string(),
-        "    v_existing_receipt jsonb;".to_string(),
+        "    v_existing_attempt_id uuid;".to_string(),
+        "    v_existing_public_id uuid;".to_string(),
+        "    v_existing_ledger_seq bigint;".to_string(),
+        "    v_existing_detail jsonb;".to_string(),
     ]);
-    if has_ledger {
+    if needs_internal_id {
         declare_lines.push("    v_internal_id bigint;".to_string());
+    }
+    if needs_ext_parent_id {
+        declare_lines.push("    v_ext_parent_id bigint;".to_string());
     }
     declare_lines.extend([
         "    v_public_id uuid;".to_string(),
-        "    v_new_receipt jsonb;".to_string(),
+        "    v_detail jsonb;".to_string(),
     ]);
 
     let principal_assign = if needs_principal {
@@ -53,11 +128,7 @@ pub(crate) fn emit_create_entity_function(
         ""
     };
 
-    let receipt_ledger_seq = if entity.aggregate_head {
-        "\n        'ledger_seq', 1,"
-    } else {
-        ""
-    };
+    let init_ledger_seq: i64 = if entity.aggregate_head { 1 } else { 0 };
 
     let mut insert_cols = vec![
         "tenant_id".to_string(),
@@ -70,6 +141,9 @@ pub(crate) fn emit_create_entity_function(
         "v_public_id".to_string(),
     ];
     for p in &non_idem {
+        if !needs_ext_parent_id && ext_param == Some(p.name.as_str()) {
+            continue;
+        }
         insert_cols.push(p.name.clone());
         insert_vals.push(format!("p_{}", p.name));
     }
@@ -86,7 +160,7 @@ pub(crate) fn emit_create_entity_function(
         insert_vals.push("v_principal_id".to_string());
     }
 
-    let returning_clause = if has_ledger {
+    let returning_clause = if needs_internal_id {
         "\n    RETURNING id INTO v_internal_id;"
     } else {
         ";"
@@ -120,7 +194,7 @@ pub(crate) fn emit_create_entity_function(
         r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
 {params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -142,9 +216,9 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1)
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1, 0526 §7.2)
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -159,36 +233,45 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
+    v_attempt_id := pg_catalog.uuidv7();
     v_public_id := pg_catalog.uuidv7();
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        '{entity_name}_id', v_public_id,
-        'public_id', v_public_id,{receipt_ledger_seq}
+    v_detail := pg_catalog.jsonb_build_object(
         'receipt_digest', v_receipt_digest,
-        'replayed', false
+        'entity', '{entity_name}'
     );
 
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256, v_new_receipt
+        v_today, v_request_sha256, v_attempt_id, v_public_id, {init_ledger_seq}, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'public_id')::uuid IS DISTINCT FROM v_public_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     INSERT INTO {schema}.{entity_name} (
@@ -196,7 +279,7 @@ BEGIN
     ) VALUES (
         {insert_vals}
     ){returning_clause}
-{ledger_block}
+{ext_block}{ledger_block}
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
     ) VALUES (
@@ -206,7 +289,12 @@ BEGIN
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
-    RETURN v_new_receipt;
+    RETURN ROW(
+        v_public_id,
+        {init_ledger_seq}::bigint,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
@@ -223,6 +311,7 @@ GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
 
 pub(crate) fn emit_update_entity_function(
     sql: &mut String,
+    ir: &FormaIR,
     schema: &str,
     name: &str,
     cmd: &CommandDef,
@@ -237,6 +326,9 @@ pub(crate) fn emit_update_entity_function(
         .iter()
         .filter(|p| p.name != "idempotency_key")
         .collect();
+    let ext_param = extension_upsert_param(cmd);
+    let (needs_ext_parent_id, _ext_needs_internal_id, ext_block) =
+        format_extension_mutation_block(ir, schema, cmd);
     let update_params: Vec<&crate::ir::ParamDef> = cmd
         .params
         .iter()
@@ -263,12 +355,18 @@ pub(crate) fn emit_update_entity_function(
         "    v_receipt_digest text;".to_string(),
         "    v_attempt_id uuid;".to_string(),
         "    v_existing_hash bytea;".to_string(),
-        "    v_existing_receipt jsonb;".to_string(),
+        "    v_existing_attempt_id uuid;".to_string(),
+        "    v_existing_public_id uuid;".to_string(),
+        "    v_existing_ledger_seq bigint;".to_string(),
+        "    v_existing_detail jsonb;".to_string(),
         "    v_internal_id bigint;".to_string(),
         "    v_current_seq bigint;".to_string(),
         "    v_next_seq bigint;".to_string(),
-        "    v_new_receipt jsonb;".to_string(),
+        "    v_detail jsonb;".to_string(),
     ]);
+    if needs_ext_parent_id {
+        declare_lines.push("    v_ext_parent_id bigint;".to_string());
+    }
 
     let principal_assign = if has_ledger {
         "\n    v_principal_id := pg_catalog.error_on_null(runtime.current_principal_id());"
@@ -278,6 +376,9 @@ pub(crate) fn emit_update_entity_function(
 
     let mut set_assignments = Vec::new();
     for p in &update_params {
+        if !needs_ext_parent_id && ext_param == Some(p.name.as_str()) {
+            continue;
+        }
         set_assignments.push(format!("{} = p_{}", p.name, p.name));
     }
     for (col, expr) in &cmd.set_columns {
@@ -309,7 +410,7 @@ pub(crate) fn emit_update_entity_function(
         r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
 {params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -331,9 +432,9 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    -- Step 1a: 7-day rolling partition window probe (0508 §6.5, 0516 q1)
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    -- Step 1a: 7-day rolling partition window probe (0508 §6.5, 0516 q1, 0526 §7.2)
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -348,31 +449,46 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
-    -- Step 1b: Atomic same-day ON CONFLICT DO SELECT FOR UPDATE gate BEFORE precondition lock (0504 §6.2)
+    -- Step 1b: Atomic same-day ON CONFLICT DO SELECT FOR UPDATE gate BEFORE precondition lock (0504 §6.2, 0526 §7.2)
     v_attempt_id := pg_catalog.uuidv7();
+    v_next_seq := p_expected_ledger_seq + 1;
+    v_detail := pg_catalog.jsonb_build_object(
+        'receipt_digest', v_receipt_digest,
+        'entity', '{entity_name}'
+    );
+
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256,
-        pg_catalog.jsonb_build_object('attempt_id', v_attempt_id)
+        v_today, v_request_sha256, v_attempt_id, p_{target_id_param}, v_next_seq, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'attempt_id')::uuid IS DISTINCT FROM v_attempt_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     -- Step 2: Canonical FOR UPDATE precondition lock (0504 §6.2)
@@ -394,30 +510,13 @@ BEGIN
             USING ERRCODE = 'P0009';
     END IF;
 
-    v_next_seq := v_current_seq + 1;
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        '{entity_name}_id', p_{target_id_param},
-        'public_id', p_{target_id_param},
-        'ledger_seq', v_next_seq,
-        'receipt_digest', v_receipt_digest,
-        'replayed', false
-    );
-
-    -- Step 3: Persist final receipt, mutate projection, append immutable fact
-    UPDATE runtime.command_idempotency
-       SET receipt_json = v_new_receipt
-     WHERE tenant_id = v_tenant_id
-       AND app_instance_id = v_app_instance_id
-       AND aggregate_key = v_aggregate_key
-       AND idempotency_key = p_idempotency_key
-       AND bucket_day = v_today;
-
+    -- Step 3: Mutate projection, apply extension mutation, append immutable fact
     UPDATE {schema}.{entity_name}
        SET {set_clause}
      WHERE tenant_id = v_tenant_id
        AND app_instance_id = v_app_instance_id
        AND id = v_internal_id;
-{ledger_block}
+{ext_block}{ledger_block}
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -428,7 +527,12 @@ BEGIN
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
-    RETURN v_new_receipt;
+    RETURN ROW(
+        p_{target_id_param},
+        v_next_seq,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
@@ -484,8 +588,16 @@ pub(crate) fn emit_insert_temporal_function(
         format!("'{schema}.{entity_name}:{name}'")
     };
 
-    let mut insert_cols = vec!["tenant_id".to_string(), "app_instance_id".to_string()];
-    let mut insert_vals = vec!["v_tenant_id".to_string(), "v_app_instance_id".to_string()];
+    let mut insert_cols = vec![
+        "tenant_id".to_string(),
+        "app_instance_id".to_string(),
+        "public_id".to_string(),
+    ];
+    let mut insert_vals = vec![
+        "v_tenant_id".to_string(),
+        "v_app_instance_id".to_string(),
+        "v_public_id".to_string(),
+    ];
     for p in &non_idem {
         insert_cols.push(p.name.clone());
         insert_vals.push(format!("p_{}", p.name));
@@ -505,7 +617,7 @@ pub(crate) fn emit_insert_temporal_function(
         r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
 {params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -519,9 +631,12 @@ DECLARE
     v_receipt_digest text;
     v_attempt_id uuid;
     v_existing_hash bytea;
-    v_existing_receipt jsonb;
+    v_existing_attempt_id uuid;
+    v_existing_public_id uuid;
+    v_existing_ledger_seq bigint;
+    v_existing_detail jsonb;
     v_public_id uuid;
-    v_new_receipt jsonb;
+    v_detail jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -537,9 +652,9 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1)
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1, 0526 §7.2)
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -554,53 +669,52 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     v_attempt_id := pg_catalog.uuidv7();
+    v_public_id := pg_catalog.uuidv7();
+    v_detail := pg_catalog.jsonb_build_object(
+        'receipt_digest', v_receipt_digest,
+        'entity', '{entity_name}'
+    );
+
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256,
-        pg_catalog.jsonb_build_object('attempt_id', v_attempt_id)
+        v_today, v_request_sha256, v_attempt_id, v_public_id, 0, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'attempt_id')::uuid IS DISTINCT FROM v_attempt_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     INSERT INTO {schema}.{entity_name} (
         {insert_cols}
     ) VALUES (
         {insert_vals}
-    )
-    RETURNING public_id INTO v_public_id;
-
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        '{entity_name}_id', v_public_id,
-        'public_id', v_public_id,
-        'receipt_digest', v_receipt_digest,
-        'replayed', false
     );
-
-    UPDATE runtime.command_idempotency
-       SET receipt_json = v_new_receipt
-     WHERE tenant_id = v_tenant_id
-       AND app_instance_id = v_app_instance_id
-       AND aggregate_key = v_aggregate_key
-       AND idempotency_key = p_idempotency_key
-       AND bucket_day = v_today;
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -611,7 +725,12 @@ BEGIN
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
-    RETURN v_new_receipt;
+    RETURN ROW(
+        v_public_id,
+        0::bigint,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
