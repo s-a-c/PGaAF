@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Local CI workflow mirroring `.github/workflows/ci.yml` (A1-A8, GUI Slint, Archify, Optional Seams).
+# Runs lanes sequentially to prevent `target/` lock and Archify `extract/source-changed` contention.
+
+usage() {
+    cat <<'EOF'
+Usage: scripts/local-ci.sh [OPTIONS]
+
+Lanes (default: static, archify, gui-slint, pg19):
+  static      Clippy (-D warnings), lib/bin unit tests, Forma drift check (3 apps + 3 dist dirs),
+              static_dag_and_purity, and headless cargo-deny check.
+  archify     Blocking Archify Rust structural/boundary gate (--fail-on warning).
+  gui-slint   Isolated Slint clippy, headless Slint tests, and full 19-crate cargo-deny check.
+  pg19        Two-node PG 19 conformance suites (tier1, tier2, waves 1-5) with --test-threads=1.
+  seams       Opt-in S-1014 optional adapter seams (Gate 4 & Gate 5) on PG 19 port 55434.
+
+Options:
+  --fast                 Run static + archify lanes only (no Slint, no Docker/PG 19).
+  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams).
+  --with-seams           Append the opt-in seams lane to the default lanes.
+  --manage-docker        Force docker compose up/down for PG 19 lanes even if ports are open.
+  -h, --help             Show this help message.
+EOF
+}
+
+REPO_ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null || (cd "$(dirname "$0")/.." && pwd))"
+cd "$REPO_ROOT"
+
+if [ -d "$HOME/.cargo/bin" ] && [[ ":$PATH:" != *":$HOME/.cargo/bin:"* ]]; then
+    export PATH="$HOME/.cargo/bin:$PATH"
+fi
+
+# Default PG 19 harness environment matching `.github/workflows/ci.yml`
+export PGAAF_PG19_IMAGE="${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}"
+export PGAAF_PG19_SEAMS_IMAGE="${PGAAF_PG19_SEAMS_IMAGE:-pgaaf/postgres19-seams:19.0-wave1}"
+export PGAAF_PRIMARY_DSN="${PGAAF_PRIMARY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55432/postgres}"
+export PGAAF_STANDBY_DSN="${PGAAF_STANDBY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55433/postgres}"
+export PGAAF_SEAMS_DSN="${PGAAF_SEAMS_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55434/postgres}"
+export PGAAF_GATEWAY_PASSWORD="${PGAAF_GATEWAY_PASSWORD:-pgaaf_gateway_ci_pw}"
+export PGAAF_WORKER_PASSWORD="${PGAAF_WORKER_PASSWORD:-pgaaf_worker_ci_pw}"
+export PGAAF_OPERATOR_PASSWORD="${PGAAF_OPERATOR_PASSWORD:-pgaaf_operator_ci_pw}"
+
+OUT_DIR="$REPO_ROOT/target/local-ci"
+mkdir -p "$OUT_DIR"
+
+SELECTED_LANES=()
+WITH_SEAMS=0
+MANAGE_DOCKER=0
+STARTED_PG19_COMPOSE=0
+STARTED_SEAMS_COMPOSE=0
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --fast)
+            SELECTED_LANES=("static" "archify")
+            shift
+            ;;
+        --lane)
+            if [ "$#" -lt 2 ]; then
+                echo "error: --lane requires an argument" >&2
+                exit 2
+            fi
+            SELECTED_LANES+=("$2")
+            shift 2
+            ;;
+        --with-seams)
+            WITH_SEAMS=1
+            shift
+            ;;
+        --manage-docker)
+            MANAGE_DOCKER=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option '$1'" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [ "${#SELECTED_LANES[@]}" -eq 0 ]; then
+    SELECTED_LANES=("static" "archify" "gui-slint" "pg19")
+    if [ "$WITH_SEAMS" -eq 1 ]; then
+        SELECTED_LANES+=("seams")
+    fi
+elif [ "$WITH_SEAMS" -eq 1 ]; then
+    SELECTED_LANES+=("seams")
+fi
+
+cleanup_docker() {
+    if [ "$STARTED_PG19_COMPOSE" -eq 1 ]; then
+        echo "[local-ci] Tearing down PG 19 primary/standby harness started by this run..."
+        docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
+    fi
+    if [ "$STARTED_SEAMS_COMPOSE" -eq 1 ]; then
+        echo "[local-ci] Tearing down PG 19 optional seams container started by this run..."
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v >/dev/null 2>&1 || true
+    fi
+}
+trap cleanup_docker EXIT
+
+port_open() {
+    local host="$1"
+    local port="$2"
+    if command -v pg_isready >/dev/null 2>&1; then
+        pg_isready -h "$host" -p "$port" -U postgres >/dev/null 2>&1
+    else
+        (exec 3<>"/dev/tcp/$host/$port") >/dev/null 2>&1
+    fi
+}
+
+discover_archify_bin() {
+    if [ -n "${ARCHIFY_BIN:-}" ] && [ -f "${ARCHIFY_BIN}" ]; then
+        printf '%s\n' "$ARCHIFY_BIN"
+        return 0
+    fi
+    local candidate
+    for candidate in \
+        "$HOME/.gemini/config/skills/archify/bin/archify.mjs" \
+        "$HOME/.config/agents/skills/archify/bin/archify.mjs"; do
+        if [ -f "$candidate" ]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
+run_static_lane() {
+    echo ">>> [static] cargo clippy --all-targets -- -D warnings"
+    cargo clippy --all-targets -- -D warnings
+
+    echo ">>> [static] cargo test --lib --bins"
+    cargo test --lib --bins
+
+    echo ">>> [static] forma check --drift (ledgerdesk, atelier, b3zl + 3 active dist dirs)"
+    cargo run -p pgaaf-forma --bin forma -- check --drift \
+        --manifest forma/ledgerdesk/forma.toml \
+        --out forma/dist \
+        --rust-out crates/decisions/ledgerdesk/src/generated/mod.rs \
+        --sql-bundle-out sql/kernel/03_ledgerdesk_reference.sql
+    cargo run -p pgaaf-forma --bin forma -- check --drift \
+        --manifest forma/atelier/forma.toml \
+        --out forma/dist \
+        --rust-out crates/decisions/atelier/src/generated/mod.rs \
+        --sql-bundle-out sql/kernel/04_atelier_app.sql
+    cargo run -p pgaaf-forma --bin forma -- check --drift \
+        --manifest forma/b3zl/forma.toml \
+        --out forma/dist \
+        --rust-out crates/decisions/b3zl/src/generated/mod.rs \
+        --sql-bundle-out sql/kernel/05_b3zl_app.sql
+
+    local dist_count
+    dist_count="$(find forma/dist -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
+    if [ "$dist_count" -ne 3 ]; then
+        echo "error: expected exactly 3 active forma/dist hash directories, found $dist_count" >&2
+        return 1
+    fi
+
+    echo ">>> [static] cargo test --package pgaaf-conformance --test static_dag_and_purity"
+    cargo test --package pgaaf-conformance --test static_dag_and_purity
+
+    echo ">>> [static] cargo deny --exclude pgaaf-surface-desktop-slint check"
+    cargo deny --exclude pgaaf-surface-desktop-slint check
+}
+
+run_archify_lane() {
+    local archify_bin
+    if ! archify_bin="$(discover_archify_bin)"; then
+        echo "error: Archify CLI not found; set ARCHIFY_BIN=/path/to/archify.mjs" >&2
+        return 1
+    fi
+    local archify_out="$OUT_DIR/archify-out"
+    local archify_json="$OUT_DIR/archify-result.json"
+    mkdir -p "$archify_out"
+
+    echo ">>> [archify] node $archify_bin code-analysis check --fail-on warning"
+    local rc=0
+    node "$archify_bin" code-analysis check . \
+        --language rust \
+        --config archify.config.json \
+        --baseline analysis-baseline.json \
+        --fail-on warning \
+        --out "$archify_out" \
+        --json > "$archify_json" || rc=$?
+
+    node -e '
+        const fs = require("fs");
+        const d = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+        const c = d.counts || {};
+        console.log(
+            `[archify] status=${d.status} findings=${c.findings} errors=${c.error} warnings=${c.warning} accepted=${c.accepted}`
+        );
+        const failing = (d.gate && d.gate.failing) || [];
+        for (const f of failing) {
+            console.error(`  FAIL ${f.id} (${f.code}): ${f.where} — ${f.message}`);
+        }
+    ' "$archify_json"
+
+    return "$rc"
+}
+
+run_gui_slint_lane() {
+    echo ">>> [gui-slint] cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings"
+    cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings
+
+    echo ">>> [gui-slint] cargo test --package pgaaf-surface-desktop-slint"
+    cargo test --package pgaaf-surface-desktop-slint
+
+    echo ">>> [gui-slint] cargo deny check (full 19-crate workspace)"
+    cargo deny check
+}
+
+run_pg19_lane() {
+    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55432 && port_open 127.0.0.1 55433; then
+        echo ">>> [pg19] Reusing healthy PG 19 primary (55432) and standby (55433)"
+    else
+        echo ">>> [pg19] Starting two-node PG 19 harness via Docker Compose"
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+        STARTED_PG19_COMPOSE=1
+    fi
+
+    local suite
+    for suite in \
+        tier1_axioms \
+        tier2_distributed \
+        wave1_surfaces \
+        wave2_surfaces \
+        wave3_surfaces \
+        wave4_consumer_apps \
+        wave5_interactive_atelier; do
+        echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
+        cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
+    done
+}
+
+run_seams_lane() {
+    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55434; then
+        echo ">>> [seams] Reusing healthy PG 19 optional seams container (55434)"
+    else
+        echo ">>> [seams] Starting PG 19 optional seams container via Docker Compose"
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
+        STARTED_SEAMS_COMPOSE=1
+    fi
+
+    echo ">>> [seams] cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1"
+    cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1
+}
+
+LANE_NAMES=()
+LANE_STATUS=()
+LANE_SECS=()
+OVERALL_RC=0
+TOTAL_START="$(date +%s)"
+
+for lane in "${SELECTED_LANES[@]}"; do
+    start_ts="$(date +%s)"
+    rc=0
+    case "$lane" in
+        static)    run_static_lane    || rc=$? ;;
+        archify)   run_archify_lane   || rc=$? ;;
+        gui-slint) run_gui_slint_lane || rc=$? ;;
+        pg19)      run_pg19_lane      || rc=$? ;;
+        seams)     run_seams_lane     || rc=$? ;;
+        *)
+            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams)" >&2
+            exit 2
+            ;;
+    esac
+    end_ts="$(date +%s)"
+    elapsed="$((end_ts - start_ts))"
+    LANE_NAMES+=("$lane")
+    LANE_SECS+=("$elapsed")
+    if [ "$rc" -eq 0 ]; then
+        LANE_STATUS+=("PASS")
+    else
+        LANE_STATUS+=("FAIL($rc)")
+        OVERALL_RC=1
+    fi
+done
+
+TOTAL_ELAPSED="$(( $(date +%s) - TOTAL_START ))"
+
+echo ""
+echo "================ LOCAL CI SUMMARY ================"
+printf "%-12s | %-10s | %s\n" "LANE" "STATUS" "DURATION"
+printf "%-12s-+-%-10s-+-%s\n" "------------" "----------" "--------"
+idx=0
+while [ "$idx" -lt "${#LANE_NAMES[@]}" ]; do
+    printf "%-12s | %-10s | %ss\n" "${LANE_NAMES[$idx]}" "${LANE_STATUS[$idx]}" "${LANE_SECS[$idx]}"
+    idx="$((idx + 1))"
+done
+printf "%-12s-+-%-10s-+-%s\n" "------------" "----------" "--------"
+if [ "$OVERALL_RC" -eq 0 ]; then
+    printf "%-12s | %-10s | %ss\n" "TOTAL" "PASS" "$TOTAL_ELAPSED"
+else
+    printf "%-12s | %-10s | %ss\n" "TOTAL" "FAIL" "$TOTAL_ELAPSED"
+fi
+echo "=================================================="
+
+exit "$OVERALL_RC"
