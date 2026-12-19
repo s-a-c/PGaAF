@@ -1,6 +1,6 @@
 use pgaaf_foundation::{
     AppInstanceId, AuthContext, CausalToken, DiscoveredOperation, PrincipalId, SurfaceError,
-    TenantId, parse_causal_token_header, parse_operation_args_with_options,
+    TenantId, TypeCatalog, parse_causal_token_header,
 };
 use serde_json::{Map, Value, json};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -167,35 +167,40 @@ pub(crate) fn iso_utc_now() -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
-pub(crate) fn operation_to_mcp_tool(op: &DiscoveredOperation) -> Value {
+pub(crate) fn operation_to_mcp_tool(op: &DiscoveredOperation, catalog: &TypeCatalog) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
-    for spec in parse_operation_args_with_options(&op.args, false) {
-        let base_type = spec
-            .sql_type
-            .split_once('(')
-            .map(|(b, _)| b.trim())
-            .unwrap_or(spec.sql_type.as_str());
-        let ty = match base_type {
-            "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => "integer",
-            "numeric" | "real" | "double precision" | "float4" | "float8" => "number",
-            "boolean" | "bool" => "boolean",
-            _ => "string",
+    for spec in &op.arg_specs {
+        let schema = if let Some(elem) = spec.type_ref.trim().strip_suffix("[]") {
+            if catalog.contains(elem) {
+                json!({ "type": "array", "items": { "$ref": format!("#/$defs/{elem}") } })
+            } else {
+                catalog.to_json_schema(&spec.type_ref)
+            }
+        } else if catalog.contains(&spec.type_ref) {
+            json!({ "$ref": format!("#/$defs/{}", spec.type_ref.trim()) })
+        } else {
+            catalog.to_json_schema(&spec.type_ref)
         };
-        properties.insert(spec.name.clone(), json!({ "type": ty }));
-        if spec.name != "idempotency_key" {
-            required.push(Value::String(spec.name));
+        properties.insert(spec.name.clone(), schema);
+        if spec.name != "idempotency_key" && spec.required {
+            required.push(Value::String(spec.name.clone()));
         }
+    }
+
+    let mut input_schema = Map::new();
+    input_schema.insert("type".into(), json!("object"));
+    input_schema.insert("properties".into(), Value::Object(properties));
+    input_schema.insert("required".into(), Value::Array(required));
+    let defs = catalog.defs_for_operations(std::slice::from_ref(op));
+    if !defs.is_empty() {
+        input_schema.insert("$defs".into(), Value::Object(defs));
     }
 
     let mut tool = json!({
         "name": op.contract_id,
         "description": op.summary,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required
-        },
+        "inputSchema": Value::Object(input_schema),
         "annotations": {
             "readOnlyHint": op.read_only,
             "idempotentHint": op.idempotent

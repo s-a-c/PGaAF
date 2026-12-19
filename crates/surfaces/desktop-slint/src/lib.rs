@@ -19,7 +19,7 @@ pub use client::{
 pub use slint_generated::{GenericRowView, LedgerDeskWindow, WorkItemView};
 
 use pgaaf_foundation::{
-    CausalToken, DiscoveryEnvelope, SurfaceEnvelope, format_causal_token_header,
+    CausalToken, DiscoveryEnvelope, SurfaceEnvelope, TypeCatalog, format_causal_token_header,
     json_to_generic_table, sse_payload_matches_schema,
 };
 use serde_json::Value;
@@ -81,6 +81,7 @@ impl Default for DesktopState {
                 surface: "desktop-slint".into(),
                 policy_epoch: 0,
                 operations: Vec::new(),
+                type_catalog: TypeCatalog::default(),
                 error_catalog: Vec::new(),
             },
             discovered_commands: Vec::new(),
@@ -421,6 +422,7 @@ mod tests {
                 primitive: "query".to_string(),
                 summary: "List work items".to_string(),
                 args: String::new(),
+                arg_specs: vec![],
                 returns: "jsonb".to_string(),
                 idempotent: false,
                 read_only: true,
@@ -429,6 +431,7 @@ mod tests {
                 is_task: false,
                 mcp_tier: "core".to_string(),
             }],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         });
 
@@ -522,6 +525,7 @@ mod tests {
             primitive: primitive.to_string(),
             summary: format!("{primitive} {schema}.{proc}"),
             args: String::new(),
+            arg_specs: vec![],
             returns: "jsonb".to_string(),
             idempotent: primitive == "command",
             read_only: primitive == "query",
@@ -547,6 +551,7 @@ mod tests {
                 sample_op("desk", "list_work_items", "query"),
                 sample_op("catalog", "list_items", "query"),
             ],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         };
         state.apply_discovery(&read_only_env);
@@ -577,6 +582,7 @@ mod tests {
                 sample_op("catalog", "list_items", "query"),
                 sample_op("catalog", "create_item", "command"),
             ],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         };
         state.apply_discovery(&writable_env);

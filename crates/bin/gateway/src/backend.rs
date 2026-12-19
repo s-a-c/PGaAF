@@ -2,6 +2,7 @@ use crate::registry::{DomainRegistry, preview_atelier_revision_forma, roles_allo
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
     AppInstanceId, DecisionContext, IdempotencyKey, PrincipalId, TenantId, Uuid,
+    validate_jsonb_payload,
 };
 use pgaaf_foundation::{
     AuthContext, CommandRequest, CommandResponse, DiscoveryEnvelope, ErrorCatalogEntry,
@@ -10,8 +11,9 @@ use pgaaf_foundation::{
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
-    CausalReadRouter, PolicyEpochCoordinator, current_commit_token, current_observed_token,
-    format_application_name,
+    CausalReadRouter, PolicyEpochCoordinator, RetrySafety, TypeCacheCallError,
+    current_commit_token, current_observed_token, execute_with_type_cache_retry,
+    execute_with_type_cache_retry_on, format_application_name,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -190,44 +192,50 @@ impl PgGatewayBackend {
     /// contract fails closed with `403 Forbidden`.
     #[allow(clippy::result_large_err)]
     async fn verify_contract_roles(
-        &self,
         tx: &tokio_postgres::Transaction<'_>,
         auth: &AuthContext,
         contract_id: &str,
         primitive_kind: &str,
         cid: &str,
-    ) -> Result<(), SurfaceError> {
+    ) -> Result<(), TypeCacheCallError<SurfaceError>> {
         let row = tx
             .query_opt(
-                "SELECT required_roles \
+                "SELECT required_roles::text[] \
                  FROM runtime.contract_metadata \
                  WHERE contract_id = $1 \
                    AND primitive_kind = $2::text::runtime.primitive_kind",
                 &[&contract_id, &primitive_kind],
             )
             .await
-            .map_err(|e| self.map_pg_err(&e, cid))?;
+            .map_err(TypeCacheCallError::Pg)?;
 
         let Some(row) = row else {
-            return Err(SurfaceError::forbidden(
+            return Err(TypeCacheCallError::Other(SurfaceError::forbidden(
                 format!(
                     "Caller lacks required role for {primitive_kind} contract '{contract_id}'"
                 ),
                 cid,
-            ));
+            )));
         };
 
-        let required_roles: Vec<String> = row.get(0);
+        let required_roles: Vec<String> = row.try_get(0).map_err(TypeCacheCallError::Pg)?;
         if !roles_allow(&required_roles, &auth.roles) {
-            return Err(SurfaceError::forbidden(
+            return Err(TypeCacheCallError::Other(SurfaceError::forbidden(
                 format!(
                     "Caller lacks required role for {primitive_kind} contract '{contract_id}'"
                 ),
                 cid,
-            ));
+            )));
         }
 
         Ok(())
+    }
+
+    fn unwrap_call_err(&self, err: TypeCacheCallError<SurfaceError>, cid: &str) -> SurfaceError {
+        match err {
+            TypeCacheCallError::Pg(e) => self.map_pg_err(&e, cid),
+            TypeCacheCallError::Other(s) => s,
+        }
     }
 
     fn build_decision_ctx(
@@ -330,28 +338,43 @@ impl SurfaceBackend for PgGatewayBackend {
         tier: &str,
     ) -> Result<DiscoveryEnvelope, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        let mut client = self.router.primary().await.map_err(|_| {
-            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
-        })?;
-        let tx = client
-            .build_transaction()
-            .read_only(true)
-            .start()
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, &cid)
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-
-        let raw: Value = tx
-            .query_one(
-                "SELECT runtime.discover_surface($1, $2, $3)",
-                &[&surface, &major_version, &tier],
-            )
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?
-            .get(0);
-        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+        let auth_owned = auth.clone();
+        let surface_owned = surface.to_string();
+        let tier_owned = tier.to_string();
+        let raw = execute_with_type_cache_retry(
+            self.router.primary_pool(),
+            RetrySafety::ReadOnlyOrIdempotent,
+            |_| SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid)),
+            |client| {
+                let cid = cid.clone();
+                let auth_owned = auth_owned.clone();
+                let surface_owned = surface_owned.clone();
+                let tier_owned = tier_owned.clone();
+                Box::pin(async move {
+                    let tx = client
+                        .build_transaction()
+                        .read_only(true)
+                        .start()
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
+                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
+                    let row = tx
+                        .query_one(
+                            "SELECT runtime.discover_surface($1, $2, $3)",
+                            &[&surface_owned, &major_version, &tier_owned],
+                        )
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
+                    let val: Value = row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                    tx.commit().await.map_err(TypeCacheCallError::Pg)?;
+                    Ok(val)
+                })
+            },
+        )
+        .await
+        .map_err(|e| self.unwrap_call_err(e, &cid))?;
 
         serde_json::from_value(raw).map_err(|_| {
             SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
@@ -364,38 +387,66 @@ impl SurfaceBackend for PgGatewayBackend {
         req: CommandRequest,
     ) -> Result<CommandResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        let Some(module) = self.registry.find_command(&req.contract_id) else {
+        let Some(module) = self.registry.find_command(&req.contract_id).cloned() else {
             return Err(SurfaceError::not_found(
                 format!("Unknown command contract '{}'", req.contract_id),
                 &cid,
             ));
         };
 
+        if let Err(err) = validate_jsonb_payload(&req.payload) {
+            let mut problem = resolve_sqlstate(&self.error_catalog, "P0013", &cid);
+            problem.detail = err.to_string();
+            return Err(SurfaceError::from_problem(problem));
+        }
+
         let decision_ctx = Self::build_decision_ctx(auth, &req.idempotency_key, &req.payload);
+        let auth_owned = auth.clone();
+        let error_catalog = Arc::clone(&self.error_catalog);
 
-        let mut client = self.router.primary().await.map_err(|_| {
-            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
-        })?;
-        let tx = client
-            .transaction()
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, &cid)
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
+        let (receipt, causal_token) = execute_with_type_cache_retry(
+            self.router.primary_pool(),
+            RetrySafety::ReadOnlyOrIdempotent,
+            |_| SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid)),
+            |client| {
+                let cid = cid.clone();
+                let module = module.clone();
+                let auth_owned = auth_owned.clone();
+                let req = req.clone();
+                let decision_ctx = decision_ctx.clone();
+                let error_catalog = Arc::clone(&error_catalog);
+                Box::pin(async move {
+                    let tx = client
+                        .transaction()
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
+                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
 
-        self.verify_contract_roles(&tx, auth, &req.contract_id, "command", &cid)
-            .await?;
+                    Self::verify_contract_roles(&tx, &auth_owned, &req.contract_id, "command", &cid)
+                        .await?;
 
-        let receipt = module
-            .execute_command(&tx, auth, &req, &decision_ctx, &self.error_catalog, &cid)
-            .await?;
+                    let receipt = module
+                        .execute_command(&tx, &auth_owned, &req, &decision_ctx, &error_catalog, &cid)
+                        .await?;
 
-        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+                    tx.commit().await.map_err(TypeCacheCallError::Pg)?;
 
-        let causal_token = current_commit_token(&client).await.map_err(|_| {
-            SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
-        })?;
+                    let causal_token = current_commit_token(client).await.map_err(|_| {
+                        TypeCacheCallError::Other(SurfaceError::from_problem(resolve_sqlstate(
+                            &error_catalog,
+                            "XX000",
+                            &cid,
+                        )))
+                    })?;
+                    Ok((receipt, causal_token))
+                })
+            },
+        )
+        .await
+        .map_err(|e| self.unwrap_call_err(e, &cid))?;
+
         let replayed = receipt
             .get("replayed")
             .and_then(Value::as_bool)
@@ -415,7 +466,7 @@ impl SurfaceBackend for PgGatewayBackend {
         req: QueryRequest,
     ) -> Result<QueryResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
-        let Some(module) = self.registry.find_query(&req.contract_id) else {
+        let Some(module) = self.registry.find_query(&req.contract_id).cloned() else {
             return Err(SurfaceError::not_found(
                 format!("Unknown query contract '{}'", req.contract_id),
                 &cid,
@@ -430,24 +481,43 @@ impl SurfaceBackend for PgGatewayBackend {
                 SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
             })?;
 
-        let tx = client
-            .build_transaction()
-            .read_only(true)
-            .start()
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, &cid)
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
+        let auth_owned = auth.clone();
+        let error_catalog = Arc::clone(&self.error_catalog);
+        let payload = execute_with_type_cache_retry_on(
+            &mut client,
+            RetrySafety::ReadOnlyOrIdempotent,
+            |client| {
+                let cid = cid.clone();
+                let module = module.clone();
+                let auth_owned = auth_owned.clone();
+                let req = req.clone();
+                let error_catalog = Arc::clone(&error_catalog);
+                Box::pin(async move {
+                    let tx = client
+                        .build_transaction()
+                        .read_only(true)
+                        .start()
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
+                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                        .await
+                        .map_err(TypeCacheCallError::Pg)?;
 
-        self.verify_contract_roles(&tx, auth, &req.contract_id, "query", &cid)
-            .await?;
+                    Self::verify_contract_roles(&tx, &auth_owned, &req.contract_id, "query", &cid)
+                        .await?;
 
-        let payload = module
-            .execute_query(&tx, auth, &req, &self.error_catalog, &cid)
-            .await?;
+                    let payload = module
+                        .execute_query(&tx, &auth_owned, &req, &error_catalog, &cid)
+                        .await?;
 
-        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
+                    tx.commit().await.map_err(TypeCacheCallError::Pg)?;
+                    Ok(payload)
+                })
+            },
+        )
+        .await
+        .map_err(|e| self.unwrap_call_err(e, &cid))?;
+
         let observed = current_observed_token(&client).await.ok();
 
         Ok(QueryResponse {
@@ -479,7 +549,7 @@ impl SurfaceBackend for PgGatewayBackend {
                 .map_err(|e| self.map_pg_err(&e, &cid))?;
             let rows = tx
                 .query(
-                    "SELECT contract_id, required_roles \
+                    "SELECT contract_id, required_roles::text[] \
                      FROM runtime.contract_metadata \
                      WHERE primitive_kind = 'event'",
                     &[],
@@ -535,8 +605,9 @@ impl SurfaceBackend for PgGatewayBackend {
         Self::set_pooled_ctx(&tx, auth, &cid)
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
-        self.verify_contract_roles(&tx, auth, canonical_id, "event", &cid)
-            .await?;
+        Self::verify_contract_roles(&tx, auth, canonical_id, "event", &cid)
+            .await
+            .map_err(|e| self.unwrap_call_err(e, &cid))?;
         tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
 
         let allowed_contracts = HashSet::from([canonical_id.to_string()]);
@@ -575,8 +646,9 @@ impl SurfaceBackend for PgGatewayBackend {
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
 
-        self.verify_contract_roles(&tx, auth, "atelier.list_projects", "query", &cid)
-            .await?;
+        Self::verify_contract_roles(&tx, auth, "atelier.list_projects", "query", &cid)
+            .await
+            .map_err(|e| self.unwrap_call_err(e, &cid))?;
 
         tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
         drop(client);

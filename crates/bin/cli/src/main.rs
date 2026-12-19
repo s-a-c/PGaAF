@@ -1139,7 +1139,7 @@ mod tests {
     #[test]
     fn dynamic_cli_parses_nested_schema_proc_input_stdin_and_auth_config() {
         let env = DiscoveryEnvelope {
-            schema_version: "3.0".into(),
+            schema_version: "3.3".into(),
             surface: "cli".into(),
             policy_epoch: 1,
             operations: vec![pgaaf_foundation::DiscoveredOperation {
@@ -1149,7 +1149,24 @@ mod tests {
                 primitive: "command".into(),
                 summary: "Create a work item".into(),
                 args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
-                returns: "jsonb".into(),
+                arg_specs: vec![
+                    pgaaf_foundation::OperationArgSpec {
+                        name: "idempotency_key".into(),
+                        type_ref: "text".into(),
+                        required: true,
+                    },
+                    pgaaf_foundation::OperationArgSpec {
+                        name: "title".into(),
+                        type_ref: "text".into(),
+                        required: true,
+                    },
+                    pgaaf_foundation::OperationArgSpec {
+                        name: "priority".into(),
+                        type_ref: "smallint".into(),
+                        required: false,
+                    },
+                ],
+                returns: "runtime.strict_command_receipt_v1".into(),
                 idempotent: true,
                 read_only: false,
                 is_resource: false,
@@ -1157,6 +1174,7 @@ mod tests {
                 is_task: true,
                 mcp_tier: "core".into(),
             }],
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
             error_catalog: vec![],
         };
 

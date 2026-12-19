@@ -1,30 +1,29 @@
+mod b3zl;
+
+pub use b3zl::B3zlDomainModule;
+
 use async_trait::async_trait;
-use pgaaf_core_axioms::{DecisionContext, PureDecide, Uuid};
+use pgaaf_core_axioms::{
+    CommandReceiptV1, DecisionContext, PgDomainValue, PgEnumLabel, PgTstzRange, PureDecide,
+    Sha256Digest, Uuid,
+};
 use pgaaf_decision_atelier::generated::{
     CreateProjectCommand, FORMA_IR_SHA256 as ATELIER_IR_SHA256,
-    FORMA_SCHEMA_NAME as ATELIER_SCHEMA_NAME, ModelProjectSlice, PublishReleaseCommand,
-    RegisterRevisionCommand, UpdateProjectStatusCommand,
+    FORMA_SCHEMA_NAME as ATELIER_SCHEMA_NAME, ModelProjectSlice, ProjectSlug, ProjectStatus,
+    PublishReleaseCommand, RegisterRevisionCommand, ReleaseChannel, UpdateProjectStatusCommand,
 };
 use pgaaf_decision_atelier::{
     AtelierError, CreateProject, CreateProjectSlice, PublishRelease, PublishReleaseSlice,
     RegisterRevision, RegisterRevisionSlice, UpdateProjectStatus,
 };
-use pgaaf_decision_b3zl::generated::{
-    BeadSlice, CreateBeadCommand, FORMA_IR_SHA256 as B3ZL_IR_SHA256,
-    FORMA_SCHEMA_NAME as B3ZL_SCHEMA_NAME, LinkBeadsCommand, ScheduleWarpCommand,
-    TransitionBeadCommand,
-};
-use pgaaf_decision_b3zl::{
-    B3zlError, CreateBead, CreateBeadSlice, LinkBeads, LinkBeadsSlice, ScheduleWarp,
-    ScheduleWarpSlice, TransitionBead,
-};
 use pgaaf_decision_ledgerdesk::generated::{
-    AssignWorkItemCommand, CreateWorkItemCommand, FORMA_IR_SHA256 as DESK_IR_SHA256,
-    FORMA_SCHEMA_NAME as DESK_SCHEMA_NAME, ReserveSlotCommand, WorkItemSlice,
+    AssignWorkItemCommand, AssigneeName, CreateWorkItemCommand, FORMA_IR_SHA256 as DESK_IR_SHA256,
+    FORMA_SCHEMA_NAME as DESK_SCHEMA_NAME, ReserveSlotCommand, UnassignWorkItemCommand,
+    WorkItemSlice, WorkItemStatus, WorkPriority, WorkTitle,
 };
 use pgaaf_decision_ledgerdesk::{
     AssignWorkItem, CreateWorkItem, CreateWorkItemSlice, LedgerDeskError, ReserveSlot,
-    ReserveSlotSlice,
+    ReserveSlotSlice, UnassignWorkItem,
 };
 use pgaaf_forma::{FormaIR, FormaPackage};
 use pgaaf_foundation::{
@@ -32,8 +31,9 @@ use pgaaf_foundation::{
     resolve_sqlstate,
 };
 use pgaaf_strata::tokio_postgres;
+use pgaaf_strata::{PgDomainWire, PgEnumWire, PgWire, TypeCacheCallError};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::sync::Arc;
 
 /// Deep-module gateway seam encapsulating a compiled consumer application's
@@ -55,7 +55,7 @@ pub trait DomainModule: Send + Sync {
         decision_ctx: &DecisionContext,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError>;
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>>;
 
     async fn execute_query(
         &self,
@@ -64,7 +64,7 @@ pub trait DomainModule: Send + Sync {
         req: &QueryRequest,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError>;
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>>;
 }
 
 /// Pluggable registry of compiled `DomainModule` adapters hosted by `PgGatewayBackend`.
@@ -131,22 +131,42 @@ impl DomainRegistry {
     }
 }
 
-fn map_pg_err(
-    error_catalog: &[ErrorCatalogEntry],
-    err: &tokio_postgres::Error,
-    cid: &str,
-) -> SurfaceError {
-    let sqlstate = err.code().map(|c| c.code()).unwrap_or("XX000");
+fn map_sqlstate(error_catalog: &[ErrorCatalogEntry], sqlstate: &str, cid: &str) -> SurfaceError {
     SurfaceError::from_problem(resolve_sqlstate(error_catalog, sqlstate, cid))
 }
 
-fn map_sqlstate(error_catalog: &[ErrorCatalogEntry], sqlstate: &str, cid: &str) -> SurfaceError {
-    SurfaceError::from_problem(resolve_sqlstate(error_catalog, sqlstate, cid))
+fn receipt_to_json(receipt: CommandReceiptV1) -> Value {
+    let mut map = Map::new();
+    map.insert("public_id".to_string(), json!(receipt.public_id));
+    map.insert("ledger_seq".to_string(), json!(receipt.ledger_seq));
+    map.insert("replayed".to_string(), json!(receipt.replayed));
+    if let Some(digest) = receipt.detail.get("receipt_digest").cloned() {
+        map.insert("receipt_digest".to_string(), digest);
+    }
+    if let Some(entity) = receipt.detail.get("entity").and_then(Value::as_str) {
+        map.insert(format!("{entity}_id"), json!(receipt.public_id));
+        if entity == "resource_reservation" {
+            map.insert("reservation_id".to_string(), json!(receipt.public_id));
+        }
+    }
+    map.insert("detail".to_string(), receipt.detail);
+    Value::Object(map)
 }
 
 // ---------------------------------------------------------------------------
 // 1. LedgerDesk DomainModule (`desk`)
 // ---------------------------------------------------------------------------
+
+fn default_work_priority() -> WorkPriority {
+    WorkPriority::try_from(2).expect("default priority 2 is valid")
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CreateWorkItemPayload {
+    title: WorkTitle,
+    #[serde(default = "default_work_priority")]
+    priority: WorkPriority,
+}
 
 pub struct LedgerDeskDomainModule;
 
@@ -155,6 +175,7 @@ impl LedgerDeskDomainModule {
     const COMMANDS: &'static [&'static str] = &[
         "desk.create_work_item",
         "desk.assign_work_item",
+        "desk.unassign_work_item",
         "desk.reserve_slot",
     ];
     const QUERIES: &'static [&'static str] = &["desk.list_work_items", "desk.get_work_item"];
@@ -210,87 +231,150 @@ impl DomainModule for LedgerDeskDomainModule {
         decision_ctx: &DecisionContext,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError> {
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>> {
         match req.contract_id.as_str() {
             "desk.create_work_item" => {
-                let cmd: CreateWorkItemCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                let raw: CreateWorkItemPayload = serde_json::from_value(req.payload.clone())
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
+                let cmd = CreateWorkItemCommand {
+                    title: raw.title,
+                    priority: raw.priority,
+                };
                 let slice = CreateWorkItemSlice {
                     proposed_public_id: Uuid::now_v7(),
                     proofs: vec![],
                 };
                 CreateWorkItem::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let title_wire = PgDomainWire(cmd.title);
+                let priority_wire = PgDomainWire(cmd.priority);
+                let row = tx
                     .query_one(
                         "SELECT desk.create_work_item($1, $2, $3)",
-                        &[&req.idempotency_key.0, &cmd.title, &cmd.priority],
+                        &[&req.idempotency_key.0, &title_wire, &priority_wire],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
             "desk.assign_work_item" => {
                 let cmd: AssignWorkItemCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
                 let slice = WorkItemSlice {
                     tenant_id: auth.tenant_id,
                     app_instance_id: auth.app_instance_id,
                     internal_id: 0,
                     public_id: cmd.work_item_id,
-                    title: String::new(),
-                    status: "open".into(),
-                    assignee: String::new(),
+                    title: WorkTitle::try_from("placeholder".to_string()).expect("valid title"),
+                    status: WorkItemStatus::Open,
+                    assignee: None,
                     priority: 0,
                     ledger_seq: cmd.expected_ledger_seq,
                     created_by: auth.principal_id,
                 };
                 AssignWorkItem::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let assignee_wire = PgDomainWire(cmd.assignee);
+                let row = tx
                     .query_one(
                         "SELECT desk.assign_work_item($1, $2, $3, $4)",
                         &[
                             &req.idempotency_key.0,
                             &cmd.work_item_id,
-                            &cmd.assignee,
+                            &assignee_wire,
                             &cmd.expected_ledger_seq,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
+            }
+            "desk.unassign_work_item" => {
+                let cmd: UnassignWorkItemCommand = serde_json::from_value(req.payload.clone())
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
+                let slice = WorkItemSlice {
+                    tenant_id: auth.tenant_id,
+                    app_instance_id: auth.app_instance_id,
+                    internal_id: 0,
+                    public_id: cmd.work_item_id,
+                    title: WorkTitle::try_from("placeholder".to_string()).expect("valid title"),
+                    status: WorkItemStatus::Assigned,
+                    assignee: None,
+                    priority: 0,
+                    ledger_seq: cmd.expected_ledger_seq,
+                    created_by: auth.principal_id,
+                };
+                UnassignWorkItem::decide(&slice, cmd.clone(), decision_ctx)
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let row = tx
+                    .query_one(
+                        "SELECT desk.unassign_work_item($1, $2, $3)",
+                        &[
+                            &req.idempotency_key.0,
+                            &cmd.work_item_id,
+                            &cmd.expected_ledger_seq,
+                        ],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
             "desk.reserve_slot" => {
                 let cmd: ReserveSlotCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
                 let slice = ReserveSlotSlice {
                     proposed_public_id: Uuid::now_v7(),
                     proofs: vec![],
                 };
                 ReserveSlot::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let valid_during_wire = PgWire(cmd.valid_during);
+                let row = tx
                     .query_one(
-                        "SELECT desk.reserve_slot($1, $2, $3::text::tstzrange, $4)",
+                        "SELECT desk.reserve_slot($1, $2, $3, $4)",
                         &[
                             &req.idempotency_key.0,
                             &cmd.resource_id,
-                            &cmd.valid_during,
+                            &valid_during_wire,
                             &cmd.holder,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
-            other => Err(SurfaceError::not_found(
+            other => Err(TypeCacheCallError::Other(SurfaceError::not_found(
                 format!("Unknown command contract '{other}'"),
                 cid,
-            )),
+            ))),
         }
     }
 
@@ -299,9 +383,9 @@ impl DomainModule for LedgerDeskDomainModule {
         tx: &tokio_postgres::Transaction<'_>,
         _auth: &AuthContext,
         req: &QueryRequest,
-        error_catalog: &[ErrorCatalogEntry],
+        _error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError> {
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>> {
         match req.contract_id.as_str() {
             "desk.list_work_items" => {
                 let rows = tx
@@ -311,20 +395,48 @@ impl DomainModule for LedgerDeskDomainModule {
                         &[],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "work_item_id": r.get::<_, Uuid>(0),
-                            "title": r.get::<_, String>(1),
-                            "status": r.get::<_, String>(2),
-                            "assignee": r.get::<_, String>(3),
-                            "priority": r.get::<_, i16>(4),
-                            "ledger_seq": r.get::<_, i64>(5),
-                        })
-                    })
-                    .collect();
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    let mut obj = Map::new();
+                    obj.insert(
+                        "work_item_id".to_string(),
+                        json!(r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "title".to_string(),
+                        json!(
+                            r.try_get::<_, PgDomainWire<WorkTitle>>(1)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_base()
+                        ),
+                    );
+                    obj.insert(
+                        "status".to_string(),
+                        json!(
+                            r.try_get::<_, PgEnumWire<WorkItemStatus>>(2)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_pg_label()
+                        ),
+                    );
+                    if let Some(assignee) = r
+                        .try_get::<_, Option<PgDomainWire<AssigneeName>>>(3)
+                        .map_err(TypeCacheCallError::Pg)?
+                    {
+                        obj.insert("assignee".to_string(), json!(assignee.0.as_base()));
+                    }
+                    obj.insert(
+                        "priority".to_string(),
+                        json!(r.try_get::<_, i16>(4).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "ledger_seq".to_string(),
+                        json!(r.try_get::<_, i64>(5).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    items.push(Value::Object(obj));
+                }
                 Ok(Value::Array(items))
             }
             "desk.get_work_item" => {
@@ -334,10 +446,17 @@ impl DomainModule for LedgerDeskDomainModule {
                     .or_else(|| req.params.get("work_item_id").and_then(Value::as_str))
                     .or_else(|| req.params.get("public_id").and_then(Value::as_str))
                     .ok_or_else(|| {
-                        SurfaceError::bad_request("Missing work_item_id parameter", cid)
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing work_item_id parameter",
+                            cid,
+                        ))
                     })?;
-                let id = Uuid::parse_str(id_str)
-                    .map_err(|_| SurfaceError::bad_request("Invalid work_item_id UUID", cid))?;
+                let id = Uuid::parse_str(id_str).map_err(|_| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        "Invalid work_item_id UUID",
+                        cid,
+                    ))
+                })?;
                 let row = tx
                     .query_opt(
                         "SELECT work_item_id, title, status, assignee, priority, ledger_seq \
@@ -345,26 +464,56 @@ impl DomainModule for LedgerDeskDomainModule {
                         &[&id],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
+                    .map_err(TypeCacheCallError::Pg)?;
                 let Some(r) = row else {
-                    return Err(SurfaceError::not_found(
+                    return Err(TypeCacheCallError::Other(SurfaceError::not_found(
                         format!("Work item {id} not found"),
                         cid,
-                    ));
+                    )));
                 };
-                Ok(json!({
-                    "work_item_id": r.get::<_, Uuid>(0),
-                    "title": r.get::<_, String>(1),
-                    "status": r.get::<_, String>(2),
-                    "assignee": r.get::<_, String>(3),
-                    "priority": r.get::<_, i16>(4),
-                    "ledger_seq": r.get::<_, i64>(5),
-                }))
+                let mut obj = Map::new();
+                obj.insert(
+                    "work_item_id".to_string(),
+                    json!(r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?),
+                );
+                obj.insert(
+                    "title".to_string(),
+                    json!(
+                        r.try_get::<_, PgDomainWire<WorkTitle>>(1)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_base()
+                    ),
+                );
+                obj.insert(
+                    "status".to_string(),
+                    json!(
+                        r.try_get::<_, PgEnumWire<WorkItemStatus>>(2)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_pg_label()
+                    ),
+                );
+                if let Some(assignee) = r
+                    .try_get::<_, Option<PgDomainWire<AssigneeName>>>(3)
+                    .map_err(TypeCacheCallError::Pg)?
+                {
+                    obj.insert("assignee".to_string(), json!(assignee.0.as_base()));
+                }
+                obj.insert(
+                    "priority".to_string(),
+                    json!(r.try_get::<_, i16>(4).map_err(TypeCacheCallError::Pg)?),
+                );
+                obj.insert(
+                    "ledger_seq".to_string(),
+                    json!(r.try_get::<_, i64>(5).map_err(TypeCacheCallError::Pg)?),
+                );
+                Ok(Value::Object(obj))
             }
-            other => Err(SurfaceError::not_found(
+            other => Err(TypeCacheCallError::Other(SurfaceError::not_found(
                 format!("Unknown query contract '{other}'"),
                 cid,
-            )),
+            ))),
         }
     }
 }
@@ -383,16 +532,6 @@ struct RegisterRevisionPayload {
     models_toml: String,
     #[serde(default)]
     forma_ir_sha256: String,
-}
-
-/// Request DTO for `atelier.update_project_status` allowing `latest_ir_sha256` to default to `""`.
-#[derive(Debug, Clone, Deserialize)]
-struct UpdateProjectStatusPayload {
-    model_project_id: Uuid,
-    status: String,
-    #[serde(default)]
-    latest_ir_sha256: String,
-    expected_ledger_seq: i64,
 }
 
 /// Verified in-memory Forma compilation result for `atelier.register_revision` (`0522` q4).
@@ -556,75 +695,87 @@ impl DomainModule for AtelierDomainModule {
         decision_ctx: &DecisionContext,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError> {
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>> {
         match req.contract_id.as_str() {
             "atelier.create_project" => {
                 let cmd: CreateProjectCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
                 let slice = CreateProjectSlice {
                     proposed_public_id: Uuid::now_v7(),
                     proofs: vec![],
                 };
                 CreateProject::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let slug_wire = PgDomainWire(cmd.slug);
+                let row = tx
                     .query_one(
                         "SELECT atelier.create_project($1, $2, $3, $4)",
                         &[
                             &req.idempotency_key.0,
-                            &cmd.slug,
+                            &slug_wire,
                             &cmd.title,
                             &cmd.target_schema,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
             "atelier.update_project_status" => {
-                let raw: UpdateProjectStatusPayload = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
-                let cmd = UpdateProjectStatusCommand {
-                    model_project_id: raw.model_project_id,
-                    status: raw.status,
-                    latest_ir_sha256: raw.latest_ir_sha256,
-                    expected_ledger_seq: raw.expected_ledger_seq,
-                };
+                let cmd: UpdateProjectStatusCommand = serde_json::from_value(req.payload.clone())
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
                 let slice = ModelProjectSlice {
                     tenant_id: auth.tenant_id,
                     app_instance_id: auth.app_instance_id,
                     internal_id: 0,
                     public_id: cmd.model_project_id,
-                    slug: String::new(),
+                    slug: ProjectSlug::try_from("placeholder".to_string()).expect("valid slug"),
                     title: String::new(),
                     target_schema: String::new(),
-                    status: "draft".into(),
-                    latest_ir_sha256: String::new(),
+                    status: ProjectStatus::Draft,
+                    latest_ir_sha256: None,
                     ledger_seq: cmd.expected_ledger_seq,
                     created_by: auth.principal_id,
                 };
                 UpdateProjectStatus::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let status_wire = PgEnumWire(cmd.status);
+                let row = tx
                     .query_one(
-                        "SELECT atelier.update_project_status($1, $2, $3, $4, $5)",
+                        "SELECT atelier.update_project_status($1, $2, $3, $4)",
                         &[
                             &req.idempotency_key.0,
                             &cmd.model_project_id,
-                            &cmd.status,
-                            &cmd.latest_ir_sha256,
+                            &status_wire,
                             &cmd.expected_ledger_seq,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
             "atelier.register_revision" => {
                 let raw: RegisterRevisionPayload = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
 
                 // CRITICAL (0522 q4): Verify Forma IR, 3VL lint, and deterministic digest in
                 // memory BEFORE pure Decide and BEFORE any PostgreSQL 19 commit.
@@ -633,23 +784,31 @@ impl DomainModule for AtelierDomainModule {
                     &raw.models_toml,
                     &raw.forma_ir_sha256,
                     cid,
-                )?;
+                )
+                .map_err(TypeCacheCallError::Other)?;
+                let digest = Sha256Digest::from_hex(&verified.forma_ir_sha256).map_err(|e| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        format!("Invalid digest: {e}"),
+                        cid,
+                    ))
+                })?;
 
                 let cmd = RegisterRevisionCommand {
                     project_id: raw.project_id,
                     version_label: raw.version_label,
                     manifest_toml: raw.manifest_toml,
                     models_toml: raw.models_toml,
-                    forma_ir_sha256: verified.forma_ir_sha256.clone(),
+                    forma_ir_sha256: digest,
                 };
                 let slice = RegisterRevisionSlice {
                     proposed_public_id: Uuid::now_v7(),
                     proofs: vec![],
                 };
                 RegisterRevision::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
 
-                let mut receipt: Value = tx
+                let sha_wire = PgWire(cmd.forma_ir_sha256);
+                let row = tx
                     .query_one(
                         "SELECT atelier.register_revision($1, $2, $3, $4, $5, $6)",
                         &[
@@ -658,12 +817,14 @@ impl DomainModule for AtelierDomainModule {
                             &cmd.version_label,
                             &cmd.manifest_toml,
                             &cmd.models_toml,
-                            &cmd.forma_ir_sha256,
+                            &sha_wire,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt_wire: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                let mut receipt = receipt_to_json(receipt_wire.0);
 
                 if let Value::Object(ref mut map) = receipt {
                     map.insert(
@@ -679,33 +840,41 @@ impl DomainModule for AtelierDomainModule {
             }
             "atelier.publish_release" => {
                 let cmd: PublishReleaseCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
                 let slice = PublishReleaseSlice {
                     proposed_public_id: Uuid::now_v7(),
                     proofs: vec![],
                 };
                 PublishRelease::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let active_wire = PgWire(cmd.active_during);
+                let channel_wire = PgEnumWire(cmd.channel);
+                let row = tx
                     .query_one(
-                        "SELECT atelier.publish_release($1, $2, $3, $4::text::tstzrange, $5)",
+                        "SELECT atelier.publish_release($1, $2, $3, $4, $5)",
                         &[
                             &req.idempotency_key.0,
                             &cmd.project_id,
                             &cmd.revision_id,
-                            &cmd.active_during,
-                            &cmd.channel,
+                            &active_wire,
+                            &channel_wire,
                         ],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
             }
-            other => Err(SurfaceError::not_found(
+            other => Err(TypeCacheCallError::Other(SurfaceError::not_found(
                 format!("Unknown command contract '{other}'"),
                 cid,
-            )),
+            ))),
         }
     }
 
@@ -714,9 +883,9 @@ impl DomainModule for AtelierDomainModule {
         tx: &tokio_postgres::Transaction<'_>,
         _auth: &AuthContext,
         req: &QueryRequest,
-        error_catalog: &[ErrorCatalogEntry],
+        _error_catalog: &[ErrorCatalogEntry],
         cid: &str,
-    ) -> Result<Value, SurfaceError> {
+    ) -> Result<Value, TypeCacheCallError<SurfaceError>> {
         match req.contract_id.as_str() {
             "atelier.list_projects" => {
                 let rows = tx
@@ -726,21 +895,52 @@ impl DomainModule for AtelierDomainModule {
                         &[],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "project_id": r.get::<_, Uuid>(0),
-                            "slug": r.get::<_, String>(1),
-                            "title": r.get::<_, String>(2),
-                            "target_schema": r.get::<_, String>(3),
-                            "status": r.get::<_, String>(4),
-                            "latest_ir_sha256": r.get::<_, String>(5),
-                            "ledger_seq": r.get::<_, i64>(6),
-                        })
-                    })
-                    .collect();
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    let mut obj = Map::new();
+                    obj.insert(
+                        "project_id".to_string(),
+                        json!(r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "slug".to_string(),
+                        json!(
+                            r.try_get::<_, PgDomainWire<ProjectSlug>>(1)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_base()
+                        ),
+                    );
+                    obj.insert(
+                        "title".to_string(),
+                        json!(r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "target_schema".to_string(),
+                        json!(r.try_get::<_, String>(3).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "status".to_string(),
+                        json!(
+                            r.try_get::<_, PgEnumWire<ProjectStatus>>(4)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_pg_label()
+                        ),
+                    );
+                    if let Some(sha) = r
+                        .try_get::<_, Option<PgWire<Sha256Digest>>>(5)
+                        .map_err(TypeCacheCallError::Pg)?
+                    {
+                        obj.insert("latest_ir_sha256".to_string(), json!(sha.0.to_hex()));
+                    }
+                    obj.insert(
+                        "ledger_seq".to_string(),
+                        json!(r.try_get::<_, i64>(6).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    items.push(Value::Object(obj));
+                }
                 Ok(Value::Array(items))
             }
             "atelier.get_project" => {
@@ -751,10 +951,17 @@ impl DomainModule for AtelierDomainModule {
                     .or_else(|| req.params.get("model_project_id").and_then(Value::as_str))
                     .or_else(|| req.params.get("public_id").and_then(Value::as_str))
                     .ok_or_else(|| {
-                        SurfaceError::bad_request("Missing project_id parameter", cid)
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing project_id parameter",
+                            cid,
+                        ))
                     })?;
-                let id = Uuid::parse_str(id_str)
-                    .map_err(|_| SurfaceError::bad_request("Invalid project_id UUID", cid))?;
+                let id = Uuid::parse_str(id_str).map_err(|_| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        "Invalid project_id UUID",
+                        cid,
+                    ))
+                })?;
                 let row = tx
                     .query_opt(
                         "SELECT project_id, slug, title, target_schema, status, latest_ir_sha256, ledger_seq \
@@ -762,22 +969,55 @@ impl DomainModule for AtelierDomainModule {
                         &[&id],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
+                    .map_err(TypeCacheCallError::Pg)?;
                 let Some(r) = row else {
-                    return Err(SurfaceError::not_found(
+                    return Err(TypeCacheCallError::Other(SurfaceError::not_found(
                         format!("Project {id} not found"),
                         cid,
-                    ));
+                    )));
                 };
-                Ok(json!({
-                    "project_id": r.get::<_, Uuid>(0),
-                    "slug": r.get::<_, String>(1),
-                    "title": r.get::<_, String>(2),
-                    "target_schema": r.get::<_, String>(3),
-                    "status": r.get::<_, String>(4),
-                    "latest_ir_sha256": r.get::<_, String>(5),
-                    "ledger_seq": r.get::<_, i64>(6),
-                }))
+                let mut obj = Map::new();
+                obj.insert(
+                    "project_id".to_string(),
+                    json!(r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?),
+                );
+                obj.insert(
+                    "slug".to_string(),
+                    json!(
+                        r.try_get::<_, PgDomainWire<ProjectSlug>>(1)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_base()
+                    ),
+                );
+                obj.insert(
+                    "title".to_string(),
+                    json!(r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?),
+                );
+                obj.insert(
+                    "target_schema".to_string(),
+                    json!(r.try_get::<_, String>(3).map_err(TypeCacheCallError::Pg)?),
+                );
+                obj.insert(
+                    "status".to_string(),
+                    json!(
+                        r.try_get::<_, PgEnumWire<ProjectStatus>>(4)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_pg_label()
+                    ),
+                );
+                if let Some(sha) = r
+                    .try_get::<_, Option<PgWire<Sha256Digest>>>(5)
+                    .map_err(TypeCacheCallError::Pg)?
+                {
+                    obj.insert("latest_ir_sha256".to_string(), json!(sha.0.to_hex()));
+                }
+                obj.insert(
+                    "ledger_seq".to_string(),
+                    json!(r.try_get::<_, i64>(6).map_err(TypeCacheCallError::Pg)?),
+                );
+                Ok(Value::Object(obj))
             }
             "atelier.list_revisions" => {
                 let id_str = req
@@ -786,10 +1026,17 @@ impl DomainModule for AtelierDomainModule {
                     .or_else(|| req.params.get("project_id").and_then(Value::as_str))
                     .or_else(|| req.params.get("p_project_id").and_then(Value::as_str))
                     .ok_or_else(|| {
-                        SurfaceError::bad_request("Missing project_id parameter", cid)
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing project_id parameter",
+                            cid,
+                        ))
                     })?;
-                let id = Uuid::parse_str(id_str)
-                    .map_err(|_| SurfaceError::bad_request("Invalid project_id UUID", cid))?;
+                let id = Uuid::parse_str(id_str).map_err(|_| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        "Invalid project_id UUID",
+                        cid,
+                    ))
+                })?;
                 let rows = tx
                     .query(
                         "SELECT revision_id, project_id, version_label, forma_ir_sha256, manifest_toml, models_toml \
@@ -797,355 +1044,57 @@ impl DomainModule for AtelierDomainModule {
                         &[&id],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "revision_id": r.get::<_, Uuid>(0),
-                            "project_id": r.get::<_, Uuid>(1),
-                            "version_label": r.get::<_, String>(2),
-                            "forma_ir_sha256": r.get::<_, String>(3),
-                            "manifest_toml": r.get::<_, String>(4),
-                            "models_toml": r.get::<_, String>(5),
-                        })
-                    })
-                    .collect();
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "revision_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_id": r.try_get::<_, Uuid>(1).map_err(TypeCacheCallError::Pg)?,
+                        "version_label": r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?,
+                        "forma_ir_sha256": r.try_get::<_, PgWire<Sha256Digest>>(3).map_err(TypeCacheCallError::Pg)?.0.to_hex(),
+                        "manifest_toml": r.try_get::<_, String>(4).map_err(TypeCacheCallError::Pg)?,
+                        "models_toml": r.try_get::<_, String>(5).map_err(TypeCacheCallError::Pg)?,
+                    }));
+                }
                 Ok(Value::Array(items))
             }
             "atelier.list_releases" => {
                 let rows = tx
                     .query(
-                        "SELECT release_id, project_id, revision_id, active_during::text, channel \
+                        "SELECT release_id, project_id, revision_id, active_during, channel \
                          FROM atelier.list_releases()",
                         &[],
                     )
                     .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "release_id": r.get::<_, Uuid>(0),
-                            "project_id": r.get::<_, Uuid>(1),
-                            "revision_id": r.get::<_, Uuid>(2),
-                            "active_during": r.get::<_, String>(3),
-                            "channel": r.get::<_, String>(4),
-                        })
-                    })
-                    .collect();
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "release_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_id": r.try_get::<_, Uuid>(1).map_err(TypeCacheCallError::Pg)?,
+                        "revision_id": r.try_get::<_, Uuid>(2).map_err(TypeCacheCallError::Pg)?,
+                        "active_during": r.try_get::<_, PgWire<PgTstzRange>>(3).map_err(TypeCacheCallError::Pg)?.0,
+                        "channel": r.try_get::<_, PgEnumWire<ReleaseChannel>>(4).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                    }));
+                }
                 Ok(Value::Array(items))
             }
-            other => Err(SurfaceError::not_found(
+            other => Err(TypeCacheCallError::Other(SurfaceError::not_found(
                 format!("Unknown query contract '{other}'"),
                 cid,
-            )),
+            ))),
         }
     }
 }
 
 // ---------------------------------------------------------------------------
-// 3. B3ZL DomainModule (`b3zl`)
+// 3. B3ZL DomainModule (`b3zl`) lives in `registry/b3zl.rs`.
 // ---------------------------------------------------------------------------
-
-#[derive(Debug, Clone, Deserialize)]
-struct CreateBeadPayload {
-    label: String,
-    #[serde(default)]
-    owner: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct TransitionBeadPayload {
-    bead_id: Uuid,
-    state: String,
-    #[serde(default)]
-    owner: String,
-    expected_ledger_seq: i64,
-}
-
-pub struct B3zlDomainModule;
-
-impl B3zlDomainModule {
-    const SCOPES: &'static [&'static str] = &["b3zl_viewer", "b3zl_operator"];
-    const COMMANDS: &'static [&'static str] = &[
-        "b3zl.create_bead",
-        "b3zl.transition_bead",
-        "b3zl.link_beads",
-        "b3zl.schedule_warp",
-    ];
-    const QUERIES: &'static [&'static str] = &[
-        "b3zl.list_beads",
-        "b3zl.get_bead",
-        "b3zl.list_links",
-    ];
-    const EVENTS: &'static [&'static str] = &[
-        "b3zl.event_bead_created",
-        "b3zl.event_bead_transitioned",
-        "b3zl.event_beads_linked",
-    ];
-
-    fn map_decide_err(
-        error_catalog: &[ErrorCatalogEntry],
-        err: B3zlError,
-        cid: &str,
-    ) -> SurfaceError {
-        let sqlstate = match err {
-            B3zlError::PreconditionMismatch { .. } => "P0009",
-            _ => "P0001",
-        };
-        map_sqlstate(error_catalog, sqlstate, cid)
-    }
-}
-
-#[async_trait]
-impl DomainModule for B3zlDomainModule {
-    fn schema_name(&self) -> &'static str {
-        B3ZL_SCHEMA_NAME
-    }
-
-    fn forma_ir_sha256(&self) -> &'static str {
-        B3ZL_IR_SHA256
-    }
-
-    fn scopes(&self) -> &'static [&'static str] {
-        Self::SCOPES
-    }
-
-    fn handles_command(&self, contract_id: &str) -> bool {
-        Self::COMMANDS.contains(&contract_id)
-    }
-
-    fn handles_query(&self, contract_id: &str) -> bool {
-        Self::QUERIES.contains(&contract_id)
-    }
-
-    fn handles_event(&self, contract_id: &str) -> bool {
-        Self::EVENTS.contains(&contract_id)
-    }
-
-    async fn execute_command(
-        &self,
-        tx: &tokio_postgres::Transaction<'_>,
-        auth: &AuthContext,
-        req: &CommandRequest,
-        decision_ctx: &DecisionContext,
-        error_catalog: &[ErrorCatalogEntry],
-        cid: &str,
-    ) -> Result<Value, SurfaceError> {
-        match req.contract_id.as_str() {
-            "b3zl.create_bead" => {
-                let raw: CreateBeadPayload = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
-                let cmd = CreateBeadCommand {
-                    label: raw.label,
-                    owner: raw.owner,
-                };
-                let slice = CreateBeadSlice {
-                    proposed_public_id: Uuid::now_v7(),
-                    proofs: vec![],
-                };
-                CreateBead::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
-                    .query_one(
-                        "SELECT b3zl.create_bead($1, $2, $3)",
-                        &[&req.idempotency_key.0, &cmd.label, &cmd.owner],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
-            }
-            "b3zl.transition_bead" => {
-                let raw: TransitionBeadPayload = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
-                let cmd = TransitionBeadCommand {
-                    bead_id: raw.bead_id,
-                    state: raw.state,
-                    owner: raw.owner,
-                    expected_ledger_seq: raw.expected_ledger_seq,
-                };
-                let slice = BeadSlice {
-                    tenant_id: auth.tenant_id,
-                    app_instance_id: auth.app_instance_id,
-                    internal_id: 0,
-                    public_id: cmd.bead_id,
-                    label: String::new(),
-                    state: "open".into(),
-                    owner: String::new(),
-                    ledger_seq: cmd.expected_ledger_seq,
-                    created_by: auth.principal_id,
-                };
-                TransitionBead::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
-                    .query_one(
-                        "SELECT b3zl.transition_bead($1, $2, $3, $4, $5)",
-                        &[
-                            &req.idempotency_key.0,
-                            &cmd.bead_id,
-                            &cmd.state,
-                            &cmd.owner,
-                            &cmd.expected_ledger_seq,
-                        ],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
-            }
-            "b3zl.link_beads" => {
-                let cmd: LinkBeadsCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
-                let slice = LinkBeadsSlice {
-                    proposed_public_id: Uuid::now_v7(),
-                    proofs: vec![],
-                };
-                LinkBeads::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
-                    .query_one(
-                        "SELECT b3zl.link_beads($1, $2, $3, $4)",
-                        &[
-                            &req.idempotency_key.0,
-                            &cmd.source_bead_id,
-                            &cmd.target_bead_id,
-                            &cmd.relation,
-                        ],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
-            }
-            "b3zl.schedule_warp" => {
-                let cmd: ScheduleWarpCommand = serde_json::from_value(req.payload.clone())
-                    .map_err(|e| SurfaceError::bad_request(format!("Invalid payload: {e}"), cid))?;
-                let slice = ScheduleWarpSlice {
-                    proposed_public_id: Uuid::now_v7(),
-                    proofs: vec![],
-                };
-                ScheduleWarp::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| Self::map_decide_err(error_catalog, e, cid))?;
-                let receipt: Value = tx
-                    .query_one(
-                        "SELECT b3zl.schedule_warp($1, $2, $3::text::tstzrange, $4)",
-                        &[
-                            &req.idempotency_key.0,
-                            &cmd.bead_id,
-                            &cmd.scheduled_during,
-                            &cmd.strand,
-                        ],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?
-                    .get(0);
-                Ok(receipt)
-            }
-            other => Err(SurfaceError::not_found(
-                format!("Unknown command contract '{other}'"),
-                cid,
-            )),
-        }
-    }
-
-    async fn execute_query(
-        &self,
-        tx: &tokio_postgres::Transaction<'_>,
-        _auth: &AuthContext,
-        req: &QueryRequest,
-        error_catalog: &[ErrorCatalogEntry],
-        cid: &str,
-    ) -> Result<Value, SurfaceError> {
-        match req.contract_id.as_str() {
-            "b3zl.list_beads" => {
-                let rows = tx
-                    .query(
-                        "SELECT bead_id, label, state, owner, ledger_seq \
-                         FROM b3zl.list_beads()",
-                        &[],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "bead_id": r.get::<_, Uuid>(0),
-                            "label": r.get::<_, String>(1),
-                            "state": r.get::<_, String>(2),
-                            "owner": r.get::<_, String>(3),
-                            "ledger_seq": r.get::<_, i64>(4),
-                        })
-                    })
-                    .collect();
-                Ok(Value::Array(items))
-            }
-            "b3zl.get_bead" => {
-                let id_str = req
-                    .resource_key
-                    .as_deref()
-                    .or_else(|| req.params.get("bead_id").and_then(Value::as_str))
-                    .or_else(|| req.params.get("public_id").and_then(Value::as_str))
-                    .ok_or_else(|| SurfaceError::bad_request("Missing bead_id parameter", cid))?;
-                let id = Uuid::parse_str(id_str)
-                    .map_err(|_| SurfaceError::bad_request("Invalid bead_id UUID", cid))?;
-                let row = tx
-                    .query_opt(
-                        "SELECT bead_id, label, state, owner, ledger_seq \
-                         FROM b3zl.get_bead($1)",
-                        &[&id],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let Some(r) = row else {
-                    return Err(SurfaceError::not_found(
-                        format!("Bead {id} not found"),
-                        cid,
-                    ));
-                };
-                Ok(json!({
-                    "bead_id": r.get::<_, Uuid>(0),
-                    "label": r.get::<_, String>(1),
-                    "state": r.get::<_, String>(2),
-                    "owner": r.get::<_, String>(3),
-                    "ledger_seq": r.get::<_, i64>(4),
-                }))
-            }
-            "b3zl.list_links" => {
-                let rows = tx
-                    .query(
-                        "SELECT link_id, source_bead_id, target_bead_id, relation \
-                         FROM b3zl.list_links()",
-                        &[],
-                    )
-                    .await
-                    .map_err(|e| map_pg_err(error_catalog, &e, cid))?;
-                let items: Vec<Value> = rows
-                    .into_iter()
-                    .map(|r| {
-                        json!({
-                            "link_id": r.get::<_, Uuid>(0),
-                            "source_bead_id": r.get::<_, Uuid>(1),
-                            "target_bead_id": r.get::<_, Uuid>(2),
-                            "relation": r.get::<_, String>(3),
-                        })
-                    })
-                    .collect();
-                Ok(Value::Array(items))
-            }
-            other => Err(SurfaceError::not_found(
-                format!("Unknown query contract '{other}'"),
-                cid,
-            )),
-        }
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pgaaf_decision_b3zl::generated::FORMA_IR_SHA256 as B3ZL_IR_SHA256;
 
     #[test]
     fn default_registry_registers_three_modules_and_aggregates_scopes() {
@@ -1245,8 +1194,8 @@ mod tests {
 
         // 3VL violation (LEFT JOIN in query) fails closed with 400 Bad Request.
         let bad_3vl_models = models_toml.replace(
-            "FROM b3zl.bead b\nORDER BY b.created_at DESC",
-            "FROM b3zl.bead b LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
+            "ORDER BY b.created_at DESC",
+            "LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
         );
         assert_ne!(bad_3vl_models, models_toml);
         let lint_err =
@@ -1271,8 +1220,8 @@ mod tests {
         assert!(ok.diagnostics.is_empty());
 
         let bad_3vl_models = models_toml.replace(
-            "FROM b3zl.bead b\nORDER BY b.created_at DESC",
-            "FROM b3zl.bead b LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
+            "ORDER BY b.created_at DESC",
+            "LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
         );
         assert_ne!(bad_3vl_models, models_toml);
         let lint = preview_atelier_revision_forma(&manifest_toml, &bad_3vl_models, "");

@@ -12,12 +12,12 @@ pub use gateway_client::{
 use async_trait::async_trait;
 use futures_util::Stream;
 pub use pgaaf_core_axioms::{
-    AppInstanceId, CausalToken, IdempotencyKey, LsnError, PgLsn, PrincipalId, ReadRoute, TenantId,
-    Uuid,
+    AppInstanceId, CausalToken, IdempotencyKey, LsnError, PgLsn, PgTstzRange, PrincipalId,
+    ReadRoute, Sha256Digest, TenantId, Uuid,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::{Map, Value, json};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -87,6 +87,269 @@ impl ErrorCatalogEntry {
     }
 }
 
+/// Structured parameter specification emitted by `runtime.discover_surface()` v3.3 (`0526` §7.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OperationArgSpec {
+    pub name: String,
+    pub type_ref: String,
+    #[serde(default = "default_arg_required")]
+    pub required: bool,
+}
+
+fn default_arg_required() -> bool {
+    true
+}
+
+/// Catalog entry for a single custom domain, enum, or range type emitted by `discover_surface()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TypeCatalogEntry {
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, rename = "enum", skip_serializing_if = "Option::is_none")]
+    pub enum_labels: Option<Vec<String>>,
+    #[serde(default)]
+    pub facets: Map<String, Value>,
+}
+
+/// Scoped `pg_type` catalog emitted under `DiscoveryEnvelope.types` (`0526` §7.6).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TypeCatalog(pub BTreeMap<String, TypeCatalogEntry>);
+
+impl TypeCatalog {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn contains(&self, type_ref: &str) -> bool {
+        let base = type_ref.trim().strip_suffix("[]").unwrap_or(type_ref.trim());
+        self.0.contains_key(base)
+    }
+
+    pub fn get(&self, type_ref: &str) -> Option<&TypeCatalogEntry> {
+        self.0.get(type_ref.trim())
+    }
+
+    pub fn insert(&mut self, type_ref: impl Into<String>, entry: TypeCatalogEntry) {
+        self.0.insert(type_ref.into(), entry);
+    }
+
+    /// Returns the active enum labels for `type_ref`, if cataloged as an enum.
+    pub fn enum_labels(&self, type_ref: &str) -> Option<&[String]> {
+        let entry = self.0.get(type_ref.trim())?;
+        if entry.kind == "enum" {
+            entry.enum_labels.as_deref()
+        } else {
+            None
+        }
+    }
+
+    /// Projects a PostgreSQL `type_ref` (builtin, cataloged domain, enum, or array) into JSON Schema.
+    pub fn to_json_schema(&self, type_ref: &str) -> Value {
+        let trimmed = type_ref.trim();
+        if let Some(elem) = trimmed.strip_suffix("[]") {
+            return json!({
+                "type": "array",
+                "items": self.to_json_schema(elem)
+            });
+        }
+
+        if let Some(entry) = self.0.get(trimmed) {
+            if entry.kind == "enum" {
+                let labels: Vec<Value> = entry
+                    .enum_labels
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .map(|l| Value::String(l.clone()))
+                    .collect();
+                return json!({
+                    "type": "string",
+                    "enum": labels
+                });
+            }
+
+            if trimmed == "runtime.sha256_bytes" {
+                return json!({
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                });
+            }
+
+            if trimmed == "runtime.bounded_tstzrange" {
+                return json!({
+                    "type": "object",
+                    "properties": {
+                        "start": { "type": "string", "format": "date-time" },
+                        "end": { "type": "string", "format": "date-time" }
+                    },
+                    "required": ["start", "end"],
+                    "additionalProperties": false
+                });
+            }
+
+            if trimmed == "runtime.no_null_jsonb_object" {
+                return json!({ "type": "object" });
+            }
+
+            let mut schema = match entry.base.as_deref() {
+                Some(base) => builtin_pg_type_to_json_schema(base),
+                None => json!({ "type": "string" }),
+            };
+            if let Value::Object(ref mut map) = schema {
+                for (k, v) in &entry.facets {
+                    map.insert(k.clone(), v.clone());
+                }
+            }
+            return schema;
+        }
+
+        builtin_pg_type_to_json_schema(trimmed)
+    }
+
+    /// Builds a deduplicated `$defs` / `components.schemas` map for all cataloged types referenced
+    /// by `ops`'s `arg_specs` (`0526` §7.6).
+    pub fn defs_for_operations(&self, ops: &[DiscoveredOperation]) -> Map<String, Value> {
+        let mut referenced = BTreeSet::new();
+        for op in ops {
+            for spec in &op.arg_specs {
+                let key = spec
+                    .type_ref
+                    .trim()
+                    .strip_suffix("[]")
+                    .unwrap_or(spec.type_ref.trim());
+                if self.0.contains_key(key) {
+                    referenced.insert(key.to_string());
+                }
+            }
+        }
+        let mut defs = Map::new();
+        for key in referenced {
+            defs.insert(key.clone(), self.to_json_schema(&key));
+        }
+        defs
+    }
+
+    /// Coerces a raw CLI/Web/TUI string argument into JSON according to `type_ref` and cataloged
+    /// domain/enum metadata, failing closed with `SurfaceError::bad_request` on invalid input.
+    #[allow(clippy::result_large_err)]
+    pub fn coerce_arg(&self, type_ref: &str, raw: &str) -> Result<Value, SurfaceError> {
+        let trimmed_ref = type_ref.trim();
+        let bad = |msg: String| SurfaceError::bad_request(msg, "type-catalog-coerce");
+
+        if trimmed_ref == "runtime.bounded_tstzrange" {
+            let trimmed = raw.trim();
+            let range = if trimmed.starts_with('{') {
+                serde_json::from_str::<PgTstzRange>(trimmed)
+                    .map_err(|e| bad(format!("invalid bounded_tstzrange JSON: {e}")))?
+            } else {
+                PgTstzRange::parse_pg_literal(trimmed)
+                    .map_err(|e| bad(format!("invalid bounded_tstzrange literal: {e}")))?
+            };
+            return serde_json::to_value(range)
+                .map_err(|e| bad(format!("failed to serialize bounded_tstzrange: {e}")));
+        }
+
+        if trimmed_ref == "runtime.sha256_bytes" {
+            let digest = Sha256Digest::from_hex(raw.trim())
+                .map_err(|e| bad(format!("invalid sha256_bytes hex: {e}")))?;
+            return Ok(Value::String(digest.to_hex()));
+        }
+
+        if trimmed_ref == "runtime.no_null_jsonb_object" {
+            let val = serde_json::from_str::<Value>(raw.trim())
+                .map_err(|_| bad("expected JSON object".to_string()))?;
+            pgaaf_core_axioms::validate_jsonb_payload(&val)
+                .map_err(|e| bad(format!("invalid JSONB object: {e}")))?;
+            return Ok(val);
+        }
+
+        if let Some(entry) = self.0.get(trimmed_ref) {
+            if entry.kind == "enum" {
+                let trimmed = raw.trim();
+                if let Some(labels) = &entry.enum_labels
+                    && !labels.iter().any(|l| l == trimmed)
+                {
+                    return Err(bad(format!(
+                        "invalid value '{trimmed}' for enum {trimmed_ref}; expected one of: {}",
+                        labels.join(", ")
+                    )));
+                }
+                return Ok(Value::String(trimmed.to_string()));
+            }
+            if let Some(base) = &entry.base {
+                return coerce_builtin_pg_arg(base, raw).map_err(bad);
+            }
+        }
+
+        coerce_builtin_pg_arg(trimmed_ref, raw).map_err(bad)
+    }
+}
+
+fn builtin_pg_type_to_json_schema(pg_type: &str) -> Value {
+    let lower = pg_type.trim().to_ascii_lowercase();
+    let base = lower
+        .split_once('(')
+        .map(|(b, _)| b.trim())
+        .unwrap_or(lower.as_str());
+    match base {
+        "smallint" | "int2" | "integer" | "int4" | "bigint" | "int8" => {
+            json!({ "type": "integer" })
+        }
+        "numeric" | "real" | "double precision" | "float4" | "float8" => {
+            json!({ "type": "number" })
+        }
+        "boolean" | "bool" => json!({ "type": "boolean" }),
+        "uuid" => json!({ "type": "string", "format": "uuid" }),
+        "json" | "jsonb" => json!({ "type": "object" }),
+        _ => json!({ "type": "string" }),
+    }
+}
+
+fn coerce_builtin_pg_arg(pg_type: &str, raw: &str) -> Result<Value, String> {
+    let lower = pg_type.trim().to_ascii_lowercase();
+    let base = lower
+        .split_once('(')
+        .map(|(b, _)| b.trim())
+        .unwrap_or(lower.as_str());
+    match base {
+        "smallint" | "int2" | "integer" | "int4" | "bigint" | "int8" => raw
+            .trim()
+            .parse::<i64>()
+            .map(|n| Value::Number(n.into()))
+            .map_err(|_| "expected an integer".to_string()),
+        "numeric" | "real" | "double precision" | "float4" | "float8" => {
+            let trimmed = raw.trim();
+            if let Ok(n) = trimmed.parse::<i64>() {
+                return Ok(Value::Number(n.into()));
+            }
+            if let Ok(n) = trimmed.parse::<u64>() {
+                return Ok(Value::Number(n.into()));
+            }
+            let parsed = trimmed
+                .parse::<f64>()
+                .map_err(|_| "expected a finite number".to_string())?;
+            let num = serde_json::Number::from_f64(parsed)
+                .ok_or_else(|| "expected a finite number".to_string())?;
+            Ok(Value::Number(num))
+        }
+        "boolean" | "bool" => match raw.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" | "on" | "yes" => Ok(Value::Bool(true)),
+            "false" | "0" | "off" | "no" => Ok(Value::Bool(false)),
+            _ => Err("expected a boolean".to_string()),
+        },
+        "json" | "jsonb" => {
+            serde_json::from_str::<Value>(raw.trim()).map_err(|_| "expected JSON".to_string())
+        }
+        _ => Ok(Value::String(raw.to_string())),
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DiscoveredOperation {
     pub contract_id: String,
@@ -95,6 +358,8 @@ pub struct DiscoveredOperation {
     pub primitive: String,
     pub summary: String,
     pub args: String,
+    #[serde(default)]
+    pub arg_specs: Vec<OperationArgSpec>,
     pub returns: String,
     pub idempotent: bool,
     pub read_only: bool,
@@ -110,6 +375,8 @@ pub struct DiscoveryEnvelope {
     pub surface: String,
     pub policy_epoch: i64,
     pub operations: Vec<DiscoveredOperation>,
+    #[serde(default, rename = "types")]
+    pub type_catalog: TypeCatalog,
     pub error_catalog: Vec<ErrorCatalogEntry>,
 }
 
@@ -160,140 +427,6 @@ impl DiscoveryEnvelope {
         }
         out.extend(set);
         out
-    }
-}
-
-/// Parsed command argument specification derived from `DiscoveredOperation::args`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CommandArgSpec {
-    pub name: String,
-    pub sql_type: String,
-}
-
-fn split_top_level_commas(input: &str) -> Vec<&str> {
-    let mut parts = Vec::new();
-    let mut start = 0usize;
-    let mut depth = 0usize;
-    let mut in_single_quote = false;
-    let mut chars = input.char_indices().peekable();
-    while let Some((idx, ch)) = chars.next() {
-        if in_single_quote {
-            if ch == '\'' {
-                if let Some(&(_, '\'')) = chars.peek() {
-                    chars.next();
-                } else {
-                    in_single_quote = false;
-                }
-            }
-            continue;
-        }
-        match ch {
-            '\'' => in_single_quote = true,
-            '(' => depth += 1,
-            ')' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => {
-                parts.push(&input[start..idx]);
-                start = idx + 1;
-            }
-            _ => {}
-        }
-    }
-    parts.push(&input[start..]);
-    parts
-}
-
-/// Parses a `DiscoveredOperation::args` signature (with or without outer parentheses)
-/// into `(name, sql_type)` pairs, stripping `p_` prefixes and `DEFAULT` clauses while
-/// skipping `p_idempotency_key` / `idempotency_key`. Splits only on top-level commas.
-pub fn parse_operation_args(args: &str) -> Vec<CommandArgSpec> {
-    parse_operation_args_with_options(args, true)
-}
-
-/// Parses a `DiscoveredOperation::args` signature (with or without outer parentheses)
-/// into `(name, sql_type)` pairs, stripping `p_` prefixes and `DEFAULT` clauses.
-/// When `exclude_idempotency_key` is `true`, `p_idempotency_key` / `idempotency_key` are omitted.
-pub fn parse_operation_args_with_options(
-    args: &str,
-    exclude_idempotency_key: bool,
-) -> Vec<CommandArgSpec> {
-    let trimmed_outer = args.trim();
-    let inner = trimmed_outer.strip_prefix('(').unwrap_or(trimmed_outer);
-    let inner = inner.strip_suffix(')').unwrap_or(inner).trim();
-    if inner.is_empty() {
-        return Vec::new();
-    }
-
-    let mut specs = Vec::new();
-    for raw_arg in split_top_level_commas(inner) {
-        let trimmed = raw_arg.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let mut parts = trimmed.splitn(2, char::is_whitespace);
-        let raw_name = parts.next().unwrap_or_default().trim();
-        if raw_name.is_empty()
-            || (exclude_idempotency_key
-                && (raw_name == "p_idempotency_key" || raw_name == "idempotency_key"))
-        {
-            continue;
-        }
-        let name = raw_name.strip_prefix("p_").unwrap_or(raw_name).to_string();
-        let raw_type = parts.next().unwrap_or("text").trim();
-        let sql_type = raw_type
-            .split_once(" DEFAULT ")
-            .or_else(|| raw_type.split_once(" default "))
-            .map(|(ty, _)| ty.trim())
-            .unwrap_or(raw_type)
-            .to_ascii_lowercase();
-        specs.push(CommandArgSpec {
-            name,
-            sql_type: if sql_type.is_empty() {
-                "text".to_string()
-            } else {
-                sql_type
-            },
-        });
-    }
-    specs
-}
-
-/// Coerces a raw string argument according to its declared PostgreSQL parameter type.
-pub fn coerce_sql_arg_value(raw: &str, sql_type: &str) -> Result<Value, String> {
-    let lower = sql_type.trim().to_ascii_lowercase();
-    let base = lower
-        .split_once('(')
-        .map(|(b, _)| b.trim())
-        .unwrap_or(lower.as_str());
-    match base {
-        "smallint" | "int2" | "integer" | "int4" | "bigint" | "int8" => raw
-            .trim()
-            .parse::<i64>()
-            .map(|n| Value::Number(n.into()))
-            .map_err(|_| "expected an integer".to_string()),
-        "numeric" | "real" | "double precision" | "float4" | "float8" => {
-            let trimmed = raw.trim();
-            if let Ok(n) = trimmed.parse::<i64>() {
-                return Ok(Value::Number(n.into()));
-            }
-            if let Ok(n) = trimmed.parse::<u64>() {
-                return Ok(Value::Number(n.into()));
-            }
-            let parsed = trimmed
-                .parse::<f64>()
-                .map_err(|_| "expected a finite number".to_string())?;
-            let num = serde_json::Number::from_f64(parsed)
-                .ok_or_else(|| "expected a finite number".to_string())?;
-            Ok(Value::Number(num))
-        }
-        "boolean" | "bool" => match raw.trim().to_ascii_lowercase().as_str() {
-            "true" | "1" | "on" | "yes" => Ok(Value::Bool(true)),
-            "false" | "0" | "off" | "no" => Ok(Value::Bool(false)),
-            _ => Err("expected a boolean".to_string()),
-        },
-        "json" | "jsonb" => {
-            serde_json::from_str::<Value>(raw.trim()).map_err(|_| "expected JSON".to_string())
-        }
-        _ => Ok(Value::String(raw.to_string())),
     }
 }
 
@@ -951,6 +1084,7 @@ mod tests {
             primitive: "query".to_string(),
             summary: String::new(),
             args: args.to_string(),
+            arg_specs: vec![],
             returns: "table".to_string(),
             idempotent: true,
             read_only: true,
@@ -961,7 +1095,7 @@ mod tests {
         };
 
         let env = DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "web".to_string(),
             policy_epoch: 1,
             operations: vec![
@@ -969,6 +1103,7 @@ mod tests {
                 make_op("catalog.get_item", "(item_id uuid)", true),
                 make_op("catalog.list_items", "()", false),
             ],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         };
 
@@ -1052,6 +1187,7 @@ mod tests {
             primitive: "query".to_string(),
             summary: String::new(),
             args: "()".to_string(),
+            arg_specs: vec![],
             returns: "table".to_string(),
             idempotent: true,
             read_only: true,
@@ -1062,7 +1198,7 @@ mod tests {
         };
 
         let env = DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "tui".to_string(),
             policy_epoch: 1,
             operations: vec![
@@ -1072,6 +1208,7 @@ mod tests {
                 make_op("catalog", "catalog.get_item"),
                 make_op("atelier", "atelier.list_projects"),
             ],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         };
         assert_eq!(
@@ -1084,79 +1221,111 @@ mod tests {
             ]
         );
 
-        let args = parse_operation_args(
-            "(p_idempotency_key text, p_sku text, p_stock integer DEFAULT 2, p_price numeric, p_active boolean)",
+        let mut catalog = TypeCatalog::new();
+        let mut prio_facets = Map::new();
+        prio_facets.insert("minimum".into(), json!(0));
+        prio_facets.insert("maximum".into(), json!(4));
+        catalog.insert(
+            "desk.work_priority",
+            TypeCatalogEntry {
+                kind: "domain".into(),
+                base: Some("smallint".into()),
+                enum_labels: None,
+                facets: prio_facets,
+            },
         );
-        assert_eq!(
-            args,
-            vec![
-                CommandArgSpec {
-                    name: "sku".to_string(),
-                    sql_type: "text".to_string(),
-                },
-                CommandArgSpec {
-                    name: "stock".to_string(),
-                    sql_type: "integer".to_string(),
-                },
-                CommandArgSpec {
-                    name: "price".to_string(),
-                    sql_type: "numeric".to_string(),
-                },
-                CommandArgSpec {
-                    name: "active".to_string(),
-                    sql_type: "boolean".to_string(),
-                },
-            ]
+        catalog.insert(
+            "desk.work_item_status",
+            TypeCatalogEntry {
+                kind: "enum".into(),
+                base: None,
+                enum_labels: Some(vec!["open".into(), "assigned".into(), "done".into()]),
+                facets: Map::new(),
+            },
         );
-
-        let with_idem = parse_operation_args_with_options(
-            "(p_idempotency_key text, p_sku text, p_stock integer DEFAULT 2)",
-            false,
+        catalog.insert(
+            "runtime.bounded_tstzrange",
+            TypeCatalogEntry {
+                kind: "domain".into(),
+                base: Some("tstzrange".into()),
+                enum_labels: None,
+                facets: Map::new(),
+            },
         );
-        assert_eq!(with_idem.len(), 3);
-        assert_eq!(with_idem[0].name, "idempotency_key");
-        assert_eq!(with_idem[0].sql_type, "text");
-
-        let mod_args = parse_operation_args(
-            "(p_price numeric(12,2), p_label character varying (160))",
-        );
-        assert_eq!(
-            mod_args,
-            vec![
-                CommandArgSpec {
-                    name: "price".to_string(),
-                    sql_type: "numeric(12,2)".to_string(),
-                },
-                CommandArgSpec {
-                    name: "label".to_string(),
-                    sql_type: "character varying (160)".to_string(),
-                },
-            ]
+        catalog.insert(
+            "runtime.sha256_bytes",
+            TypeCatalogEntry {
+                kind: "domain".into(),
+                base: Some("bytea".into()),
+                enum_labels: None,
+                facets: Map::new(),
+            },
         );
 
-        assert_eq!(coerce_sql_arg_value("42", "integer"), Ok(json!(42)));
-        assert_eq!(coerce_sql_arg_value("-9001", "bigint"), Ok(json!(-9001)));
-        assert_eq!(coerce_sql_arg_value("19.5", "numeric"), Ok(json!(19.5)));
         assert_eq!(
-            coerce_sql_arg_value("9007199254740993", "numeric"),
-            Ok(json!(9007199254740993_i64))
+            catalog.to_json_schema("desk.work_priority"),
+            json!({"type": "integer", "minimum": 0, "maximum": 4})
         );
         assert_eq!(
-            coerce_sql_arg_value("12.34", "numeric(12,2)"),
-            Ok(json!(12.34))
-        );
-        assert_eq!(coerce_sql_arg_value("3.25", "float8"), Ok(json!(3.25)));
-        assert_eq!(coerce_sql_arg_value("on", "boolean"), Ok(json!(true)));
-        assert_eq!(coerce_sql_arg_value("0", "boolean"), Ok(json!(false)));
-        assert_eq!(
-            coerce_sql_arg_value(r#"{"k":1}"#, "jsonb"),
-            Ok(json!({"k": 1}))
+            catalog.enum_labels("desk.work_item_status"),
+            Some(&["open".to_string(), "assigned".to_string(), "done".to_string()][..])
         );
         assert_eq!(
-            coerce_sql_arg_value("00123", "text"),
-            Ok(json!("00123"))
+            catalog.coerce_arg("desk.work_priority", "2").unwrap(),
+            json!(2)
         );
-        assert!(coerce_sql_arg_value("abc", "integer").is_err());
+        assert_eq!(
+            catalog.coerce_arg("desk.work_item_status", "open").unwrap(),
+            json!("open")
+        );
+        assert!(catalog.coerce_arg("desk.work_item_status", "bogus").is_err());
+        assert_eq!(
+            catalog
+                .coerce_arg(
+                    "runtime.bounded_tstzrange",
+                    "[2026-06-01T10:00:00Z,2026-06-01T11:00:00Z)"
+                )
+                .unwrap(),
+            json!({"start": "2026-06-01T10:00:00Z", "end": "2026-06-01T11:00:00Z"})
+        );
+        let hex64 = "a".repeat(64);
+        assert_eq!(
+            catalog
+                .coerce_arg("runtime.sha256_bytes", &hex64.to_ascii_uppercase())
+                .unwrap(),
+            json!(hex64)
+        );
+        assert!(catalog.coerce_arg("runtime.sha256_bytes", "deadbeef").is_err());
+        assert_eq!(catalog.coerce_arg("integer", "42").unwrap(), json!(42));
+        assert_eq!(catalog.coerce_arg("bigint", "-9001").unwrap(), json!(-9001));
+        assert_eq!(catalog.coerce_arg("numeric(12,2)", "12.34").unwrap(), json!(12.34));
+        assert_eq!(catalog.coerce_arg("boolean", "on").unwrap(), json!(true));
+        assert_eq!(catalog.coerce_arg("text", "00123").unwrap(), json!("00123"));
+        assert!(catalog.coerce_arg("integer", "abc").is_err());
+
+        let op_with_specs = DiscoveredOperation {
+            contract_id: "desk.create_work_item".into(),
+            schema: "desk".into(),
+            proc: "create_work_item".into(),
+            primitive: "command".into(),
+            summary: String::new(),
+            args: String::new(),
+            arg_specs: vec![OperationArgSpec {
+                name: "priority".into(),
+                type_ref: "desk.work_priority".into(),
+                required: false,
+            }],
+            returns: "runtime.strict_command_receipt_v1".into(),
+            idempotent: true,
+            read_only: false,
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: true,
+            mcp_tier: "core".into(),
+        };
+        let defs = catalog.defs_for_operations(&[op_with_specs]);
+        assert_eq!(defs.len(), 1);
+        assert!(defs.contains_key("desk.work_priority"));
 
         let desk_sse = json!({
             "events": [{ "contract_id": "desk.event_work_item_created" }]

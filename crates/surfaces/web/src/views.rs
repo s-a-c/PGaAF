@@ -1,7 +1,7 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pgaaf_foundation::{
     CausalToken, DiscoveredOperation, DiscoveryEnvelope, FormaPreviewRequest, FormaPreviewResult,
-    format_causal_token_header, json_to_generic_table, parse_operation_args,
+    format_causal_token_header, json_to_generic_table,
 };
 use serde_json::Value;
 
@@ -298,17 +298,6 @@ pub fn render_schema_switcher(envelope: &DiscoveryEnvelope, active_schema: &str)
     }
 }
 
-fn is_integer_sql_type(sql_type: &str) -> bool {
-    matches!(
-        sql_type,
-        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
-    )
-}
-
-fn is_boolean_sql_type(sql_type: &str) -> bool {
-    matches!(sql_type, "boolean" | "bool")
-}
-
 fn sorted_schema_commands<'a>(
     envelope: &'a DiscoveryEnvelope,
     schema: &str,
@@ -495,12 +484,15 @@ pub fn render_generic_app_page(
                     @let modal_id = format!("cmd-modal-{idx}");
                     @let title_id = format!("cmd-modal-title-{idx}");
                     @let action_url = format!("/web/commands/{}", op.contract_id);
-                    @let arg_specs = parse_operation_args(&op.args);
+                    @let arg_specs: Vec<_> = op.arg_specs.iter().filter(|a| a.name != "idempotency_key").collect();
                     dialog id=(modal_id) aria-labelledby=(title_id) {
                         h2 id=(title_id) { (op.summary) " (" (op.contract_id) ")" }
                         form method="post" action=(action_url) class="modal-form" {
                             @for arg in &arg_specs {
                                 @let input_id = format!("cmd-{idx}-{}", arg.name);
+                                @let arg_schema = envelope.type_catalog.to_json_schema(&arg.type_ref);
+                                @let json_ty = arg_schema.get("type").and_then(Value::as_str).unwrap_or("string");
+                                @let enum_opts = envelope.type_catalog.enum_labels(&arg.type_ref);
                                 @let prefill = if op.contract_id == "atelier.register_revision" {
                                     preview.and_then(|(req, _)| match arg.name.as_str() {
                                         "manifest_toml" => Some(req.manifest_toml.as_str()),
@@ -510,19 +502,25 @@ pub fn render_generic_app_page(
                                 } else {
                                     None
                                 };
-                                label for=(input_id) { (arg.name) " (" (arg.sql_type) ")" }
+                                label for=(input_id) { (arg.name) " (" (arg.type_ref) ")" }
                                 @if arg.name.ends_with("_toml") {
                                     textarea id=(input_id) name=(arg.name) rows="8" required {
                                         (prefill.unwrap_or(""))
                                     }
-                                } @else if is_boolean_sql_type(&arg.sql_type) {
+                                } @else if let Some(labels) = enum_opts {
+                                    select id=(input_id) name=(arg.name) {
+                                        @for lbl in labels {
+                                            option value=(lbl) { (lbl) }
+                                        }
+                                    }
+                                } @else if json_ty == "boolean" {
                                     select id=(input_id) name=(arg.name) {
                                         option value="false" { "false" }
                                         option value="true" { "true" }
                                     }
-                                } @else if is_integer_sql_type(&arg.sql_type) {
+                                } @else if json_ty == "integer" || json_ty == "number" {
                                     input id=(input_id) name=(arg.name) type="number" required;
-                                    div class="error-msg" { "Error: Enter a valid integer for " (arg.name) "." }
+                                    div class="error-msg" { "Error: Enter a valid number for " (arg.name) "." }
                                 } @else {
                                     input id=(input_id) name=(arg.name) type="text" required;
                                     div class="error-msg" { "Error: Enter a value for " (arg.name) "." }

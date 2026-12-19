@@ -3,7 +3,7 @@
 pub mod openapi;
 pub mod router;
 
-pub use openapi::{parse_pg_args_to_json_schema, project_openapi_3_1};
+pub use openapi::{op_args_to_json_schema, project_openapi_3_1};
 pub use router::{HttpSurfaceState, RequestAuthenticator, build_http_router, problem_response};
 
 use pgaaf_foundation::{ProblemDetails, SurfaceEnvelope};
@@ -72,7 +72,7 @@ mod tests {
             _tier: &str,
         ) -> Result<DiscoveryEnvelope, SurfaceError> {
             Ok(DiscoveryEnvelope {
-                schema_version: "3.0".into(),
+                schema_version: "3.3".into(),
                 surface: surface.into(),
                 policy_epoch: 7,
                 operations: vec![
@@ -83,7 +83,8 @@ mod tests {
                         primitive: "command".into(),
                         summary: "Create a work item".into(),
                         args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
-                        returns: "jsonb".into(),
+                        arg_specs: vec![],
+                        returns: "runtime.strict_command_receipt_v1".into(),
                         idempotent: true,
                         read_only: false,
                         is_resource: false,
@@ -98,6 +99,7 @@ mod tests {
                         primitive: "query".into(),
                         summary: "Get a work item".into(),
                         args: "p_public_id uuid".into(),
+                        arg_specs: vec![],
                         returns: "jsonb".into(),
                         idempotent: false,
                         read_only: true,
@@ -107,6 +109,7 @@ mod tests {
                         mcp_tier: "core".into(),
                     },
                 ],
+                type_catalog: pgaaf_foundation::TypeCatalog::default(),
                 error_catalog: vec![],
             })
         }

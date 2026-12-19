@@ -16,8 +16,7 @@ use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
     AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, DiscoveredOperation,
     FormaPreviewRequest, FormaPreviewResult, ProblemDetails, QueryRequest, SurfaceBackend,
-    SurfaceError, coalesce_event_stream, coerce_sql_arg_value, json_to_generic_table,
-    parse_operation_args,
+    SurfaceError, TypeCatalog, coalesce_event_stream, json_to_generic_table,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -380,18 +379,25 @@ async fn handle_web_command(
                 return problem_response(&err.problem);
             }
         };
-        let discovered_op = if contract_id.starts_with("desk.") {
+        let discovered_env = if contract_id.starts_with("desk.") {
             None
         } else {
             match state.backend.discover(&auth, "web", 3, "all").await {
-                Ok(env) => env
-                    .operations
-                    .into_iter()
-                    .find(|op| op.contract_id == contract_id),
+                Ok(env) => Some(env),
                 Err(err) => return problem_response(&err.problem),
             }
         };
-        match form_to_command_payload(&contract_id, discovered_op.as_ref(), form) {
+        let discovered_op = discovered_env.as_ref().and_then(|env| {
+            env.operations
+                .iter()
+                .find(|op| op.contract_id == contract_id)
+        });
+        let empty_catalog = TypeCatalog::default();
+        let type_catalog = discovered_env
+            .as_ref()
+            .map(|env| &env.type_catalog)
+            .unwrap_or(&empty_catalog);
+        match form_to_command_payload(&contract_id, discovered_op, type_catalog, form) {
             Ok(v) => v,
             Err(err) => return problem_response(&err.problem),
         }
@@ -416,10 +422,15 @@ async fn handle_web_command(
     }
 }
 
-fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<SurfaceError>> {
-    coerce_sql_arg_value(raw, sql_type).map_err(|msg| {
+fn coerce_form_value(
+    key: &str,
+    raw: &str,
+    type_ref: &str,
+    type_catalog: &TypeCatalog,
+) -> Result<Value, Box<SurfaceError>> {
+    type_catalog.coerce_arg(type_ref, raw).map_err(|err| {
         Box::new(SurfaceError::bad_request(
-            format!("invalid value for '{key}': {msg}"),
+            format!("invalid value for '{key}': {}", err.problem.detail),
             "web-cmd",
         ))
     })
@@ -428,6 +439,7 @@ fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<
 fn form_to_command_payload(
     contract_id: &str,
     discovered_op: Option<&DiscoveredOperation>,
+    type_catalog: &TypeCatalog,
     form: HashMap<String, String>,
 ) -> Result<Value, Box<SurfaceError>> {
     match contract_id {
@@ -497,19 +509,19 @@ fn form_to_command_payload(
             }))
         }
         _ => {
-            let arg_types: HashMap<String, String> = discovered_op
+            let arg_types: HashMap<&str, &str> = discovered_op
                 .map(|op| {
-                    parse_operation_args(&op.args)
-                        .into_iter()
-                        .map(|spec| (spec.name, spec.sql_type))
+                    op.arg_specs
+                        .iter()
+                        .map(|spec| (spec.name.as_str(), spec.type_ref.as_str()))
                         .collect()
                 })
                 .unwrap_or_default();
 
             let mut map = Map::new();
             for (k, v) in form {
-                let sql_type = arg_types.get(&k).map(String::as_str).unwrap_or("text");
-                let coerced = coerce_form_value(&k, &v, sql_type)?;
+                let type_ref = arg_types.get(k.as_str()).copied().unwrap_or("text");
+                let coerced = coerce_form_value(&k, &v, type_ref, type_catalog)?;
                 map.insert(k, coerced);
             }
             Ok(Value::Object(map))

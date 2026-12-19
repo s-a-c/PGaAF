@@ -26,7 +26,8 @@ impl SurfaceBackend for FakeBackend {
                 primitive: "command".into(),
                 summary: "Create a work item".into(),
                 args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
-                returns: "jsonb".into(),
+                arg_specs: vec![],
+                returns: "runtime.strict_command_receipt_v1".into(),
                 idempotent: true,
                 read_only: false,
                 is_resource: false,
@@ -41,6 +42,7 @@ impl SurfaceBackend for FakeBackend {
                 primitive: "query".into(),
                 summary: "Get work item".into(),
                 args: "p_public_id uuid".into(),
+                arg_specs: vec![],
                 returns: "jsonb".into(),
                 idempotent: false,
                 read_only: true,
@@ -58,7 +60,8 @@ impl SurfaceBackend for FakeBackend {
                 primitive: "command".into(),
                 summary: "Reserve a resource slot".into(),
                 args: "p_idempotency_key text, p_resource_id uuid, p_valid_during text, p_holder text".into(),
-                returns: "jsonb".into(),
+                arg_specs: vec![],
+                returns: "runtime.strict_command_receipt_v1".into(),
                 idempotent: true,
                 read_only: false,
                 is_resource: false,
@@ -68,10 +71,11 @@ impl SurfaceBackend for FakeBackend {
             });
         }
         Ok(DiscoveryEnvelope {
-            schema_version: "3.0".into(),
+            schema_version: "3.3".into(),
             surface: surface.into(),
             policy_epoch: 1,
             operations: ops,
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
             error_catalog: vec![],
         })
     }

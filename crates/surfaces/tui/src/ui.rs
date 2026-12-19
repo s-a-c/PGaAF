@@ -1,7 +1,7 @@
 use crossterm::event::KeyCode;
 use pgaaf_foundation::{
-    CausalToken, CommandArgSpec, DiscoveredOperation, DiscoveryEnvelope, coerce_sql_arg_value,
-    format_causal_token_header, json_to_generic_table, parse_operation_args,
+    CausalToken, DiscoveredOperation, DiscoveryEnvelope, OperationArgSpec, TypeCatalog,
+    format_causal_token_header, json_to_generic_table,
 };
 use ratatui::{
     Frame,
@@ -89,7 +89,7 @@ pub enum CommandPromptState {
     },
     InputArgs {
         contract_id: String,
-        args: Vec<CommandArgSpec>,
+        args: Vec<OperationArgSpec>,
         arg_index: usize,
         input: String,
         collected: Vec<(String, Value)>,
@@ -106,7 +106,7 @@ impl CommandPromptState {
         }
     }
 
-    pub fn handle_key(&mut self, code: KeyCode) -> PromptAction {
+    pub fn handle_key(&mut self, code: KeyCode, catalog: &TypeCatalog) -> PromptAction {
         match self {
             Self::SelectCommand {
                 commands,
@@ -136,7 +136,12 @@ impl CommandPromptState {
                     let Some(op) = commands.get(*selected) else {
                         return PromptAction::Cancel;
                     };
-                    let parsed = parse_operation_args(&op.args);
+                    let parsed: Vec<OperationArgSpec> = op
+                        .arg_specs
+                        .iter()
+                        .filter(|s| s.name != "idempotency_key")
+                        .cloned()
+                        .collect();
                     if parsed.is_empty() {
                         PromptAction::Submit {
                             contract_id: op.contract_id.clone(),
@@ -198,9 +203,9 @@ impl CommandPromptState {
                             PromptAction::Continue
                         }
                     } else {
-                        match coerce_sql_arg_value(input, &spec.sql_type) {
-                            Err(msg) => {
-                                *error = Some(msg);
+                        match catalog.coerce_arg(&spec.type_ref, input) {
+                            Err(err) => {
+                                *error = Some(err.problem.detail);
                                 PromptAction::Continue
                             }
                             Ok(val) => {
@@ -317,6 +322,7 @@ impl TuiState {
             surface: "tui".to_string(),
             policy_epoch,
             operations: Vec::new(),
+            type_catalog: TypeCatalog::default(),
             error_catalog: Vec::new(),
         };
         Self {
@@ -481,7 +487,7 @@ pub fn render_command_prompt(frame: &mut Frame, prompt: &CommandPromptState, are
             ..
         } => {
             let title_text = match args.get(*arg_index) {
-                Some(spec) => format!("[{contract_id}] {} ({}): {input}", spec.name, spec.sql_type),
+                Some(spec) => format!("[{contract_id}] {} ({}): {input}", spec.name, spec.type_ref),
                 None => format!("[{contract_id}]: {input}"),
             };
             let title = Paragraph::new(title_text)
