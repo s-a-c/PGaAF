@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS seam_partman.audit_fact (
     tenant_id UUID NOT NULL,
     app_instance_id UUID NOT NULL,
     recorded_at TIMESTAMPTZ NOT NULL,
-    payload_hash TEXT NOT NULL CHECK (char_length(payload_hash) > 0),
+    payload_hash runtime.sha256_bytes NOT NULL,
     PRIMARY KEY (recorded_at, fact_seq)
 ) PARTITION BY RANGE (recorded_at);
 

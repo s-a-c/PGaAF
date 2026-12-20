@@ -251,7 +251,7 @@ impl McpServer {
             .operations
             .iter()
             .filter(|op| op.primitive == "command" || op.primitive == "query")
-            .map(operation_to_mcp_tool)
+            .map(|op| operation_to_mcp_tool(op, &envelope.type_catalog))
             .collect();
 
         tools.push(json!({
@@ -348,7 +348,7 @@ impl McpServer {
                         || op.contract_id.to_ascii_lowercase().contains(&filter)
                         || op.summary.to_ascii_lowercase().contains(&filter)
                 })
-                .map(operation_to_mcp_tool)
+                .map(|op| operation_to_mcp_tool(op, &envelope.type_catalog))
                 .collect();
             let structured = json!({ "tools": matches });
             return McpDispatchResult {

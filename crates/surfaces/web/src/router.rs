@@ -14,10 +14,10 @@ use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
-    AuthContext, BearerTokenVerifier, CoalescedEvent, CommandRequest, DiscoveredOperation,
-    FormaPreviewRequest, FormaPreviewResult, ProblemDetails, QueryRequest, SurfaceBackend,
-    SurfaceError, coalesce_event_stream, coerce_sql_arg_value, json_to_generic_table,
-    parse_operation_args,
+    AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CoalescedEvent,
+    CommandRequest, DiscoveredOperation, FormaPreviewRequest, FormaPreviewResult, ProblemDetails,
+    QueryRequest, SurfaceBackend, SurfaceError, TypeCatalog, coalesce_event_stream,
+    format_causal_token_header, json_to_generic_table, parse_causal_token_header,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -110,6 +110,11 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
         Err(err) => return problem_response(&err.problem),
     };
 
+    let causal_token = headers
+        .get(AFTER_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| parse_causal_token_header(s).ok());
+
     let query_res = match state
         .backend
         .execute_query(
@@ -117,7 +122,7 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
             QueryRequest {
                 contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
                 params: json!({}),
-                causal_token: None,
+                causal_token,
                 resource_key: None,
             },
         )
@@ -380,18 +385,28 @@ async fn handle_web_command(
                 return problem_response(&err.problem);
             }
         };
-        let discovered_op = if contract_id.starts_with("desk.") {
+        let discovered_env = if matches!(
+            contract_id.as_str(),
+            "desk.create_work_item" | "desk.assign_work_item"
+        ) {
             None
         } else {
             match state.backend.discover(&auth, "web", 3, "all").await {
-                Ok(env) => env
-                    .operations
-                    .into_iter()
-                    .find(|op| op.contract_id == contract_id),
+                Ok(env) => Some(env),
                 Err(err) => return problem_response(&err.problem),
             }
         };
-        match form_to_command_payload(&contract_id, discovered_op.as_ref(), form) {
+        let discovered_op = discovered_env.as_ref().and_then(|env| {
+            env.operations
+                .iter()
+                .find(|op| op.contract_id == contract_id)
+        });
+        let empty_catalog = TypeCatalog::default();
+        let type_catalog = discovered_env
+            .as_ref()
+            .map(|env| &env.type_catalog)
+            .unwrap_or(&empty_catalog);
+        match form_to_command_payload(&contract_id, discovered_op, type_catalog, form) {
             Ok(v) => v,
             Err(err) => return problem_response(&err.problem),
         }
@@ -411,15 +426,31 @@ async fn handle_web_command(
     };
 
     match state.backend.execute_command(&auth, cmd_req).await {
-        Ok(_) => Redirect::to(&redirect_target).into_response(),
+        Ok(cmd_resp) => {
+            let mut resp = Redirect::to(&redirect_target).into_response();
+            if let Ok(token_hdr) =
+                HeaderValue::from_str(&format_causal_token_header(cmd_resp.causal_token))
+            {
+                resp.headers_mut().insert(
+                    header::HeaderName::from_static(COMMIT_TOKEN_HEADER),
+                    token_hdr,
+                );
+            }
+            resp
+        }
         Err(err) => problem_response(&err.problem),
     }
 }
 
-fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<SurfaceError>> {
-    coerce_sql_arg_value(raw, sql_type).map_err(|msg| {
+fn coerce_form_value(
+    key: &str,
+    raw: &str,
+    type_ref: &str,
+    type_catalog: &TypeCatalog,
+) -> Result<Value, Box<SurfaceError>> {
+    type_catalog.coerce_arg(type_ref, raw).map_err(|err| {
         Box::new(SurfaceError::bad_request(
-            format!("invalid value for '{key}': {msg}"),
+            format!("invalid value for '{key}': {}", err.problem.detail),
             "web-cmd",
         ))
     })
@@ -428,6 +459,7 @@ fn coerce_form_value(key: &str, raw: &str, sql_type: &str) -> Result<Value, Box<
 fn form_to_command_payload(
     contract_id: &str,
     discovered_op: Option<&DiscoveredOperation>,
+    type_catalog: &TypeCatalog,
     form: HashMap<String, String>,
 ) -> Result<Value, Box<SurfaceError>> {
     match contract_id {
@@ -497,19 +529,19 @@ fn form_to_command_payload(
             }))
         }
         _ => {
-            let arg_types: HashMap<String, String> = discovered_op
+            let arg_types: HashMap<&str, &str> = discovered_op
                 .map(|op| {
-                    parse_operation_args(&op.args)
-                        .into_iter()
-                        .map(|spec| (spec.name, spec.sql_type))
+                    op.arg_specs
+                        .iter()
+                        .map(|spec| (spec.name.as_str(), spec.type_ref.as_str()))
                         .collect()
                 })
                 .unwrap_or_default();
 
             let mut map = Map::new();
             for (k, v) in form {
-                let sql_type = arg_types.get(&k).map(String::as_str).unwrap_or("text");
-                let coerced = coerce_form_value(&k, &v, sql_type)?;
+                let type_ref = arg_types.get(k.as_str()).copied().unwrap_or("text");
+                let coerced = coerce_form_value(&k, &v, type_ref, type_catalog)?;
                 map.insert(k, coerced);
             }
             Ok(Value::Object(map))
@@ -798,4 +830,57 @@ async fn handle_web_events(
     Sse::new(sse_stream)
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+
+#[cfg(test)]
+mod router_tests {
+    use super::*;
+    use pgaaf_foundation::OperationArgSpec;
+
+    #[test]
+    fn desk_unassign_form_coerces_expected_ledger_seq_as_integer() {
+        let op = DiscoveredOperation {
+            contract_id: "desk.unassign_work_item".to_string(),
+            schema: "desk".to_string(),
+            proc: "unassign_work_item".to_string(),
+            primitive: "command".to_string(),
+            summary: "Unassign work item".to_string(),
+            args: "(p_idempotency_key text, p_work_item_id uuid, p_expected_ledger_seq bigint)"
+                .to_string(),
+            arg_specs: vec![
+                OperationArgSpec {
+                    name: "work_item_id".to_string(),
+                    type_ref: "uuid".to_string(),
+                    required: true,
+                },
+                OperationArgSpec {
+                    name: "expected_ledger_seq".to_string(),
+                    type_ref: "bigint".to_string(),
+                    required: true,
+                },
+            ],
+            returns: "runtime.strict_command_receipt_v1".to_string(),
+            idempotent: true,
+            read_only: false,
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: true,
+            mcp_tier: "core".to_string(),
+        };
+        let mut form = HashMap::new();
+        let id = Uuid::now_v7().to_string();
+        form.insert("work_item_id".to_string(), id.clone());
+        form.insert("expected_ledger_seq".to_string(), "2".to_string());
+
+        let payload = form_to_command_payload(
+            "desk.unassign_work_item",
+            Some(&op),
+            &TypeCatalog::default(),
+            form,
+        )
+        .expect("unassign form payload must coerce cleanly");
+        assert_eq!(payload["work_item_id"], json!(id));
+        assert_eq!(payload["expected_ledger_seq"], json!(2));
+    }
 }

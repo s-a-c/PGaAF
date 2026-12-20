@@ -5,9 +5,11 @@ forma_ir_version = "3.0"
 rust_crate = "crates/decisions/atelier"
 
 [domains.project_slug]
-pg_type = "text"
-check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 64 AND VALUE ~ '^[a-z][a-z0-9_-]*$'"
+base = "text"
+ascii_pattern = "^[a-z][a-z0-9_-]{1,63}$"
 
-[domains.sha256_hex]
-pg_type = "text"
-check = "VALUE ~ '^[0-9a-f]{64}$'"
+[enums.project_status]
+labels = ["draft", "verified", "published", "archived"]
+
+[enums.release_channel]
+labels = ["canary", "beta", "stable"]

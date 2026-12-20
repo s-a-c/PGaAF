@@ -11,6 +11,7 @@ use pgaaf_conformance::{
     gateway_password, operator_password, primary_dsn, standby_dsn, worker_password,
 };
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
+use pgaaf_foundation::{AFTER_TOKEN_HEADER, COMMIT_TOKEN_HEADER};
 use pgaaf_surface_tui::{DEFAULT_SSE_CONTRACT_ID, TuiClient, TuiConfig, run_smoke};
 use reqwest::header;
 use reqwest::redirect::Policy;
@@ -200,11 +201,14 @@ impl TestEnv {
             admin.batch_execute(&s3).await.expect("apply 03");
             admin
         };
+        let desk_sha = pgaaf_strata::PgWire(
+            pgaaf_core_axioms::Sha256Digest::from_hex(FORMA_IR_SHA256).expect("desk sha"),
+        );
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
                  VALUES ($1, $2, '3.2')",
-                &[&FORMA_IR_SHA256, &FORMA_SCHEMA_NAME],
+                &[&desk_sha, &FORMA_SCHEMA_NAME],
             )
             .await
             .expect("seed schema_migrations");
@@ -393,7 +397,7 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         .expect("GET /web");
     assert_eq!(index_resp.status().as_u16(), 200);
     let html = index_resp.text().await.expect("GET /web body");
-    assert!(html.contains("3.2"), "expected schema_version 3.2 in /web");
+    assert!(html.contains("3.3"), "expected schema_version 3.3 in /web");
     assert!(
         html.contains(r#"<dialog id="create-modal""#),
         "expected Variant A native <dialog id=\"create-modal\">"
@@ -469,10 +473,20 @@ async fn web_variant_a_session_prg_and_csrf_fail_closed() {
         "303 Location must redirect to /web"
     );
 
-    // 6. Subsequent GET /web shows the created work item
-    let after_resp = http
+    let commit_token = ok_post
+        .headers()
+        .get(COMMIT_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    // 6. Subsequent GET /web shows the created work item (passing causal commit token when present)
+    let mut after_req = http
         .get(format!("{base}/web"))
-        .header(header::COOKIE, &cookie_pair)
+        .header(header::COOKIE, &cookie_pair);
+    if let Some(tok) = commit_token {
+        after_req = after_req.header(AFTER_TOKEN_HEADER, tok);
+    }
+    let after_resp = after_req
         .send()
         .await
         .expect("GET /web after PRG");
@@ -539,7 +553,7 @@ async fn tui_smoke_pushes_coalesced_html_sse_to_web_under_200ms() {
 
     let report = run_smoke(cfg).await.expect("pgaaf_surface_tui::run_smoke");
     assert_eq!(report.marker, "PGAAF_TUI_SMOKE_OK");
-    assert_eq!(report.schema_version, "3.2");
+    assert_eq!(report.schema_version, "3.3");
     assert!(report.sse_event_received);
 
     // Confirm /web/events received the coalesced `event: board` HTML fragment containing smoke_title

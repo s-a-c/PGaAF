@@ -18,7 +18,8 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, PolicyEpochCoordinator, SchemaHashError, connect_checked, verify_schema_hash,
+    CausalReadRouter, PolicyEpochCoordinator, SchemaHashError, SchemaTypeEpochHandle,
+    connect_checked, verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
@@ -107,14 +108,16 @@ impl GatewayServer {
         }
         drop(verify_client);
 
+        let epoch_handle = SchemaTypeEpochHandle::new();
         let router = CausalReadRouter::new(
             &cfg.primary_dsn,
             cfg.standby_dsn.as_deref(),
             cfg.pool_size,
             cfg.max_standby_waiters,
             cfg.standby_timeout_ms,
+            epoch_handle.clone(),
         )?;
-        let coordinator = PolicyEpochCoordinator::start(&cfg.primary_dsn).await?;
+        let coordinator = PolicyEpochCoordinator::start(&cfg.primary_dsn, epoch_handle).await?;
 
         let backend: Arc<dyn SurfaceBackend> = Arc::new(
             PgGatewayBackend::new_with_registry(

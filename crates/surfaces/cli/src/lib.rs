@@ -5,9 +5,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::{Arg, ArgMatches, Command};
 use pgaaf_foundation::CausalToken;
 use pgaaf_foundation::{
-    DiscoveredOperation, DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope,
-    coerce_sql_arg_value, format_causal_token_header, parse_causal_token_header,
-    parse_operation_args,
+    DiscoveredOperation, DiscoveryEnvelope, ProblemDetails, SurfaceEnvelope, SurfaceError,
+    TypeCatalog, format_causal_token_header, parse_causal_token_header,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -328,11 +327,34 @@ pub struct DynamicInvocation {
 }
 
 fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
-    parse_operation_args(&op.args)
-        .into_iter()
-        .map(|spec| {
-            let flag = spec.name.replace('_', "-");
-            (spec.name, flag)
+    if !op.arg_specs.is_empty() {
+        return op
+            .arg_specs
+            .iter()
+            .filter(|spec| spec.name != "idempotency_key")
+            .map(|spec| {
+                let flag = spec.name.replace('_', "-");
+                (spec.name.clone(), flag)
+            })
+            .collect();
+    }
+    // Legacy v3.2 cached surface.json fallback so pre-upgrade CLI invocations parse dynamic
+    // flags cleanly before run_contract refreshes the 3.3 envelope from the gateway.
+    op.args
+        .trim()
+        .trim_start_matches('(')
+        .trim_end_matches(')')
+        .split(',')
+        .filter_map(|seg| {
+            let raw_name = seg.split_whitespace().next()?.trim();
+            if raw_name.is_empty() {
+                return None;
+            }
+            let name = raw_name.strip_prefix("p_").unwrap_or(raw_name);
+            if name == "idempotency_key" {
+                return None;
+            }
+            Some((name.to_string(), name.replace('_', "-")))
         })
         .collect()
 }
@@ -407,19 +429,24 @@ pub fn build_dynamic_cli(envelope: &DiscoveryEnvelope) -> Command {
     augment_with_dynamic_subcommands(root, envelope, STATIC_RESERVED_SUBCOMMANDS)
 }
 
-/// Coerces a CLI string argument value to JSON according to the operation's declared SQL type.
-/// String-like SQL types (`text`, `varchar`, `uuid`, domains, ranges) stay JSON strings so numeric
-/// titles like `"12345"` are never coerced into JSON numbers.
-pub fn coerce_arg_value(op: Option<&DiscoveredOperation>, key: &str, raw: &str) -> Value {
+/// Coerces a CLI string argument value to JSON according to the operation's `arg_specs`
+/// and `TypeCatalog`, failing closed with `SurfaceError` on invalid input (`0526` §7.6).
+#[allow(clippy::result_large_err)]
+pub fn coerce_arg_value(
+    op: Option<&DiscoveredOperation>,
+    catalog: &TypeCatalog,
+    key: &str,
+    raw: &str,
+) -> Result<Value, SurfaceError> {
     if let Some(op) = op
-        && let Some(spec) = parse_operation_args(&op.args)
-            .into_iter()
-            .find(|s| s.name == key)
+        && let Some(spec) = op
+            .arg_specs
+            .iter()
+            .find(|s| s.name != "idempotency_key" && s.name == key)
     {
-        return coerce_sql_arg_value(raw, &spec.sql_type)
-            .unwrap_or_else(|_| Value::String(raw.to_string()));
+        return catalog.coerce_arg(&spec.type_ref, raw);
     }
-    serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string()))
+    Ok(serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.to_string())))
 }
 
 /// Extracts a dynamic `<schema> <proc>` invocation from parsed `clap::ArgMatches`, if matched.
@@ -626,7 +653,7 @@ mod tests {
     #[test]
     fn dynamic_cli_and_table_renderer_work() {
         let env = DiscoveryEnvelope {
-            schema_version: "3.0".into(),
+            schema_version: "3.3".into(),
             surface: "cli".into(),
             policy_epoch: 1,
             operations: vec![
@@ -637,7 +664,24 @@ mod tests {
                     primitive: "command".into(),
                     summary: "Create work item".into(),
                     args: "p_idempotency_key text, p_title text, p_priority smallint".into(),
-                    returns: "jsonb".into(),
+                    arg_specs: vec![
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "idempotency_key".into(),
+                            type_ref: "text".into(),
+                            required: true,
+                        },
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "title".into(),
+                            type_ref: "text".into(),
+                            required: true,
+                        },
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "priority".into(),
+                            type_ref: "smallint".into(),
+                            required: false,
+                        },
+                    ],
+                    returns: "runtime.strict_command_receipt_v1".into(),
                     idempotent: true,
                     read_only: false,
                     is_resource: false,
@@ -653,7 +697,8 @@ mod tests {
                     primitive: "command".into(),
                     summary: "Must not shadow static auth".into(),
                     args: "".into(),
-                    returns: "jsonb".into(),
+                    arg_specs: vec![],
+                    returns: "runtime.strict_command_receipt_v1".into(),
                     idempotent: true,
                     read_only: false,
                     is_resource: false,
@@ -662,6 +707,7 @@ mod tests {
                     mcp_tier: "core".into(),
                 },
             ],
+            type_catalog: TypeCatalog::default(),
             error_catalog: vec![],
         };
         let cmd = build_dynamic_cli(&env);
@@ -690,13 +736,35 @@ mod tests {
 
         // Numeric string passed to a `text` parameter must stay Value::String (not JSON number)
         let op = &env.operations[0];
-        assert_eq!(coerce_arg_value(Some(op), "title", "12345"), json!("12345"));
-        assert_eq!(coerce_arg_value(Some(op), "priority", "2"), json!(2));
+        let catalog = &env.type_catalog;
+        assert_eq!(
+            coerce_arg_value(Some(op), catalog, "title", "12345").unwrap(),
+            json!("12345")
+        );
+        assert_eq!(
+            coerce_arg_value(Some(op), catalog, "priority", "2").unwrap(),
+            json!(2)
+        );
+        assert!(coerce_arg_value(Some(op), catalog, "priority", "abc").is_err());
 
-        // Parenthesized SQL types and DEFAULT clauses delegate cleanly via pgaaf-foundation
         let mut op_with_mod = op.clone();
-        op_with_mod.args =
-            "p_idempotency_key text, p_price numeric(12,2) DEFAULT 0.00, p_active boolean".to_string();
+        op_with_mod.arg_specs = vec![
+            pgaaf_foundation::OperationArgSpec {
+                name: "idempotency_key".into(),
+                type_ref: "text".into(),
+                required: true,
+            },
+            pgaaf_foundation::OperationArgSpec {
+                name: "price".into(),
+                type_ref: "numeric(12,2)".into(),
+                required: false,
+            },
+            pgaaf_foundation::OperationArgSpec {
+                name: "active".into(),
+                type_ref: "boolean".into(),
+                required: true,
+            },
+        ];
         assert_eq!(
             operation_arg_specs(&op_with_mod),
             vec![
@@ -705,11 +773,11 @@ mod tests {
             ]
         );
         assert_eq!(
-            coerce_arg_value(Some(&op_with_mod), "price", "19.95"),
+            coerce_arg_value(Some(&op_with_mod), catalog, "price", "19.95").unwrap(),
             json!(19.95)
         );
         assert_eq!(
-            coerce_arg_value(Some(&op_with_mod), "active", "on"),
+            coerce_arg_value(Some(&op_with_mod), catalog, "active", "on").unwrap(),
             json!(true)
         );
 
@@ -719,5 +787,17 @@ mod tests {
         );
         assert!(table.contains("priority | title"));
         assert!(table.contains("2 | Hello"));
+
+        // Legacy v3.2 surface.json cache (empty arg_specs, populated args) must still expose flags.
+        let mut legacy_op = op.clone();
+        legacy_op.args = "(p_idempotency_key text, p_title text, p_priority smallint)".to_string();
+        legacy_op.arg_specs = vec![];
+        assert_eq!(
+            operation_arg_specs(&legacy_op),
+            vec![
+                ("title".to_string(), "title".to_string()),
+                ("priority".to_string(), "priority".to_string()),
+            ]
+        );
     }
 }

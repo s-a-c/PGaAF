@@ -8,6 +8,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::StreamExt;
 use pgaaf_bin_gateway::{GatewayConfig, GatewayHandle, GatewayServer};
+use pgaaf_core_axioms::Sha256Digest;
 use pgaaf_decision_atelier::generated::{
     FORMA_IR_SHA256 as ATELIER_IR_SHA256, FORMA_SCHEMA_NAME as ATELIER_SCHEMA_NAME,
 };
@@ -17,6 +18,7 @@ use pgaaf_decision_b3zl::generated::{
 use pgaaf_decision_ledgerdesk::generated::{
     FORMA_IR_SHA256 as DESK_IR_SHA256, FORMA_SCHEMA_NAME as DESK_SCHEMA_NAME,
 };
+use pgaaf_strata::PgWire;
 use serde_json::json;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -212,16 +214,19 @@ impl MultiAppEnv {
             admin
         };
 
+        let desk_sha = PgWire(Sha256Digest::from_hex(DESK_IR_SHA256).expect("desk sha"));
+        let atelier_sha = PgWire(Sha256Digest::from_hex(ATELIER_IR_SHA256).expect("atelier sha"));
+        let b3zl_sha = PgWire(Sha256Digest::from_hex(B3ZL_IR_SHA256).expect("b3zl sha"));
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
                  VALUES ($1, $2, '3.2'), ($3, $4, '3.2'), ($5, $6, '3.2')",
                 &[
-                    &DESK_IR_SHA256,
+                    &desk_sha,
                     &DESK_SCHEMA_NAME,
-                    &ATELIER_IR_SHA256,
+                    &atelier_sha,
                     &ATELIER_SCHEMA_NAME,
-                    &B3ZL_IR_SHA256,
+                    &b3zl_sha,
                     &B3ZL_SCHEMA_NAME,
                 ],
             )

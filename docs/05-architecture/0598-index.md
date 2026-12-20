@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-15
+timestamp: 2026-12-18
 provenance: agent
-status: ratified
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523]
+status: stable
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0526]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -52,6 +52,7 @@ None
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
+- **PostgreSQL 19 Custom Datatypes Architecture**: [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md#7-technical-plan-architecture)
 - **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)
 - **Ratatui TUI Wire Contract (Wave 2)**: [Ratified Ratatui TUI Contract](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#3-ratified-ratatui-tui-contract)
 - **Rejection Gate (Gates 1–5)**: [Five-Gate Mechanical Rejection Gate](0502-axiom-core-rejection-gate-and-workspace-dag.md#62-five-gate-mechanical-rejection-gate)
@@ -74,6 +75,7 @@ None
 - **Command Idempotency Receipt**: Stored commit outcome keyed by `(tenant_id, aggregate_key, idempotency_key)` and `request_sha256` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Composition Binary**: A runnable binary crate under `crates/bin/*` connecting library crates and surface adapters ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Contract Realization View**: The read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc` and `pg_type` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Contract-Seam Composite**: A PostgreSQL `CREATE TYPE ... AS (...)` composite type restricted strictly to SQL routine and wire seams (`runtime.command_receipt_v1`) and banned from physical table storage ([Design](0526-pg19-custom-datatypes-architecture-design.md#72-contract-seam-composite-runtimecommand_receipt_v1-and-flat-idempotency)).
 - **Core MCP Tier**: The default subset of authorized operations exposed by `tools/list` within `<= 4,000` tokens, paired with `pgaaf_discover_tools` ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Derived Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event`) declared via typed columns on `runtime.contract_metadata` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
@@ -81,6 +83,7 @@ None
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units, and generated Rust structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
+- **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum | Composite | Range`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
 - **Forma Preview Seam**: A `crates/foundation` trait or method allowing `Web` to invoke `pgaaf-forma` parse, 3VL-lint, and digest verification through `crates/bin/gateway` without violating `A7` exact edges ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).

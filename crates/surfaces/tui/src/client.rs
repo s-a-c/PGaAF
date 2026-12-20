@@ -579,7 +579,7 @@ async fn handle_prompt_key_event(
     let Some(prompt) = state.command_prompt.as_mut() else {
         return false;
     };
-    match prompt.handle_key(code) {
+    match prompt.handle_key(code, &state.envelope.type_catalog) {
         PromptAction::Continue => {}
         PromptAction::Cancel => {
             state.command_prompt = None;

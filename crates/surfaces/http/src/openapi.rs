@@ -1,18 +1,35 @@
-use pgaaf_foundation::{
-    DiscoveredOperation, DiscoveryEnvelope, parse_operation_args_with_options,
-};
+use pgaaf_foundation::{DiscoveredOperation, DiscoveryEnvelope, TypeCatalog};
 use serde_json::{Map, Value, json};
 
-/// Converts a PostgreSQL `pg_get_function_identity_arguments` string into a JSON Schema object.
-/// Excludes `p_idempotency_key` because commands pass it via the `Idempotency-Key` HTTP header.
-pub fn parse_pg_args_to_json_schema(args: &str, exclude_idempotency_key: bool) -> Value {
+/// Converts a `DiscoveredOperation`'s `arg_specs` into a JSON Schema object backed by `TypeCatalog`.
+/// Excludes `idempotency_key` when `exclude_idempotency_key` is `true` (HTTP passes it via header).
+pub fn op_args_to_json_schema(
+    op: &DiscoveredOperation,
+    catalog: &TypeCatalog,
+    exclude_idempotency_key: bool,
+) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
 
-    for spec in parse_operation_args_with_options(args, exclude_idempotency_key) {
-        let schema = pg_type_to_json_schema(&spec.sql_type);
+    for spec in &op.arg_specs {
+        if exclude_idempotency_key && spec.name == "idempotency_key" {
+            continue;
+        }
+        let schema = if let Some(elem) = spec.type_ref.trim().strip_suffix("[]") {
+            if catalog.contains(elem) {
+                json!({ "type": "array", "items": { "$ref": format!("#/components/schemas/{elem}") } })
+            } else {
+                catalog.to_json_schema(&spec.type_ref)
+            }
+        } else if catalog.contains(&spec.type_ref) {
+            json!({ "$ref": format!("#/components/schemas/{}", spec.type_ref.trim()) })
+        } else {
+            catalog.to_json_schema(&spec.type_ref)
+        };
         properties.insert(spec.name.clone(), schema);
-        required.push(Value::String(spec.name));
+        if spec.required {
+            required.push(Value::String(spec.name.clone()));
+        }
     }
 
     json!({
@@ -21,21 +38,6 @@ pub fn parse_pg_args_to_json_schema(args: &str, exclude_idempotency_key: bool) -
         "required": required,
         "additionalProperties": false
     })
-}
-
-fn pg_type_to_json_schema(pg_type: &str) -> Value {
-    let base = pg_type
-        .split_once('(')
-        .map(|(b, _)| b.trim())
-        .unwrap_or(pg_type.trim());
-    match base {
-        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" => json!({"type": "integer"}),
-        "numeric" | "real" | "double precision" | "float4" | "float8" => json!({"type": "number"}),
-        "boolean" | "bool" => json!({"type": "boolean"}),
-        "uuid" => json!({"type": "string", "format": "uuid"}),
-        "jsonb" | "json" => json!({"type": "object"}),
-        _ => json!({"type": "string"}),
-    }
 }
 
 /// Projects a live `DiscoveryEnvelope` from `runtime.discover_surface(...)` into an OpenAPI 3.1.0 document.
@@ -77,8 +79,29 @@ pub fn project_openapi_3_1(envelope: &DiscoveryEnvelope, server_url: &str) -> Va
     );
 
     for op in &envelope.operations {
-        add_operation_paths(&mut paths, op);
+        add_operation_paths(&mut paths, op, &envelope.type_catalog);
     }
+
+    let mut schemas = envelope
+        .type_catalog
+        .defs_for_operations(&envelope.operations);
+    schemas.insert(
+        "ProblemDetails".to_string(),
+        json!({
+            "type": "object",
+            "required": ["type", "title", "status", "detail", "correlation_id"],
+            "properties": {
+                "type": { "type": "string" },
+                "title": { "type": "string" },
+                "status": { "type": "integer" },
+                "cli_exit_code": { "type": "integer" },
+                "mcp_is_error": { "type": "boolean" },
+                "retryable": { "type": "boolean" },
+                "detail": { "type": "string" },
+                "correlation_id": { "type": "string" }
+            }
+        }),
+    );
 
     json!({
         "openapi": "3.1.0",
@@ -97,22 +120,7 @@ pub fn project_openapi_3_1(envelope: &DiscoveryEnvelope, server_url: &str) -> Va
                     "bearerFormat": "JWT"
                 }
             },
-            "schemas": {
-                "ProblemDetails": {
-                    "type": "object",
-                    "required": ["type", "title", "status", "detail", "correlation_id"],
-                    "properties": {
-                        "type": { "type": "string" },
-                        "title": { "type": "string" },
-                        "status": { "type": "integer" },
-                        "cli_exit_code": { "type": "integer" },
-                        "mcp_is_error": { "type": "boolean" },
-                        "retryable": { "type": "boolean" },
-                        "detail": { "type": "string" },
-                        "correlation_id": { "type": "string" }
-                    }
-                }
-            },
+            "schemas": schemas,
             "responses": {
                 "ProblemError": {
                     "description": "RFC 9457 redacted problem details",
@@ -127,11 +135,15 @@ pub fn project_openapi_3_1(envelope: &DiscoveryEnvelope, server_url: &str) -> Va
     })
 }
 
-fn add_operation_paths(paths: &mut Map<String, Value>, op: &DiscoveredOperation) {
+fn add_operation_paths(
+    paths: &mut Map<String, Value>,
+    op: &DiscoveredOperation,
+    catalog: &TypeCatalog,
+) {
     match op.primitive.as_str() {
         "command" => {
             let path = format!("/v3/commands/{}", op.contract_id);
-            let body_schema = parse_pg_args_to_json_schema(&op.args, true);
+            let body_schema = op_args_to_json_schema(op, catalog, true);
             paths.insert(
                 path,
                 json!({
@@ -271,26 +283,72 @@ fn add_operation_paths(paths: &mut Map<String, Value>, op: &DiscoveredOperation)
 
 #[cfg(test)]
 mod tests {
-    use super::parse_pg_args_to_json_schema;
-    use serde_json::json;
+    use super::op_args_to_json_schema;
+    use pgaaf_foundation::{DiscoveredOperation, OperationArgSpec, TypeCatalog, TypeCatalogEntry};
+    use serde_json::{Map, json};
 
     #[test]
-    fn parse_pg_args_handles_modifiers_defaults_and_idempotency_flag() {
-        let args = "(p_idempotency_key text, p_price numeric(12,2) DEFAULT 0, p_item_id uuid)";
-        let excluded = parse_pg_args_to_json_schema(args, true);
-        assert_eq!(excluded["required"], json!(["price", "item_id"]));
-        assert_eq!(excluded["properties"]["price"], json!({"type": "number"}));
+    fn op_args_to_json_schema_projects_refs_defaults_and_idempotency_flag() {
+        let mut catalog = TypeCatalog::new();
+        let mut facets = Map::new();
+        facets.insert("minimum".into(), json!(0));
+        facets.insert("maximum".into(), json!(4));
+        catalog.insert(
+            "desk.work_priority",
+            TypeCatalogEntry {
+                kind: "domain".into(),
+                base: Some("smallint".into()),
+                enum_labels: None,
+                facets,
+            },
+        );
+        let op = DiscoveredOperation {
+            contract_id: "desk.create_work_item".into(),
+            schema: "desk".into(),
+            proc: "create_work_item".into(),
+            primitive: "command".into(),
+            summary: String::new(),
+            args: String::new(),
+            arg_specs: vec![
+                OperationArgSpec {
+                    name: "idempotency_key".into(),
+                    type_ref: "text".into(),
+                    required: true,
+                },
+                OperationArgSpec {
+                    name: "priority".into(),
+                    type_ref: "desk.work_priority".into(),
+                    required: false,
+                },
+                OperationArgSpec {
+                    name: "item_id".into(),
+                    type_ref: "uuid".into(),
+                    required: true,
+                },
+            ],
+            returns: "runtime.strict_command_receipt_v1".into(),
+            idempotent: true,
+            read_only: false,
+            is_resource: false,
+            resource_key_columns: vec![],
+            is_task: true,
+            mcp_tier: "core".into(),
+        };
+
+        let excluded = op_args_to_json_schema(&op, &catalog, true);
+        assert_eq!(excluded["required"], json!(["item_id"]));
+        assert_eq!(
+            excluded["properties"]["priority"],
+            json!({"$ref": "#/components/schemas/desk.work_priority"})
+        );
         assert_eq!(
             excluded["properties"]["item_id"],
             json!({"type": "string", "format": "uuid"})
         );
         assert!(excluded["properties"].get("idempotency_key").is_none());
 
-        let included = parse_pg_args_to_json_schema(args, false);
-        assert_eq!(
-            included["required"],
-            json!(["idempotency_key", "price", "item_id"])
-        );
+        let included = op_args_to_json_schema(&op, &catalog, false);
+        assert_eq!(included["required"], json!(["idempotency_key", "item_id"]));
         assert_eq!(
             included["properties"]["idempotency_key"],
             json!({"type": "string"})

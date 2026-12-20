@@ -2,7 +2,8 @@
 
 use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, sha256_hex};
 use pgaaf_strata::tokio_postgres;
-use pgaaf_strata::{SchemaHashError, connect_checked, verify_schema_hash};
+use pgaaf_core_axioms::Sha256Digest;
+use pgaaf_strata::{PgWire, SchemaHashError, connect_checked, verify_schema_hash};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -39,8 +40,9 @@ async fn main() -> ExitCode {
         [a, b, rest @ ..] if a == "idempotency" && b == "ensure-partitions" => {
             cmd_idempotency_ensure_partitions(rest).await
         }
+        [a, rest @ ..] if a == "epoch-sync" => cmd_epoch_sync(rest).await,
         _ => Err(
-            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
+            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
                 .to_string(),
         ),
     };
@@ -144,16 +146,8 @@ fn compile_and_verify_atelier_revision(
 
     let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
         .map_err(|e| format!("FormaIR load failed: {e}"))?;
-    let pkg = FormaPackage::compile_ir(&ir).map_err(|e| format!("FormaPackage compile failed: {e}"))?;
 
-    if pkg.manifest.package_sha256 != expected_sha256 {
-        return Err(format!(
-            "forma_ir_sha256 mismatch: expected {expected_sha256}, compiled {}",
-            pkg.manifest.package_sha256
-        ));
-    }
-
-    let schema = pkg.manifest.schema.as_str();
+    let schema = ir.package.schema.as_str();
     if matches!(
         schema,
         "runtime" | "atelier" | "desk" | "public" | "migration_staging" | "information_schema"
@@ -165,6 +159,15 @@ fn compile_and_verify_atelier_revision(
     if !is_safe_ident(schema) {
         return Err(format!(
             "invalid target schema '{schema}'; use lowercase ASCII snake_case"
+        ));
+    }
+
+    let pkg = FormaPackage::compile_ir(&ir).map_err(|e| format!("FormaPackage compile failed: {e}"))?;
+
+    if pkg.manifest.package_sha256 != expected_sha256 {
+        return Err(format!(
+            "forma_ir_sha256 mismatch: expected {expected_sha256}, compiled {}",
+            pkg.manifest.package_sha256
         ));
     }
 
@@ -195,13 +198,16 @@ fn ensure_target_schema(project_target: Option<&str>, package_schema: &str) -> R
 fn occupancy_outcome(
     result: Result<(), SchemaHashError>,
     schema_exists: bool,
+    tx1_resumable: bool,
 ) -> Result<Occupancy, String> {
     match result {
         Ok(()) => Ok(Occupancy::AlreadyApplied),
         Err(SchemaHashError::HashMismatch { schema, actual, .. }) => Err(format!(
             "schema '{schema}' is already deployed with package_sha256 {actual}; in-place upgrades are deferred to M8.1"
         )),
-        Err(SchemaHashError::MissingMigration { .. }) if !schema_exists => Ok(Occupancy::Proceed),
+        Err(SchemaHashError::MissingMigration { .. }) if !schema_exists || tx1_resumable => {
+            Ok(Occupancy::Proceed)
+        }
         Err(SchemaHashError::MissingMigration { schema }) => Err(format!(
             "schema '{schema}' exists without a runtime.schema_migrations row"
         )),
@@ -209,7 +215,7 @@ fn occupancy_outcome(
     }
 }
 
-fn atelier_core_units(pkg: &FormaPackage) -> Result<Vec<(String, String)>, String> {
+fn atelier_core_units(pkg: &FormaPackage) -> Result<Vec<(String, String, bool)>, String> {
     let mut units = pkg.sql_units.clone();
     units.sort_by_key(|u| u.order);
     let mut core = Vec::with_capacity(units.len());
@@ -220,9 +226,115 @@ fn atelier_core_units(pkg: &FormaPackage) -> Result<Vec<(String, String)>, Strin
                 unit.path
             ));
         }
-        core.push((unit.path, unit.content));
+        core.push((unit.path, unit.content, unit.pre_commit_tx));
     }
     Ok(core)
+}
+
+async fn acquire_schema_migration_lock(
+    client: &tokio_postgres::Client,
+    schema: &str,
+) -> Result<(), String> {
+    client
+        .batch_execute("SET SESSION lock_timeout = '30s';")
+        .await
+        .map_err(|e| format!("SET SESSION lock_timeout failed: {e}"))?;
+    client
+        .execute(
+            "SELECT pg_catalog.pg_advisory_lock(pg_catalog.hashtextextended('pgaaf:migrate:' || $1, 0))",
+            &[&schema],
+        )
+        .await
+        .map_err(|e| format!("acquire session migration advisory lock failed: {e}"))?;
+    Ok(())
+}
+
+async fn release_schema_migration_lock(client: &tokio_postgres::Client, schema: &str) {
+    let _ = client
+        .execute(
+            "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('pgaaf:migrate:' || $1, 0))",
+            &[&schema],
+        )
+        .await;
+    let _ = client.batch_execute("RESET lock_timeout;").await;
+}
+
+async fn bump_schema_type_epoch(
+    client: &tokio_postgres::Client,
+) -> Result<(i64, i32, String), String> {
+    // Capture checkpoint timeline + WAL LSN before switching to pgaaf_migration_owner so both
+    // freshly-bootstrapped DBs (with explicit migration-owner grants) and pre-existing DBs succeed.
+    let ckpt_row = client
+        .query_one(
+            "SELECT timeline_id, pg_catalog.pg_current_wal_lsn()::text \
+             FROM pg_catalog.pg_control_checkpoint()",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("read pg_control_checkpoint failed: {e}"))?;
+    let ckpt_tli: i32 = ckpt_row.get(0);
+    let ckpt_lsn: String = ckpt_row.get(1);
+
+    client
+        .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
+        .await
+        .map_err(|e| format!("epoch-sync BEGIN failed: {e}"))?;
+
+    let row = match client
+        .query_one(
+            "UPDATE runtime.schema_type_epoch
+                SET epoch = epoch + 1,
+                    ddl_timeline_id = $1,
+                    ddl_lsn = $2::text::pg_lsn
+              WHERE id = 1
+             RETURNING epoch, ddl_timeline_id, ddl_lsn::text",
+            &[&ckpt_tli, &ckpt_lsn],
+        )
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!("update runtime.schema_type_epoch failed: {e}"));
+        }
+    };
+
+    let epoch: i64 = row.get(0);
+    let ddl_timeline_id: i32 = row.get(1);
+    let ddl_lsn: String = row.get(2);
+    let payload = serde_json::json!({
+        "epoch": epoch,
+        "ddl_timeline_id": ddl_timeline_id,
+        "ddl_lsn": ddl_lsn,
+    })
+    .to_string();
+
+    if let Err(e) = client
+        .execute(
+            "SELECT pg_catalog.pg_notify('pgaaf_schema_type_epoch', $1)",
+            &[&payload],
+        )
+        .await
+    {
+        let _ = client.batch_execute("ROLLBACK;").await;
+        return Err(format!("pg_notify pgaaf_schema_type_epoch failed: {e}"));
+    }
+
+    client
+        .batch_execute("COMMIT;")
+        .await
+        .map_err(|e| format!("epoch-sync COMMIT failed: {e}"))?;
+
+    Ok((epoch, ddl_timeline_id, ddl_lsn))
+}
+
+async fn cmd_epoch_sync(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let client = connect_checked(&dsn).await?;
+    let (epoch, tli, lsn) = bump_schema_type_epoch(&client).await?;
+    Ok(format!(
+        "dba-ops epoch-sync ok: epoch={epoch} ddl_timeline_id={tli} ddl_lsn={lsn}"
+    ))
 }
 
 async fn apply_compiled_sql_units(
@@ -230,9 +342,48 @@ async fn apply_compiled_sql_units(
     schema: &str,
     package_sha256: &str,
     forma_ir_version: &str,
-    core_sql_units: &[(String, String)],
+    core_sql_units: &[(String, String, bool)],
 ) -> Result<String, String> {
-    for (path, sql) in core_sql_units {
+    let tx1_units: Vec<&(String, String, bool)> =
+        core_sql_units.iter().filter(|u| u.2).collect();
+    let tx2_units: Vec<&(String, String, bool)> =
+        core_sql_units.iter().filter(|u| !u.2).collect();
+
+    // Tx 1: Pre-commit enum/schema unit (`01_types.sql`) to prevent SQLSTATE 55P04 (`0526 §7.4`).
+    if !tx1_units.is_empty() {
+        client
+            .batch_execute("BEGIN;")
+            .await
+            .map_err(|e| format!("Tx 1 BEGIN failed: {e}"))?;
+        for (path, sql, _) in &tx1_units {
+            if let Err(e) = client.batch_execute(sql).await {
+                let _ = client.batch_execute("ROLLBACK;").await;
+                return Err(format!("apply Tx 1 {path} failed: {e}"));
+            }
+        }
+        // Mark schema as Tx 1 pending so retries after a crash/rollback before Tx 2 can resume safely.
+        if is_safe_ident(schema) && package_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+            let mark_sql = format!(
+                "SET LOCAL ROLE pgaaf_migration_owner; COMMENT ON SCHEMA {schema} IS 'pgaaf:tx1_pending:{package_sha256}'; RESET ROLE;"
+            );
+            if let Err(e) = client.batch_execute(&mark_sql).await {
+                let _ = client.batch_execute("ROLLBACK;").await;
+                return Err(format!("mark Tx 1 pending comment failed: {e}"));
+            }
+        }
+        client
+            .batch_execute("COMMIT;")
+            .await
+            .map_err(|e| format!("Tx 1 COMMIT failed: {e}"))?;
+    }
+
+    // Tx 2: Atomic domains, tables, RLS, routines, metadata, facets, gates, and schema_migrations.
+    client
+        .batch_execute("BEGIN;")
+        .await
+        .map_err(|e| format!("Tx 2 BEGIN failed: {e}"))?;
+
+    for (path, sql, _) in &tx2_units {
         if let Err(e) = client.batch_execute(sql).await {
             let _ = client.batch_execute("ROLLBACK;").await;
             return Err(format!("apply {path} failed: {e}"));
@@ -300,26 +451,45 @@ async fn apply_compiled_sql_units(
     }
 
     // Record checksum in runtime.schema_migrations
+    let package_sha_wire = match Sha256Digest::from_hex(package_sha256) {
+        Ok(d) => PgWire(d),
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!("invalid package_sha256 `{package_sha256}`: {e}"));
+        }
+    };
     let rec = client
         .execute(
             "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver)
              VALUES ($1, $2, $3)
              ON CONFLICT (package_sha256) DO NOTHING",
-            &[&package_sha256, &schema, &forma_ir_version],
+            &[&package_sha_wire, &schema, &forma_ir_version],
         )
         .await;
     if let Err(e) = rec {
         let _ = client.batch_execute("ROLLBACK;").await;
         return Err(format!("record runtime.schema_migrations failed: {e}"));
     }
+    if is_safe_ident(schema) && package_sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        let deployed_sql = format!(
+            "SET LOCAL ROLE pgaaf_migration_owner; COMMENT ON SCHEMA {schema} IS 'pgaaf:deployed:{package_sha256}'; RESET ROLE;"
+        );
+        if let Err(e) = client.batch_execute(&deployed_sql).await {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(format!("update deployed schema comment failed: {e}"));
+        }
+    }
 
     client
         .batch_execute("COMMIT;")
         .await
-        .map_err(|e| format!("COMMIT failed: {e}"))?;
+        .map_err(|e| format!("Tx 2 COMMIT failed: {e}"))?;
+
+    // Post-commit follow-up: capture post-Tx-2 (ddl_timeline_id, ddl_lsn) and notify pools (`0526 §7.4-7.5`).
+    let (epoch, ddl_tli, ddl_lsn) = bump_schema_type_epoch(client).await?;
 
     Ok(format!(
-        "dba-ops migrate apply ok: schema={schema} sha256={package_sha256} contracts={meta_cnt}"
+        "dba-ops migrate apply ok: schema={schema} sha256={package_sha256} contracts={meta_cnt} epoch={epoch} ddl_timeline_id={ddl_tli} ddl_lsn={ddl_lsn}"
     ))
 }
 
@@ -350,23 +520,21 @@ async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
                 unit.path, unit.sha256
             ));
         }
-        core_sql_units.push((unit.path.clone(), sql));
+        core_sql_units.push((unit.path.clone(), sql, unit.pre_commit_tx));
     }
 
     let client = connect_checked(&dsn).await?;
-    client
-        .batch_execute("BEGIN;")
-        .await
-        .map_err(|e| format!("BEGIN failed: {e}"))?;
-
-    apply_compiled_sql_units(
+    acquire_schema_migration_lock(&client, &manifest.schema).await?;
+    let res = apply_compiled_sql_units(
         &client,
         &manifest.schema,
         &manifest.package_sha256,
         &manifest.forma_ir_version,
         &core_sql_units,
     )
-    .await
+    .await;
+    release_schema_migration_lock(&client, &manifest.schema).await;
+    res
 }
 
 async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
@@ -432,7 +600,7 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
                     "SELECT rw.revision_id
                      FROM atelier.list_releases() rw
                      WHERE rw.project_id = $1
-                       AND rw.channel = $2
+                       AND rw.channel::text = $2
                        AND rw.active_during @> pg_catalog.clock_timestamp()",
                     &[&parsed.project, ch],
                 )
@@ -467,7 +635,10 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
     };
     let manifest_toml: String = rev_row.get(0);
     let models_toml: String = rev_row.get(1);
-    let forma_ir_sha256: String = rev_row.get(2);
+    let forma_ir_sha256: String = rev_row
+        .get::<_, PgWire<Sha256Digest>>(2)
+        .0
+        .to_hex();
 
     atelier_client
         .batch_execute("COMMIT;")
@@ -504,66 +675,51 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
         );
     }
 
-    // 5. Open BEGIN;, take per-schema advisory lock, and run occupancy probe before executing any DDL unit.
-    client
-        .batch_execute("BEGIN;")
-        .await
-        .map_err(|e| format!("BEGIN failed: {e}"))?;
+    // 5. Acquire session-scoped per-schema advisory lock (lock_timeout='30s'), run occupancy probe, then Tx 1 + Tx 2 (`0526 §7.4`).
+    acquire_schema_migration_lock(&client, &pkg.manifest.schema).await?;
 
-    if let Err(e) = client
-        .execute(
-            "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('pgaaf:migrate:' || $1, 0))",
-            &[&pkg.manifest.schema],
+    let res = async {
+        let hash_res = verify_schema_hash(
+            &client,
+            &pkg.manifest.schema,
+            &pkg.manifest.package_sha256,
         )
-        .await
-    {
-        let _ = client.batch_execute("ROLLBACK;").await;
-        return Err(format!("acquire migration advisory lock failed: {e}"));
-    }
+        .await;
+        let schema_row = client
+            .query_opt(
+                "SELECT pg_catalog.obj_description(n.oid, 'pg_namespace') \
+                 FROM pg_catalog.pg_namespace n \
+                 WHERE n.nspname = $1",
+                &[&pkg.manifest.schema],
+            )
+            .await
+            .map_err(|e| format!("schema existence probe failed: {e}"))?;
+        let schema_exists = schema_row.is_some();
+        let schema_comment: Option<String> = schema_row.and_then(|r| r.get(0));
+        let expected_pending = format!("pgaaf:tx1_pending:{}", pkg.manifest.package_sha256);
+        let tx1_resumable = schema_comment.as_deref() == Some(expected_pending.as_str());
 
-    let hash_res = verify_schema_hash(
-        &client,
-        &pkg.manifest.schema,
-        &pkg.manifest.package_sha256,
-    )
-    .await;
-    let schema_exists: bool = match client
-        .query_one(
-            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname = $1)",
-            &[&pkg.manifest.schema],
-        )
-        .await
-    {
-        Ok(row) => row.get(0),
-        Err(e) => {
-            let _ = client.batch_execute("ROLLBACK;").await;
-            return Err(format!("schema existence probe failed: {e}"));
-        }
-    };
-
-    match occupancy_outcome(hash_res, schema_exists) {
-        Ok(Occupancy::AlreadyApplied) => {
-            let _ = client.batch_execute("ROLLBACK;").await;
-            return Ok(format!(
+        match occupancy_outcome(hash_res, schema_exists, tx1_resumable)? {
+            Occupancy::AlreadyApplied => Ok(format!(
                 "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
                 pkg.manifest.schema, pkg.manifest.package_sha256
-            ));
-        }
-        Ok(Occupancy::Proceed) => {}
-        Err(err) => {
-            let _ = client.batch_execute("ROLLBACK;").await;
-            return Err(err);
+            )),
+            Occupancy::Proceed => {
+                apply_compiled_sql_units(
+                    &client,
+                    &pkg.manifest.schema,
+                    &pkg.manifest.package_sha256,
+                    &pkg.manifest.forma_ir_version,
+                    &core_units,
+                )
+                .await
+            }
         }
     }
+    .await;
 
-    apply_compiled_sql_units(
-        &client,
-        &pkg.manifest.schema,
-        &pkg.manifest.package_sha256,
-        &pkg.manifest.forma_ir_version,
-        &core_units,
-    )
-    .await
+    release_schema_migration_lock(&client, &pkg.manifest.schema).await;
+    res
 }
 
 async fn cmd_backfill(args: &[String]) -> Result<String, String> {
@@ -710,7 +866,7 @@ mod tests {
     }
 
     const B3ZL_IR_SHA256: &str =
-        "02348d8c39cdadce598649d91d961cf36ecd7b1154daad58489f03421a73b71b";
+        "42be92d9238be1578a9e36b8be61f5ec64dadfdca6673ce9c0b96baee479a67f";
 
     fn b3zl_toml_pair() -> (String, String) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -877,16 +1033,11 @@ mod tests {
             "pg_temp",
         ] {
             let mutated_manifest = manifest.replace("schema = \"b3zl\"", &format!("schema = \"{reserved}\""));
-            let ir = pgaaf_forma::FormaIR::load_from_toml_strings(
-                &mutated_manifest,
-                &[("b3zl.toml", &models)],
-            )
-            .expect("mutated ir loads");
-            let compiled = pgaaf_forma::FormaPackage::compile_ir(&ir).expect("mutated ir compiles");
+            let mutated_models = models.replace("b3zl.", &format!("{reserved}."));
             let err = compile_and_verify_atelier_revision(
                 &mutated_manifest,
-                &models,
-                &compiled.manifest.package_sha256,
+                &mutated_models,
+                B3ZL_IR_SHA256,
             )
             .expect_err("reserved schema must fail");
             assert!(
@@ -937,11 +1088,11 @@ mod tests {
         ensure_target_schema(Some("inventory"), "inventory").expect("matching schema passes");
 
         assert_eq!(
-            occupancy_outcome(Ok(()), true).unwrap(),
+            occupancy_outcome(Ok(()), true, false).unwrap(),
             Occupancy::AlreadyApplied
         );
         assert_eq!(
-            occupancy_outcome(Ok(()), false).unwrap(),
+            occupancy_outcome(Ok(()), false, false).unwrap(),
             Occupancy::AlreadyApplied
         );
 
@@ -952,6 +1103,7 @@ mod tests {
                 actual: "bbb".to_string(),
             }),
             true,
+            false,
         )
         .expect_err("HashMismatch must fail");
         assert!(
@@ -965,6 +1117,19 @@ mod tests {
                     schema: "inventory".to_string(),
                 }),
                 false,
+                false,
+            )
+            .unwrap(),
+            Occupancy::Proceed
+        );
+
+        assert_eq!(
+            occupancy_outcome(
+                Err(pgaaf_strata::SchemaHashError::MissingMigration {
+                    schema: "inventory".to_string(),
+                }),
+                true,
+                true,
             )
             .unwrap(),
             Occupancy::Proceed
@@ -975,6 +1140,7 @@ mod tests {
                 schema: "inventory".to_string(),
             }),
             true,
+            false,
         )
         .expect_err("existing schema without migration row must fail");
         assert!(
@@ -984,6 +1150,7 @@ mod tests {
 
         let err_query = occupancy_outcome(
             Err(pgaaf_strata::SchemaHashError::QueryFailed("boom".to_string())),
+            false,
             false,
         )
         .expect_err("QueryFailed must propagate");
@@ -997,12 +1164,16 @@ mod tests {
             .expect("valid b3zl package");
         let core = atelier_core_units(&pkg).expect("b3zl has no sidecar units");
         assert_eq!(core.len(), pkg.sql_units.len());
+        assert_eq!(core[0].0, "01_types.sql");
+        assert!(core[0].2, "01_types.sql must be marked pre_commit_tx = true");
+        assert!(core[1..].iter().all(|u| !u.2), "Tx 2 units must have pre_commit_tx = false");
 
         let mut with_sidecar = pkg.clone();
         with_sidecar.sql_units.push(pgaaf_forma::codegen_sql::GeneratedSqlUnit {
             order: 40,
             path: "04_migrations/item__note_01_expand.sql".to_string(),
             content: "-- expand".to_string(),
+            pre_commit_tx: false,
         });
         let err = atelier_core_units(&with_sidecar).expect_err("sidecar unit must fail");
         assert!(

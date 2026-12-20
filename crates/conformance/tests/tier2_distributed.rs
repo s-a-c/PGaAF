@@ -4,8 +4,11 @@ use futures_util::future::poll_fn;
 use pgaaf_conformance::{
     gateway_password, operator_password, primary_dsn, standby_dsn, worker_password,
 };
-use pgaaf_core_axioms::{CausalToken, PgLsn, ReadRoute};
-use pgaaf_strata::format_wait_for_lsn;
+use pgaaf_core_axioms::{CausalToken, CommandReceiptV1, PgLsn, ReadRoute};
+use pgaaf_strata::{
+    CausalReadRouter, PgWire, PolicyEpochCoordinator, RetrySafety, SchemaTypeEpochHandle,
+    TypeCacheCallError, current_commit_token, execute_with_type_cache_retry, format_wait_for_lsn,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -300,25 +303,25 @@ async fn a4_midnight_cross_partition_command_idempotency_7day_probe() {
     let orig_id = Uuid::now_v7();
     let idem_key = "midnight-boundary-key";
 
+    let attempt_id = Uuid::now_v7();
     // Seed yesterday's UTC partition directly (simulating a command executed at 23:59:58Z yesterday)
     admin
         .execute(
             "INSERT INTO runtime.command_idempotency (
                  tenant_id, app_instance_id, aggregate_key, idempotency_key,
-                 bucket_day, request_sha256, receipt_json
+                 bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
              ) VALUES (
                  $1, $2, 'desk.work_item:create', $3,
                  ((clock_timestamp() AT TIME ZONE 'UTC')::date - 1),
                  pg_catalog.sha256(pg_catalog.convert_to('Midnight Item:2', 'UTF8')),
+                 $4::uuid, $5::uuid, 1::bigint,
                  pg_catalog.jsonb_build_object(
-                     'work_item_id', $4::uuid,
+                     'work_item_id', $5::uuid,
                      'title', 'Midnight Item',
-                     'priority', 2,
-                     'ledger_seq', 1,
-                     'replayed', false
-                 )
+                     'priority', 2
+                 )::runtime.no_null_jsonb_object
              )",
-            &[&tenant, &instance, &idem_key, &orig_id],
+            &[&tenant, &instance, &idem_key, &attempt_id, &orig_id],
         )
         .await
         .expect("seed yesterday partition");
@@ -327,7 +330,7 @@ async fn a4_midnight_cross_partition_command_idempotency_7day_probe() {
     gw.batch_execute("BEGIN;").await.expect("begin");
     set_pooled_ctx(&gw, tenant, instance, principal).await;
 
-    let replayed: serde_json::Value = gw
+    let replayed: PgWire<CommandReceiptV1> = gw
         .query_one(
             "SELECT desk.create_work_item($1, 'Midnight Item', 2::smallint)",
             &[&idem_key],
@@ -335,8 +338,8 @@ async fn a4_midnight_cross_partition_command_idempotency_7day_probe() {
         .await
         .expect("cross-midnight replay must succeed")
         .get(0);
-    assert_eq!(replayed["replayed"], true);
-    assert_eq!(replayed["work_item_id"].as_str(), Some(orig_id.to_string().as_str()));
+    assert!(replayed.0.replayed);
+    assert_eq!(replayed.0.public_id, orig_id);
 
     let rows = gw
         .query("SELECT * FROM desk.list_work_items()", &[])
@@ -444,7 +447,7 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
     let principal = Uuid::now_v7();
     gw_primary.batch_execute("BEGIN;").await.expect("begin");
     set_pooled_ctx(&gw_primary, tenant, instance, principal).await;
-    let created: serde_json::Value = gw_primary
+    let created: PgWire<CommandReceiptV1> = gw_primary
         .query_one(
             "SELECT desk.create_work_item('causal-1', 'Causal Read Proof', 0::smallint)",
             &[],
@@ -527,7 +530,7 @@ async fn a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence() {
         .expect("standby read");
     assert_eq!(rows.len(), 1);
     let read_id: Uuid = rows[0].get(0);
-    assert_eq!(read_id.to_string(), created["work_item_id"].as_str().unwrap());
+    assert_eq!(read_id, created.0.public_id);
     gw_standby.batch_execute("COMMIT;").await.expect("ro commit");
 
     drop(gw_primary);
@@ -553,9 +556,9 @@ async fn pg19_online_repack_concurrently() {
     gw.batch_execute("BEGIN;").await.expect("begin");
     set_pooled_ctx(&gw, tenant, instance, principal).await;
     for i in 0..5 {
-        let _: serde_json::Value = gw
+        let _: PgWire<CommandReceiptV1> = gw
             .query_one(
-                "SELECT desk.create_work_item($1, $2, 2::smallint)",
+                "SELECT desk.create_work_item($1, $2::text::desk.work_title, 2::smallint::desk.work_priority)",
                 &[&format!("repack-{i}"), &format!("Repack Item {i}")],
             )
             .await
@@ -578,6 +581,256 @@ async fn pg19_online_repack_concurrently() {
     assert_eq!(count, 5, "all rows must survive REPACK (CONCURRENTLY)");
 
     drop(gw);
+    drop(admin);
+    drop_ephemeral_db(&db).await;
+}
+
+
+#[tokio::test]
+async fn w5_pooled_ddl_epoch_invalidation_across_primary_and_standby() {
+    let db = create_ephemeral_db().await;
+    let admin_dsn = dsn_for_db(&primary_dsn(), &db);
+    let gw_primary_dsn = dsn_for_role(
+        &primary_dsn(),
+        "pgaaf_gateway_role",
+        &gateway_password(),
+        &db,
+    );
+    let gw_standby_dsn = dsn_for_role(
+        &standby_dsn(),
+        "pgaaf_gateway_role",
+        &gateway_password(),
+        &db,
+    );
+
+    let epoch_handle = SchemaTypeEpochHandle::new();
+    let coordinator = PolicyEpochCoordinator::start(&admin_dsn, epoch_handle.clone())
+        .await
+        .expect("start PolicyEpochCoordinator");
+    let router = CausalReadRouter::new(
+        &gw_primary_dsn,
+        Some(&gw_standby_dsn),
+        4,
+        2,
+        5_000,
+        epoch_handle.clone(),
+    )
+    .expect("build CausalReadRouter with primary + standby pools");
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+
+    // 1. Warm primary and standby pools so their statement + OID type caches are populated.
+    let initial_receipt = execute_with_type_cache_retry(
+        router.primary_pool(),
+        RetrySafety::ReadOnlyOrIdempotent,
+        |e| e,
+        |client| {
+            let idem = format!("w5-warm-{tenant}");
+            Box::pin(async move {
+                client
+                    .batch_execute("BEGIN;")
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                client
+                    .execute(
+                        "SELECT set_config('app.tenant_id', $1, true),
+                                set_config('app.instance_id', $2, true),
+                                set_config('app.principal_id', $3, true),
+                                set_config('app.roles', 'desk_operator', true),
+                                set_config('app.policy_epoch', '1', true)",
+                        &[
+                            &tenant.to_string(),
+                            &instance.to_string(),
+                            &principal.to_string(),
+                        ],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let row = client
+                    .query_one(
+                        "SELECT desk.create_work_item($1, 'Warm Pool Item', 1::smallint)",
+                        &[&idem],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                client
+                    .batch_execute("COMMIT;")
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                Ok::<CommandReceiptV1, TypeCacheCallError<String>>(receipt.0)
+            })
+        },
+    )
+    .await
+    .expect("warm primary pool write");
+
+    let warm_token = {
+        let c = router.primary().await.expect("primary for warm token");
+        current_commit_token(&c)
+            .await
+            .expect("current_commit_token after warm write")
+    };
+
+    let (warm_standby_client, warm_route) = router
+        .acquire_read_connection(Some(warm_token))
+        .await
+        .expect("acquire standby for warm read");
+    assert_eq!(warm_route, "standby_wait_for_lsn");
+    warm_standby_client
+        .batch_execute("BEGIN READ ONLY;")
+        .await
+        .expect("ro begin");
+    set_pooled_ctx(&warm_standby_client, tenant, instance, principal).await;
+    let warm_rows = warm_standby_client
+        .query("SELECT work_item_id, status::text FROM desk.list_work_items()", &[])
+        .await
+        .expect("warm standby read");
+    assert_eq!(warm_rows.len(), 1);
+    let warm_id: Uuid = warm_rows[0].get(0);
+    assert_eq!(warm_id, initial_receipt.public_id);
+    warm_standby_client
+        .batch_execute("COMMIT;")
+        .await
+        .expect("ro commit");
+    drop(warm_standby_client);
+
+    // 2. Run live DDL (ADD VALUE 'triaged') + bump runtime.schema_type_epoch + NOTIFY.
+    let admin = connect(&admin_dsn).await;
+    admin
+        .batch_execute("ALTER TYPE desk.work_item_status ADD VALUE IF NOT EXISTS 'triaged';")
+        .await
+        .expect("ALTER TYPE ADD VALUE triaged");
+    admin
+        .batch_execute(
+            "DO $$
+             DECLARE
+                 v_epoch bigint;
+                 v_tli   integer;
+                 v_lsn   pg_lsn;
+             BEGIN
+                 UPDATE runtime.schema_type_epoch
+                 SET epoch = epoch + 1,
+                     ddl_timeline_id = (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()),
+                     ddl_lsn = pg_catalog.pg_current_wal_lsn()
+                 WHERE id = 1
+                 RETURNING epoch, ddl_timeline_id, ddl_lsn INTO v_epoch, v_tli, v_lsn;
+
+                 PERFORM pg_catalog.pg_notify(
+                     'pgaaf_schema_type_epoch',
+                     pg_catalog.jsonb_build_object(
+                         'epoch', v_epoch,
+                         'ddl_timeline_id', v_tli,
+                         'ddl_lsn', v_lsn::text
+                     )::text
+                 );
+             END;
+             $$;",
+        )
+        .await
+        .expect("bump schema_type_epoch and notify");
+
+    // 3. Wait for PolicyEpochCoordinator to observe epoch >= 2.
+    let observed = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let snap = epoch_handle.snapshot();
+            if snap.epoch >= 2 {
+                return snap;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("timed out waiting for schema_type_epoch >= 2");
+    assert!(observed.epoch >= 2);
+
+    // 4. Execute pooled write on primary and causal read on standby after epoch bump -> zero 0A000 errors.
+    let post_ddl_receipt = execute_with_type_cache_retry(
+        router.primary_pool(),
+        RetrySafety::ReadOnlyOrIdempotent,
+        |e| e,
+        |client| {
+            let idem = format!("w5-post-ddl-{tenant}");
+            Box::pin(async move {
+                client
+                    .batch_execute("BEGIN;")
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                client
+                    .execute(
+                        "SELECT set_config('app.tenant_id', $1, true),
+                                set_config('app.instance_id', $2, true),
+                                set_config('app.principal_id', $3, true),
+                                set_config('app.roles', 'desk_operator', true),
+                                set_config('app.policy_epoch', '1', true)",
+                        &[
+                            &tenant.to_string(),
+                            &instance.to_string(),
+                            &principal.to_string(),
+                        ],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let row = client
+                    .query_one(
+                        "SELECT desk.create_work_item($1, 'Post-DDL Pool Item', 2::smallint)",
+                        &[&idem],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                client
+                    .batch_execute("COMMIT;")
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                Ok::<CommandReceiptV1, TypeCacheCallError<String>>(receipt.0)
+            })
+        },
+    )
+    .await
+    .expect("post-DDL pooled write must succeed with zero 0A000");
+
+    let post_token = {
+        let c = router.primary().await.expect("primary for post token");
+        current_commit_token(&c)
+            .await
+            .expect("current_commit_token after post-DDL write")
+    };
+    assert_eq!(post_token.timeline_id, warm_token.timeline_id);
+
+    let (post_standby_client, post_route) = router
+        .acquire_read_connection(Some(post_token))
+        .await
+        .expect("acquire standby for post-DDL causal read");
+    assert_eq!(post_route, "standby_wait_for_lsn");
+    post_standby_client
+        .batch_execute("BEGIN READ ONLY;")
+        .await
+        .expect("post-DDL ro begin");
+    set_pooled_ctx(&post_standby_client, tenant, instance, principal).await;
+    let post_rows = post_standby_client
+        .query("SELECT work_item_id, status::text FROM desk.list_work_items()", &[])
+        .await
+        .expect("post-DDL standby read must succeed with zero 0A000");
+    assert_eq!(post_rows.len(), 2);
+    assert!(
+        post_rows
+            .iter()
+            .any(|r| r.get::<_, Uuid>(0) == post_ddl_receipt.public_id),
+        "post-DDL causal read on standby must include newly written work_item"
+    );
+    post_standby_client
+        .batch_execute("COMMIT;")
+        .await
+        .expect("post-DDL ro commit");
+
+    drop(post_standby_client);
+    drop(router);
+    drop(coordinator);
     drop(admin);
     drop_ephemeral_db(&db).await;
 }

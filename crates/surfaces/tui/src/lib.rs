@@ -243,6 +243,29 @@ mod tests {
     }
 
     fn sample_op(schema: &str, proc: &str, primitive: &str, args: &str) -> pgaaf_foundation::DiscoveredOperation {
+        let arg_specs = if args.trim().is_empty() {
+            vec![]
+        } else {
+            args.trim()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .split(',')
+                .filter_map(|part| {
+                    let mut it = part.trim().splitn(2, char::is_whitespace);
+                    let name = it.next()?.trim().strip_prefix("p_").unwrap_or_default().to_string();
+                    let type_ref = it.next().unwrap_or("text").trim().to_string();
+                    if name.is_empty() {
+                        None
+                    } else {
+                        Some(pgaaf_foundation::OperationArgSpec {
+                            name,
+                            type_ref,
+                            required: true,
+                        })
+                    }
+                })
+                .collect()
+        };
         pgaaf_foundation::DiscoveredOperation {
             contract_id: format!("{schema}.{proc}"),
             schema: schema.to_string(),
@@ -250,6 +273,7 @@ mod tests {
             primitive: primitive.to_string(),
             summary: format!("{schema} {proc}"),
             args: args.to_string(),
+            arg_specs,
             returns: "jsonb".to_string(),
             idempotent: primitive == "command",
             read_only: primitive == "query",
@@ -262,10 +286,11 @@ mod tests {
 
     fn sample_envelope(ops: Vec<pgaaf_foundation::DiscoveredOperation>) -> pgaaf_foundation::DiscoveryEnvelope {
         pgaaf_foundation::DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "tui".to_string(),
             policy_epoch: 7,
             operations: ops,
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
             error_catalog: vec![],
         }
     }
@@ -366,26 +391,27 @@ mod tests {
             error: None,
         };
 
+        let catalog = pgaaf_foundation::TypeCatalog::default();
         // Enter transitions SelectCommand -> InputArgs for p_sku
-        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Enter, &catalog), PromptAction::Continue);
         // 'q' and 'r' append to input instead of quitting or refreshing
-        assert_eq!(prompt.handle_key(KeyCode::Char('q')), PromptAction::Continue);
-        assert_eq!(prompt.handle_key(KeyCode::Char('r')), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Char('q'), &catalog), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Char('r'), &catalog), PromptAction::Continue);
         match &prompt {
             CommandPromptState::InputArgs { input, .. } => assert_eq!(input, "qr"),
             other => panic!("expected InputArgs, got {other:?}"),
         }
 
         // Advance to p_note
-        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Enter, &catalog), PromptAction::Continue);
         // Empty Enter omits `note` from the payload map and advances to p_qty
-        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Enter, &catalog), PromptAction::Continue);
 
         // Invalid integer "abc" sets error and stays in InputArgs
         for ch in ['a', 'b', 'c'] {
-            assert_eq!(prompt.handle_key(KeyCode::Char(ch)), PromptAction::Continue);
+            assert_eq!(prompt.handle_key(KeyCode::Char(ch), &catalog), PromptAction::Continue);
         }
-        assert_eq!(prompt.handle_key(KeyCode::Enter), PromptAction::Continue);
+        assert_eq!(prompt.handle_key(KeyCode::Enter, &catalog), PromptAction::Continue);
         match &prompt {
             CommandPromptState::InputArgs {
                 arg_index, error, ..
@@ -398,13 +424,13 @@ mod tests {
 
         // Clear "abc" via Backspace, type "42", and submit
         for _ in 0..3 {
-            assert_eq!(prompt.handle_key(KeyCode::Backspace), PromptAction::Continue);
+            assert_eq!(prompt.handle_key(KeyCode::Backspace, &catalog), PromptAction::Continue);
         }
         for ch in ['4', '2'] {
-            assert_eq!(prompt.handle_key(KeyCode::Char(ch)), PromptAction::Continue);
+            assert_eq!(prompt.handle_key(KeyCode::Char(ch), &catalog), PromptAction::Continue);
         }
         assert_eq!(
-            prompt.handle_key(KeyCode::Enter),
+            prompt.handle_key(KeyCode::Enter, &catalog),
             PromptAction::Submit {
                 contract_id: "catalog.create_item".to_string(),
                 payload: serde_json::json!({
@@ -415,7 +441,7 @@ mod tests {
         );
 
         // Esc cancels without quitting
-        assert_eq!(prompt.handle_key(KeyCode::Esc), PromptAction::Cancel);
+        assert_eq!(prompt.handle_key(KeyCode::Esc, &catalog), PromptAction::Cancel);
     }
 
     #[test]

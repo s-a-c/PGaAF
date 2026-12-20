@@ -4,11 +4,12 @@ pub mod generated;
 
 use generated::{
     CreateProjectCommand, ModelProjectFact, ModelProjectSlice, PublishReleaseCommand,
-    RegisterRevisionCommand, UpdateProjectStatusCommand,
+    RegisterRevisionCommand, ReleaseChannel, UpdateProjectStatusCommand,
 };
 use pgaaf_core_axioms::{
     AggregateKey, AppInstanceId, DecisionContext, DecisionOutput, IntentType, OutboxIntent,
-    OutboxOrdering, PreconditionProof, PureDecide, TenantId, Uuid,
+    OutboxOrdering, PgDomainValue, PgEnumLabel, PgTstzRange, PreconditionProof, PureDecide,
+    Sha256Digest, TenantId, Uuid,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -16,28 +17,17 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtelierError {
-    InvalidSlug,
     EmptyTitle,
     InvalidTargetSchema,
-    EmptyStatus,
-    InvalidIrSha256,
     EmptyVersionLabel,
     EmptyManifestToml,
     EmptyModelsToml,
-    EmptyActiveDuring,
-    EmptyChannel,
     PreconditionMismatch { expected: i64, actual: i64 },
 }
 
 impl fmt::Display for AtelierError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidSlug => {
-                write!(
-                    f,
-                    "project slug must be 1..=64 chars matching ^[a-z][a-z0-9_-]*$"
-                )
-            }
             Self::EmptyTitle => write!(f, "project title must be non-empty"),
             Self::InvalidTargetSchema => {
                 write!(
@@ -45,15 +35,9 @@ impl fmt::Display for AtelierError {
                     "target schema must be a valid lowercase snake_case SQL identifier"
                 )
             }
-            Self::EmptyStatus => write!(f, "project status must be non-empty"),
-            Self::InvalidIrSha256 => {
-                write!(f, "forma_ir_sha256 must be a 64-character lowercase hex digest")
-            }
             Self::EmptyVersionLabel => write!(f, "version_label must be non-empty"),
             Self::EmptyManifestToml => write!(f, "manifest_toml must be non-empty"),
             Self::EmptyModelsToml => write!(f, "models_toml must be non-empty"),
-            Self::EmptyActiveDuring => write!(f, "active_during range must be non-empty"),
-            Self::EmptyChannel => write!(f, "release channel must be non-empty"),
             Self::PreconditionMismatch { expected, actual } => {
                 write!(
                     f,
@@ -66,19 +50,6 @@ impl fmt::Display for AtelierError {
 
 impl std::error::Error for AtelierError {}
 
-fn is_valid_project_slug(slug: &str) -> bool {
-    let len = slug.chars().count();
-    if !(1..=64).contains(&len) {
-        return false;
-    }
-    let mut bytes = slug.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    first.is_ascii_lowercase()
-        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-')
-}
-
 fn is_valid_sql_ident(ident: &str) -> bool {
     let mut bytes = ident.bytes();
     let Some(first) = bytes.next() else {
@@ -86,13 +57,6 @@ fn is_valid_sql_ident(ident: &str) -> bool {
     };
     (first.is_ascii_lowercase() || first == b'_')
         && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
-
-fn is_valid_sha256_hex(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Creation decision slice carrying caller-supplied proofs (if any) and target public ID.
@@ -115,10 +79,7 @@ impl PureDecide for CreateProject {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let slug = cmd.slug.trim();
-        if !is_valid_project_slug(slug) {
-            return Err(AtelierError::InvalidSlug);
-        }
+        let slug = cmd.slug.as_base().as_str();
         let title = cmd.title.trim();
         if title.is_empty() {
             return Err(AtelierError::EmptyTitle);
@@ -182,14 +143,6 @@ impl PureDecide for UpdateProjectStatus {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let status = cmd.status.trim();
-        if status.is_empty() {
-            return Err(AtelierError::EmptyStatus);
-        }
-        let latest_ir_sha256 = cmd.latest_ir_sha256.trim();
-        if !latest_ir_sha256.is_empty() && !is_valid_sha256_hex(latest_ir_sha256) {
-            return Err(AtelierError::InvalidIrSha256);
-        }
         if slice.ledger_seq != cmd.expected_ledger_seq {
             return Err(AtelierError::PreconditionMismatch {
                 expected: cmd.expected_ledger_seq,
@@ -197,6 +150,7 @@ impl PureDecide for UpdateProjectStatus {
             });
         }
 
+        let status = cmd.status.as_pg_label();
         let next_seq = slice.ledger_seq + 1;
         let aggregate_key = AggregateKey(format!("atelier.model_project:{}", cmd.model_project_id));
         let proof = PreconditionProof {
@@ -213,7 +167,6 @@ impl PureDecide for UpdateProjectStatus {
             logical_clock_ms: ctx.logical_clock_ms,
             payload_json: json!({
                 "status": status,
-                "latest_ir_sha256": latest_ir_sha256,
                 "actor": ctx.principal_id.0,
             }),
         };
@@ -227,7 +180,6 @@ impl PureDecide for UpdateProjectStatus {
                 "app_instance_id": ctx.app_instance_id.0,
                 "model_project_id": cmd.model_project_id,
                 "status": status,
-                "latest_ir_sha256": latest_ir_sha256,
                 "ledger_seq": next_seq,
                 "logical_clock_ms": ctx.logical_clock_ms,
             }),
@@ -246,7 +198,7 @@ pub struct ModelRevisionFact {
     pub version_label: String,
     pub manifest_toml: String,
     pub models_toml: String,
-    pub forma_ir_sha256: String,
+    pub forma_ir_sha256: Sha256Digest,
     pub logical_clock_ms: i64,
 }
 
@@ -279,10 +231,6 @@ impl PureDecide for RegisterRevision {
         if cmd.models_toml.trim().is_empty() {
             return Err(AtelierError::EmptyModelsToml);
         }
-        let forma_ir_sha256 = cmd.forma_ir_sha256.trim();
-        if !is_valid_sha256_hex(forma_ir_sha256) {
-            return Err(AtelierError::InvalidIrSha256);
-        }
 
         let aggregate_key =
             AggregateKey(format!("atelier.model_revision:{}", slice.proposed_public_id));
@@ -294,7 +242,7 @@ impl PureDecide for RegisterRevision {
             version_label: version_label.to_string(),
             manifest_toml: cmd.manifest_toml,
             models_toml: cmd.models_toml,
-            forma_ir_sha256: forma_ir_sha256.to_string(),
+            forma_ir_sha256: cmd.forma_ir_sha256,
             logical_clock_ms: ctx.logical_clock_ms,
         };
 
@@ -308,7 +256,7 @@ impl PureDecide for RegisterRevision {
                 "model_revision_id": slice.proposed_public_id,
                 "project_id": cmd.project_id,
                 "version_label": version_label,
-                "forma_ir_sha256": forma_ir_sha256,
+                "forma_ir_sha256": cmd.forma_ir_sha256.to_hex(),
                 "actor": ctx.principal_id.0,
                 "logical_clock_ms": ctx.logical_clock_ms,
             }),
@@ -329,8 +277,8 @@ pub struct ReleaseWindowFact {
     pub release_public_id: Uuid,
     pub project_id: Uuid,
     pub revision_id: Uuid,
-    pub active_during: String,
-    pub channel: String,
+    pub active_during: PgTstzRange,
+    pub channel: ReleaseChannel,
     pub logical_clock_ms: i64,
 }
 
@@ -353,15 +301,6 @@ impl PureDecide for PublishRelease {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let active_during = cmd.active_during.trim();
-        if active_during.is_empty() {
-            return Err(AtelierError::EmptyActiveDuring);
-        }
-        let channel = cmd.channel.trim();
-        if channel.is_empty() {
-            return Err(AtelierError::EmptyChannel);
-        }
-
         let aggregate_key = AggregateKey(format!("atelier.release_window:{}", cmd.project_id));
         let fact = ReleaseWindowFact {
             tenant_id: ctx.tenant_id,
@@ -369,8 +308,8 @@ impl PureDecide for PublishRelease {
             release_public_id: slice.proposed_public_id,
             project_id: cmd.project_id,
             revision_id: cmd.revision_id,
-            active_during: active_during.to_string(),
-            channel: channel.to_string(),
+            active_during: cmd.active_during,
+            channel: cmd.channel,
             logical_clock_ms: ctx.logical_clock_ms,
         };
 
@@ -384,8 +323,8 @@ impl PureDecide for PublishRelease {
                 "release_window_id": slice.proposed_public_id,
                 "project_id": cmd.project_id,
                 "revision_id": cmd.revision_id,
-                "active_during": active_during,
-                "channel": channel,
+                "active_during": cmd.active_during,
+                "channel": cmd.channel.as_pg_label(),
                 "actor": ctx.principal_id.0,
                 "logical_clock_ms": ctx.logical_clock_ms,
             }),
@@ -402,6 +341,7 @@ impl PureDecide for PublishRelease {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generated::{ProjectSlug, ProjectStatus};
     use pgaaf_core_axioms::{IdempotencyKey, PrincipalId};
 
     const SAMPLE_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -425,34 +365,14 @@ mod tests {
             proofs: vec![],
         };
 
-        let bad_slug = CreateProject::decide(
-            &slice,
-            CreateProjectCommand {
-                slug: "Bad_Slug!".into(),
-                title: "B3ZL".into(),
-                target_schema: "b3zl".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(bad_slug, AtelierError::InvalidSlug);
+        assert!(ProjectSlug::try_from("Bad_Slug!".to_string()).is_err());
+        assert!(ProjectSlug::try_from("a".repeat(65)).is_err());
 
-        let too_long_slug = CreateProject::decide(
-            &slice,
-            CreateProjectCommand {
-                slug: "a".repeat(65),
-                title: "B3ZL".into(),
-                target_schema: "b3zl".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(too_long_slug, AtelierError::InvalidSlug);
-
+        let slug = ProjectSlug::try_from("b3zl-core".to_string()).expect("valid slug");
         let empty_title = CreateProject::decide(
             &slice,
             CreateProjectCommand {
-                slug: "b3zl-core".into(),
+                slug: slug.clone(),
                 title: "   ".into(),
                 target_schema: "b3zl".into(),
             },
@@ -464,7 +384,7 @@ mod tests {
         let bad_schema = CreateProject::decide(
             &slice,
             CreateProjectCommand {
-                slug: "b3zl-core".into(),
+                slug: slug.clone(),
                 title: "B3ZL".into(),
                 target_schema: "B3ZL-Schema".into(),
             },
@@ -476,7 +396,7 @@ mod tests {
         let out = CreateProject::decide(
             &slice,
             CreateProjectCommand {
-                slug: "b3zl-core".into(),
+                slug,
                 title: "B3ZL Core".into(),
                 target_schema: "b3zl".into(),
             },
@@ -491,54 +411,27 @@ mod tests {
     }
 
     #[test]
-    fn update_project_status_enforces_precondition_and_sha256() {
+    fn update_project_status_enforces_precondition() {
         let project_id = Uuid::from_u128(10);
         let slice = ModelProjectSlice {
             tenant_id: TenantId(Uuid::from_u128(1)),
             app_instance_id: AppInstanceId(Uuid::from_u128(2)),
             internal_id: 1,
             public_id: project_id,
-            slug: "b3zl".into(),
+            slug: ProjectSlug::try_from("b3zl".to_string()).unwrap(),
             title: "B3ZL".into(),
             target_schema: "b3zl".into(),
-            status: "draft".into(),
-            latest_ir_sha256: String::new(),
+            status: ProjectStatus::Draft,
+            latest_ir_sha256: None,
             ledger_seq: 1,
             created_by: PrincipalId(Uuid::from_u128(3)),
         };
-
-        let empty_status = UpdateProjectStatus::decide(
-            &slice,
-            UpdateProjectStatusCommand {
-                model_project_id: project_id,
-                status: "  ".into(),
-                latest_ir_sha256: SAMPLE_SHA256.into(),
-                expected_ledger_seq: 1,
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(empty_status, AtelierError::EmptyStatus);
-
-        let bad_sha = UpdateProjectStatus::decide(
-            &slice,
-            UpdateProjectStatusCommand {
-                model_project_id: project_id,
-                status: "verified".into(),
-                latest_ir_sha256: "not-a-sha256".into(),
-                expected_ledger_seq: 1,
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(bad_sha, AtelierError::InvalidIrSha256);
 
         let mismatch = UpdateProjectStatus::decide(
             &slice,
             UpdateProjectStatusCommand {
                 model_project_id: project_id,
-                status: "verified".into(),
-                latest_ir_sha256: SAMPLE_SHA256.into(),
+                status: ProjectStatus::Verified,
                 expected_ledger_seq: 2,
             },
             &sample_ctx(),
@@ -556,8 +449,7 @@ mod tests {
             &slice,
             UpdateProjectStatusCommand {
                 model_project_id: project_id,
-                status: "verified".into(),
-                latest_ir_sha256: SAMPLE_SHA256.into(),
+                status: ProjectStatus::Verified,
                 expected_ledger_seq: 1,
             },
             &sample_ctx(),
@@ -571,12 +463,22 @@ mod tests {
     }
 
     #[test]
-    fn register_revision_validates_fields_and_hex_digest() {
+    fn register_revision_validates_fields_and_digest() {
         let slice = RegisterRevisionSlice {
             proposed_public_id: Uuid::from_u128(20),
             proofs: vec![],
         };
         let project_id = Uuid::from_u128(10);
+        let digest = Sha256Digest::from_hex(SAMPLE_SHA256).expect("valid sha256");
+
+        assert_eq!(
+            Sha256Digest::from_hex(&SAMPLE_SHA256.to_ascii_uppercase())
+                .expect("uppercase hex parses")
+                .to_hex(),
+            SAMPLE_SHA256
+        );
+        assert!(Sha256Digest::from_hex(&"g".repeat(64)).is_err());
+        assert!(Sha256Digest::from_hex("deadbeef").is_err());
 
         assert_eq!(
             RegisterRevision::decide(
@@ -586,7 +488,7 @@ mod tests {
                     version_label: " ".into(),
                     manifest_toml: "[package]".into(),
                     models_toml: "[entities.bead]".into(),
-                    forma_ir_sha256: SAMPLE_SHA256.into(),
+                    forma_ir_sha256: digest,
                 },
                 &sample_ctx(),
             )
@@ -602,7 +504,7 @@ mod tests {
                     version_label: "v1.0.0".into(),
                     manifest_toml: "   ".into(),
                     models_toml: "[entities.bead]".into(),
-                    forma_ir_sha256: SAMPLE_SHA256.into(),
+                    forma_ir_sha256: digest,
                 },
                 &sample_ctx(),
             )
@@ -618,46 +520,12 @@ mod tests {
                     version_label: "v1.0.0".into(),
                     manifest_toml: "[package]".into(),
                     models_toml: "\n\t".into(),
-                    forma_ir_sha256: SAMPLE_SHA256.into(),
+                    forma_ir_sha256: digest,
                 },
                 &sample_ctx(),
             )
             .unwrap_err(),
             AtelierError::EmptyModelsToml
-        );
-
-        // Uppercase hex is rejected by the strict lowercase sha256_hex domain.
-        assert_eq!(
-            RegisterRevision::decide(
-                &slice,
-                RegisterRevisionCommand {
-                    project_id,
-                    version_label: "v1.0.0".into(),
-                    manifest_toml: "[package]".into(),
-                    models_toml: "[entities.bead]".into(),
-                    forma_ir_sha256: SAMPLE_SHA256.to_ascii_uppercase(),
-                },
-                &sample_ctx(),
-            )
-            .unwrap_err(),
-            AtelierError::InvalidIrSha256
-        );
-
-        // Short hex is rejected.
-        assert_eq!(
-            RegisterRevision::decide(
-                &slice,
-                RegisterRevisionCommand {
-                    project_id,
-                    version_label: "v1.0.0".into(),
-                    manifest_toml: "[package]".into(),
-                    models_toml: "[entities.bead]".into(),
-                    forma_ir_sha256: "deadbeef".into(),
-                },
-                &sample_ctx(),
-            )
-            .unwrap_err(),
-            AtelierError::InvalidIrSha256
         );
 
         let out = RegisterRevision::decide(
@@ -667,70 +535,44 @@ mod tests {
                 version_label: "v1.0.0".into(),
                 manifest_toml: "[package]".into(),
                 models_toml: "[entities.bead]".into(),
-                forma_ir_sha256: SAMPLE_SHA256.into(),
+                forma_ir_sha256: digest,
             },
             &sample_ctx(),
         )
         .expect("valid register_revision");
         assert_eq!(out.facts.len(), 1);
         assert_eq!(out.facts[0].version_label, "v1.0.0");
-        assert_eq!(out.facts[0].forma_ir_sha256, SAMPLE_SHA256);
+        assert_eq!(out.facts[0].forma_ir_sha256, digest);
         assert_eq!(out.intents.len(), 1);
         assert_eq!(out.intents[0].intent_type.0, "atelier.revision.registered");
     }
 
     #[test]
-    fn publish_release_validates_window_and_channel() {
+    fn publish_release_emits_typed_fact() {
         let slice = PublishReleaseSlice {
             proposed_public_id: Uuid::from_u128(30),
             proofs: vec![],
         };
         let project_id = Uuid::from_u128(10);
         let revision_id = Uuid::from_u128(20);
-
-        assert_eq!(
-            PublishRelease::decide(
-                &slice,
-                PublishReleaseCommand {
-                    project_id,
-                    revision_id,
-                    active_during: "  ".into(),
-                    channel: "stable".into(),
-                },
-                &sample_ctx(),
-            )
-            .unwrap_err(),
-            AtelierError::EmptyActiveDuring
-        );
-
-        assert_eq!(
-            PublishRelease::decide(
-                &slice,
-                PublishReleaseCommand {
-                    project_id,
-                    revision_id,
-                    active_during: "[2026-06-01 00:00:00+00,2026-07-01 00:00:00+00)".into(),
-                    channel: "   ".into(),
-                },
-                &sample_ctx(),
-            )
-            .unwrap_err(),
-            AtelierError::EmptyChannel
-        );
+        let range = PgTstzRange::parse_pg_literal(
+            "[2026-06-01 00:00:00+00,2026-07-01 00:00:00+00)",
+        )
+        .expect("valid range");
 
         let out = PublishRelease::decide(
             &slice,
             PublishReleaseCommand {
                 project_id,
                 revision_id,
-                active_during: "[2026-06-01 00:00:00+00,2026-07-01 00:00:00+00)".into(),
-                channel: "stable".into(),
+                active_during: range,
+                channel: ReleaseChannel::Stable,
             },
             &sample_ctx(),
         )
         .expect("valid publish_release");
         assert_eq!(out.facts.len(), 1);
-        assert_eq!(out.facts[0].channel, "stable");
+        assert_eq!(out.facts[0].channel, ReleaseChannel::Stable);
         assert_eq!(out.intents.len(), 1);
         assert_eq!(out.intents[0].intent_type.0, "atelier.release.published");
     }

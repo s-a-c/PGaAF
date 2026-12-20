@@ -66,6 +66,7 @@ mod tests {
             primitive: primitive.to_string(),
             summary: format!("Operation {contract_id}"),
             args: "{}".to_string(),
+            arg_specs: Vec::new(),
             returns: "jsonb".to_string(),
             idempotent: primitive == "command",
             read_only: primitive != "command",
@@ -86,6 +87,7 @@ mod tests {
                 sample_operation("desk.create_work_item", "command"),
                 sample_operation("desk.assign_work_item", "command"),
             ],
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
             error_catalog: Vec::new(),
         }
     }
@@ -307,6 +309,7 @@ mod tests {
             surface: "rex".to_string(),
             policy_epoch: 42,
             operations: ops,
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
             error_catalog: Vec::new(),
         };
 

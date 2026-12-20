@@ -211,11 +211,14 @@ impl TestEnv {
         admin.batch_execute(&s1).await.expect("apply 01");
         admin.batch_execute(&s2).await.expect("apply 02");
         admin.batch_execute(&s3).await.expect("apply 03");
+        let desk_sha = pgaaf_strata::PgWire(
+            pgaaf_core_axioms::Sha256Digest::from_hex(FORMA_IR_SHA256).expect("desk sha"),
+        );
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
                  VALUES ($1, $2, '3.0')",
-                &[&FORMA_IR_SHA256, &FORMA_SCHEMA_NAME],
+                &[&desk_sha, &FORMA_SCHEMA_NAME],
             )
             .await
             .expect("seed schema_migrations");
@@ -312,6 +315,7 @@ fn check1_a7_zero_driver_boundary() {
         "tokio-postgres",
         "deadpool-postgres",
         "postgres",
+        "postgres-types",
         "sqlx",
         "diesel",
         "libpq-sys",
@@ -1080,5 +1084,195 @@ async fn check7_forma_drift_and_sidecar_cutover() {
 
     // Confirm commit token header is also returned on HTTP command
     let _ = COMMIT_TOKEN_HEADER;
+    env.teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn w3_http_429_p0013_jsonb_payload_rejection() {
+    let env = TestEnv::start().await;
+    let http = reqwest::Client::new();
+    let base = env.gw.public_base_url.clone();
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+    let op_jwt = env
+        .idp
+        .mint_jwt(tenant, instance, principal, &["desk_operator"], 1);
+
+    let cases: [(&str, Value); 3] = [
+        (
+            "nested_null",
+            json!({"title": "Valid", "extra": {"bad": null}}),
+        ),
+        (
+            "depth_9",
+            json!({
+                "title": "Valid",
+                "k1": {"k2": {"k3": {"k4": {"k5": {"k6": {"k7": {"k8": {"k9": 1}}}}}}}}
+            }),
+        ),
+        (
+            "oversized_48kib",
+            json!({"title": "a".repeat(50_000)}),
+        ),
+    ];
+
+    for (label, payload) in cases {
+        let resp = http
+            .post(format!("{base}/v3/commands/desk.create_work_item"))
+            .bearer_auth(&op_jwt)
+            .header("Idempotency-Key", format!("w3-jsonb-{label}"))
+            .json(&payload)
+            .send()
+            .await
+            .expect("send invalid JSONB command");
+        assert_eq!(
+            resp.status().as_u16(),
+            429,
+            "case {label} must return HTTP 429"
+        );
+        let body: Value = resp.json().await.expect("problem details json");
+        assert_eq!(
+            body.get("type").and_then(Value::as_str),
+            Some("urn:pgaaf:error:rate-or-budget-exceeded"),
+            "case {label} must report P0013 problem_type_uri: {body}"
+        );
+        assert_eq!(
+            body.get("status").and_then(Value::as_u64),
+            Some(429),
+            "case {label} must report status 429: {body}"
+        );
+    }
+
+    env.teardown().await;
+}
+
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn w5_type_catalog_defs_and_mcp_core_token_cap() {
+    let env = TestEnv::start().await;
+    let http = reqwest::Client::new();
+    let base = env.gw.public_base_url.clone();
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+    let jwt = env
+        .idp
+        .mint_jwt(tenant, instance, principal, &["desk_operator"], 1);
+
+    // 1. Discovery envelope schema_version == "3.3" and types contains domains, enums, and range.
+    let surface: DiscoveryEnvelope = http
+        .get(format!("{base}/v3/surface?surface=all&tier=all"))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .expect("GET /v3/surface")
+        .json()
+        .await
+        .expect("parse DiscoveryEnvelope");
+    assert_eq!(surface.schema_version, "3.3");
+    assert!(
+        surface.type_catalog.0.contains_key("desk.work_title"),
+        "missing desk.work_title in type_catalog: {:?}",
+        surface.type_catalog.0.keys().collect::<Vec<_>>()
+    );
+    assert!(
+        surface.type_catalog.0.contains_key("desk.work_priority"),
+        "missing desk.work_priority in type_catalog"
+    );
+    assert!(
+        surface
+            .type_catalog
+            .0
+            .contains_key("desk.work_item_status"),
+        "missing desk.work_item_status in type_catalog"
+    );
+    assert!(
+        surface
+            .type_catalog
+            .0
+            .contains_key("runtime.bounded_tstzrange"),
+        "missing runtime.bounded_tstzrange in type_catalog"
+    );
+
+    // 2. OpenAPI 3.1 emits components.schemas["desk.work_priority"] with minimum/maximum facets.
+    let openapi: Value = http
+        .get(format!("{base}/openapi.json"))
+        .bearer_auth(&jwt)
+        .send()
+        .await
+        .expect("GET /openapi.json")
+        .json()
+        .await
+        .expect("parse OpenAPI JSON");
+    let wp = &openapi["components"]["schemas"]["desk.work_priority"];
+    assert_eq!(wp["type"], "integer", "desk.work_priority schema: {wp}");
+    assert_eq!(wp["minimum"], 0, "desk.work_priority schema: {wp}");
+    assert_eq!(wp["maximum"], 4, "desk.work_priority schema: {wp}");
+
+    // 3. MCP tools/list embeds $defs for referenced domain types and stays <= MCP_CORE_TOKEN_CAP.
+    let init_resp = http
+        .post(format!("{base}/v3/mcp"))
+        .bearer_auth(&jwt)
+        .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": MCP_PROTOCOL_VERSION,
+                "capabilities": {},
+                "clientInfo": {"name": "w5-test", "version": "1.0"}
+            }
+        }))
+        .send()
+        .await
+        .expect("MCP initialize");
+    assert_eq!(init_resp.status().as_u16(), 200);
+    let session_id = init_resp
+        .headers()
+        .get(MCP_SESSION_ID_HEADER)
+        .expect("MCP-Session-Id")
+        .to_str()
+        .expect("utf8 session id")
+        .to_string();
+
+    let tools_resp: Value = http
+        .post(format!("{base}/v3/mcp"))
+        .bearer_auth(&jwt)
+        .header("MCP-Protocol-Version", MCP_PROTOCOL_VERSION)
+        .header(MCP_SESSION_ID_HEADER, &session_id)
+        .json(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }))
+        .send()
+        .await
+        .expect("MCP tools/list")
+        .json()
+        .await
+        .expect("parse tools/list JSON");
+
+    let tools = tools_resp["result"]["tools"]
+        .as_array()
+        .expect("tools array");
+    let create_tool = tools
+        .iter()
+        .find(|t| t["name"] == "desk.create_work_item")
+        .expect("desk.create_work_item tool");
+    assert!(
+        create_tool["inputSchema"]["$defs"]["desk.work_priority"].is_object(),
+        "expected $defs['desk.work_priority'] in MCP tool inputSchema: {create_tool}"
+    );
+    let tokens = estimate_mcp_tokens(&tools_resp["result"]);
+    assert!(
+        tokens <= MCP_CORE_TOKEN_CAP,
+        "MCP core tools/list exceeded 4,000 token cap: {tokens}"
+    );
+
     env.teardown().await;
 }

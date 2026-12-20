@@ -4,9 +4,13 @@ columns = [
   { name = "slug", domain = "atelier.project_slug" },
   { name = "title", type = "text" },
   { name = "target_schema", type = "text" },
-  { name = "status", type = "text", default = "'draft'" },
-  { name = "latest_ir_sha256", type = "text", default = "''" },
+  { name = "status", enum = "atelier.project_status", default = "'draft'" },
 ]
+
+[[entities.model_project.extensions]]
+table_name = "model_project_latest_revision"
+column_name = "latest_ir_sha256"
+type_ref = { kind = "domain", name = "runtime.sha256_bytes" }
 
 [entities.model_project.ledger]
 table_name = "model_project_fact"
@@ -24,7 +28,7 @@ columns = [
   { name = "version_label", type = "text" },
   { name = "manifest_toml", type = "text" },
   { name = "models_toml", type = "text" },
-  { name = "forma_ir_sha256", domain = "atelier.sha256_hex" },
+  { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },
 ]
 
 [entities.release_window]
@@ -32,8 +36,8 @@ aggregate_head = false
 columns = [
   { name = "project_id", type = "uuid" },
   { name = "revision_id", type = "uuid" },
-  { name = "active_during", type = "tstzrange" },
-  { name = "channel", type = "text" },
+  { name = "active_during", domain = "runtime.bounded_tstzrange" },
+  { name = "channel", enum = "atelier.release_channel" },
 ]
 
 [entities.release_window.temporal_key]
@@ -49,23 +53,27 @@ resource_key_columns = []
 params = []
 returns = [
   { name = "project_id", pg_type = "uuid" },
-  { name = "slug", pg_type = "text" },
+  { name = "slug", domain = "atelier.project_slug" },
   { name = "title", pg_type = "text" },
   { name = "target_schema", pg_type = "text" },
-  { name = "status", pg_type = "text" },
-  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "status", enum = "atelier.project_status" },
+  { name = "latest_ir_sha256", domain = "runtime.sha256_bytes", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
 ]
 sql_body = """
 SELECT
     mp.public_id,
-    mp.slug::text,
+    mp.slug,
     mp.title,
     mp.target_schema,
     mp.status,
-    mp.latest_ir_sha256,
+    lr.latest_ir_sha256,
     mp.ledger_seq
 FROM atelier.model_project mp
+LEFT JOIN atelier.model_project_latest_revision lr
+    ON lr.tenant_id = mp.tenant_id
+   AND lr.app_instance_id = mp.app_instance_id
+   AND lr.id = mp.id
 ORDER BY mp.created_at DESC
 """
 
@@ -80,23 +88,27 @@ params = [
 ]
 returns = [
   { name = "project_id", pg_type = "uuid" },
-  { name = "slug", pg_type = "text" },
+  { name = "slug", domain = "atelier.project_slug" },
   { name = "title", pg_type = "text" },
   { name = "target_schema", pg_type = "text" },
-  { name = "status", pg_type = "text" },
-  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "status", enum = "atelier.project_status" },
+  { name = "latest_ir_sha256", domain = "runtime.sha256_bytes", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
 ]
 sql_body = """
 SELECT
     mp.public_id,
-    mp.slug::text,
+    mp.slug,
     mp.title,
     mp.target_schema,
     mp.status,
-    mp.latest_ir_sha256,
+    lr.latest_ir_sha256,
     mp.ledger_seq
 FROM atelier.model_project mp
+LEFT JOIN atelier.model_project_latest_revision lr
+    ON lr.tenant_id = mp.tenant_id
+   AND lr.app_instance_id = mp.app_instance_id
+   AND lr.id = mp.id
 WHERE mp.public_id = p_project_id
 """
 
@@ -113,7 +125,7 @@ returns = [
   { name = "revision_id", pg_type = "uuid" },
   { name = "project_id", pg_type = "uuid" },
   { name = "version_label", pg_type = "text" },
-  { name = "forma_ir_sha256", pg_type = "text" },
+  { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },
   { name = "manifest_toml", pg_type = "text" },
   { name = "models_toml", pg_type = "text" },
 ]
@@ -122,7 +134,7 @@ SELECT
     mr.public_id,
     mr.project_id,
     mr.version_label,
-    mr.forma_ir_sha256::text,
+    mr.forma_ir_sha256,
     mr.manifest_toml,
     mr.models_toml
 FROM atelier.model_revision mr
@@ -141,8 +153,8 @@ returns = [
   { name = "release_id", pg_type = "uuid" },
   { name = "project_id", pg_type = "uuid" },
   { name = "revision_id", pg_type = "uuid" },
-  { name = "active_during", pg_type = "tstzrange" },
-  { name = "channel", pg_type = "text" },
+  { name = "active_during", domain = "runtime.bounded_tstzrange" },
+  { name = "channel", enum = "atelier.release_channel" },
 ]
 sql_body = """
 SELECT
@@ -189,13 +201,13 @@ outbox_intent_type = "atelier.project.created"
 outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
-  { name = "slug", pg_type = "text" },
+  { name = "slug", domain = "atelier.project_slug" },
   { name = "title", pg_type = "text" },
   { name = "target_schema", pg_type = "text" },
 ]
 
 [commands.update_project_status]
-summary = "Update a model project's status and latest verified IR digest under ledger_seq concurrency."
+summary = "Update a model project's status under ledger_seq concurrency."
 required_roles = ["atelier_author"]
 surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "extended"
@@ -207,8 +219,7 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "model_project_id", pg_type = "uuid" },
-  { name = "status", pg_type = "text" },
-  { name = "latest_ir_sha256", pg_type = "text" },
+  { name = "status", enum = "atelier.project_status" },
   { name = "expected_ledger_seq", pg_type = "bigint" },
 ]
 
@@ -233,8 +244,15 @@ params = [
   { name = "version_label", pg_type = "text" },
   { name = "manifest_toml", pg_type = "text" },
   { name = "models_toml", pg_type = "text" },
-  { name = "forma_ir_sha256", pg_type = "text" },
+  { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },
 ]
+
+[commands.register_revision.extension_mutation]
+extension = "model_project_latest_revision"
+parent_entity = "model_project"
+parent_id_param = "project_id"
+op = "upsert"
+param = "forma_ir_sha256"
 
 [commands.publish_release]
 summary = "Publish a non-overlapping temporal release window for a model project revision."
@@ -251,6 +269,6 @@ params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "project_id", pg_type = "uuid" },
   { name = "revision_id", pg_type = "uuid" },
-  { name = "active_during", pg_type = "tstzrange" },
-  { name = "channel", pg_type = "text" },
+  { name = "active_during", domain = "runtime.bounded_tstzrange" },
+  { name = "channel", enum = "atelier.release_channel" },
 ]

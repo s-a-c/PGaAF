@@ -1,9 +1,15 @@
 #![forbid(unsafe_code)]
 
+pub mod wire;
+
 pub use deadpool_postgres;
 pub use deadpool_postgres::tokio_postgres;
+pub use wire::{PgDomainWire, PgEnumWire, PgWire};
 
-use deadpool_postgres::{Manager, ManagerConfig, Object, Pool, PoolConfig, RecyclingMethod};
+use deadpool::managed::{self, Metrics, RecycleError, RecycleResult};
+use deadpool_postgres::{
+    ClientWrapper, Manager, ManagerConfig, Pool, PoolConfig, RecyclingMethod,
+};
 use futures_util::future::poll_fn;
 use pgaaf_core_axioms::{CausalToken, PgLsn, ReadRoute};
 use rustls::pki_types::pem::PemObject;
@@ -12,8 +18,11 @@ use rustls::{ClientConfig, RootCertStore};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
+use std::future::Future;
+use std::ops::{Deref, DerefMut};
 use std::str::FromStr;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock as StdRwLock};
+use std::time::Duration;
 use tokio::sync::{RwLock, Semaphore, broadcast};
 use tokio_postgres::{AsyncMessage, Client, Config as PgConfig, NoTls, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -289,7 +298,7 @@ pub async fn verify_schema_hash(
 ) -> Result<(), SchemaHashError> {
     let row = client
         .query_opt(
-            "SELECT pg_catalog.btrim(package_sha256) \
+            "SELECT package_sha256 \
              FROM runtime.schema_migrations \
              WHERE schema_name = $1 \
              ORDER BY migration_seq DESC \
@@ -305,7 +314,10 @@ pub async fn verify_schema_hash(
         });
     };
 
-    let actual: String = row.get(0);
+    let actual_wire: PgWire<pgaaf_core_axioms::Sha256Digest> = row
+        .try_get(0)
+        .map_err(|e| SchemaHashError::QueryFailed(e.to_string()))?;
+    let actual = actual_wire.0.to_hex();
     if actual != expected_sha256 {
         return Err(SchemaHashError::HashMismatch {
             schema: schema_name.to_string(),
@@ -357,13 +369,322 @@ pub async fn current_observed_token(client: &Client) -> Result<CausalToken, Stri
     })
 }
 
-/// Causal read router with semaphore-bounded standby `WAIT FOR LSN` and timeline fencing (`0319`).
+/// Durable post-commit schema type epoch state (`runtime.schema_type_epoch`, `0526` §7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SchemaTypeEpoch {
+    pub epoch: i64,
+    pub ddl_timeline_id: i32,
+    pub ddl_lsn: PgLsn,
+}
+
+impl Default for SchemaTypeEpoch {
+    fn default() -> Self {
+        Self {
+            epoch: 1,
+            ddl_timeline_id: 1,
+            ddl_lsn: PgLsn::parse("0/0").expect("valid zero LSN"),
+        }
+    }
+}
+
+/// Shared handle coordinating `runtime.schema_type_epoch` across `PolicyEpochCoordinator` and pools.
+#[derive(Debug, Clone, Default)]
+pub struct SchemaTypeEpochHandle {
+    inner: Arc<StdRwLock<SchemaTypeEpoch>>,
+}
+
+impl SchemaTypeEpochHandle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn snapshot(&self) -> SchemaTypeEpoch {
+        *self.inner.read().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Monotonically advances the cached schema type epoch when `epoch > current.epoch`.
+    pub fn advance(&self, epoch: i64, ddl_timeline_id: i32, ddl_lsn: PgLsn) {
+        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
+        if epoch > guard.epoch {
+            guard.epoch = epoch;
+            guard.ddl_timeline_id = ddl_timeline_id;
+            guard.ddl_lsn = ddl_lsn;
+        }
+    }
+
+    /// Hydrates `(epoch, ddl_timeline_id, ddl_lsn)` from `runtime.schema_type_epoch`.
+    pub async fn hydrate_from_client(&self, client: &Client) -> Result<SchemaTypeEpoch, String> {
+        let row = client
+            .query_opt(
+                "SELECT epoch, ddl_timeline_id, ddl_lsn::text \
+                 FROM runtime.schema_type_epoch \
+                 WHERE id = 1",
+                &[],
+            )
+            .await
+            .map_err(|e| format!("failed to query runtime.schema_type_epoch: {e}"))?;
+
+        if let Some(row) = row {
+            let epoch: i64 = row.get(0);
+            let ddl_timeline_id: i32 = row.get(1);
+            let lsn_raw: String = row.get(2);
+            let ddl_lsn = PgLsn::parse(&lsn_raw)
+                .map_err(|e| format!("invalid ddl_lsn `{lsn_raw}`: {e}"))?;
+            self.advance(epoch, ddl_timeline_id, ddl_lsn);
+        }
+        Ok(self.snapshot())
+    }
+}
+
+/// Pooled PostgreSQL client wrapper tracking the last observed `runtime.schema_type_epoch`.
+#[derive(Debug)]
+pub struct EpochAwareClient {
+    inner: ClientWrapper,
+    local_epoch: i64,
+}
+
+impl EpochAwareClient {
+    /// Clears both `tokio_postgres`'s OID/type cache and `deadpool_postgres`'s statement cache.
+    pub fn clear_caches(&self) {
+        self.inner.clear_type_cache();
+        self.inner.statement_cache.clear();
+    }
+
+    pub fn local_epoch(&self) -> i64 {
+        self.local_epoch
+    }
+}
+
+impl Deref for EpochAwareClient {
+    type Target = ClientWrapper;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+impl DerefMut for EpochAwareClient {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.inner
+    }
+}
+
+/// Custom `deadpool::managed::Manager` wrapping `deadpool_postgres::Manager` with lazy
+/// per-connection type/statement cache invalidation and standby WAL-lag gating (`0526` §7.5).
+#[derive(Debug)]
+pub struct EpochAwareManager {
+    inner: Manager,
+    epoch_handle: SchemaTypeEpochHandle,
+    is_standby: bool,
+}
+
+impl EpochAwareManager {
+    pub fn new(inner: Manager, epoch_handle: SchemaTypeEpochHandle, is_standby: bool) -> Self {
+        Self {
+            inner,
+            epoch_handle,
+            is_standby,
+        }
+    }
+
+    async fn standby_can_clear_and_advance(
+        client: &Client,
+        target: SchemaTypeEpoch,
+    ) -> Result<(bool, bool), tokio_postgres::Error> {
+        let row = client
+            .query_one(
+                "SELECT pg_catalog.pg_is_in_recovery(), \
+                        (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
+                        pg_catalog.pg_last_wal_replay_lsn()::text",
+                &[],
+            )
+            .await?;
+        let in_recovery: bool = row.get(0);
+        let current_tli: i32 = row.get(1);
+        let replay_raw: Option<String> = row.get(2);
+
+        if !in_recovery {
+            return Ok((true, true));
+        }
+        if current_tli != target.ddl_timeline_id {
+            // Timeline mismatch: force clear caches, do not poison on stale timeline.
+            return Ok((true, true));
+        }
+        let caught_up = replay_raw
+            .as_deref()
+            .and_then(|s| PgLsn::parse(s).ok())
+            .is_some_and(|lsn| lsn >= target.ddl_lsn);
+        Ok((caught_up, caught_up))
+    }
+}
+
+impl managed::Manager for EpochAwareManager {
+    type Type = EpochAwareClient;
+    type Error = tokio_postgres::Error;
+
+    async fn create(&self) -> Result<EpochAwareClient, tokio_postgres::Error> {
+        let inner = self.inner.create().await?;
+        let target = self.epoch_handle.snapshot();
+        let local_epoch = if !self.is_standby {
+            target.epoch
+        } else {
+            match Self::standby_can_clear_and_advance(&inner, target).await {
+                Ok((_, true)) => target.epoch,
+                _ => 0,
+            }
+        };
+        Ok(EpochAwareClient { inner, local_epoch })
+    }
+
+    async fn recycle(
+        &self,
+        obj: &mut EpochAwareClient,
+        metrics: &Metrics,
+    ) -> RecycleResult<tokio_postgres::Error> {
+        self.inner.recycle(&mut obj.inner, metrics).await?;
+        let target = self.epoch_handle.snapshot();
+        if obj.local_epoch < target.epoch {
+            if !self.is_standby {
+                obj.clear_caches();
+                obj.local_epoch = target.epoch;
+            } else {
+                match Self::standby_can_clear_and_advance(&obj.inner, target).await {
+                    Ok((should_clear, should_advance)) => {
+                        if should_clear {
+                            obj.clear_caches();
+                        }
+                        if should_advance {
+                            obj.local_epoch = target.epoch;
+                        }
+                    }
+                    Err(e) => return Err(RecycleError::Backend(e)),
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn detach(&self, obj: &mut EpochAwareClient) {
+        self.inner.detach(&mut obj.inner);
+    }
+}
+
+pub type StrataPool = managed::Pool<EpochAwareManager>;
+pub type StrataObject = managed::Object<EpochAwareManager>;
+
+/// Builds an epoch-aware `deadpool` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS.
+pub fn build_epoch_pool(
+    dsn: &str,
+    max_size: usize,
+    epoch_handle: SchemaTypeEpochHandle,
+    is_standby: bool,
+) -> Result<StrataPool, String> {
+    check_dsn_tls(dsn)?;
+    let inner_mgr = if dsn_requires_tls(dsn) {
+        let tls = build_rustls_connector(dsn)?;
+        let normalized = normalize_pg_dsn_for_rustls(dsn);
+        let pg_cfg =
+            PgConfig::from_str(&normalized).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
+        Manager::from_config(pg_cfg, tls, clean_manager_config())
+    } else {
+        let pg_cfg = PgConfig::from_str(dsn).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
+        Manager::from_config(pg_cfg, NoTls, clean_manager_config())
+    };
+    let mgr = EpochAwareManager::new(inner_mgr, epoch_handle, is_standby);
+    StrataPool::builder(mgr)
+        .max_size(max_size)
+        .build()
+        .map_err(|e| format!("failed to build epoch-aware PostgreSQL pool: {e}"))
+}
+
+/// Retry policy for `execute_with_type_cache_retry` (`0526` §7.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetrySafety {
+    /// Retry only on pre-execution cached-plan invalidation (`SQLSTATE 0A000`).
+    PreExecutionOnly,
+    /// Retry on both `SQLSTATE 0A000` and client-side OID/enum/composite decode mismatches.
+    ReadOnlyOrIdempotent,
+}
+
+/// Error wrapper separating raw PostgreSQL driver/decode errors from domain/surface errors.
+#[derive(Debug)]
+pub enum TypeCacheCallError<E> {
+    Pg(tokio_postgres::Error),
+    Other(E),
+}
+
+/// Returns `true` when `err` indicates a stale type/plan cache error eligible for a single retry.
+pub fn is_retryable_type_cache_error(err: &tokio_postgres::Error, safety: RetrySafety) -> bool {
+    if let Some(db_err) = err.as_db_error() {
+        return db_err.code().code() == "0A000"
+            && db_err
+                .message()
+                .contains("cached plan must not change result type");
+    }
+    if safety == RetrySafety::ReadOnlyOrIdempotent {
+        let msg = err.to_string();
+        return msg.contains("error deserializing column")
+            || msg.contains("cannot convert between the Rust type")
+            || msg.contains("UnknownEnumLabel")
+            || msg.contains("CommandReceiptV1")
+            || msg.contains("wrong type");
+    }
+    false
+}
+
+/// Executes `op` against a pooled connection from `pool`, clearing type/statement caches and
+/// issuing `DEALLOCATE ALL` before retrying once on stale `0A000` cached-plan errors (or
+/// client-side OID/enum/composite decode mismatches under [`RetrySafety::ReadOnlyOrIdempotent`]).
+pub async fn execute_with_type_cache_retry<T, E, F>(
+    pool: &StrataPool,
+    safety: RetrySafety,
+    map_pool_err: impl Fn(String) -> E,
+    mut op: F,
+) -> Result<T, TypeCacheCallError<E>>
+where
+    F: for<'a> FnMut(
+        &'a mut StrataObject,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
+{
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| TypeCacheCallError::Other(map_pool_err(format!("pool error: {e}"))))?;
+    execute_with_type_cache_retry_on(&mut client, safety, &mut op).await
+}
+
+/// Executes `op` against an already-acquired pooled connection (`client`), clearing type/statement
+/// caches and issuing `DEALLOCATE ALL` before retrying once on stale type-cache errors (`0526` §7.5).
+pub async fn execute_with_type_cache_retry_on<T, E, F>(
+    client: &mut StrataObject,
+    safety: RetrySafety,
+    mut op: F,
+) -> Result<T, TypeCacheCallError<E>>
+where
+    F: for<'a> FnMut(
+        &'a mut StrataObject,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
+{
+    match op(client).await {
+        Ok(val) => Ok(val),
+        Err(TypeCacheCallError::Pg(pg_err)) if is_retryable_type_cache_error(&pg_err, safety) => {
+            client.clear_caches();
+            let _ = client.simple_query("DEALLOCATE ALL").await;
+            op(client).await
+        }
+        Err(other) => Err(other),
+    }
+}
+
+/// Causal read router with semaphore-bounded standby `WAIT FOR LSN`, timeline fencing (`0319`),
+/// and durable `SchemaTypeEpochHandle` cache invalidation (`0526` §7.5).
 #[derive(Clone)]
 pub struct CausalReadRouter {
-    primary_pool: Pool,
-    standby_pool: Option<Pool>,
+    primary_pool: StrataPool,
+    standby_pool: Option<StrataPool>,
     standby_wait_sem: Arc<Semaphore>,
     standby_timeout_ms: u32,
+    epoch_handle: SchemaTypeEpochHandle,
 }
 
 impl CausalReadRouter {
@@ -373,10 +694,11 @@ impl CausalReadRouter {
         pool_size: usize,
         max_standby_waiters: usize,
         standby_timeout_ms: u32,
+        epoch_handle: SchemaTypeEpochHandle,
     ) -> Result<Self, String> {
-        let primary_pool = build_pool(primary_dsn, pool_size)?;
+        let primary_pool = build_epoch_pool(primary_dsn, pool_size, epoch_handle.clone(), false)?;
         let standby_pool = match standby_dsn {
-            Some(dsn) => Some(build_pool(dsn, pool_size)?),
+            Some(dsn) => Some(build_epoch_pool(dsn, pool_size, epoch_handle.clone(), true)?),
             None => None,
         };
         let capped_waiters = max_standby_waiters.min((pool_size / 2).max(1)).max(1);
@@ -385,10 +707,23 @@ impl CausalReadRouter {
             standby_pool,
             standby_wait_sem: Arc::new(Semaphore::new(capped_waiters)),
             standby_timeout_ms,
+            epoch_handle,
         })
     }
 
-    pub async fn primary(&self) -> Result<Object, String> {
+    pub fn primary_pool(&self) -> &StrataPool {
+        &self.primary_pool
+    }
+
+    pub fn standby_pool(&self) -> Option<&StrataPool> {
+        self.standby_pool.as_ref()
+    }
+
+    pub fn epoch_handle(&self) -> &SchemaTypeEpochHandle {
+        &self.epoch_handle
+    }
+
+    pub async fn primary(&self) -> Result<StrataObject, String> {
         self.primary_pool
             .get()
             .await
@@ -399,7 +734,7 @@ impl CausalReadRouter {
     pub async fn acquire_read_connection(
         &self,
         after: Option<CausalToken>,
-    ) -> Result<(Object, String), String> {
+    ) -> Result<(StrataObject, String), String> {
         let Some(standby_pool) = &self.standby_pool else {
             return Ok((self.primary().await?, "primary_only".to_string()));
         };
@@ -491,17 +826,30 @@ pub struct DomainNotifyMessage {
     pub payload: Value,
 }
 
-/// Coordinates `LISTEN pgaaf_policy_epoch`, domain event wakeups, and outbox notifications.
+/// Coordinates `LISTEN pgaaf_policy_epoch`, `pgaaf_schema_type_epoch`, domain event wakeups,
+/// and outbox notifications with bounded exponential-backoff reconnect (`1s..30s`, `0526` §7.5).
 #[derive(Clone)]
 pub struct PolicyEpochCoordinator {
     epochs: Arc<RwLock<HashMap<Uuid, i64>>>,
+    schema_type_epoch: SchemaTypeEpochHandle,
     eviction_tx: broadcast::Sender<(Uuid, i64)>,
     domain_tx: broadcast::Sender<DomainNotifyMessage>,
     outbox_tx: broadcast::Sender<String>,
 }
 
+const LISTEN_SETUP_SQL: &str = "SET SESSION idle_in_transaction_session_timeout = '5s'; \
+     LISTEN pgaaf_policy_epoch; \
+     LISTEN pgaaf_schema_type_epoch; \
+     LISTEN pgaaf_work_item_created; \
+     LISTEN pgaaf_work_item_assigned; \
+     LISTEN pgaaf_domain_event; \
+     LISTEN pgaaf_outbox_ready;";
+
 impl PolicyEpochCoordinator {
-    pub async fn start(listen_dsn: &str) -> Result<Self, String> {
+    pub async fn start(
+        listen_dsn: &str,
+        schema_type_epoch: SchemaTypeEpochHandle,
+    ) -> Result<Self, String> {
         check_dsn_tls(listen_dsn)?;
 
         let epochs = Arc::new(RwLock::new(HashMap::new()));
@@ -509,93 +857,178 @@ impl PolicyEpochCoordinator {
         let (domain_tx, _) = broadcast::channel(256);
         let (outbox_tx, _) = broadcast::channel(64);
 
+        let dsn_owned = listen_dsn.to_string();
         let epochs_bg = epochs.clone();
+        let schema_epoch_bg = schema_type_epoch.clone();
         let eviction_bg = eviction_tx.clone();
         let domain_bg = domain_tx.clone();
         let outbox_bg = outbox_tx.clone();
 
-        let client = if dsn_requires_tls(listen_dsn) {
-            let tls = build_rustls_connector(listen_dsn)?;
-            let normalized = normalize_pg_dsn_for_rustls(listen_dsn);
-            let (client, mut conn) = tokio_postgres::connect(&normalized, tls)
-                .await
-                .map_err(|e| format!("TLS listener connect failed: {e}"))?;
-            tokio::spawn(async move {
-                loop {
-                    match poll_fn(|cx| conn.poll_message(cx)).await {
-                        Some(Ok(AsyncMessage::Notification(n))) => {
-                            Self::dispatch_notification(
-                                n.channel(),
-                                n.payload(),
-                                &epochs_bg,
-                                &eviction_bg,
-                                &domain_bg,
-                                &outbox_bg,
-                            )
-                            .await;
-                        }
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
-            });
-            client
-        } else {
-            let (client, mut conn) = tokio_postgres::connect(listen_dsn, NoTls)
-                .await
-                .map_err(|e| format!("listener connect failed: {e}"))?;
-            tokio::spawn(async move {
-                loop {
-                    match poll_fn(|cx| conn.poll_message(cx)).await {
-                        Some(Ok(AsyncMessage::Notification(n))) => {
-                            Self::dispatch_notification(
-                                n.channel(),
-                                n.payload(),
-                                &epochs_bg,
-                                &eviction_bg,
-                                &domain_bg,
-                                &outbox_bg,
-                            )
-                            .await;
-                        }
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
-                }
-            });
-            client
-        };
-
-        client
-            .batch_execute(
-                "SET SESSION idle_in_transaction_session_timeout = '5s'; \
-                 LISTEN pgaaf_policy_epoch; \
-                 LISTEN pgaaf_work_item_created; \
-                 LISTEN pgaaf_work_item_assigned; \
-                 LISTEN pgaaf_domain_event; \
-                 LISTEN pgaaf_outbox_ready;",
-            )
-            .await
-            .map_err(|e| format!("LISTEN setup failed: {e}"))?;
-
-        // Keep the listener client alive in a detached task that drops only when all senders close.
+        // Establish the initial listener connection synchronously so startup fails fast on bad DSN.
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
         tokio::spawn(async move {
-            let _keep_alive = client;
-            std::future::pending::<()>().await;
+            let mut ready_tx = Some(ready_tx);
+            let mut backoff_secs: u64 = 1;
+
+            loop {
+                let conn_result = Self::connect_and_listen(
+                    &dsn_owned,
+                    &epochs_bg,
+                    &schema_epoch_bg,
+                    &eviction_bg,
+                    &domain_bg,
+                    &outbox_bg,
+                    &mut ready_tx,
+                )
+                .await;
+
+                match conn_result {
+                    Ok(()) => {
+                        // Connection ran cleanly then closed; reset backoff before reconnecting.
+                        backoff_secs = 1;
+                    }
+                    Err(err) => {
+                        if let Some(tx) = ready_tx.take() {
+                            let _ = tx.send(Err(err));
+                            return;
+                        }
+                    }
+                }
+
+                // Stop reconnecting if all coordinator clones and subscribers have been dropped.
+                if Arc::strong_count(&epochs_bg) <= 1
+                    && eviction_bg.receiver_count() == 0
+                    && domain_bg.receiver_count() == 0
+                    && outbox_bg.receiver_count() == 0
+                {
+                    return;
+                }
+
+                tokio::time::sleep(Duration::from_secs(backoff_secs)).await;
+                backoff_secs = (backoff_secs * 2).min(30);
+            }
         });
+
+        ready_rx
+            .await
+            .map_err(|_| "listener task terminated before ready".to_string())??;
 
         Ok(Self {
             epochs,
+            schema_type_epoch,
             eviction_tx,
             domain_tx,
             outbox_tx,
         })
     }
 
+    async fn connect_and_listen(
+        listen_dsn: &str,
+        epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
+        schema_type_epoch: &SchemaTypeEpochHandle,
+        eviction_tx: &broadcast::Sender<(Uuid, i64)>,
+        domain_tx: &broadcast::Sender<DomainNotifyMessage>,
+        outbox_tx: &broadcast::Sender<String>,
+        ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        if dsn_requires_tls(listen_dsn) {
+            let tls = build_rustls_connector(listen_dsn)?;
+            let normalized = normalize_pg_dsn_for_rustls(listen_dsn);
+            let (client, mut conn) = tokio_postgres::connect(&normalized, tls)
+                .await
+                .map_err(|e| format!("TLS listener connect failed: {e}"))?;
+            let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+            let driver = tokio::spawn(async move {
+                loop {
+                    match poll_fn(|cx| conn.poll_message(cx)).await {
+                        Some(Ok(AsyncMessage::Notification(n))) => {
+                            if msg_tx
+                                .send((n.channel().to_string(), n.payload().to_string()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Some(Ok(_)) => {}
+                        _ => break,
+                    }
+                }
+            });
+            client
+                .batch_execute(LISTEN_SETUP_SQL)
+                .await
+                .map_err(|e| format!("LISTEN setup failed: {e}"))?;
+            let _ = schema_type_epoch.hydrate_from_client(&client).await;
+            if let Some(tx) = ready_tx.take() {
+                let _ = tx.send(Ok(()));
+            }
+            while let Some((ch, payload)) = msg_rx.recv().await {
+                Self::dispatch_notification(
+                    &ch,
+                    &payload,
+                    epochs,
+                    schema_type_epoch,
+                    eviction_tx,
+                    domain_tx,
+                    outbox_tx,
+                )
+                .await;
+            }
+            let _ = driver.await;
+            drop(client);
+            Ok(())
+        } else {
+            let (client, mut conn) = tokio_postgres::connect(listen_dsn, NoTls)
+                .await
+                .map_err(|e| format!("listener connect failed: {e}"))?;
+            let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+            let driver = tokio::spawn(async move {
+                loop {
+                    match poll_fn(|cx| conn.poll_message(cx)).await {
+                        Some(Ok(AsyncMessage::Notification(n))) => {
+                            if msg_tx
+                                .send((n.channel().to_string(), n.payload().to_string()))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                        Some(Ok(_)) => {}
+                        _ => break,
+                    }
+                }
+            });
+            client
+                .batch_execute(LISTEN_SETUP_SQL)
+                .await
+                .map_err(|e| format!("LISTEN setup failed: {e}"))?;
+            let _ = schema_type_epoch.hydrate_from_client(&client).await;
+            if let Some(tx) = ready_tx.take() {
+                let _ = tx.send(Ok(()));
+            }
+            while let Some((ch, payload)) = msg_rx.recv().await {
+                Self::dispatch_notification(
+                    &ch,
+                    &payload,
+                    epochs,
+                    schema_type_epoch,
+                    eviction_tx,
+                    domain_tx,
+                    outbox_tx,
+                )
+                .await;
+            }
+            let _ = driver.await;
+            drop(client);
+            Ok(())
+        }
+    }
+
     async fn dispatch_notification(
         channel: &str,
         raw: &str,
         epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
+        schema_type_epoch: &SchemaTypeEpochHandle,
         eviction_tx: &broadcast::Sender<(Uuid, i64)>,
         domain_tx: &broadcast::Sender<DomainNotifyMessage>,
         outbox_tx: &broadcast::Sender<String>,
@@ -611,6 +1044,17 @@ impl PolicyEpochCoordinator {
                 epochs.write().await.insert(pid, epoch);
                 let _ = eviction_tx.send((pid, epoch));
             }
+        } else if channel == "pgaaf_schema_type_epoch" {
+            if let Ok(val) = serde_json::from_str::<Value>(raw)
+                && let (Some(epoch), Some(ddl_tli), Some(lsn_str)) = (
+                    val.get("epoch").and_then(Value::as_i64),
+                    val.get("ddl_timeline_id").and_then(Value::as_i64),
+                    val.get("ddl_lsn").and_then(Value::as_str),
+                )
+                && let Ok(ddl_lsn) = PgLsn::parse(lsn_str)
+            {
+                schema_type_epoch.advance(epoch, ddl_tli as i32, ddl_lsn);
+            }
         } else if channel == "pgaaf_outbox_ready" {
             let _ = outbox_tx.send(raw.to_string());
         } else {
@@ -621,6 +1065,10 @@ impl PolicyEpochCoordinator {
                 payload,
             });
         }
+    }
+
+    pub fn schema_type_epoch(&self) -> &SchemaTypeEpochHandle {
+        &self.schema_type_epoch
     }
 
     pub async fn latest_epoch(&self, principal_id: Uuid) -> Option<i64> {

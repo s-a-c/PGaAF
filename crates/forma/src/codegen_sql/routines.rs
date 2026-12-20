@@ -2,7 +2,8 @@ use super::commands::{
     emit_create_entity_function, emit_insert_temporal_function, emit_update_entity_function,
 };
 use super::helpers::{
-    escape_sql_literal, format_arg_types, format_pg_text_array,
+    escape_sql_literal, format_arg_types, format_command_params_sig,
+    format_pg_surface_kind_array, format_pg_text_array,
 };
 use crate::ir::{CommandDef, CommandKind, EntityDef, FormaIR, QueryDef};
 use std::fmt::Write;
@@ -47,7 +48,7 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
             .entities
             .get(&cmd.entity)
             .expect("validated command target entity");
-        emit_command_function(&mut sql, schema, cmd_name, cmd, entity);
+        emit_command_function(&mut sql, ir, schema, cmd_name, cmd, entity);
     }
 
     writeln!(sql, "RESET ROLE;\n").unwrap();
@@ -63,7 +64,7 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
     for (q_name, q) in &ir.queries {
         let arg_types = format_arg_types(&q.params);
         let roles_arr = format_pg_text_array(&q.required_roles);
-        let surf_arr = format_pg_text_array(&q.surface_visibility);
+        let surf_arr = format_pg_surface_kind_array(&q.surface_visibility);
         let res_arr = format_pg_text_array(&q.resource_key_columns);
         let summary = escape_sql_literal(&q.summary);
         writeln!(
@@ -76,7 +77,7 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
 
     for (ev_name, ev) in &ir.events {
         let roles_arr = format_pg_text_array(&ev.required_roles);
-        let surf_arr = format_pg_text_array(&ev.surface_visibility);
+        let surf_arr = format_pg_surface_kind_array(&ev.surface_visibility);
         let summary = escape_sql_literal(&ev.summary);
         writeln!(
             sql,
@@ -89,7 +90,7 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
     for (cmd_name, cmd) in &ir.commands {
         let arg_types = format_arg_types(&cmd.params);
         let roles_arr = format_pg_text_array(&cmd.required_roles);
-        let surf_arr = format_pg_text_array(&cmd.surface_visibility);
+        let surf_arr = format_pg_surface_kind_array(&cmd.surface_visibility);
         let summary = escape_sql_literal(&cmd.summary);
         writeln!(
             sql,
@@ -107,24 +108,53 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
         }
     }
 
+    emit_contract_type_facets_sql(&mut sql, ir);
+
     writeln!(sql, "RESET ROLE;").unwrap();
     sql
+}
+
+fn emit_contract_type_facets_sql(sql: &mut String, ir: &FormaIR) {
+    let schema = &ir.package.schema;
+    for (name, domain) in &ir.domains {
+        let facets_str = escape_sql_literal(&domain.facets_json().to_string());
+        writeln!(
+            sql,
+            "INSERT INTO runtime.contract_type_facets (\n    type_schema, type_name, type_kind, facets_json, active_enum_labels, constraint_def_sha256\n) VALUES (\n    '{schema}', '{name}', 'domain'::runtime.contract_type_kind, '{facets_str}'::jsonb, '{{}}'::text[],\n    (\n        SELECT pg_catalog.sha256(\n            pg_catalog.convert_to(\n                COALESCE(\n                    (SELECT pg_catalog.string_agg(\n                        pg_catalog.pg_get_constraintdef(c.oid), E'\\n'\n                        ORDER BY pg_catalog.pg_get_constraintdef(c.oid)\n                    )\n                     FROM pg_catalog.pg_constraint c\n                     WHERE c.contypid = t.oid AND c.contype IN ('c', 'n')),\n                    ''\n                ),\n                'UTF8'\n            )\n        )\n        FROM pg_catalog.pg_type t\n        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace\n        WHERE n.nspname = '{schema}' AND t.typname = '{name}'\n    )\n) ON CONFLICT (type_schema, type_name) DO UPDATE SET\n    type_kind = EXCLUDED.type_kind,\n    facets_json = EXCLUDED.facets_json,\n    active_enum_labels = EXCLUDED.active_enum_labels,\n    constraint_def_sha256 = EXCLUDED.constraint_def_sha256;\n"
+        )
+        .unwrap();
+    }
+
+    for (name, enum_def) in &ir.enums {
+        let labels_arr = format_pg_text_array(&enum_def.labels);
+        writeln!(
+            sql,
+            "INSERT INTO runtime.contract_type_facets (\n    type_schema, type_name, type_kind, facets_json, active_enum_labels, constraint_def_sha256\n) VALUES (\n    '{schema}', '{name}', 'enum'::runtime.contract_type_kind, '{{}}'::jsonb, {labels_arr}, pg_catalog.sha256(''::bytea)\n) ON CONFLICT (type_schema, type_name) DO UPDATE SET\n    type_kind = EXCLUDED.type_kind,\n    facets_json = EXCLUDED.facets_json,\n    active_enum_labels = EXCLUDED.active_enum_labels,\n    constraint_def_sha256 = EXCLUDED.constraint_def_sha256;\n"
+        )
+        .unwrap();
+    }
 }
 
 pub(crate) fn emit_query_function(sql: &mut String, schema: &str, name: &str, q: &QueryDef) {
     let params = q
         .params
         .iter()
-        .map(|p| match &p.default {
-            Some(def) => format!("p_{} {} DEFAULT {def}", p.name, p.pg_type),
-            None => format!("p_{} {}", p.name, p.pg_type),
+        .map(|p| {
+            let ty = p.resolved_pg_type().expect("validated query param type");
+            match &p.default {
+                Some(def) => format!("p_{} {ty} DEFAULT {def}", p.name),
+                None => format!("p_{} {ty}", p.name),
+            }
         })
         .collect::<Vec<_>>()
         .join(", ");
     let returns = q
         .returns
         .iter()
-        .map(|r| format!("    {} {}", r.name, r.pg_type))
+        .map(|r| {
+            let ty = r.resolved_pg_type().expect("validated query return type");
+            format!("    {} {ty}", r.name)
+        })
         .collect::<Vec<_>>()
         .join(",\n");
     let arg_types = format_arg_types(&q.params);
@@ -144,22 +174,22 @@ pub(crate) fn emit_query_function(sql: &mut String, schema: &str, name: &str, q:
 
 fn emit_command_function(
     sql: &mut String,
+    ir: &FormaIR,
     schema: &str,
     name: &str,
     cmd: &CommandDef,
     entity: &EntityDef,
 ) {
     let arg_types = format_arg_types(&cmd.params);
+    let params_sig = format_command_params_sig(&cmd.params);
     match cmd.kind {
         CommandKind::CreateWorkItem => {
             writeln!(
                 sql,
                 r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
-    p_idempotency_key text,
-    p_title text,
-    p_priority smallint DEFAULT 2
+{params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -173,11 +203,15 @@ DECLARE
     v_today date;
     v_request_sha256 bytea;
     v_receipt_digest text;
+    v_attempt_id uuid;
     v_existing_hash bytea;
-    v_existing_receipt jsonb;
+    v_existing_attempt_id uuid;
+    v_existing_public_id uuid;
+    v_existing_ledger_seq bigint;
+    v_existing_detail jsonb;
     v_internal_id bigint;
     v_public_id uuid;
-    v_new_receipt jsonb;
+    v_detail jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -195,9 +229,9 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1)
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    -- 7-day rolling partition window probe (0508 §6.5, 0516 q1, 0526 §7.2)
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -212,38 +246,45 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
+    v_attempt_id := pg_catalog.uuidv7();
     v_public_id := pg_catalog.uuidv7();
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        'work_item_id', v_public_id,
-        'title', v_title,
-        'priority', p_priority,
-        'ledger_seq', 1,
+    v_detail := pg_catalog.jsonb_build_object(
         'receipt_digest', v_receipt_digest,
-        'replayed', false
+        'entity', 'work_item'
     );
 
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256, v_new_receipt
+        v_today, v_request_sha256, v_attempt_id, v_public_id, 1, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'work_item_id')::uuid <> v_public_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     INSERT INTO {schema}.work_item (
@@ -290,7 +331,12 @@ BEGIN
         )::text
     );
 
-    RETURN v_new_receipt;
+    RETURN ROW(
+        v_public_id,
+        1::bigint,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
@@ -305,12 +351,9 @@ GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
             writeln!(
                 sql,
                 r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
-    p_idempotency_key text,
-    p_work_item_id uuid,
-    p_assignee text,
-    p_expected_ledger_seq bigint
+{params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -326,11 +369,14 @@ DECLARE
     v_receipt_digest text;
     v_attempt_id uuid;
     v_existing_hash bytea;
-    v_existing_receipt jsonb;
+    v_existing_attempt_id uuid;
+    v_existing_public_id uuid;
+    v_existing_ledger_seq bigint;
+    v_existing_detail jsonb;
     v_internal_id bigint;
     v_current_seq bigint;
     v_next_seq bigint;
-    v_new_receipt jsonb;
+    v_detail jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -353,9 +399,9 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    -- Step 1a: 7-day rolling partition window probe (0508 §6.5, 0516 q1)
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    -- Step 1a: 7-day rolling partition window probe (0508 §6.5, 0516 q1, 0526 §7.2)
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -370,31 +416,46 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
-    -- Step 1b: Atomic same-day ON CONFLICT DO SELECT FOR UPDATE gate BEFORE precondition lock (0504 §6.2)
+    -- Step 1b: Atomic same-day ON CONFLICT DO SELECT FOR UPDATE gate BEFORE precondition lock (0504 §6.2, 0526 §7.2)
     v_attempt_id := pg_catalog.uuidv7();
+    v_next_seq := p_expected_ledger_seq + 1;
+    v_detail := pg_catalog.jsonb_build_object(
+        'receipt_digest', v_receipt_digest,
+        'entity', 'work_item'
+    );
+
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256,
-        pg_catalog.jsonb_build_object('attempt_id', v_attempt_id)
+        v_today, v_request_sha256, v_attempt_id, p_work_item_id, v_next_seq, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'attempt_id')::uuid IS DISTINCT FROM v_attempt_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     -- Step 2: Canonical FOR UPDATE precondition lock (0504 §6.2)
@@ -416,31 +477,21 @@ BEGIN
             USING ERRCODE = 'P0009';
     END IF;
 
-    v_next_seq := v_current_seq + 1;
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        'work_item_id', p_work_item_id,
-        'assignee', v_assignee,
-        'ledger_seq', v_next_seq,
-        'receipt_digest', v_receipt_digest,
-        'replayed', false
-    );
-
-    -- Step 3: Persist final receipt, mutate projection, append immutable fact
-    UPDATE runtime.command_idempotency
-       SET receipt_json = v_new_receipt
-     WHERE tenant_id = v_tenant_id
-       AND app_instance_id = v_app_instance_id
-       AND aggregate_key = v_aggregate_key
-       AND idempotency_key = p_idempotency_key
-       AND bucket_day = v_today;
-
+    -- Step 3: Mutate projection, upsert optional extension, append immutable fact
     UPDATE {schema}.work_item
-       SET assignee = v_assignee,
-           status = 'assigned',
+       SET status = 'assigned',
            ledger_seq = v_next_seq
      WHERE tenant_id = v_tenant_id
        AND app_instance_id = v_app_instance_id
        AND id = v_internal_id;
+
+    INSERT INTO {schema}.work_item_assignment (
+        tenant_id, app_instance_id, id, assignee
+    ) VALUES (
+        v_tenant_id, v_app_instance_id, v_internal_id, v_assignee
+    )
+    ON CONFLICT (tenant_id, app_instance_id, id)
+    DO UPDATE SET assignee = EXCLUDED.assignee;
 
     INSERT INTO {schema}.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
@@ -472,7 +523,12 @@ BEGIN
         )::text
     );
 
-    RETURN v_new_receipt;
+    RETURN ROW(
+        p_work_item_id,
+        v_next_seq,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
@@ -487,12 +543,9 @@ GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
             writeln!(
                 sql,
                 r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
-    p_idempotency_key text,
-    p_resource_id uuid,
-    p_valid_during tstzrange,
-    p_holder text
+{params_sig}
 )
-RETURNS jsonb
+RETURNS runtime.strict_command_receipt_v1
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
@@ -507,9 +560,12 @@ DECLARE
     v_receipt_digest text;
     v_attempt_id uuid;
     v_existing_hash bytea;
-    v_existing_receipt jsonb;
+    v_existing_attempt_id uuid;
+    v_existing_public_id uuid;
+    v_existing_ledger_seq bigint;
+    v_existing_detail jsonb;
     v_public_id uuid;
-    v_new_receipt jsonb;
+    v_detail jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -531,8 +587,8 @@ BEGIN
     );
     v_receipt_digest := pg_catalog.encode(v_request_sha256, 'base64url');
 
-    SELECT ci.request_sha256, ci.receipt_json
-      INTO v_existing_hash, v_existing_receipt
+    SELECT ci.request_sha256, ci.public_id, ci.ledger_seq, ci.detail::jsonb
+      INTO v_existing_hash, v_existing_public_id, v_existing_ledger_seq, v_existing_detail
       FROM runtime.command_idempotency ci
      WHERE ci.tenant_id = v_tenant_id
        AND ci.app_instance_id = v_app_instance_id
@@ -547,55 +603,52 @@ BEGIN
             RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
                 USING ERRCODE = 'P0010';
         END IF;
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     v_attempt_id := pg_catalog.uuidv7();
+    v_public_id := pg_catalog.uuidv7();
+    v_detail := pg_catalog.jsonb_build_object(
+        'receipt_digest', v_receipt_digest,
+        'entity', 'resource_reservation'
+    );
+
     INSERT INTO runtime.command_idempotency (
         tenant_id, app_instance_id, aggregate_key, idempotency_key,
-        bucket_day, request_sha256, receipt_json
+        bucket_day, request_sha256, attempt_id, public_id, ledger_seq, detail
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key, p_idempotency_key,
-        v_today, v_request_sha256,
-        pg_catalog.jsonb_build_object('attempt_id', v_attempt_id)
+        v_today, v_request_sha256, v_attempt_id, v_public_id, 0, v_detail
     )
     ON CONFLICT (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
     DO SELECT FOR UPDATE
-    RETURNING request_sha256, receipt_json
-    INTO v_existing_hash, v_existing_receipt;
+    RETURNING request_sha256, attempt_id, public_id, ledger_seq, detail::jsonb
+    INTO v_existing_hash, v_existing_attempt_id, v_existing_public_id, v_existing_ledger_seq, v_existing_detail;
 
     IF v_existing_hash <> v_request_sha256 THEN
         RAISE EXCEPTION 'Idempotency key reused with conflicting payload'
             USING ERRCODE = 'P0010';
     END IF;
 
-    IF (v_existing_receipt->>'attempt_id')::uuid IS DISTINCT FROM v_attempt_id THEN
-        RETURN v_existing_receipt || pg_catalog.jsonb_build_object('replayed', true);
+    IF v_existing_attempt_id <> v_attempt_id THEN
+        RETURN ROW(
+            v_existing_public_id,
+            v_existing_ledger_seq,
+            true,
+            v_existing_detail::runtime.no_null_jsonb_object
+        )::runtime.command_receipt_v1;
     END IF;
 
     INSERT INTO {schema}.resource_reservation (
-        tenant_id, app_instance_id, resource_id, valid_during, holder
+        tenant_id, app_instance_id, public_id, resource_id, valid_during, holder
     ) VALUES (
-        v_tenant_id, v_app_instance_id, p_resource_id, p_valid_during, v_holder
-    )
-    RETURNING public_id INTO v_public_id;
-
-    v_new_receipt := pg_catalog.jsonb_build_object(
-        'reservation_id', v_public_id,
-        'resource_id', p_resource_id,
-        'valid_during', p_valid_during::text,
-        'holder', v_holder,
-        'receipt_digest', v_receipt_digest,
-        'replayed', false
+        v_tenant_id, v_app_instance_id, v_public_id, p_resource_id, p_valid_during, v_holder
     );
-
-    UPDATE runtime.command_idempotency
-       SET receipt_json = v_new_receipt
-     WHERE tenant_id = v_tenant_id
-       AND app_instance_id = v_app_instance_id
-       AND aggregate_key = v_aggregate_key
-       AND idempotency_key = p_idempotency_key
-       AND bucket_day = v_today;
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -607,7 +660,12 @@ BEGIN
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
 
-    RETURN v_new_receipt;
+    RETURN ROW(
+        v_public_id,
+        0::bigint,
+        false,
+        v_detail::runtime.no_null_jsonb_object
+    )::runtime.command_receipt_v1;
 END;
 $$;
 
@@ -619,10 +677,10 @@ GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
             .unwrap();
         }
         CommandKind::CreateEntity => {
-            emit_create_entity_function(sql, schema, name, cmd, entity, &arg_types);
+            emit_create_entity_function(sql, ir, schema, name, cmd, entity, &arg_types);
         }
         CommandKind::UpdateEntity => {
-            emit_update_entity_function(sql, schema, name, cmd, entity, &arg_types);
+            emit_update_entity_function(sql, ir, schema, name, cmd, entity, &arg_types);
         }
         CommandKind::InsertTemporal => {
             emit_insert_temporal_function(sql, schema, name, cmd, entity, &arg_types);

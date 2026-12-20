@@ -76,6 +76,7 @@ async fn discover_cli_envelope(
 
 fn build_contract_payload(
     op: Option<&pgaaf_foundation::DiscoveredOperation>,
+    type_catalog: &pgaaf_foundation::TypeCatalog,
     json_payload: Option<String>,
     args: Vec<String>,
 ) -> Result<Value, (ExitCode, Option<String>)> {
@@ -92,7 +93,11 @@ fn build_contract_payload(
                 eprintln!("invalid --arg '{kv}': expected key=value");
                 return Err((ExitCode::from(64), Some("INVALID_ARGUMENT".to_string())));
             };
-            obj.insert(k.to_string(), coerce_arg_value(op, k, v));
+            let coerced = coerce_arg_value(op, type_catalog, k, v).map_err(|err| {
+                eprintln!("invalid --arg '{k}': {}", err.problem.detail);
+                (ExitCode::from(64), Some("INVALID_ARGUMENT".to_string()))
+            })?;
+            obj.insert(k.to_string(), coerced);
         }
     }
     Ok(payload)
@@ -218,7 +223,7 @@ pub(crate) async fn run_contract(
         .operations
         .iter()
         .find(|o| o.contract_id == contract_id);
-    let payload = match build_contract_payload(op, json_payload, args) {
+    let payload = match build_contract_payload(op, &envelope.type_catalog, json_payload, args) {
         Ok(p) => p,
         Err(err) => return err,
     };

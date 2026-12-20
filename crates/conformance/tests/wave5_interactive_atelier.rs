@@ -1016,7 +1016,11 @@ async fn wave5_dba_ops_apply_atelier_deploys_verified_revision_to_pg19_and_disco
         )
         .await
         .expect("query inventory schema_migrations")
-        .map(|r| r.get(0));
+        .map(|r| {
+            r.get::<_, pgaaf_strata::PgWire<pgaaf_core_axioms::Sha256Digest>>(0)
+                .0
+                .to_hex()
+        });
     assert_eq!(inv_sha_in_ledger.as_deref(), Some(expected_inv_sha.as_str()));
 
     let surface_doc: Value = http

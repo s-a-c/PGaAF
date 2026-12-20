@@ -7,7 +7,8 @@ use pgaaf_core_axioms::{
 use pgaaf_decision_atelier::generated::FORMA_IR_SHA256 as ATELIER_FORMA_IR_SHA256;
 use pgaaf_decision_b3zl::generated::FORMA_IR_SHA256 as B3ZL_FORMA_IR_SHA256;
 use pgaaf_decision_ledgerdesk::generated::{
-    AssignWorkItemCommand, CreateWorkItemCommand, FORMA_IR_SHA256, WorkItemSlice,
+    AssignWorkItemCommand, AssigneeName, CreateWorkItemCommand, FORMA_IR_SHA256, WorkItemSlice,
+    WorkItemStatus, WorkPriority, WorkTitle,
 };
 use pgaaf_decision_ledgerdesk::{
     AssignWorkItem, CreateWorkItem, CreateWorkItemSlice, LedgerDeskError,
@@ -25,6 +26,7 @@ const FORBIDDEN_PG_DRIVERS: &[&str] = &[
     "tokio-postgres",
     "deadpool-postgres",
     "postgres",
+    "postgres-types",
     "sqlx",
     "diesel",
     "libpq-sys",
@@ -330,8 +332,8 @@ fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
         ],
     };
     let cmd = CreateWorkItemCommand {
-        title: "  Verify PG 19 Harness  ".to_string(),
-        priority: 1,
+        title: WorkTitle::try_from("Verify PG 19 Harness".to_string()).expect("valid title"),
+        priority: WorkPriority::try_from(1).expect("valid priority"),
     };
 
     let out1 = CreateWorkItem::decide(&slice, cmd.clone(), &ctx).expect("decide 1");
@@ -350,9 +352,9 @@ fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
         app_instance_id: instance,
         internal_id: 42,
         public_id: item_id,
-        title: "Verify PG 19 Harness".to_string(),
-        status: "open".to_string(),
-        assignee: String::new(),
+        title: WorkTitle::try_from("Verify PG 19 Harness".to_string()).expect("valid title"),
+        status: WorkItemStatus::Open,
+        assignee: None,
         priority: 1,
         ledger_seq: 1,
         created_by: principal,
@@ -362,7 +364,7 @@ fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
         &wi_slice,
         AssignWorkItemCommand {
             work_item_id: item_id,
-            assignee: "bob".to_string(),
+            assignee: AssigneeName::try_from("bob".to_string()).expect("valid assignee"),
             expected_ledger_seq: 1,
         },
         &ctx,
@@ -375,7 +377,7 @@ fn a4_decision_crate_is_pure_deterministic_and_matches_0504_abi() {
         &wi_slice,
         AssignWorkItemCommand {
             work_item_id: item_id,
-            assignee: "bob".to_string(),
+            assignee: AssigneeName::try_from("bob".to_string()).expect("valid assignee"),
             expected_ledger_seq: 99,
         },
         &ctx,
@@ -505,6 +507,18 @@ fn negative_controls_catch_mutated_dag_purity_and_partition_violations() {
     assert!(
         check_a7_zero_pg_drivers(&mutated_a7).is_err(),
         "negative control: mutated PG driver edge in surface crate MUST fail A7 check"
+    );
+
+    let mut mutated_a7_pg_types = WorkspaceGraph::load();
+    let http_id_pg_types = mutated_a7_pg_types.name_to_id["pgaaf-surface-http"].clone();
+    mutated_a7_pg_types
+        .edges
+        .entry(http_id_pg_types)
+        .or_default()
+        .push("postgres-types".to_string());
+    assert!(
+        check_a7_zero_pg_drivers(&mutated_a7_pg_types).is_err(),
+        "negative control: mutated postgres-types edge in surface crate MUST fail A7 check"
     );
 
     let mut mutated_a7_edge = WorkspaceGraph::load();

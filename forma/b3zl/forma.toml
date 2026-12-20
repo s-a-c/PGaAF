@@ -5,9 +5,22 @@ forma_ir_version = "3.0"
 rust_crate = "crates/decisions/b3zl"
 
 [domains.bead_label]
-pg_type = "text"
-check = "pg_catalog.char_length(pg_catalog.btrim(VALUE)) BETWEEN 1 AND 160"
+base = "text"
+trim = true
+min_len = 1
+max_len = 160
 
-[domains.relation_kind]
-pg_type = "text"
-check = "VALUE IN ('depends_on', 'blocks', 'refines', 'relates_to')"
+[domains.owner_name]
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
+
+[enums.bead_state]
+labels = ["open", "active", "done", "archived"]
+
+[enums.relation_kind]
+labels = ["depends_on", "blocks", "refines", "relates_to"]
+
+[enums.warp_strand]
+labels = ["primary", "main", "experiment", "hotfix"]

@@ -3,10 +3,10 @@ type: contents
 title: Research Documentation Contents
 description: Structural contents page and reading order for the PGaAF v2 adversarial review and v3 research suite.
 tags: [research, documentation, contents]
-timestamp: 2026-12-14
+timestamp: 2026-12-18
 provenance: agent
 status: draft
-related: [docs/01, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0324, docs/0398]
+related: [docs/01, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0324, docs/0326, docs/0328, docs/0329, docs/0398]
 ---
 
 # Research Documentation Contents
@@ -44,4 +44,7 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 11. [Wave 3 Foreign-Host Wire Contracts for Slint Desktop, A2UI v1.0, and Rex](0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md) — Primary-source `cargo-deny` Slint license/target isolation, `A2UI v1.0` wire schema and golden-byte checks, and Rex `OSC 7501`/`7577` hygiene and `init.lua` emission (`S-1007`).
 12. [Top 20 PostgreSQL 19 extensions evaluation for PGaAF v3](0323-pg19-top-20-extensions-evaluation.md) — Primary-source evaluation of 20 PostgreSQL extensions against `A1`–`A8` and the five-gate Rejection Gate (4 Candidate Core, 10 Optional Adapter Seam, 6 Reject).
 13. [PostgreSQL 19 extensions grill decisions for PGaAF v3](0324-pg19-extensions-grill-decisions.md) — Locked `q1`–`q9` decisions on extension tiers, supply-chain pinning, Core `contrib` modules, Wave 1 Optional Seams, licensing, privileges, and CI packaging.
-14. [Research Semantic Index and Glossary](0398-index.md) — Alphabetical topic index and normative definitions for this folder.
+14. [PostgreSQL 19 custom datatypes evaluation for PGaAF v3](0326-pg19-custom-datatypes-research.md) — Primary-source evaluation and live PG 19.0 SQL probes for domains, enums, composites, ranges, functional programming alignment, storage/planner performance, and Archify 23-table schema remediation.
+15. [PostgreSQL 19 custom datatypes grill decisions for PGaAF v3](0328-pg19-custom-datatypes-grill-decisions.md) — Locked `q1`–`q8` decisions on contract-seam composites, unified 23-table remediation, full ADT codegen, `runtime.sha256_bytes`, scoped `discover_surface()` `pg_type` discovery, `runtime.command_receipt`, pre-commit `01_types.sql`, and 1:1 `NOT NULL` companion tables.
+16. [PostgreSQL 19 custom datatypes EGM review resolution decisions](0329-pg19-custom-datatypes-egm-resolution.md) — Locked `q1`–`q6` resolutions closing all 8 Blocker clusters from the 8-lens EGM review of `concepts_brief.md`.
+17. [Research Semantic Index and Glossary](0398-index.md) — Alphabetical topic index and normative definitions for this folder.

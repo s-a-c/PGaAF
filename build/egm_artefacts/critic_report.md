@@ -1,38 +1,42 @@
-# Stage 7 — Feature Section Critic Report (Re-Audit Pass 3)
+# Stage 7 — Critic Review Report
 
-Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/main/docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md` (FeatureRange: lines 1–93)
-Standard: `feature-spec-standard.md`
-
----
-
-## Design Critic (`egm-design`)
-
-**Verdict:** 0 Blockers, 4 Majors, 1 Nit.
-
-- **`S7-DES-01` [Major] (L29, L52, L80):** `POST /web/apps/atelier/preview` defers concurrency bounding and rate-limiting on Tokio's blocking pool (default 512 threads) for authenticated `atelier_viewer`/`atelier_author` principals. Recommend a bounded `Semaphore` or explicit per-instance concurrency ceiling/timeout in `Risks & Limits`.
-- **`S7-DES-02` [Major] (L23, L31, L55–59, L75–82):** `Non-Goals` and `Risks & Limits` do not explicitly state that `dba-ops migrate apply-atelier` only supports **greenfield initial schema creation** and **exact-SHA idempotent re-apply** (`crates/forma` emits `CREATE DOMAIN`/`CREATE TABLE` without `IF NOT EXISTS`; deploying a `v2` revision to an already-deployed schema fails mid-transaction until `M8.1` expand/contract migrations).
-- **`S7-DES-03` [Major] (L31, L52, L75–82):** Lines 1–93 never require `#atelier-preview-form` and `#atelier-preview-result` to be rendered **outside** `#app-region`. Placing them inside `#app-region` would let concurrent `event: app` SSE `innerHTML` swaps overwrite an author's unsaved TOML draft mid-edit (matching `0513` §6).
-- **`S7-DES-04` [Major] (L31, L52, L86):** Lines 1–93 do not constrain `INLINE_JS` to branch on `r.ok` and write non-2xx `application/problem+json` preview responses via `textContent` (never `innerHTML`) to avoid raw JSON rendering and XSS sinks.
-- **`S7-DES-05` [Nit] (L49, L84–90):** Clarify that invoking a discovered command on an uncompiled `A5` schema surfaces the gateway `404` without panicking or tearing down the session (and note idle SSE connections on uncompiled schemas as an accepted `A4`/`A5` trade-off).
+Target: `/Users/s-a-c/Projects/s-a-c/PGaAF/cdt/build/egm_artefacts/concepts_brief.md` (`FeatureRange`: lines 1–79)
+Reviewers: `egm-design`, `egm-structural`, `egm-style`
 
 ---
 
-## Structural Critic (`egm-structural`)
+## Part A: `egm-design` (Hostile Design Critic)
 
-**Verdict:** PASS — 0 Blockers, 0 Majors, 2 Nits. All mandatory sections, heading hierarchy, GFM tables, lists, and relative/anchor links verified compliant.
-
-- **`S7-STR-1` [Nit] (L5, L20–25):** `**Goal:**` (preamble metadata) and `## Non-Goals` (H2) sit on different structural tiers separated by `## Problem Statement`.
-- **`S7-STR-2` [Nit] (L79):** Replace inline LaTeX `$2N$` with `` `2N` `` or `2N` for plain-Markdown consistency.
+1. **[Blocker] `schema_type_epoch` Operational Failure Modes (B2, L19/L40/L79):** Ephemeral `LISTEN/NOTIFY` drops notifications on reconnect, in-flight checked-out connections hit `0A000` with no reactive retry, simultaneous pool-wide disconnects cause thundering herds, and standby replication lag (`A6`) desynchronizes read pools from primary DDL. **Fix:** Durable epoch row + `NOTIFY` hint + per-connection recycle generation tags + single bounded `0A000` retry + standby LSN coordination.
+2. **[Blocker] `runtime.command_receipt_v1` `42P13` Rolling-Upgrade Deadlock & Attribute Gap (B1, L18/L39-40/L50/L67/L79):** `CREATE OR REPLACE FUNCTION` rejects return-type changes (`_v1` -> `_v2`) with `SQLSTATE 42P13`. Dropping and recreating functions breaks in-flight older gateways, churns `runtime.contract_metadata.proc_oid` (and `contract_task_bindings` FKs), and fails with `2BP01` on `BEGIN ATOMIC` callers. Receipt attribute list is also unspecified. **Fix:** Lock exact attributes and specify expand/contract `_v1`/`_v2` dual-function versioning (or avoid shared composite return churn).
+3. **[Blocker] `runtime.no_null_jsonb_object` CPU/DoS & Append-Only Migration Hazard (B4, L21/L77):** Recursive `jsonb_path_exists(VALUE, '$.** ? (@ == null)')` has no concrete byte/depth cap (`octet_length` does not apply to `jsonb`; `pg_column_size` measures compressed size), no PG 19.0 latency benchmark, and no upgrade path for `A3` immutable `*_fact` tables if existing rows contain nested nulls.
+4. **[Major] `feature-spec-standard.md` Violations (L12-79):** Bare `Rejected by author (qN)` lacks links to `0326` sections, and no dedicated `Risks, Limits & Mitigations` section exists.
+5. **[Major] `01_types.sql` Orphan Enum Label Leak & Omitted Enum Removal Lock Analysis (L25/L43/L76):** Committed `pg_enum` labels leak into `discover_surface()` on Tx 2 rollback and crash static Rust `enum` decoders; `0326` `q7` shadow-type swap lock duration is omitted.
+6. **[Major] `FormaTypeRef` Cross-Engine `regex` & `min_len`/`max_len` Semantic Divergence (L26/L41/L76):** PG POSIX ARE vs Rust `regex` Thompson NFA vs JSON Schema ECMA-262 regex and scalar-vs-byte-vs-UTF-16 lengths break `A1` parity unless constrained to a validated common subset.
+7. **[Major] Lossy `PgTstzRange` JSON Wire Format & Underspecified `PgWire<T>` Trait Seam (L20/L28/L75):** `{"start","end"}` drops bound inclusivity unless `runtime.bounded_tstzrange` enforces canonical `[)` half-open bounds; exact driver-free traits in `core_axioms` are unnamed.
+8. **[Major] Optional Companion Table `LEFT JOIN` 3VL Leakage & Silent RLS-Drift Fail-Open (L10/L30/L49/L78):** `LEFT JOIN` reintroduces SQL `NULL`s and silently turns RLS policy drift into `Option::None` unless parent-identical RLS policies are enforced and verified by CI.
+9. **[Major] Dropped `seam_partman` Table, `schema_migrations` Bootstrap Upgrade, and Core MCP Overflow Policy (L27/L35/L49/L51/L77-79).**
+10. **[Nit] Inconsistent Finding Tally (`M8`, missing `M9`/Nits) & Process Scaffolding.**
+11. **[Nit] Missing Inline Lists for 5 SHA-256 Tables, 6 Templates, and `bounded_tstzrange` Predicate.**
 
 ---
 
-## Style Critic (`egm-style`)
+## Part B: `egm-structural` (Structural Validator)
 
-**Verdict:** 0 Blockers, 1 Major, 5 Nits.
+1. **[Major] Missing `0326` Section Links in `Alternatives Weighed` & Missing `Risks & Mitigations` Section** (`feature-spec-standard.md`).
+2. **[Major] Internal Finding Count Contradiction:** Line 14 cites 9 Majors + 3 Nits, lines 23–31 list `M1`–`M7`, line 73 cites undefined `M8`, `M9` and Nits are missing.
+3. **[Major] Three Dropped Commitments from `0326`:** `q6` `attempt_id uuid NOT NULL` column on `runtime.command_idempotency`, `q7` enum-removal shadow-type swap, and `q2`/`q4` 5th SHA-256 table (`seam_partman.audit_fact.payload_hash`).
+4. **[Major] Internal CI Falsifier Contradiction:** `M7` (L31) bans `typtype = 'c'` and domain-over-composite, while Non-Goals (L53) and Wave 1 (L75) narrow to `typtype != 'c'` (missing `typtype = 'd'` over `'c'` and composite arrays `typelem` of `'c'`).
+5. **[Nit] DAG Completeness (`crates/forma` omitted from L20/L35; `postgres-types` should be added to `deny.toml` ban list).**
+6. **[Nit] Unreconciled `< 2,500` vs `<= 4,000` Token Target & Unlisted `GLOSSARY.md` Terms in Wave 1.**
 
-- **`S7-STY-1` [Major] (L81):** Uncalibrated past-tense `"verified at 60x20"` in a pre-implementation plan + redundant `"elision ... elide"`. Change to `"to be verified at 60x20 in Task 2"` and `"cell-level text elision so long values truncate instead of overflowing adjacent cells"`.
-- **`S7-STY-2` [Nit] (L35):** Relocate passive Wave 2 `TuiClient`/`DesktopClient` wrapper duplication caveat to `## Non-Goals`.
-- **`S7-STY-3` [Nit] (L79–80):** State Wave 5 concurrency/subscriber boundaries plainly without undefined future triggers; replace `$2N$` with `` `2N` ``.
-- **`S7-STY-4` [Nit] (L25, L29):** Split dense 42–47-word sentences in L29; replace `"API churn"`/`"churning"` with `"API changes"`/`"changing"`.
-- **`S7-STY-5` [Nit] (L70):** Replace subjective `"clutters the UI for viewer roles"` with `"exposes unused mutation inputs to viewer roles"`.
-- **`S7-STY-6` [Nit] (L5, L44):** Remove adjacent word repetition (`authoring`/`authoring` in L5, `Live`/`live` in L44).
+---
+
+## Part C: `egm-style` (Copy Editor, ASD-STE100-Compliant)
+
+1. **[Major] Uncalibrated Claims in Ideal Final Result (L35):** *"Every SQL and Rust seam checks types statically"* contradicts dynamic `Atelier` (`M4`); *"`< 2,500` tokens"* is ungrounded vs `<= 4,000`; *"`0 B` to `4 B` type overhead"* needs framing as representation overhead (not total width vs `36 B` SHA-256).
+2. **[Major] Uncalibrated Finding Tally, Orphaned `M8`, and Internal Review Scaffolding (L14/L73):** Remove internal Goldfish reviewer names and standardize on *"locked decisions `q1`–`q8`"*.
+3. **[Major] Redundant TRIZ Table and Methodology Jargon (L37-43):** Repeats `B1`–`B4` and `M1`–`M7` verbatim with methodology jargon in the middle column.
+4. **[Nit] 10x Boilerplate Repetition (`Rejected by author (qN)`) in Alternatives Weighed (L60-69).**
+5. **[Nit] Informal Jargon & Filler Words** (`strictly`, `zero-cost`, `compile cleanly`, `on-disk tax`, `independently green`, `btrim() glue`, `ship`).
+6. **[Nit] Version-Name and `GLOSSARY.md` Terminology Consistency** (`PostgreSQL 19.0` vs `PG 19`, **Core MCP Tier**, **Sidecar Migration Table**).

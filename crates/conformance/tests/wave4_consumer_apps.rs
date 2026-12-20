@@ -157,8 +157,8 @@ async fn wave4_atelier_builds_and_publishes_b3zl_live_pg19() {
 
     // 4. Invalid/3VL-violating TOML payload fails closed with 400 Bad Request and commits 0 rows
     let bad_3vl_models = b3zl_models.replace(
-        "FROM b3zl.bead b\nORDER BY b.created_at DESC",
-        "FROM b3zl.bead b LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
+        "ORDER BY b.created_at DESC",
+        "LEFT JOIN b3zl.lattice_link l ON l.source_bead_id = b.public_id ORDER BY b.created_at DESC",
     );
     assert_ne!(bad_3vl_models, b3zl_models);
     let bad_rev_resp = http
@@ -879,6 +879,347 @@ async fn wave4_all_events_stream_filters_by_allowed_contracts() {
         !collected.contains("b3zl.event_bead_created") && !collected.contains(&bead_id),
         "atelier_viewer must NOT receive unauthorized b3zl events or bead IDs ({bead_id}), got:\n{collected}"
     );
+
+    env.teardown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn w4_optional_extensions_force_rls_clear_and_bounded_tstzrange() {
+    let env = Wave4Env::start().await;
+    let http = reqwest::Client::new();
+    let base = env.gw.public_base_url.clone();
+
+    // 1. FORCE RLS & pg_policies parity between parent tables and optional extension tables.
+    for (schema, parent, ext) in [
+        ("desk", "work_item", "work_item_assignment"),
+        ("atelier", "model_project", "model_project_latest_revision"),
+        ("b3zl", "bead", "bead_ownership"),
+    ] {
+        let rls_row = env
+            .admin
+            .query_one(
+                "SELECT c.relrowsecurity, c.relforcerowsecurity
+                 FROM pg_catalog.pg_class c
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = $1 AND c.relname = $2",
+                &[&schema, &ext],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("extension table {schema}.{ext} must exist: {e}"));
+        let rls_enabled: bool = rls_row.get(0);
+        let rls_forced: bool = rls_row.get(1);
+        assert!(
+            rls_enabled && rls_forced,
+            "{schema}.{ext} must have ENABLE + FORCE ROW LEVEL SECURITY"
+        );
+
+        let parent_policies: Vec<(String, Option<String>, Option<String>)> = env
+            .admin
+            .query(
+                "SELECT cmd, qual, with_check
+                 FROM pg_catalog.pg_policies
+                 WHERE schemaname = $1 AND tablename = $2
+                 ORDER BY cmd, qual, with_check",
+                &[&schema, &parent],
+            )
+            .await
+            .expect("query parent pg_policies")
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect();
+
+        let ext_policies: Vec<(String, Option<String>, Option<String>)> = env
+            .admin
+            .query(
+                "SELECT cmd, qual, with_check
+                 FROM pg_catalog.pg_policies
+                 WHERE schemaname = $1 AND tablename = $2
+                 ORDER BY cmd, qual, with_check",
+                &[&schema, &ext],
+            )
+            .await
+            .expect("query extension pg_policies")
+            .into_iter()
+            .map(|r| (r.get(0), r.get(1), r.get(2)))
+            .collect();
+
+        assert_eq!(
+            parent_policies, ext_policies,
+            "pg_policies expressions must match between {schema}.{parent} and {schema}.{ext}"
+        );
+    }
+
+    let tenant = Uuid::now_v7();
+    let instance = Uuid::now_v7();
+    let principal = Uuid::now_v7();
+    let all_jwt = env.idp.mint_jwt(
+        tenant,
+        instance,
+        principal,
+        &[
+            "desk_operator",
+            "desk_viewer",
+            "atelier_author",
+            "atelier_viewer",
+            "b3zl_operator",
+            "b3zl_viewer",
+        ],
+        1,
+    );
+
+    // 2. desk.unassign_work_item DELETE-to-clear round-trip
+    let wi_create: Value = http
+        .post(format!("{base}/v3/commands/desk.create_work_item"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-wi-c-{}", Uuid::now_v7()))
+        .json(&json!({ "title": "Extension clear test", "priority": 2 }))
+        .send()
+        .await
+        .expect("create work item")
+        .json()
+        .await
+        .expect("create receipt");
+    let wi_id = wi_create["work_item_id"].as_str().expect("work_item_id");
+
+    // Initially unassigned: assignee key must be absent from get_work_item
+    let wi_initial: Value = http
+        .get(format!("{base}/v3/queries/desk.get_work_item?work_item_id={wi_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get initial work item")
+        .json()
+        .await
+        .expect("initial work item json");
+    assert!(
+        wi_initial.get("assignee").is_none(),
+        "unassigned work item must omit assignee key, got: {wi_initial}"
+    );
+
+    let assign_resp = http
+        .post(format!("{base}/v3/commands/desk.assign_work_item"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-wi-a-{}", Uuid::now_v7()))
+        .json(&json!({ "work_item_id": wi_id, "assignee": "alice", "expected_ledger_seq": 1 }))
+        .send()
+        .await
+        .expect("assign work item");
+    assert_eq!(assign_resp.status().as_u16(), 202);
+
+    let wi_assigned: Value = http
+        .get(format!("{base}/v3/queries/desk.get_work_item?work_item_id={wi_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get assigned work item")
+        .json()
+        .await
+        .expect("assigned work item json");
+    assert_eq!(wi_assigned["assignee"], "alice");
+    assert_eq!(wi_assigned["status"], "assigned");
+
+    let unassign_resp = http
+        .post(format!("{base}/v3/commands/desk.unassign_work_item"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-wi-u-{}", Uuid::now_v7()))
+        .json(&json!({ "work_item_id": wi_id, "expected_ledger_seq": 2 }))
+        .send()
+        .await
+        .expect("unassign work item");
+    assert_eq!(unassign_resp.status().as_u16(), 201);
+
+    let wi_cleared: Value = http
+        .get(format!("{base}/v3/queries/desk.get_work_item?work_item_id={wi_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get cleared work item")
+        .json()
+        .await
+        .expect("cleared work item json");
+    assert!(
+        wi_cleared.get("assignee").is_none(),
+        "unassigned work item must omit assignee after DELETE-to-clear, got: {wi_cleared}"
+    );
+    assert_eq!(wi_cleared["status"], "open");
+
+    // 3. b3zl.clear_bead_owner DELETE-to-clear round-trip
+    let bead_create: Value = http
+        .post(format!("{base}/v3/commands/b3zl.create_bead"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-b-c-{}", Uuid::now_v7()))
+        .json(&json!({ "label": "Clear owner bead", "owner": "bob" }))
+        .send()
+        .await
+        .expect("create bead")
+        .json()
+        .await
+        .expect("bead receipt");
+    let bead_id = bead_create["public_id"].as_str().expect("bead public_id");
+
+    let clear_resp = http
+        .post(format!("{base}/v3/commands/b3zl.clear_bead_owner"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-b-cl-{}", Uuid::now_v7()))
+        .json(&json!({ "bead_id": bead_id, "expected_ledger_seq": 1 }))
+        .send()
+        .await
+        .expect("clear bead owner");
+    assert_eq!(clear_resp.status().as_u16(), 201);
+
+    let bead_cleared: Value = http
+        .get(format!("{base}/v3/queries/b3zl.get_bead?bead_id={bead_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get cleared bead")
+        .json()
+        .await
+        .expect("cleared bead json");
+    assert!(
+        bead_cleared.get("owner").is_none(),
+        "cleared bead must omit owner key, got: {bead_cleared}"
+    );
+
+    // 4. atelier.register_revision cross-entity extension upsert + P0002 on missing project
+    let b3zl_manifest =
+        std::fs::read_to_string(workspace_root().join("forma/b3zl/forma.toml"))
+            .expect("read b3zl forma.toml");
+    let b3zl_models =
+        std::fs::read_to_string(workspace_root().join("forma/b3zl/models/b3zl.toml"))
+            .expect("read b3zl.toml");
+
+    let missing_proj_resp = http
+        .post(format!("{base}/v3/commands/atelier.register_revision"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-at-miss-{}", Uuid::now_v7()))
+        .json(&json!({
+            "project_id": Uuid::now_v7(),
+            "version_label": "0.1.0",
+            "manifest_toml": b3zl_manifest,
+            "models_toml": b3zl_models
+        }))
+        .send()
+        .await
+        .expect("register revision for missing project");
+    assert_eq!(
+        missing_proj_resp.status().as_u16(),
+        404,
+        "cross-entity extension upsert for missing parent project must raise P0002 (HTTP 404)"
+    );
+
+    let proj_create: Value = http
+        .post(format!("{base}/v3/commands/atelier.create_project"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-at-p-{}", Uuid::now_v7()))
+        .json(&json!({
+            "slug": "w4-ext-proj",
+            "title": "Wave 4 Extension Project",
+            "target_schema": "b3zl"
+        }))
+        .send()
+        .await
+        .expect("create project")
+        .json()
+        .await
+        .expect("project receipt");
+    let proj_id = proj_create["public_id"].as_str().expect("proj public_id");
+
+    let proj_before: Value = http
+        .get(format!("{base}/v3/queries/atelier.get_project?project_id={proj_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get project before rev")
+        .json()
+        .await
+        .expect("project json");
+    assert!(
+        proj_before.get("latest_ir_sha256").is_none(),
+        "new project must omit latest_ir_sha256 before first revision"
+    );
+
+    let reg_ok = http
+        .post(format!("{base}/v3/commands/atelier.register_revision"))
+        .bearer_auth(&all_jwt)
+        .header(IDEMPOTENCY_KEY_HEADER, format!("w4-at-r-{}", Uuid::now_v7()))
+        .json(&json!({
+            "project_id": proj_id,
+            "version_label": "0.1.0",
+            "manifest_toml": b3zl_manifest,
+            "models_toml": b3zl_models
+        }))
+        .send()
+        .await
+        .expect("register revision");
+    assert_eq!(reg_ok.status().as_u16(), 202);
+
+    let proj_after: Value = http
+        .get(format!("{base}/v3/queries/atelier.get_project?project_id={proj_id}"))
+        .bearer_auth(&all_jwt)
+        .send()
+        .await
+        .expect("get project after rev")
+        .json()
+        .await
+        .expect("project json after rev");
+    assert_eq!(
+        proj_after["latest_ir_sha256"].as_str(),
+        Some(B3ZL_IR_SHA256),
+        "cross-entity extension upsert must populate latest_ir_sha256 on get_project"
+    );
+
+    // 5. runtime.bounded_tstzrange rejects empty, unbounded, and start >= end ranges
+    for bad_range in [
+        "empty",
+        "[,2026-06-01T00:00:00Z)",
+        "[2026-06-01T00:00:00Z,)",
+        "[2026-06-02T00:00:00Z,2026-06-01T00:00:00Z)",
+        "(2026-06-01T00:00:00Z,2026-06-02T00:00:00Z]",
+    ] {
+        let resp = http
+            .post(format!("{base}/v3/commands/desk.reserve_slot"))
+            .bearer_auth(&all_jwt)
+            .header(
+                IDEMPOTENCY_KEY_HEADER,
+                format!("w4-bad-range-{}", Uuid::now_v7()),
+            )
+            .json(&json!({
+                "resource_id": Uuid::now_v7(),
+                "valid_during": bad_range,
+                "holder": "alice"
+            }))
+            .send()
+            .await
+            .expect("send invalid range");
+        assert_eq!(
+            resp.status().as_u16(),
+            400,
+            "invalid bounded_tstzrange `{bad_range}` must be rejected with HTTP 400"
+        );
+    }
+
+    // Direct SQL check on runtime.bounded_tstzrange raises 23514
+    for bad_sql in [
+        "'empty'::tstzrange",
+        "'[,2026-06-01 00:00:00+00)'::tstzrange",
+        "'[2026-06-01 00:00:00+00,)'::tstzrange",
+        "'(2026-06-01 00:00:00+00,2026-06-02 00:00:00+00]'::tstzrange",
+    ] {
+        let err = env
+            .admin
+            .execute(
+                &format!("SELECT ({bad_sql})::runtime.bounded_tstzrange"),
+                &[],
+            )
+            .await
+            .expect_err("invalid bounded_tstzrange must fail in SQL");
+        assert_eq!(
+            err.code().map(|c| c.code()),
+            Some("23514"),
+            "direct SQL `{bad_sql}` must raise 23514"
+        );
+    }
 
     env.teardown().await;
 }
