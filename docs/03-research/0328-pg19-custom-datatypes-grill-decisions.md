@@ -5,7 +5,7 @@ description: Locked q1 through q8 decisions on PG 19 domains, enums, ranges, con
 tags: [research, postgresql, pg19, custom-datatypes, composite, grill, decisions, archify]
 timestamp: 2026-12-18
 provenance: mixed
-status: draft
+status: ratified
 related: [docs/0301, docs/0326, docs/0398, docs/0502, docs/0508]
 ---
 
@@ -87,7 +87,7 @@ Diagram summary: `FormaTypeRef` drives pre-committed `01_types.sql` DDL and gene
 - **Null-Impossible Domain:** A domain attribute that forbids `NULL` at both type and column level so absence projects explicitly through typed Rust wrappers. Avoid: `nullable core column`.
 - **Sidecar Migration Table:** A 1:1 primary-keyed `NOT NULL` table in `migration_staging` used to backfill new attributes without introducing nullable domain columns. Avoid: `nullable staging column`.
 - **Contract-Seam Composite:** A PostgreSQL 19 `CREATE TYPE AS (...)` composite used strictly at SQL routine, `DecisionSlice`, and wire seams rather than stored table columns. Avoid: `stored struct column`.
-- **FormaTypeRef:** The unified type-resolution module in `crates/forma` that verifies built-in types, domains, enums, ranges, and composites against one declared type table. Avoid: `raw type string`.
+- **FormaTypeRef:** The unified type-resolution enum in `crates/forma` (`Builtin | Domain | Enum`) that verifies built-in types, domains, and enums against one declared type table (with `Contract-Seam Composites` remaining kernel-owned). Avoid: `raw type string`.
 - **Surface Discovery Envelope:** The versioned JSON document returned by `runtime.discover_surface()` containing operations, referenced `pg_type` metadata, derived projections, and error mappings. Avoid: `OpenAPI dump`.
 - **Baseline Acceptance:** A recorded Archify static-analysis baseline entry with an explicit reason for an intentional structural signal. Avoid: `ignored warning`.
 

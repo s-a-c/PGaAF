@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-18
+timestamp: 2026-12-20
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0526]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -31,6 +31,7 @@ None
 ## 2. Topic Index
 
 - **Alignment and Reconciliation Decisions (`q1`–`q8`)**: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md#4-locked-decisions)
+- **Archify Structural Findings and Baseline Governance**: [Archify Findings Resolution Design](0524-archify-findings-resolution-design.md)
 - **Axiom Core (`A1`–`A8`)**: [Normative Eight-Axiom Core (A1-A8)](0502-axiom-core-rejection-gate-and-workspace-dag.md#61-normative-eight-axiom-core-a1-a8)
 - **Cargo Workspace Crate DAG**: [Single Cargo Workspace Crate DAG and CI Partition](0502-axiom-core-rejection-gate-and-workspace-dag.md#63-single-cargo-workspace-crate-dag-and-ci-partition)
 - **CLI Dynamic Dispatch (`clap`)**: [CLI Dynamic Dispatch and Deterministic Exit Codes](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#65-cli-dynamic-dispatch-and-deterministic-exit-codes)
@@ -42,6 +43,7 @@ None
 - **Error Catalog (Pruned v3 `RFC 9457`)**: [Pruned v3 Error Catalog DDL and Mapping Table](0507-contract-metadata-discover-surface-and-error-catalog.md#54-pruned-v3-error-catalog-ddl-and-mapping-table)
 - **Forma Dual Codegen (`FormaIR` / `FormaPackage`)**: [Dual PG 19 DDL and Rust DecisionSlice Projection](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#62-dual-pg-19-ddl-and-rust-decisionslice-projection)
 - **Gather-Decide-Commit ABI**: [Rust Gather-Decide-Commit ABI](0504-gather-decide-commit-abi-and-outbox-rls.md#61-rust-gather-decide-commit-abi)
+- **GLOSSARY.md Multi-Context Model and ADR Reconciliation**: [GLOSSARY.md Domain Model and ADR Reconciliation Decisions](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)
 - **Headless CI Partition (`default-members`)**: [A8 Headless CI Partitioning and cargo-deny Governance (q4)](0502-axiom-core-rejection-gate-and-workspace-dag.md#44-a8-headless-ci-partitioning-and-cargo-deny-governance-q4)
 - **HTTP/OpenAPI 3.1 and Causal Headers**: [HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#62-httpopenapi-31-routes-causal-headers-and-cli-persistence)
 - **LedgerDesk Reference Domain (`A1`–`A8`)**: [LedgerDesk Minimal Reference Domain Schema](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#64-ledgerdesk-minimal-reference-domain-schema)
@@ -64,6 +66,7 @@ None
 - **Two-Tier Live PG 19 Harness and Falsification CI**: [Live Axiom Falsification Matrix (A1-A8)](0514-two-tier-pg19-harness-and-axiom-falsification-ci.md#4-live-axiom-falsification-matrix-a1-a8)
 - **Wave 4 First-Party Consumer Apps (`Atelier` and `B3ZL`)**: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md#4-locked-decisions)
 - **Wave 5 Interactive Multi-App Surfaces and Live `Atelier` Authoring (`M7`, `S-1026`)**: [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#4-locked-decisions)
+- **Wave 6 Deep `B3ZL` Domain and `Atelier` SQL AST Projections (`M8`, `S-1027`)**: [Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#4-locked-decisions)
 
 ## 3. Glossary
 
@@ -72,18 +75,18 @@ None
 - **Axiom Core**: The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants governing every kernel and workspace crate ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Causal Token**: The `(timeline_id, lsn)` watermark (`<tli>:<lsn>`) returned after a write and sent on subsequent reads for monotonic Read-Your-Writes ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **CoalescedEventStream**: Shared 50ms-windowed SSE stream adapter in `crates/foundation` that batches burst domain wakeups and short-circuits on revocation ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).
-- **Command Idempotency Receipt**: Stored commit outcome keyed by `(tenant_id, aggregate_key, idempotency_key)` and `request_sha256` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
-- **Composition Binary**: A runnable binary crate under `crates/bin/*` connecting library crates and surface adapters ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
-- **Contract Realization View**: The read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc` and `pg_type` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
-- **Contract-Seam Composite**: A PostgreSQL `CREATE TYPE ... AS (...)` composite type restricted strictly to SQL routine and wire seams (`runtime.command_receipt_v1`) and banned from physical table storage ([Design](0526-pg19-custom-datatypes-architecture-design.md#72-contract-seam-composite-runtimecommand_receipt_v1-and-flat-idempotency)).
+- **Command Idempotency Receipt**: Stored commit outcome partitioned across a 7-day UTC window, keyed by `(tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)` with `request_sha256` payload verification (`P0010`) and returning `runtime.strict_command_receipt_v1` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms), [Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
+- **Composition Binary**: A runnable workspace binary connecting runtime libraries (and, for surface hosts, Leaf Surface Crates) for deployment or operator tasks ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Contract Realization View**: The invoker-scoped read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc`, `runtime.contract_type_facets`, and live `pg_enum` labels ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Contract-Seam Composite**: A PostgreSQL `CREATE TYPE ... AS (...)` composite wrapped in a strict non-null domain (`runtime.strict_command_receipt_v1`) restricted strictly to SQL, PL/pgSQL, and wire routine seams and banned from physical table storage ([Design](0526-pg19-custom-datatypes-architecture-design.md#72-contract-seam-composite-runtimecommand_receipt_v1-and-flat-idempotency)).
 - **Core MCP Tier**: The default subset of authorized operations exposed by `tools/list` within `<= 4,000` tokens, paired with `pgaaf_discover_tools` ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
-- **Derived Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event`) declared via typed columns on `runtime.contract_metadata` ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Derived Surface Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event` via `runtime.contract_task_bindings`) projected in the Surface Discovery Envelope ([Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
 - **DomainModule**: The deep-module gateway seam encapsulating a compiled consumer app's `FORMA_IR_SHA256`, pure `Decide` dispatch, and PG 19 routine bindings ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
-- **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes across all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
-- **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units, and generated Rust structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
-- **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum | Composite | Range`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
+- **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units (including pre-commit enum-only `01_types.sql`), and generated Rust enum ADTs, validated domain newtypes, and slice/command/fact structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
+- **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and `TypeCatalog` JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
 - **Forma Preview Seam**: A `crates/foundation` trait or method allowing `Web` to invoke `pgaaf-forma` parse, 3VL-lint, and digest verification through `crates/bin/gateway` without violating `A7` exact edges ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
@@ -95,11 +98,12 @@ None
 - **Outbox Lease**: A time-bounded ownership token granted to `pgaaf_outbox_worker` that expires automatically on worker crash ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **OutboxIntent**: A pure post-commit side-effect descriptor persisted atomically to `runtime.outbox` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **PreconditionProof**: The typed optimistic concurrency token pairing an aggregate key with its expected `ledger_seq` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
-- **Principal Policy Epoch**: A monotonic `bigint` counter per principal in `runtime.principal_bindings` that triggers `pgaaf_policy_epoch` on revocation ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
-- **Reference Domain**: The minimal, zero-coupling domain schema (`LedgerDesk`) proving `A1`–`A8` and Wave 1 surfaces on live PG 19 ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
-- **Rejection Gate**: The five-step mechanical gate blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Principal Policy Epoch**: A monotonic `bigint` counter scoped per `(tenant_id, app_instance_id, principal_id)` in `runtime.principal_bindings` that triggers `pgaaf_policy_epoch` on revocation ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Read-Only Projection**: A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth with direct writes revoked ([Wave 6](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
+- **Reference Domain**: The minimal, zero-coupling domain schema (`LedgerDesk`) proving `A1`–`A8` and all eight surfaces across Waves 1–3 on live PG 19 ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
+- **Rejection Gate**: The five-step mechanical gate (derivation, falsifiable necessity/impossibility, binary minimality, executable falsifier, containment) blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **RexSecretHygiene**: Startup token capture into `Zeroizing<String>` plus pre-runtime process-env scrub and `Command::env_remove` enforcement ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
 - **Schema Switcher**: Surface control selecting an active discovered schema from `DiscoveryEnvelope` and rebinding list queries, command dispatch, and SSE refresh without per-app hardcoding ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
-- **Sidecar Migration Table**: A 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
-- **Surface Discovery Envelope**: The versioned `jsonb` document returned by `runtime.discover_surface()` for Wave 1-3 surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Sidecar Migration Table**: A temporary 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for mandatory backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Surface Discovery Envelope**: The versioned `jsonb` document (`3.3`) returned by `runtime.discover_surface()` containing operations, `types` for `TypeCatalog`, derived surface projections, and error mappings for all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **WebSurfaceState**: Deep-module state struct passed to `crates/surfaces/web::build_web_router` containing a `SurfaceBackend` and bearer verifier ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).
