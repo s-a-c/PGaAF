@@ -1,16 +1,23 @@
 #![forbid(unsafe_code)]
 
+pub mod ast_projection;
 pub mod codegen_rust;
 pub mod codegen_sql;
 pub mod ir;
 mod ir_schema;
+mod ir_validate;
 pub mod linter;
 pub mod package;
 
+pub use ast_projection::{
+    AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow,
+    extract_ast_projection,
+};
 pub use ir::{
-    COMPILER_VERSION, CommandKind, EnumDef, ExtensionMutationDef, ExtensionMutationMode,
-    FormaError, FormaIR, FormaTypeRef, OptionalExtensionDef, TemporalForeignKeyDef, TemporalKeyDef,
-    forma_ir_json_schema,
+    COMPILER_VERSION, CommandKind, DagGuardDef, EnumDef, ExtensionMutationDef,
+    ExtensionMutationMode, ForeignKeyDef, FormaError, FormaIR, FormaTypeRef, IndexDef,
+    OptionalExtensionDef, ProjectionColumnDef, ProjectionTargetDef, ProjectionWriterDef,
+    TemporalForeignKeyDef, TemporalKeyDef, UniqueConstraintDef, ViewDef, forma_ir_json_schema,
 };
 pub use linter::{
     LintViolation, LintViolationKind, lint_check_expr, lint_single_statement_with_extensions,
@@ -67,8 +74,12 @@ mod tests {
             "work_item".to_string(),
             EntityDef {
                 aggregate_head: true,
+                read_only_projection: false,
                 temporal_key: None,
                 temporal_foreign_keys: vec![],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                indexes: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "work_item_fact".to_string(),
                     partition_interval: "yearly".to_string(),
@@ -236,6 +247,7 @@ mod tests {
                 outbox_ordering: "strict_fifo".to_string(),
                 set_columns: BTreeMap::new(),
                 extension_mutation: None,
+                dag_guard: None,
             },
         );
 
@@ -253,6 +265,8 @@ mod tests {
             commands,
             events,
             policies: BTreeMap::new(),
+            views: BTreeMap::new(),
+            projection_writers: BTreeMap::new(),
         }
     }
 
@@ -384,11 +398,15 @@ mod tests {
             "resource_window".to_string(),
             EntityDef {
                 aggregate_head: false,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
                 }),
                 temporal_foreign_keys: vec![],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                indexes: vec![],
                 ledger: None,
                 columns: vec![
                     ColumnDef {
@@ -421,6 +439,7 @@ mod tests {
             "allocation".to_string(),
             EntityDef {
                 aggregate_head: false,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
@@ -434,6 +453,9 @@ mod tests {
                     on_delete: Some("NO ACTION".to_string()),
                     on_update: Some("NO ACTION".to_string()),
                 }],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                indexes: vec![],
                 ledger: None,
                 columns: vec![
                     ColumnDef {

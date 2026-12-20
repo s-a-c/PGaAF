@@ -107,10 +107,12 @@ async fn s1014_wave1_optional_seams_gate4_and_gate5_falsifiers() {
         "sql/kernel/01_roles_and_extensions.sql",
         "sql/kernel/02_runtime_schema.sql",
         "sql/kernel/03_ledgerdesk_reference.sql",
+        "sql/kernel/05_b3zl_app.sql",
         "sql/seams/01_contrib_optin.sql",
         "sql/seams/02_pgaudit_seam.sql",
         "sql/seams/03_pgvector_rls_seam.sql",
         "sql/seams/04_pg_partman_a3_seam.sql",
+        "sql/seams/05_b3zl_vector_seam.sql",
     ] {
         let sql = std::fs::read_to_string(root.join(rel))
             .unwrap_or_else(|e| panic!("read {rel}: {e}"));
@@ -192,6 +194,54 @@ async fn s1014_wave1_optional_seams_gate4_and_gate5_falsifiers() {
         .await
         .expect("cleanup vector tx");
 
+    // 4b. Wave 6 Gate 4 falsifier: B3ZL pgvector seam under FORCE RLS + SECURITY INVOKER (0527 q4)
+    gw.batch_execute("BEGIN;").await.expect("begin b3zl vector tx");
+    set_pooled_ctx(&gw, tenant_a, inst, principal).await;
+    let bead_a: Uuid = gw
+        .query_one(
+            "SELECT (b3zl.create_bead('seam-vec-bead-a', 'Semantic lattice node', 'alice')).public_id",
+            &[],
+        )
+        .await
+        .expect("create tenant A bead")
+        .get(0);
+    gw.execute(
+        "INSERT INTO seam_vector.b3zl_bead_embedding (tenant_id, app_instance_id, bead_public_id, embedding)
+         VALUES ($1, $2, $3, '[0.9,0.1,0.0]'::public.vector)",
+        &[&tenant_a, &inst, &bead_a],
+    )
+    .await
+    .expect("insert tenant A bead embedding");
+
+    let b3zl_hits_a = gw
+        .query(
+            "SELECT bead_id, label::text FROM seam_vector.search_similar_beads('[1,0,0]'::public.vector, 5)",
+            &[],
+        )
+        .await
+        .expect("search_similar_beads as tenant A");
+    assert_eq!(b3zl_hits_a.len(), 1, "tenant A must see its own bead embedding");
+    assert_eq!(b3zl_hits_a[0].get::<_, Uuid>(0), bead_a);
+    assert_eq!(b3zl_hits_a[0].get::<_, String>(1), "Semantic lattice node");
+
+    // Tenant B must see 0 B3ZL bead embeddings from Tenant A
+    set_pooled_ctx(&gw, tenant_b, inst, principal).await;
+    let b3zl_hits_b = gw
+        .query(
+            "SELECT bead_id FROM seam_vector.search_similar_beads('[1,0,0]'::public.vector, 5)",
+            &[],
+        )
+        .await
+        .expect("search_similar_beads as tenant B");
+    assert_eq!(
+        b3zl_hits_b.len(),
+        0,
+        "tenant B must see 0 B3ZL bead embeddings from tenant A under FORCE RLS"
+    );
+    gw.batch_execute("COMMIT; RESET ALL;")
+        .await
+        .expect("commit b3zl bead for Gate 5 persistence check");
+
     // 5. Gate 4 falsifier: pg_partman leaf partitions enforce A3 ENABLE ALWAYS trigger (P0007)
     gw.batch_execute("BEGIN;").await.expect("begin partman tx");
     set_pooled_ctx(&gw, tenant_a, inst, principal).await;
@@ -260,4 +310,24 @@ async fn s1014_wave1_optional_seams_gate4_and_gate5_falsifiers() {
         core_contracts >= 7,
         "core runtime.contract_metadata must remain intact after Gate 5 seam removal"
     );
+
+    // Gate 5 containment for B3ZL: b3zl.bead and Core pg_trgm b3zl.search_beads remain intact after dropping seam_vector + vector
+    gw.batch_execute("BEGIN;").await.expect("begin post-drop b3zl tx");
+    set_pooled_ctx(&gw, tenant_a, inst, principal).await;
+    let trgm_after_drop = gw
+        .query(
+            "SELECT bead_id, label::text FROM b3zl.search_beads('Semantic lattice'::b3zl.search_query, 0.1)",
+            &[],
+        )
+        .await
+        .expect("b3zl.search_beads must still work after dropping seam_vector + vector");
+    assert_eq!(
+        trgm_after_drop.len(),
+        1,
+        "b3zl Core pg_trgm search must remain intact after Gate 5 seam removal"
+    );
+    assert_eq!(trgm_after_drop[0].get::<_, Uuid>(0), bead_a);
+    gw.batch_execute("ROLLBACK; RESET ALL;")
+        .await
+        .expect("cleanup post-drop b3zl tx");
 }

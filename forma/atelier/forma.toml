@@ -8,8 +8,38 @@ rust_crate = "crates/decisions/atelier"
 base = "text"
 ascii_pattern = "^[a-z][a-z0-9_-]{1,63}$"
 
+[domains.project_title]
+base = "text"
+trim = true
+min_len = 1
+max_len = 160
+
+[domains.schema_ident]
+base = "text"
+min_len = 1
+max_len = 63
+ascii_pattern = "^[a-z_][a-z0-9_]{0,62}$"
+
+[domains.version_label]
+base = "text"
+trim = true
+min_len = 1
+max_len = 64
+
+[domains.type_ref_query]
+base = "text"
+trim = true
+min_len = 1
+max_len = 128
+
 [enums.project_status]
 labels = ["draft", "verified", "published", "archived"]
 
 [enums.release_channel]
 labels = ["canary", "beta", "stable"]
+
+[enums.ast_type_kind]
+labels = ["builtin", "domain", "enum"]
+
+[enums.ast_operation_kind]
+labels = ["query", "command", "event", "policy"]

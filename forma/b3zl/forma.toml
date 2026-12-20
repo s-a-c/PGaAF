@@ -16,6 +16,12 @@ trim = true
 min_len = 1
 max_len = 120
 
+[domains.search_query]
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
+
 [enums.bead_state]
 labels = ["open", "active", "done", "archived"]
 

@@ -2,8 +2,8 @@
 aggregate_head = true
 columns = [
   { name = "slug", domain = "atelier.project_slug" },
-  { name = "title", type = "text" },
-  { name = "target_schema", type = "text" },
+  { name = "title", domain = "atelier.project_title" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
   { name = "status", enum = "atelier.project_status", default = "'draft'" },
 ]
 
@@ -25,7 +25,7 @@ partitions = [
 aggregate_head = false
 columns = [
   { name = "project_id", type = "uuid" },
-  { name = "version_label", type = "text" },
+  { name = "version_label", domain = "atelier.version_label" },
   { name = "manifest_toml", type = "text" },
   { name = "models_toml", type = "text" },
   { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },
@@ -44,6 +44,218 @@ columns = [
 key_columns = ["project_id"]
 range_column = "active_during"
 
+[entities.revision_entity_proj]
+aggregate_head = false
+read_only_projection = true
+columns = [
+  { name = "revision_id", type = "uuid" },
+  { name = "entity_name", domain = "atelier.schema_ident" },
+  { name = "aggregate_head", type = "boolean" },
+  { name = "has_temporal_key", type = "boolean" },
+  { name = "has_ledger", type = "boolean" },
+  { name = "column_count", type = "integer" },
+]
+foreign_keys = [
+  { columns = ["revision_id"], references_entity = "model_revision", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["revision_id", "entity_name"] },
+]
+indexes = [
+  { name = "revision_entity_proj_name_idx", method = "btree", expressions = ["tenant_id", "app_instance_id", "entity_name"] },
+]
+
+[entities.revision_column_proj]
+aggregate_head = false
+read_only_projection = true
+columns = [
+  { name = "revision_id", type = "uuid" },
+  { name = "entity_name", domain = "atelier.schema_ident" },
+  { name = "column_name", domain = "atelier.schema_ident" },
+  { name = "type_kind", enum = "atelier.ast_type_kind" },
+  { name = "type_ref", type = "text" },
+  { name = "has_default", type = "boolean" },
+]
+foreign_keys = [
+  { columns = ["revision_id"], references_entity = "model_revision", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["revision_id", "entity_name", "column_name"] },
+]
+indexes = [
+  { name = "revision_column_proj_type_ref_idx", method = "btree", expressions = ["tenant_id", "app_instance_id", "type_ref"] },
+]
+
+[entities.revision_type_proj]
+aggregate_head = false
+read_only_projection = true
+columns = [
+  { name = "revision_id", type = "uuid" },
+  { name = "type_name", domain = "atelier.schema_ident" },
+  { name = "type_kind", enum = "atelier.ast_type_kind" },
+  { name = "base_type", type = "text" },
+  { name = "detail_summary", type = "text" },
+]
+foreign_keys = [
+  { columns = ["revision_id"], references_entity = "model_revision", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["revision_id", "type_name"] },
+]
+indexes = [
+  { name = "revision_type_proj_kind_name_idx", method = "btree", expressions = ["tenant_id", "app_instance_id", "type_kind", "type_name"] },
+]
+
+[entities.revision_operation_proj]
+aggregate_head = false
+read_only_projection = true
+columns = [
+  { name = "revision_id", type = "uuid" },
+  { name = "operation_name", domain = "atelier.schema_ident" },
+  { name = "operation_kind", enum = "atelier.ast_operation_kind" },
+  { name = "target_entity", type = "text" },
+  { name = "mcp_tier", type = "text" },
+]
+foreign_keys = [
+  { columns = ["revision_id"], references_entity = "model_revision", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["revision_id", "operation_kind", "operation_name"] },
+]
+indexes = [
+  { name = "revision_operation_proj_kind_name_idx", method = "btree", expressions = ["tenant_id", "app_instance_id", "operation_kind", "operation_name"] },
+]
+
+[projection_writers.project_revision_ast]
+parent_entity = "model_revision"
+parent_id_param = "revision_id"
+targets = [
+  { entity = "revision_entity_proj", param_name = "entities", unique_columns = ["revision_id", "entity_name"], columns = [
+    { name = "entity_name", pg_type = "atelier.schema_ident" },
+    { name = "aggregate_head", pg_type = "boolean" },
+    { name = "has_temporal_key", pg_type = "boolean" },
+    { name = "has_ledger", pg_type = "boolean" },
+    { name = "column_count", pg_type = "integer" },
+  ] },
+  { entity = "revision_column_proj", param_name = "columns", unique_columns = ["revision_id", "entity_name", "column_name"], columns = [
+    { name = "entity_name", pg_type = "atelier.schema_ident" },
+    { name = "column_name", pg_type = "atelier.schema_ident" },
+    { name = "type_kind", pg_type = "atelier.ast_type_kind" },
+    { name = "type_ref", pg_type = "text" },
+    { name = "has_default", pg_type = "boolean" },
+  ] },
+  { entity = "revision_type_proj", param_name = "types", unique_columns = ["revision_id", "type_name"], columns = [
+    { name = "type_name", pg_type = "atelier.schema_ident" },
+    { name = "type_kind", pg_type = "atelier.ast_type_kind" },
+    { name = "base_type", pg_type = "text" },
+    { name = "detail_summary", pg_type = "text" },
+  ] },
+  { entity = "revision_operation_proj", param_name = "operations", unique_columns = ["revision_id", "operation_kind", "operation_name"], columns = [
+    { name = "operation_name", pg_type = "atelier.schema_ident" },
+    { name = "operation_kind", pg_type = "atelier.ast_operation_kind" },
+    { name = "target_entity", pg_type = "text" },
+    { name = "mcp_tier", pg_type = "text" },
+  ] },
+]
+
+[views.v_project_ast_entities]
+summary = "Read-only cross-project view of derived FormaIR entities across committed revisions."
+sql_body = """
+SELECT
+    mp.public_id AS project_id,
+    mp.slug AS project_slug,
+    mp.target_schema,
+    mr.public_id AS revision_id,
+    mr.version_label,
+    pe.entity_name,
+    pe.aggregate_head,
+    pe.has_temporal_key,
+    pe.has_ledger,
+    pe.column_count
+FROM atelier.revision_entity_proj pe
+JOIN atelier.model_revision mr
+    ON mr.tenant_id = pe.tenant_id
+   AND mr.app_instance_id = pe.app_instance_id
+   AND mr.public_id = pe.revision_id
+JOIN atelier.model_project mp
+    ON mp.tenant_id = mr.tenant_id
+   AND mp.app_instance_id = mr.app_instance_id
+   AND mp.public_id = mr.project_id
+"""
+
+[views.v_project_ast_columns]
+summary = "Read-only cross-project view of derived FormaIR columns across committed revisions."
+sql_body = """
+SELECT
+    mp.public_id AS project_id,
+    mp.slug AS project_slug,
+    mp.target_schema,
+    mr.public_id AS revision_id,
+    mr.version_label,
+    pc.entity_name,
+    pc.column_name,
+    pc.type_kind,
+    pc.type_ref,
+    pc.has_default
+FROM atelier.revision_column_proj pc
+JOIN atelier.model_revision mr
+    ON mr.tenant_id = pc.tenant_id
+   AND mr.app_instance_id = pc.app_instance_id
+   AND mr.public_id = pc.revision_id
+JOIN atelier.model_project mp
+    ON mp.tenant_id = mr.tenant_id
+   AND mp.app_instance_id = mr.app_instance_id
+   AND mp.public_id = mr.project_id
+"""
+
+[views.v_project_ast_types]
+summary = "Read-only cross-project view of derived FormaIR domains and enums across committed revisions."
+sql_body = """
+SELECT
+    mp.public_id AS project_id,
+    mp.slug AS project_slug,
+    mp.target_schema,
+    mr.public_id AS revision_id,
+    mr.version_label,
+    pt.type_name,
+    pt.type_kind,
+    pt.base_type,
+    pt.detail_summary
+FROM atelier.revision_type_proj pt
+JOIN atelier.model_revision mr
+    ON mr.tenant_id = pt.tenant_id
+   AND mr.app_instance_id = pt.app_instance_id
+   AND mr.public_id = pt.revision_id
+JOIN atelier.model_project mp
+    ON mp.tenant_id = mr.tenant_id
+   AND mp.app_instance_id = mr.app_instance_id
+   AND mp.public_id = mr.project_id
+"""
+
+[views.v_project_ast_operations]
+summary = "Read-only cross-project view of derived FormaIR queries, commands, events, and policies."
+sql_body = """
+SELECT
+    mp.public_id AS project_id,
+    mp.slug AS project_slug,
+    mp.target_schema,
+    mr.public_id AS revision_id,
+    mr.version_label,
+    po.operation_name,
+    po.operation_kind,
+    po.target_entity,
+    po.mcp_tier
+FROM atelier.revision_operation_proj po
+JOIN atelier.model_revision mr
+    ON mr.tenant_id = po.tenant_id
+   AND mr.app_instance_id = po.app_instance_id
+   AND mr.public_id = po.revision_id
+JOIN atelier.model_project mp
+    ON mp.tenant_id = mr.tenant_id
+   AND mp.app_instance_id = mr.app_instance_id
+   AND mp.public_id = mr.project_id
+"""
+
 [queries.list_projects]
 summary = "List Atelier model projects in the active tenant and app instance."
 required_roles = ["atelier_viewer", "atelier_author"]
@@ -54,8 +266,8 @@ params = []
 returns = [
   { name = "project_id", pg_type = "uuid" },
   { name = "slug", domain = "atelier.project_slug" },
-  { name = "title", pg_type = "text" },
-  { name = "target_schema", pg_type = "text" },
+  { name = "title", domain = "atelier.project_title" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
   { name = "status", enum = "atelier.project_status" },
   { name = "latest_ir_sha256", domain = "runtime.sha256_bytes", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
@@ -89,8 +301,8 @@ params = [
 returns = [
   { name = "project_id", pg_type = "uuid" },
   { name = "slug", domain = "atelier.project_slug" },
-  { name = "title", pg_type = "text" },
-  { name = "target_schema", pg_type = "text" },
+  { name = "title", domain = "atelier.project_title" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
   { name = "status", enum = "atelier.project_status" },
   { name = "latest_ir_sha256", domain = "runtime.sha256_bytes", nullable = true },
   { name = "ledger_seq", pg_type = "bigint" },
@@ -124,7 +336,7 @@ params = [
 returns = [
   { name = "revision_id", pg_type = "uuid" },
   { name = "project_id", pg_type = "uuid" },
-  { name = "version_label", pg_type = "text" },
+  { name = "version_label", domain = "atelier.version_label" },
   { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },
   { name = "manifest_toml", pg_type = "text" },
   { name = "models_toml", pg_type = "text" },
@@ -167,6 +379,169 @@ FROM atelier.release_window rw
 ORDER BY rw.id DESC
 """
 
+[queries.list_ast_entities]
+summary = "List derived read-only FormaIR entities across committed Atelier projects."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "project_slug", domain = "atelier.project_slug" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "version_label", domain = "atelier.version_label" },
+  { name = "entity_name", domain = "atelier.schema_ident" },
+  { name = "aggregate_head", pg_type = "boolean" },
+  { name = "has_temporal_key", pg_type = "boolean" },
+  { name = "has_ledger", pg_type = "boolean" },
+  { name = "column_count", pg_type = "integer" },
+]
+sql_body = """
+SELECT
+    v.project_id,
+    v.project_slug,
+    v.target_schema,
+    v.revision_id,
+    v.version_label,
+    v.entity_name,
+    v.aggregate_head,
+    v.has_temporal_key,
+    v.has_ledger,
+    v.column_count
+FROM atelier.v_project_ast_entities v
+ORDER BY v.project_slug ASC, v.version_label DESC, v.entity_name ASC
+"""
+
+[queries.list_ast_columns]
+summary = "List derived read-only FormaIR columns for a committed model revision."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = [
+  { name = "revision_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "project_slug", domain = "atelier.project_slug" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
+  { name = "entity_name", domain = "atelier.schema_ident" },
+  { name = "column_name", domain = "atelier.schema_ident" },
+  { name = "type_kind", enum = "atelier.ast_type_kind" },
+  { name = "type_ref", pg_type = "text" },
+  { name = "has_default", pg_type = "boolean" },
+]
+sql_body = """
+SELECT
+    v.project_slug,
+    v.target_schema,
+    v.entity_name,
+    v.column_name,
+    v.type_kind,
+    v.type_ref,
+    v.has_default
+FROM atelier.v_project_ast_columns v
+WHERE v.revision_id = p_revision_id
+ORDER BY v.entity_name ASC, v.column_name ASC
+"""
+
+[queries.list_ast_types]
+summary = "List derived read-only FormaIR domains and enums across committed Atelier projects."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "project_slug", domain = "atelier.project_slug" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "type_name", domain = "atelier.schema_ident" },
+  { name = "type_kind", enum = "atelier.ast_type_kind" },
+  { name = "base_type", pg_type = "text" },
+  { name = "detail_summary", pg_type = "text" },
+]
+sql_body = """
+SELECT
+    v.project_id,
+    v.project_slug,
+    v.target_schema,
+    v.revision_id,
+    v.type_name,
+    v.type_kind,
+    v.base_type,
+    v.detail_summary
+FROM atelier.v_project_ast_types v
+ORDER BY v.project_slug ASC, v.type_kind ASC, v.type_name ASC
+"""
+
+[queries.list_ast_operations]
+summary = "List derived read-only FormaIR operations across committed Atelier projects."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "project_slug", domain = "atelier.project_slug" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "operation_name", domain = "atelier.schema_ident" },
+  { name = "operation_kind", enum = "atelier.ast_operation_kind" },
+  { name = "target_entity", pg_type = "text" },
+  { name = "mcp_tier", pg_type = "text" },
+]
+sql_body = """
+SELECT
+    v.project_id,
+    v.project_slug,
+    v.target_schema,
+    v.revision_id,
+    v.operation_name,
+    v.operation_kind,
+    v.target_entity,
+    v.mcp_tier
+FROM atelier.v_project_ast_operations v
+ORDER BY v.project_slug ASC, v.operation_kind ASC, v.operation_name ASC
+"""
+
+[queries.find_type_references]
+summary = "Find cross-project entity columns referencing a specific PostgreSQL type or domain."
+required_roles = ["atelier_viewer", "atelier_author"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = [
+  { name = "type_ref", domain = "atelier.type_ref_query" },
+]
+returns = [
+  { name = "project_id", pg_type = "uuid" },
+  { name = "project_slug", domain = "atelier.project_slug" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
+  { name = "revision_id", pg_type = "uuid" },
+  { name = "version_label", domain = "atelier.version_label" },
+  { name = "entity_name", domain = "atelier.schema_ident" },
+  { name = "column_name", domain = "atelier.schema_ident" },
+  { name = "type_kind", enum = "atelier.ast_type_kind" },
+]
+sql_body = """
+SELECT
+    v.project_id,
+    v.project_slug,
+    v.target_schema,
+    v.revision_id,
+    v.version_label,
+    v.entity_name,
+    v.column_name,
+    v.type_kind
+FROM atelier.v_project_ast_columns v
+WHERE v.type_ref = p_type_ref::text
+ORDER BY v.project_slug ASC, v.entity_name ASC, v.column_name ASC
+"""
+
 [events.project_created]
 summary = "Emitted when an Atelier model project is created."
 entity = "model_project"
@@ -202,8 +577,8 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "slug", domain = "atelier.project_slug" },
-  { name = "title", pg_type = "text" },
-  { name = "target_schema", pg_type = "text" },
+  { name = "title", domain = "atelier.project_title" },
+  { name = "target_schema", domain = "atelier.schema_ident" },
 ]
 
 [commands.update_project_status]
@@ -241,7 +616,7 @@ outbox_ordering = "strict_fifo"
 params = [
   { name = "idempotency_key", pg_type = "text" },
   { name = "project_id", pg_type = "uuid" },
-  { name = "version_label", pg_type = "text" },
+  { name = "version_label", domain = "atelier.version_label" },
   { name = "manifest_toml", pg_type = "text" },
   { name = "models_toml", pg_type = "text" },
   { name = "forma_ir_sha256", domain = "runtime.sha256_bytes" },

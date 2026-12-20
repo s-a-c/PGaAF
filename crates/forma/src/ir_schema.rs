@@ -266,6 +266,7 @@ pub fn forma_ir_json_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "aggregate_head": { "type": "boolean" },
+                        "read_only_projection": { "type": "boolean" },
                         "temporal_key": {
                             "type": "object",
                             "required": ["key_columns", "range_column"],
@@ -293,6 +294,43 @@ pub fn forma_ir_json_schema() -> Value {
                                     "references_range_column": { "type": "string" },
                                     "on_delete": { "type": "string" },
                                     "on_update": { "type": "string" }
+                                }
+                            }
+                        },
+                        "foreign_keys": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["columns", "references_entity", "references_columns"],
+                                "properties": {
+                                    "columns": { "type": "array", "items": { "type": "string" } },
+                                    "references_entity": { "type": "string" },
+                                    "references_columns": { "type": "array", "items": { "type": "string" } },
+                                    "on_delete": { "enum": ["NO ACTION", "RESTRICT"] },
+                                    "on_update": { "enum": ["NO ACTION", "RESTRICT"] }
+                                }
+                            }
+                        },
+                        "unique_constraints": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["columns"],
+                                "properties": {
+                                    "columns": { "type": "array", "items": { "type": "string" } },
+                                    "name": { "type": "string" }
+                                }
+                            }
+                        },
+                        "indexes": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["name", "expressions"],
+                                "properties": {
+                                    "name": { "type": "string" },
+                                    "method": { "enum": ["btree", "gin", "gist", "hash"] },
+                                    "expressions": { "type": "array", "items": { "type": "string" } }
                                 }
                             }
                         },
@@ -333,7 +371,9 @@ pub fn forma_ir_json_schema() -> Value {
             "queries": { "type": "object" },
             "commands": { "type": "object" },
             "events": { "type": "object" },
-            "policies": { "type": "object" }
+            "policies": { "type": "object" },
+            "views": { "type": "object" },
+            "projection_writers": { "type": "object" }
         }
     })
 }

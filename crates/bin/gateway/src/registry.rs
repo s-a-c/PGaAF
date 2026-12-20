@@ -8,9 +8,11 @@ use pgaaf_core_axioms::{
     Sha256Digest, Uuid,
 };
 use pgaaf_decision_atelier::generated::{
-    CreateProjectCommand, FORMA_IR_SHA256 as ATELIER_IR_SHA256,
-    FORMA_SCHEMA_NAME as ATELIER_SCHEMA_NAME, ModelProjectSlice, ProjectSlug, ProjectStatus,
-    PublishReleaseCommand, RegisterRevisionCommand, ReleaseChannel, UpdateProjectStatusCommand,
+    AstOperationKind, AstTypeKind, CreateProjectCommand,
+    FORMA_IR_SHA256 as ATELIER_IR_SHA256, FORMA_SCHEMA_NAME as ATELIER_SCHEMA_NAME,
+    ModelProjectSlice, ProjectSlug, ProjectStatus, ProjectTitle, PublishReleaseCommand,
+    RegisterRevisionCommand, ReleaseChannel, SchemaIdent, TypeRefQuery,
+    UpdateProjectStatusCommand, VersionLabel,
 };
 use pgaaf_decision_atelier::{
     AtelierError, CreateProject, CreateProjectSlice, PublishRelease, PublishReleaseSlice,
@@ -25,7 +27,7 @@ use pgaaf_decision_ledgerdesk::{
     AssignWorkItem, CreateWorkItem, CreateWorkItemSlice, LedgerDeskError, ReserveSlot,
     ReserveSlotSlice, UnassignWorkItem,
 };
-use pgaaf_forma::{FormaIR, FormaPackage};
+use pgaaf_forma::{AstProjectionBundle, FormaIR, FormaPackage, extract_ast_projection};
 use pgaaf_foundation::{
     AuthContext, CommandRequest, ErrorCatalogEntry, FormaPreviewResult, QueryRequest, SurfaceError,
     resolve_sqlstate,
@@ -527,18 +529,19 @@ impl DomainModule for LedgerDeskDomainModule {
 #[derive(Debug, Clone, Deserialize)]
 struct RegisterRevisionPayload {
     project_id: Uuid,
-    version_label: String,
+    version_label: VersionLabel,
     manifest_toml: String,
     models_toml: String,
     #[serde(default)]
     forma_ir_sha256: String,
 }
 
-/// Verified in-memory Forma compilation result for `atelier.register_revision` (`0522` q4).
+/// Verified in-memory Forma compilation result for `atelier.register_revision` (`0522` q4, `0527` q1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedFormaRevision {
     pub forma_ir_sha256: String,
     pub compiled_sql_units: usize,
+    pub ast_projection: AstProjectionBundle,
 }
 
 /// Role-matching predicate shared by `PgGatewayBackend::verify_contract_roles` and
@@ -551,7 +554,7 @@ fn compile_and_check(
     manifest_toml: &str,
     models_toml: &str,
     expected_sha256: &str,
-) -> Result<(FormaPackage, String), FormaPreviewResult> {
+) -> Result<(FormaIR, FormaPackage, String), FormaPreviewResult> {
     let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
         .map_err(|e| FormaPreviewResult {
             valid: false,
@@ -580,7 +583,7 @@ fn compile_and_check(
         });
     }
 
-    Ok((pkg, computed_sha))
+    Ok((ir, pkg, computed_sha))
 }
 
 /// Parses, 3VL-lints, and compiles `manifest_toml` + `models_toml` in memory via `pgaaf-forma`,
@@ -591,7 +594,7 @@ pub(crate) fn preview_atelier_revision_forma(
     expected_sha256: &str,
 ) -> FormaPreviewResult {
     match compile_and_check(manifest_toml, models_toml, expected_sha256) {
-        Ok((pkg, computed_sha)) => FormaPreviewResult {
+        Ok((_ir, pkg, computed_sha)) => FormaPreviewResult {
             valid: true,
             forma_ir_sha256: Some(computed_sha),
             compiled_sql_units: pkg.sql_units.len(),
@@ -610,7 +613,7 @@ pub fn verify_atelier_revision_forma(
     supplied_sha256: &str,
     cid: &str,
 ) -> Result<VerifiedFormaRevision, SurfaceError> {
-    let (pkg, computed_sha) =
+    let (ir, pkg, computed_sha) =
         compile_and_check(manifest_toml, models_toml, supplied_sha256).map_err(|res| {
             let detail = res
                 .diagnostics
@@ -623,6 +626,7 @@ pub fn verify_atelier_revision_forma(
     Ok(VerifiedFormaRevision {
         forma_ir_sha256: computed_sha,
         compiled_sql_units: pkg.sql_units.len(),
+        ast_projection: extract_ast_projection(&ir),
     })
 }
 
@@ -641,6 +645,11 @@ impl AtelierDomainModule {
         "atelier.get_project",
         "atelier.list_revisions",
         "atelier.list_releases",
+        "atelier.list_ast_entities",
+        "atelier.list_ast_columns",
+        "atelier.list_ast_types",
+        "atelier.list_ast_operations",
+        "atelier.find_type_references",
     ];
     const EVENTS: &'static [&'static str] = &[
         "atelier.event_project_created",
@@ -712,14 +721,16 @@ impl DomainModule for AtelierDomainModule {
                 CreateProject::decide(&slice, cmd.clone(), decision_ctx)
                     .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
                 let slug_wire = PgDomainWire(cmd.slug);
+                let title_wire = PgDomainWire(cmd.title);
+                let schema_wire = PgDomainWire(cmd.target_schema);
                 let row = tx
                     .query_one(
                         "SELECT atelier.create_project($1, $2, $3, $4)",
                         &[
                             &req.idempotency_key.0,
                             &slug_wire,
-                            &cmd.title,
-                            &cmd.target_schema,
+                            &title_wire,
+                            &schema_wire,
                         ],
                     )
                     .await
@@ -742,8 +753,9 @@ impl DomainModule for AtelierDomainModule {
                     internal_id: 0,
                     public_id: cmd.model_project_id,
                     slug: ProjectSlug::try_from("placeholder".to_string()).expect("valid slug"),
-                    title: String::new(),
-                    target_schema: String::new(),
+                    title: ProjectTitle::try_from("placeholder".to_string()).expect("valid title"),
+                    target_schema: SchemaIdent::try_from("placeholder".to_string())
+                        .expect("valid schema"),
                     status: ProjectStatus::Draft,
                     latest_ir_sha256: None,
                     ledger_seq: cmd.expected_ledger_seq,
@@ -807,6 +819,7 @@ impl DomainModule for AtelierDomainModule {
                 RegisterRevision::decide(&slice, cmd.clone(), decision_ctx)
                     .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
 
+                let version_wire = PgDomainWire(cmd.version_label);
                 let sha_wire = PgWire(cmd.forma_ir_sha256);
                 let row = tx
                     .query_one(
@@ -814,7 +827,7 @@ impl DomainModule for AtelierDomainModule {
                         &[
                             &req.idempotency_key.0,
                             &cmd.project_id,
-                            &cmd.version_label,
+                            &version_wire,
                             &cmd.manifest_toml,
                             &cmd.models_toml,
                             &sha_wire,
@@ -824,6 +837,31 @@ impl DomainModule for AtelierDomainModule {
                     .map_err(TypeCacheCallError::Pg)?;
                 let receipt_wire: PgWire<CommandReceiptV1> =
                     row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+
+                // Materialize derived read-only SQL AST projections atomically in the same tx (`0527` q1).
+                if !receipt_wire.0.replayed {
+                    let ent_json = serde_json::to_value(&verified.ast_projection.entities)
+                        .expect("serialize ast entities");
+                    let col_json = serde_json::to_value(&verified.ast_projection.columns)
+                        .expect("serialize ast columns");
+                    let typ_json = serde_json::to_value(&verified.ast_projection.types)
+                        .expect("serialize ast types");
+                    let op_json = serde_json::to_value(&verified.ast_projection.operations)
+                        .expect("serialize ast operations");
+                    tx.query_one(
+                        "SELECT atelier.project_revision_ast($1, $2, $3, $4, $5)",
+                        &[
+                            &receipt_wire.0.public_id,
+                            &ent_json,
+                            &col_json,
+                            &typ_json,
+                            &op_json,
+                        ],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                }
+
                 let mut receipt = receipt_to_json(receipt_wire.0);
 
                 if let Value::Object(ref mut map) = receipt {
@@ -914,11 +952,21 @@ impl DomainModule for AtelierDomainModule {
                     );
                     obj.insert(
                         "title".to_string(),
-                        json!(r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?),
+                        json!(
+                            r.try_get::<_, PgDomainWire<ProjectTitle>>(2)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_base()
+                        ),
                     );
                     obj.insert(
                         "target_schema".to_string(),
-                        json!(r.try_get::<_, String>(3).map_err(TypeCacheCallError::Pg)?),
+                        json!(
+                            r.try_get::<_, PgDomainWire<SchemaIdent>>(3)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_base()
+                        ),
                     );
                     obj.insert(
                         "status".to_string(),
@@ -992,11 +1040,21 @@ impl DomainModule for AtelierDomainModule {
                 );
                 obj.insert(
                     "title".to_string(),
-                    json!(r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?),
+                    json!(
+                        r.try_get::<_, PgDomainWire<ProjectTitle>>(2)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_base()
+                    ),
                 );
                 obj.insert(
                     "target_schema".to_string(),
-                    json!(r.try_get::<_, String>(3).map_err(TypeCacheCallError::Pg)?),
+                    json!(
+                        r.try_get::<_, PgDomainWire<SchemaIdent>>(3)
+                            .map_err(TypeCacheCallError::Pg)?
+                            .0
+                            .as_base()
+                    ),
                 );
                 obj.insert(
                     "status".to_string(),
@@ -1050,7 +1108,7 @@ impl DomainModule for AtelierDomainModule {
                     items.push(json!({
                         "revision_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
                         "project_id": r.try_get::<_, Uuid>(1).map_err(TypeCacheCallError::Pg)?,
-                        "version_label": r.try_get::<_, String>(2).map_err(TypeCacheCallError::Pg)?,
+                        "version_label": r.try_get::<_, PgDomainWire<VersionLabel>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
                         "forma_ir_sha256": r.try_get::<_, PgWire<Sha256Digest>>(3).map_err(TypeCacheCallError::Pg)?.0.to_hex(),
                         "manifest_toml": r.try_get::<_, String>(4).map_err(TypeCacheCallError::Pg)?,
                         "models_toml": r.try_get::<_, String>(5).map_err(TypeCacheCallError::Pg)?,
@@ -1075,6 +1133,165 @@ impl DomainModule for AtelierDomainModule {
                         "revision_id": r.try_get::<_, Uuid>(2).map_err(TypeCacheCallError::Pg)?,
                         "active_during": r.try_get::<_, PgWire<PgTstzRange>>(3).map_err(TypeCacheCallError::Pg)?.0,
                         "channel": r.try_get::<_, PgEnumWire<ReleaseChannel>>(4).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "atelier.list_ast_entities" => {
+                let rows = tx
+                    .query(
+                        "SELECT project_id, project_slug, target_schema, revision_id, version_label, \
+                                entity_name, aggregate_head, has_temporal_key, has_ledger, column_count \
+                         FROM atelier.list_ast_entities()",
+                        &[],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "project_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_slug": r.try_get::<_, PgDomainWire<ProjectSlug>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "target_schema": r.try_get::<_, PgDomainWire<SchemaIdent>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "revision_id": r.try_get::<_, Uuid>(3).map_err(TypeCacheCallError::Pg)?,
+                        "version_label": r.try_get::<_, PgDomainWire<VersionLabel>>(4).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "entity_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(5).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "aggregate_head": r.try_get::<_, bool>(6).map_err(TypeCacheCallError::Pg)?,
+                        "has_temporal_key": r.try_get::<_, bool>(7).map_err(TypeCacheCallError::Pg)?,
+                        "has_ledger": r.try_get::<_, bool>(8).map_err(TypeCacheCallError::Pg)?,
+                        "column_count": r.try_get::<_, i32>(9).map_err(TypeCacheCallError::Pg)?,
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "atelier.list_ast_columns" => {
+                let id_str = req
+                    .resource_key
+                    .as_deref()
+                    .or_else(|| req.params.get("revision_id").and_then(Value::as_str))
+                    .ok_or_else(|| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing revision_id parameter",
+                            cid,
+                        ))
+                    })?;
+                let id = Uuid::parse_str(id_str).map_err(|_| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        "Invalid revision_id UUID",
+                        cid,
+                    ))
+                })?;
+                let rows = tx
+                    .query(
+                        "SELECT project_slug, target_schema, entity_name, column_name, \
+                                type_kind, type_ref, has_default \
+                         FROM atelier.list_ast_columns($1)",
+                        &[&id],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "project_slug": r.try_get::<_, PgDomainWire<ProjectSlug>>(0).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "target_schema": r.try_get::<_, PgDomainWire<SchemaIdent>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "entity_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "column_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(3).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "type_kind": r.try_get::<_, PgEnumWire<AstTypeKind>>(4).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                        "type_ref": r.try_get::<_, String>(5).map_err(TypeCacheCallError::Pg)?,
+                        "has_default": r.try_get::<_, bool>(6).map_err(TypeCacheCallError::Pg)?,
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "atelier.list_ast_types" => {
+                let rows = tx
+                    .query(
+                        "SELECT project_id, project_slug, target_schema, revision_id, \
+                                type_name, type_kind, base_type, detail_summary \
+                         FROM atelier.list_ast_types()",
+                        &[],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "project_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_slug": r.try_get::<_, PgDomainWire<ProjectSlug>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "target_schema": r.try_get::<_, PgDomainWire<SchemaIdent>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "revision_id": r.try_get::<_, Uuid>(3).map_err(TypeCacheCallError::Pg)?,
+                        "type_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(4).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "type_kind": r.try_get::<_, PgEnumWire<AstTypeKind>>(5).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                        "base_type": r.try_get::<_, String>(6).map_err(TypeCacheCallError::Pg)?,
+                        "detail_summary": r.try_get::<_, String>(7).map_err(TypeCacheCallError::Pg)?,
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "atelier.list_ast_operations" => {
+                let rows = tx
+                    .query(
+                        "SELECT project_id, project_slug, target_schema, revision_id, \
+                                operation_name, operation_kind, target_entity, mcp_tier \
+                         FROM atelier.list_ast_operations()",
+                        &[],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "project_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_slug": r.try_get::<_, PgDomainWire<ProjectSlug>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "target_schema": r.try_get::<_, PgDomainWire<SchemaIdent>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "revision_id": r.try_get::<_, Uuid>(3).map_err(TypeCacheCallError::Pg)?,
+                        "operation_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(4).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "operation_kind": r.try_get::<_, PgEnumWire<AstOperationKind>>(5).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                        "target_entity": r.try_get::<_, String>(6).map_err(TypeCacheCallError::Pg)?,
+                        "mcp_tier": r.try_get::<_, String>(7).map_err(TypeCacheCallError::Pg)?,
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "atelier.find_type_references" => {
+                let raw_ref = req
+                    .params
+                    .get("type_ref")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing type_ref parameter",
+                            cid,
+                        ))
+                    })?;
+                let type_ref_val = TypeRefQuery::try_from(raw_ref.to_string()).map_err(|e| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        format!("Invalid type_ref parameter: {e}"),
+                        cid,
+                    ))
+                })?;
+                let type_ref_wire = PgDomainWire(type_ref_val);
+                let rows = tx
+                    .query(
+                        "SELECT project_id, project_slug, target_schema, revision_id, version_label, \
+                                entity_name, column_name, type_kind \
+                         FROM atelier.find_type_references($1)",
+                        &[&type_ref_wire],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "project_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "project_slug": r.try_get::<_, PgDomainWire<ProjectSlug>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "target_schema": r.try_get::<_, PgDomainWire<SchemaIdent>>(2).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "revision_id": r.try_get::<_, Uuid>(3).map_err(TypeCacheCallError::Pg)?,
+                        "version_label": r.try_get::<_, PgDomainWire<VersionLabel>>(4).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "entity_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(5).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "column_name": r.try_get::<_, PgDomainWire<SchemaIdent>>(6).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "type_kind": r.try_get::<_, PgEnumWire<AstTypeKind>>(7).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
                     }));
                 }
                 Ok(Value::Array(items))

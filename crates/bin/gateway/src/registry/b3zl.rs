@@ -1,16 +1,17 @@
 use super::{DomainModule, map_sqlstate, receipt_to_json};
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
-    CommandReceiptV1, DecisionContext, PgDomainValue, PgEnumLabel, PureDecide, Uuid,
+    CommandReceiptV1, DecisionContext, PgDomainValue, PgEnumLabel, PgTstzRange, PureDecide, Uuid,
 };
 use pgaaf_decision_b3zl::generated::{
     BeadLabel, BeadSlice, BeadState, ClearBeadOwnerCommand, CreateBeadCommand,
     FORMA_IR_SHA256 as B3ZL_IR_SHA256, FORMA_SCHEMA_NAME as B3ZL_SCHEMA_NAME, LinkBeadsCommand,
-    OwnerName, RelationKind, ScheduleWarpCommand, TransitionBeadCommand,
+    OwnerName, RelationKind, ScheduleWarpCommand, ScheduleWarpLinkCommand, SearchQuery,
+    TransitionBeadCommand,
 };
 use pgaaf_decision_b3zl::{
     B3zlError, ClearBeadOwner, CreateBead, CreateBeadSlice, LinkBeads, LinkBeadsSlice,
-    ScheduleWarp, ScheduleWarpSlice, TransitionBead,
+    ScheduleWarp, ScheduleWarpLink, ScheduleWarpLinkSlice, ScheduleWarpSlice, TransitionBead,
 };
 use pgaaf_foundation::{AuthContext, CommandRequest, ErrorCatalogEntry, QueryRequest, SurfaceError};
 use pgaaf_strata::tokio_postgres;
@@ -27,11 +28,15 @@ impl B3zlDomainModule {
         "b3zl.clear_bead_owner",
         "b3zl.link_beads",
         "b3zl.schedule_warp",
+        "b3zl.schedule_warp_link",
     ];
     const QUERIES: &'static [&'static str] = &[
         "b3zl.list_beads",
         "b3zl.get_bead",
         "b3zl.list_links",
+        "b3zl.list_warp_links",
+        "b3zl.search_beads",
+        "b3zl.list_reachable_beads",
     ];
     const EVENTS: &'static [&'static str] = &[
         "b3zl.event_bead_created",
@@ -46,6 +51,7 @@ impl B3zlDomainModule {
     ) -> SurfaceError {
         let sqlstate = match err {
             B3zlError::PreconditionMismatch { .. } => "P0009",
+            B3zlError::DuplicateLink { .. } => "23505",
             _ => "P0001",
         };
         map_sqlstate(error_catalog, sqlstate, cid)
@@ -199,8 +205,24 @@ impl DomainModule for B3zlDomainModule {
                             cid,
                         ))
                     })?;
+                let edge_rows = tx
+                    .query(
+                        "SELECT source_bead_id, target_bead_id, relation FROM b3zl.list_links()",
+                        &[],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut existing_edges = Vec::with_capacity(edge_rows.len());
+                for r in edge_rows {
+                    let src: Uuid = r.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                    let dst: Uuid = r.try_get(1).map_err(TypeCacheCallError::Pg)?;
+                    let rel: PgEnumWire<RelationKind> =
+                        r.try_get(2).map_err(TypeCacheCallError::Pg)?;
+                    existing_edges.push((src, dst, rel.0));
+                }
                 let slice = LinkBeadsSlice {
                     proposed_public_id: Uuid::now_v7(),
+                    existing_edges,
                     proofs: vec![],
                 };
                 LinkBeads::decide(&slice, cmd.clone(), decision_ctx)
@@ -214,6 +236,39 @@ impl DomainModule for B3zlDomainModule {
                             &cmd.source_bead_id,
                             &cmd.target_bead_id,
                             &rel_wire,
+                        ],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let receipt: PgWire<CommandReceiptV1> =
+                    row.try_get(0).map_err(TypeCacheCallError::Pg)?;
+                Ok(receipt_to_json(receipt.0))
+            }
+            "b3zl.schedule_warp_link" => {
+                let cmd: ScheduleWarpLinkCommand = serde_json::from_value(req.payload.clone())
+                    .map_err(|e| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            format!("Invalid payload: {e}"),
+                            cid,
+                        ))
+                    })?;
+                let slice = ScheduleWarpLinkSlice {
+                    proposed_public_id: Uuid::now_v7(),
+                    proofs: vec![],
+                };
+                ScheduleWarpLink::decide(&slice, cmd.clone(), decision_ctx)
+                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                let rel_wire = PgEnumWire(cmd.relation);
+                let valid_wire = PgWire(cmd.valid_during);
+                let row = tx
+                    .query_one(
+                        "SELECT b3zl.schedule_warp_link($1, $2, $3, $4, $5)",
+                        &[
+                            &req.idempotency_key.0,
+                            &cmd.source_bead_id,
+                            &cmd.target_bead_id,
+                            &rel_wire,
+                            &valid_wire,
                         ],
                     )
                     .await
@@ -401,6 +456,136 @@ impl DomainModule for B3zlDomainModule {
                         "source_bead_id": r.try_get::<_, Uuid>(1).map_err(TypeCacheCallError::Pg)?,
                         "target_bead_id": r.try_get::<_, Uuid>(2).map_err(TypeCacheCallError::Pg)?,
                         "relation": r.try_get::<_, PgEnumWire<RelationKind>>(3).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "b3zl.list_warp_links" => {
+                let rows = tx
+                    .query(
+                        "SELECT warp_link_id, source_bead_id, target_bead_id, relation, valid_during \
+                         FROM b3zl.list_warp_links()",
+                        &[],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "warp_link_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "source_bead_id": r.try_get::<_, Uuid>(1).map_err(TypeCacheCallError::Pg)?,
+                        "target_bead_id": r.try_get::<_, Uuid>(2).map_err(TypeCacheCallError::Pg)?,
+                        "relation": r.try_get::<_, PgEnumWire<RelationKind>>(3).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
+                        "valid_during": r.try_get::<_, PgWire<PgTstzRange>>(4).map_err(TypeCacheCallError::Pg)?.0,
+                    }));
+                }
+                Ok(Value::Array(items))
+            }
+            "b3zl.search_beads" => {
+                let raw_q = req
+                    .params
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing query parameter",
+                            cid,
+                        ))
+                    })?;
+                let query_val = SearchQuery::try_from(raw_q.to_string()).map_err(|e| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        format!("Invalid query parameter: {e}"),
+                        cid,
+                    ))
+                })?;
+                let min_sim: f32 = req
+                    .params
+                    .get("min_similarity")
+                    .and_then(|v| {
+                        v.as_f64()
+                            .or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+                    })
+                    .map(|f| f as f32)
+                    .unwrap_or(0.15);
+                let q_wire = PgDomainWire(query_val);
+                let rows = tx
+                    .query(
+                        "SELECT bead_id, label, state, owner, similarity \
+                         FROM b3zl.search_beads($1, $2)",
+                        &[&q_wire, &min_sim],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    let mut obj = Map::new();
+                    obj.insert(
+                        "bead_id".to_string(),
+                        json!(r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    obj.insert(
+                        "label".to_string(),
+                        json!(
+                            r.try_get::<_, PgDomainWire<BeadLabel>>(1)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_base()
+                        ),
+                    );
+                    obj.insert(
+                        "state".to_string(),
+                        json!(
+                            r.try_get::<_, PgEnumWire<BeadState>>(2)
+                                .map_err(TypeCacheCallError::Pg)?
+                                .0
+                                .as_pg_label()
+                        ),
+                    );
+                    if let Some(owner) = r
+                        .try_get::<_, Option<PgDomainWire<OwnerName>>>(3)
+                        .map_err(TypeCacheCallError::Pg)?
+                    {
+                        obj.insert("owner".to_string(), json!(owner.0.as_base()));
+                    }
+                    obj.insert(
+                        "similarity".to_string(),
+                        json!(r.try_get::<_, f32>(4).map_err(TypeCacheCallError::Pg)?),
+                    );
+                    items.push(Value::Object(obj));
+                }
+                Ok(Value::Array(items))
+            }
+            "b3zl.list_reachable_beads" => {
+                let id_str = req
+                    .resource_key
+                    .as_deref()
+                    .or_else(|| req.params.get("bead_id").and_then(Value::as_str))
+                    .ok_or_else(|| {
+                        TypeCacheCallError::Other(SurfaceError::bad_request(
+                            "Missing bead_id parameter",
+                            cid,
+                        ))
+                    })?;
+                let id = Uuid::parse_str(id_str).map_err(|_| {
+                    TypeCacheCallError::Other(SurfaceError::bad_request(
+                        "Invalid bead_id UUID",
+                        cid,
+                    ))
+                })?;
+                let rows = tx
+                    .query(
+                        "SELECT reachable_bead_id, label, state \
+                         FROM b3zl.list_reachable_beads($1)",
+                        &[&id],
+                    )
+                    .await
+                    .map_err(TypeCacheCallError::Pg)?;
+                let mut items = Vec::with_capacity(rows.len());
+                for r in rows {
+                    items.push(json!({
+                        "reachable_bead_id": r.try_get::<_, Uuid>(0).map_err(TypeCacheCallError::Pg)?,
+                        "label": r.try_get::<_, PgDomainWire<BeadLabel>>(1).map_err(TypeCacheCallError::Pg)?.0.as_base(),
+                        "state": r.try_get::<_, PgEnumWire<BeadState>>(2).map_err(TypeCacheCallError::Pg)?.0.as_pg_label(),
                     }));
                 }
                 Ok(Value::Array(items))

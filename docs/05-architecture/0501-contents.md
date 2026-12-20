@@ -6,7 +6,7 @@ tags: [architecture, documentation, contents]
 timestamp: 2026-12-18
 provenance: agent
 status: stable
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0526, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0526, docs/0527, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -48,4 +48,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 15. [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md) — Locked Wave 4 scope (`Atelier` building `B3ZL`), generic `Forma` command codegen, pluggable `DomainModule` gateway registry, schema-driven `Web`/`TUI`/`A2UI` projection, and `atelier`/`b3zl` domain slices.
 16. [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md) — Locked Wave 5 (`M7`, `S-1026`) capability-gated `TUI` and `Desktop-Slint` schema switchers, schema-scoped `Web` SSE + `Forma Preview Seam`, `dba-ops migrate apply-atelier`, and `M8`/`M8.1` charting boundaries.
 17. [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md) — Unified PG 19 and Rust custom-datatype design covering flat tables, Contract-Seam Composite `runtime.command_receipt_v1`, `VerticalExtension`, minimal `FormaTypeRef`, two-transaction `01_types.sql`, `PgWire<T>`, and `TypeCatalog` `$defs`.
-18. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+18. [Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md) — Locked Wave 6 (`M8`, `S-1027`) decisions covering normalized read-only derived `Atelier` SQL AST projections, dual-layer `B3ZL` DAG cycle detection, `b3zl.warp_link` dual `FOREIGN KEY ... PERIOD` (`NO ACTION`) constraints, Core `pg_trgm` plus Gate 5 `pgvector` search, and generic `FormaIR` compiler seams.
+19. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

@@ -578,7 +578,7 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
 
     let project_row = atelier_client
         .query_opt(
-            "SELECT target_schema FROM atelier.get_project($1)",
+            "SELECT target_schema::text FROM atelier.get_project($1)",
             &[&parsed.project],
         )
         .await
@@ -866,7 +866,7 @@ mod tests {
     }
 
     const B3ZL_IR_SHA256: &str =
-        "42be92d9238be1578a9e36b8be61f5ec64dadfdca6673ce9c0b96baee479a67f";
+        "a00eaa3b838f528cedde5ea07370eca140904ae8a15b8f2704cd395a94a055eb";
 
     fn b3zl_toml_pair() -> (String, String) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");

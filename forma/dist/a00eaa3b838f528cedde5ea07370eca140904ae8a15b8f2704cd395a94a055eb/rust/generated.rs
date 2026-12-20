@@ -4,7 +4,7 @@ use pgaaf_core_axioms::{AppInstanceId, DomainValidationError, PgDomainValue, PgE
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const FORMA_IR_SHA256: &str = "42be92d9238be1578a9e36b8be61f5ec64dadfdca6673ce9c0b96baee479a67f";
+pub const FORMA_IR_SHA256: &str = "a00eaa3b838f528cedde5ea07370eca140904ae8a15b8f2704cd395a94a055eb";
 pub const FORMA_SCHEMA_NAME: &str = "b3zl";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -226,6 +226,48 @@ impl PgDomainValue for OwnerName {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct SearchQuery(String);
+
+impl TryFrom<String> for SearchQuery {
+    type Error = DomainValidationError;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        if raw.trim_matches([' ', '\t', '\n', '\r']) != raw {
+            return Err(DomainValidationError::PatternMismatch { pattern: "no leading or trailing ASCII whitespace" });
+        }
+        let len = raw.chars().count();
+        if len == 0 {
+            return Err(DomainValidationError::EmptyValue);
+        }
+        if !(1..=120).contains(&len) {
+            return Err(DomainValidationError::LengthOutOfBounds { min: 1, max: 120, actual: len });
+        }
+        Ok(Self(raw))
+    }
+}
+
+impl From<SearchQuery> for String {
+    fn from(v: SearchQuery) -> Self {
+        v.0
+    }
+}
+
+impl PgDomainValue for SearchQuery {
+    const TYPE_SCHEMA: &'static str = "b3zl";
+    const TYPE_NAME: &'static str = "search_query";
+    type Base = String;
+
+    fn as_base(&self) -> &Self::Base {
+        &self.0
+    }
+
+    fn try_from_base(raw: Self::Base) -> Result<Self, DomainValidationError> {
+        Self::try_from(raw)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BeadSlice {
     pub tenant_id: TenantId,
@@ -263,6 +305,18 @@ pub struct LatticeLinkSlice {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WarpLinkSlice {
+    pub tenant_id: TenantId,
+    pub app_instance_id: AppInstanceId,
+    pub internal_id: i64,
+    pub public_id: Uuid,
+    pub source_bead_id: Uuid,
+    pub target_bead_id: Uuid,
+    pub relation: RelationKind,
+    pub valid_during: PgTstzRange,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WarpWindowSlice {
     pub tenant_id: TenantId,
     pub app_instance_id: AppInstanceId,
@@ -297,6 +351,14 @@ pub struct ScheduleWarpCommand {
     pub bead_id: Uuid,
     pub scheduled_during: PgTstzRange,
     pub strand: WarpStrand,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScheduleWarpLinkCommand {
+    pub source_bead_id: Uuid,
+    pub target_bead_id: Uuid,
+    pub relation: RelationKind,
+    pub valid_during: PgTstzRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

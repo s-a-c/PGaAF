@@ -237,7 +237,8 @@ run_pg19_lane() {
         wave2_surfaces \
         wave3_surfaces \
         wave4_consumer_apps \
-        wave5_interactive_atelier; do
+        wave5_interactive_atelier \
+        wave6_b3zl_and_atelier_ast; do
         echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
         cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
     done

@@ -1,25 +1,25 @@
 {
   "forma_ir_version": "3.0",
   "compiler_version": "0.1.0",
-  "package_sha256": "42be92d9238be1578a9e36b8be61f5ec64dadfdca6673ce9c0b96baee479a67f",
+  "package_sha256": "a00eaa3b838f528cedde5ea07370eca140904ae8a15b8f2704cd395a94a055eb",
   "schema": "b3zl",
   "sql_units": [
     {
       "order": 1,
       "path": "01_types.sql",
-      "sha256": "7e4f732322eaf3893b34b4d31997f5263fa6228b0f6fa3b3fa18bb098281dcf4",
+      "sha256": "186fa67d1b2087c15f1ab9345900ea6da44f01721dd5b132e7db810315d5eb7f",
       "pre_commit_tx": true
     },
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "3db1b462eae5d12812be69c2c31bf3190310be1388d489341319fe097aa0ab34",
+      "sha256": "fd029a4875ef580261cd1ff719376eb2d280879a5b44419eeedccf013f217460",
       "pre_commit_tx": false
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "c193979eae358da80ea5671a0f3472f495f8c143545c8c9a06ca080070888662",
+      "sha256": "3950f9b3565f97419cf5e6563a8ecf597c7efa288eb0416a379ae998b590d152",
       "pre_commit_tx": false
     }
   ],
@@ -27,7 +27,7 @@
     {
       "crate": "crates/decisions/b3zl",
       "path": "src/generated/mod.rs",
-      "sha256": "8092c6c646cdbf2a9b48fbf6eb5f4fba3acba6ea63e1f3a769c205bc6c20a352"
+      "sha256": "74ec5bdb52ccfa434f9f4487a52419283c00e89b9a842d2896612f866f735f60"
     }
   ]
 }
