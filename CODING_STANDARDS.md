@@ -15,8 +15,11 @@ Mechanical invariants (`A1`–`A8`, `#![forbid(unsafe_code)]`, `cargo-deny`, `cl
 - **Fail closed on malformed local config:** Never swallow parse errors on user config files (`config.json`) with `.unwrap_or_default()`; exit `65` so subsequent writes cannot wipe existing profiles.
 - **Type-aware CLI coercion:** Coerce `--arg` and dynamic flag values using the declared SQL parameter type in `DiscoveryEnvelope`; keep `text`/domain/UUID parameters as JSON strings so numeric titles stay strings.
 - **Preserve login client metadata for refresh:** Store non-secret `client_id` and `token_endpoint` alongside refreshable credentials so automatic refresh uses the exact client and endpoint used at login.
+- **PRG standby read-your-writes:** Any HTTP `303` Post-Redirect-Get handler whose follow-up `GET` reads from a streaming standby must propagate `x-pg-commit-token` / `x-pg-after-token` so redirected reads never race replication lag.
 
 ## 3. PostgreSQL 19 Identifier & DDL Hygiene
 
 - **63-byte identifier budget (`NAMEDATALEN - 1`):** Generated constraint and index names exceeding 63 bytes must append a deterministic SHA-256 hash suffix so long table names cannot collide.
 - **`FOREIGN KEY ... PERIOD` actions:** PostgreSQL 19 supports only `NO ACTION` on `PERIOD` foreign keys; validate and reject other actions in `FormaIR`.
+- **Uniform SQL AST linting across clauses:** Enforce restrictions on nullable extension aliases uniformly across every SQL AST expression and join-predicate clause (`WHERE`, `HAVING`, `ORDER BY`, `LIKE`/`ILIKE`, subsequent `INNER`/`LEFT JOIN ON`), never only `WHERE`.
+- **Role-scoped DDL/runtime privilege parity:** Before `SET LOCAL ROLE <non-superuser>`, verify every system function or catalog view called (e.g. `pg_control_checkpoint`) has an explicit `GRANT EXECUTE` for that role in `sql/kernel/01_roles_and_extensions.sql`.

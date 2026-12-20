@@ -51,7 +51,8 @@ jobs:
 
       - name: Run Tier 1 Axiom Falsification (A1-A5)
         run: |
-          cargo test --package pgaaf-conformance --test tier1_axioms -- --nocapture
+          cargo build --package pgaaf-bin-dba-ops
+          cargo test --package pgaaf-conformance --test tier1_axioms -- --test-threads=1 --nocapture
 
       - name: Run Tier 2 Distributed Axiom Falsification (A4, A6, REPACK)
         run: |
