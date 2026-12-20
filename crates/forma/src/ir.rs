@@ -1345,4 +1345,51 @@ labels = ["open", "closed"]
         .expect_err("duplicate enum across fragments must fail");
         assert!(dup_err.to_string().contains("item_state"));
     }
+
+    #[test]
+    fn load_from_manifest_and_toml_strings_produce_identical_ir() {
+        let root = std::env::temp_dir().join(format!(
+            "pgaaf_forma_ir_parity_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock")
+                .as_nanos()
+        ));
+        let models_dir = root.join("models");
+        std::fs::create_dir_all(&models_dir).expect("create temp models dir");
+
+        let manifest = r#"
+[package]
+name = "parity_sample"
+schema = "parity_sample"
+forma_ir_version = "3.0"
+rust_crate = "pgaaf-decision-parity-sample"
+"#;
+        let model = r#"
+[domains.short_code]
+base = "text"
+min_len = 2
+max_len = 16
+ascii_pattern = "^[A-Z0-9_-]+$"
+
+[enums.item_state]
+labels = ["draft", "active", "archived"]
+"#;
+        let manifest_path = root.join("forma.toml");
+        std::fs::write(&manifest_path, manifest).expect("write manifest");
+        std::fs::write(models_dir.join("item.toml"), model).expect("write model");
+
+        let from_disk = FormaIR::load_from_manifest(&manifest_path).expect("load_from_manifest");
+        let from_mem =
+            FormaIR::load_from_toml_strings(manifest, &[("models/item.toml", model)])
+                .expect("load_from_toml_strings");
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert_eq!(
+            serde_json::to_value(&from_disk).expect("serialize disk IR"),
+            serde_json::to_value(&from_mem).expect("serialize mem IR"),
+            "load_from_manifest and load_from_toml_strings must produce identical FormaIR"
+        );
+    }
 }
