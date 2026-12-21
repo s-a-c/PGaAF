@@ -5,7 +5,7 @@ use super::helpers::{
     escape_sql_literal, format_arg_types, format_command_params_sig,
     format_pg_surface_kind_array, format_pg_text_array,
 };
-use crate::ir::{CommandDef, CommandKind, EntityDef, FormaIR, QueryDef};
+use crate::ir::{CommandDef, CommandKind, EntityDef, FormaIR, ProjectionWriterDef, QueryDef};
 use std::fmt::Write;
 
 pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
@@ -49,6 +49,10 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
             .get(&cmd.entity)
             .expect("validated command target entity");
         emit_command_function(&mut sql, ir, schema, cmd_name, cmd, entity);
+    }
+
+    for (writer_name, writer) in &ir.projection_writers {
+        emit_projection_writer_function(&mut sql, schema, writer_name, writer);
     }
 
     writeln!(sql, "RESET ROLE;\n").unwrap();
@@ -159,15 +163,140 @@ pub(crate) fn emit_query_function(sql: &mut String, schema: &str, name: &str, q:
         .join(",\n");
     let arg_types = format_arg_types(&q.params);
 
-    writeln!(
-        sql,
-        "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nSTABLE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nBEGIN ATOMIC\n    {};\nEND;\n",
-        q.sql_body.trim().trim_end_matches(';')
-    )
-    .unwrap();
+    let body = q.sql_body.trim().trim_end_matches(';');
+    if let Some(tp) = &q.trgm_threshold_param {
+        writeln!(
+            sql,
+            "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nVOLATILE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nSET pg_trgm.similarity_threshold = '0.15'\nBEGIN ATOMIC\n    SELECT pg_catalog.set_config(\n        'pg_trgm.similarity_threshold',\n        LEAST(\n            GREATEST(\n                COALESCE(NULLIF(p_{tp}::real, 'NaN'::real), 1.0::real),\n                0.0::real\n            ),\n            1.0::real\n        )::text,\n        true\n    );\n    {body};\nEND;\n"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            sql,
+            "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nSTABLE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nBEGIN ATOMIC\n    {body};\nEND;\n"
+        )
+        .unwrap();
+    }
     writeln!(
         sql,
         "GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role, pgaaf_direct_operator;\n"
+    )
+    .unwrap();
+}
+
+fn recordset_raw_type(pg_type: &str) -> &str {
+    match pg_type.trim().to_ascii_lowercase().as_str() {
+        "boolean" | "bool" => "boolean",
+        "smallint" | "int2" => "smallint",
+        "integer" | "int4" | "int" => "integer",
+        "bigint" | "int8" => "bigint",
+        "real" | "float4" => "real",
+        "double precision" | "float8" => "double precision",
+        "numeric" => "numeric",
+        "uuid" => "uuid",
+        "timestamptz" | "timestamp with time zone" => "timestamptz",
+        "timestamp" | "timestamp without time zone" => "timestamp",
+        "date" => "date",
+        "jsonb" => "jsonb",
+        "bytea" => "bytea",
+        "text" => "text",
+        _ => "text",
+    }
+}
+
+fn emit_projection_writer_function(
+    sql: &mut String,
+    schema: &str,
+    name: &str,
+    writer: &ProjectionWriterDef,
+) {
+    let parent_param = &writer.parent_id_param;
+    let mut sig_parts = vec![format!("    p_{parent_param} uuid")];
+    let mut arg_types = vec!["uuid".to_string()];
+    for t in &writer.targets {
+        sig_parts.push(format!("    p_{} jsonb", t.param_name));
+        arg_types.push("jsonb".to_string());
+    }
+    let mut inserts = String::new();
+    for t in &writer.targets {
+        let mut insert_cols = vec![
+            "tenant_id".to_string(),
+            "app_instance_id".to_string(),
+            parent_param.clone(),
+        ];
+        let mut select_exprs = vec![
+            "v_tenant_id".to_string(),
+            "v_app_instance_id".to_string(),
+            format!("p_{parent_param}"),
+        ];
+        let mut rec_cols = Vec::with_capacity(t.columns.len());
+        for col in &t.columns {
+            insert_cols.push(col.name.clone());
+            let raw_ty = recordset_raw_type(&col.pg_type);
+            rec_cols.push(format!("{} {raw_ty}", col.name));
+            if col.pg_type.contains('.') || raw_ty != col.pg_type {
+                select_exprs.push(format!("r.{}::{}", col.name, col.pg_type));
+            } else {
+                select_exprs.push(format!("r.{}", col.name));
+            }
+        }
+        let uq_cols = t.unique_columns.join(", ");
+        writeln!(
+            inserts,
+            "    INSERT INTO {schema}.{} (\n        {}\n    )\n    SELECT\n        {}\n    FROM pg_catalog.jsonb_to_recordset(p_{}) AS r({})\n    ON CONFLICT (tenant_id, app_instance_id, {uq_cols}) DO NOTHING;\n    GET DIAGNOSTICS v_rows = ROW_COUNT;\n    v_total := v_total + v_rows;\n",
+            t.entity,
+            insert_cols.join(", "),
+            select_exprs.join(", "),
+            t.param_name,
+            rec_cols.join(", ")
+        )
+        .unwrap();
+    }
+
+    writeln!(
+        sql,
+        r#"CREATE OR REPLACE FUNCTION {schema}.{name}(
+{params_sig}
+)
+RETURNS integer
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_tenant_id uuid;
+    v_app_instance_id uuid;
+    v_rows integer := 0;
+    v_total integer := 0;
+BEGIN
+    IF NOT runtime.is_trusted_pooled_session() THEN
+        RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
+            USING ERRCODE = '42501';
+    END IF;
+
+    v_tenant_id := pg_catalog.error_on_null(runtime.current_tenant_id());
+    v_app_instance_id := pg_catalog.error_on_null(runtime.current_app_instance_id());
+
+    PERFORM 1
+      FROM {schema}.{parent_entity} p
+     WHERE p.tenant_id = v_tenant_id
+       AND p.app_instance_id = v_app_instance_id
+       AND p.public_id = p_{parent_param};
+    IF NOT FOUND THEN
+        RAISE EXCEPTION '{parent_entity} % not found', p_{parent_param}
+            USING ERRCODE = 'P0002';
+    END IF;
+
+{inserts}    RETURN v_total;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION {schema}.{name}({arg_types}) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
+"#,
+        params_sig = sig_parts.join(",\n"),
+        parent_entity = writer.parent_entity,
+        arg_types = arg_types.join(", "),
     )
     .unwrap();
 }

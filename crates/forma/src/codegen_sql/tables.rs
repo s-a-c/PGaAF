@@ -1,4 +1,4 @@
-use super::helpers::temporal_fk_constraint_name;
+use super::helpers::{bounded_pg_ident, temporal_fk_constraint_name};
 use crate::ir::{EntityDef, FormaIR, OptionalExtensionDef, SidecarDef};
 use std::fmt::Write;
 
@@ -58,6 +58,55 @@ pub(crate) fn emit_tables_rls_sql(ir: &FormaIR, sha: &str) -> String {
             }
             writeln!(sql, ";\n").unwrap();
         }
+        for (idx, fk) in entity.foreign_keys.iter().enumerate() {
+            let cols = fk.columns.join(", ");
+            let ref_cols = fk.references_columns.join(", ");
+            let raw_name = if idx == 0 {
+                format!("{entity_name}__{}_fk", fk.references_entity)
+            } else {
+                format!("{entity_name}__{}_fk_{idx}", fk.references_entity)
+            };
+            let constraint = bounded_pg_ident(&raw_name, "fk");
+            let on_delete = fk
+                .on_delete
+                .as_deref()
+                .map(|a| a.trim().to_ascii_uppercase())
+                .unwrap_or_else(|| "RESTRICT".to_string());
+            write!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
+                fk.references_entity
+            )
+            .unwrap();
+            if let Some(on_update) = &fk.on_update {
+                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+            }
+            writeln!(sql, ";\n").unwrap();
+        }
+        for index in &entity.indexes {
+            let idx_name = bounded_pg_ident(&index.name, "idx");
+            let method = index.method.trim().to_ascii_lowercase();
+            let exprs = index.expressions.join(", ");
+            writeln!(
+                sql,
+                "CREATE INDEX {idx_name}\n    ON {schema}.{entity_name}\n    USING {method} ({exprs});\n"
+            )
+            .unwrap();
+        }
+    }
+
+    for (view_name, view) in &ir.views {
+        let body = view.sql_body.trim().trim_end_matches(';');
+        writeln!(
+            sql,
+            "CREATE OR REPLACE VIEW {schema}.{view_name}\nWITH (security_invoker = true) AS\n{body};\n"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "GRANT SELECT ON TABLE {schema}.{view_name} TO pgaaf_gateway_role, pgaaf_direct_operator;\n"
+        )
+        .unwrap();
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();
@@ -106,6 +155,12 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
         .unwrap();
     }
 
+    let trailing_comma =
+        if entity.unique_constraints.is_empty() && entity.check_constraints.is_empty() {
+            ""
+        } else {
+            ","
+        };
     if let Some(tk) = &entity.temporal_key {
         let keys = tk.key_columns.join(", ");
         writeln!(
@@ -115,10 +170,47 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
         )
         .unwrap();
         writeln!(sql, "    UNIQUE (tenant_id, app_instance_id, id),").unwrap();
-        writeln!(sql, "    UNIQUE (tenant_id, app_instance_id, public_id)").unwrap();
+        writeln!(
+            sql,
+            "    UNIQUE (tenant_id, app_instance_id, public_id){trailing_comma}"
+        )
+        .unwrap();
     } else {
         writeln!(sql, "    PRIMARY KEY (tenant_id, app_instance_id, id),").unwrap();
-        writeln!(sql, "    UNIQUE (tenant_id, app_instance_id, public_id)").unwrap();
+        writeln!(
+            sql,
+            "    UNIQUE (tenant_id, app_instance_id, public_id){trailing_comma}"
+        )
+        .unwrap();
+    }
+    for (idx, uc) in entity.unique_constraints.iter().enumerate() {
+        let cols = uc.columns.join(", ");
+        let raw = uc
+            .name
+            .clone()
+            .unwrap_or_else(|| format!("{name}__{}_uq", uc.columns.join("_")));
+        let cname = bounded_pg_ident(&raw, "uq");
+        let comma = if idx + 1 < entity.unique_constraints.len()
+            || !entity.check_constraints.is_empty()
+        {
+            ","
+        } else {
+            ""
+        };
+        writeln!(
+            sql,
+            "    CONSTRAINT {cname} UNIQUE (tenant_id, app_instance_id, {cols}){comma}"
+        )
+        .unwrap();
+    }
+    for (idx, ck) in entity.check_constraints.iter().enumerate() {
+        let cname = bounded_pg_ident(&format!("{name}_{}", ck.name), "ck");
+        let comma = if idx + 1 < entity.check_constraints.len() {
+            ","
+        } else {
+            ""
+        };
+        writeln!(sql, "    CONSTRAINT {cname} CHECK ({}){comma}", ck.expr).unwrap();
     }
     writeln!(sql, ");\n").unwrap();
 
@@ -128,7 +220,23 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
     )
     .unwrap();
 
-    if entity.temporal_key.is_some() {
+    if entity.read_only_projection {
+        writeln!(
+            sql,
+            "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE {schema}.{name}\n    FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "GRANT SELECT ON TABLE {schema}.{name} TO pgaaf_gateway_role, pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "GRANT SELECT, INSERT ON TABLE {schema}.{name} TO pgaaf_kernel_exec;\n"
+        )
+        .unwrap();
+    } else if entity.temporal_key.is_some() {
         writeln!(
             sql,
             "GRANT SELECT, INSERT ON TABLE {schema}.{name} TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;\n"

@@ -57,100 +57,7 @@ impl FormaPackage {
 
     pub fn compile_ir(ir: &FormaIR) -> Result<Self, FormaError> {
         ir.validate()?;
-
-        // Stage 1: pure-Rust SQL 3VL + Beta-4 + dynamic EXECUTE lint across all IR SQL expressions
-        let mut all_violations = Vec::new();
-        let mut allowed_ext_tables = BTreeSet::new();
-        for (domain_name, domain) in &ir.domains {
-            let check_sql = domain.synthesized_check_sql();
-            all_violations.extend(lint_check_expr(
-                &format!("domain.{domain_name}.check"),
-                &check_sql,
-            ));
-        }
-        for (entity_name, entity) in &ir.entities {
-            for ext in &entity.extensions {
-                allowed_ext_tables.insert(format!("{}.{}", ir.package.schema, ext.table_name));
-            }
-            for col in &entity.columns {
-                if let Some(def) = &col.default {
-                    all_violations.extend(lint_check_expr(
-                        &format!("entity.{entity_name}.{}.default", col.name),
-                        def,
-                    ));
-                }
-                if let Some(chk) = &col.check {
-                    all_violations.extend(lint_check_expr(
-                        &format!("entity.{entity_name}.{}.check", col.name),
-                        chk,
-                    ));
-                }
-                if let Some(virt) = &col.generated_virtual {
-                    all_violations.extend(lint_check_expr(
-                        &format!("entity.{entity_name}.{}.generated_virtual", col.name),
-                        virt,
-                    ));
-                }
-            }
-            for sc in &entity.sidecars {
-                all_violations.extend(lint_check_expr(
-                    &format!("sidecar.{entity_name}__{}.default", sc.attribute),
-                    &sc.default,
-                ));
-                if let Some(chk) = &sc.check {
-                    all_violations.extend(lint_check_expr(
-                        &format!("sidecar.{entity_name}__{}.check", sc.attribute),
-                        chk,
-                    ));
-                }
-            }
-        }
-        for (query_name, query) in &ir.queries {
-            for p in &query.params {
-                if let Some(def) = &p.default {
-                    all_violations.extend(lint_check_expr(
-                        &format!("query.{query_name}.params.{}.default", p.name),
-                        def,
-                    ));
-                }
-            }
-            let context = format!("query.{query_name}.sql_body");
-            let mut vs = lint_single_statement_with_extensions(
-                &context,
-                &query.sql_body,
-                &allowed_ext_tables,
-            );
-            if !vs.iter().any(|v| v.kind == LintViolationKind::ParseError)
-                && let Ok(stmt) = parse_single_statement(&query.sql_body)
-                && !matches!(stmt, sqlparser::ast::Statement::Query(_))
-            {
-                vs.push(LintViolation {
-                    kind: LintViolationKind::ParseError,
-                    context,
-                    detail: format!("query `{query_name}` sql_body must be a single SELECT"),
-                });
-            }
-            all_violations.extend(vs);
-        }
-        for (cmd_name, cmd) in &ir.commands {
-            for p in &cmd.params {
-                if let Some(def) = &p.default {
-                    all_violations.extend(lint_check_expr(
-                        &format!("command.{cmd_name}.params.{}.default", p.name),
-                        def,
-                    ));
-                }
-            }
-            for (col_name, expr) in &cmd.set_columns {
-                all_violations.extend(lint_check_expr(
-                    &format!("command.{cmd_name}.set_columns.{col_name}"),
-                    expr,
-                ));
-            }
-        }
-        if !all_violations.is_empty() {
-            return Err(FormaError::SqlLint(all_violations));
-        }
+        lint_ir_sql(ir)?;
 
         let package_sha256 = ir.ir_sha256(COMPILER_VERSION)?;
         let sql_units = generate_sql_units(ir, &package_sha256);
@@ -301,6 +208,136 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
+}
+
+fn lint_ir_sql(ir: &FormaIR) -> Result<(), FormaError> {
+    let mut all_violations = Vec::new();
+    let mut allowed_ext_tables = BTreeSet::new();
+    for (domain_name, domain) in &ir.domains {
+        let check_sql = domain.synthesized_check_sql();
+        all_violations.extend(lint_check_expr(
+            &format!("domain.{domain_name}.check"),
+            &check_sql,
+        ));
+    }
+    lint_ir_entities(ir, &mut allowed_ext_tables, &mut all_violations);
+    lint_ir_views_and_queries(ir, &allowed_ext_tables, &mut all_violations);
+    lint_ir_commands(ir, &mut all_violations);
+    if !all_violations.is_empty() {
+        return Err(FormaError::SqlLint(all_violations));
+    }
+    Ok(())
+}
+
+fn lint_ir_entities(
+    ir: &FormaIR,
+    allowed_ext_tables: &mut BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
+    for (entity_name, entity) in &ir.entities {
+        for ext in &entity.extensions {
+            allowed_ext_tables.insert(format!("{}.{}", ir.package.schema, ext.table_name));
+        }
+        for col in &entity.columns {
+            if let Some(def) = &col.default {
+                out.extend(lint_check_expr(&format!("entity.{entity_name}.{}.default", col.name), def));
+            }
+            if let Some(chk) = &col.check {
+                out.extend(lint_check_expr(&format!("entity.{entity_name}.{}.check", col.name), chk));
+            }
+            if let Some(virt) = &col.generated_virtual {
+                out.extend(lint_check_expr(
+                    &format!("entity.{entity_name}.{}.generated_virtual", col.name),
+                    virt,
+                ));
+            }
+        }
+        for sc in &entity.sidecars {
+            out.extend(lint_check_expr(
+                &format!("sidecar.{entity_name}__{}.default", sc.attribute),
+                &sc.default,
+            ));
+            if let Some(chk) = &sc.check {
+                out.extend(lint_check_expr(
+                    &format!("sidecar.{entity_name}__{}.check", sc.attribute),
+                    chk,
+                ));
+            }
+        }
+    }
+}
+
+fn lint_single_select(
+    context: &str,
+    label: &str,
+    sql_body: &str,
+    allowed_ext_tables: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
+    let mut vs = lint_single_statement_with_extensions(context, sql_body, allowed_ext_tables);
+    if !vs.iter().any(|v| v.kind == LintViolationKind::ParseError)
+        && let Ok(stmt) = parse_single_statement(sql_body)
+        && !matches!(stmt, sqlparser::ast::Statement::Query(_))
+    {
+        vs.push(LintViolation {
+            kind: LintViolationKind::ParseError,
+            context: context.to_string(),
+            detail: format!("{label} sql_body must be a single SELECT"),
+        });
+    }
+    out.extend(vs);
+}
+
+fn lint_ir_views_and_queries(
+    ir: &FormaIR,
+    allowed_ext_tables: &BTreeSet<String>,
+    out: &mut Vec<LintViolation>,
+) {
+    for (view_name, view) in &ir.views {
+        lint_single_select(
+            &format!("view.{view_name}.sql_body"),
+            &format!("view `{view_name}`"),
+            &view.sql_body,
+            allowed_ext_tables,
+            out,
+        );
+    }
+    for (query_name, query) in &ir.queries {
+        for p in &query.params {
+            if let Some(def) = &p.default {
+                out.extend(lint_check_expr(
+                    &format!("query.{query_name}.params.{}.default", p.name),
+                    def,
+                ));
+            }
+        }
+        lint_single_select(
+            &format!("query.{query_name}.sql_body"),
+            &format!("query `{query_name}`"),
+            &query.sql_body,
+            allowed_ext_tables,
+            out,
+        );
+    }
+}
+
+fn lint_ir_commands(ir: &FormaIR, out: &mut Vec<LintViolation>) {
+    for (cmd_name, cmd) in &ir.commands {
+        for p in &cmd.params {
+            if let Some(def) = &p.default {
+                out.extend(lint_check_expr(
+                    &format!("command.{cmd_name}.params.{}.default", p.name),
+                    def,
+                ));
+            }
+        }
+        for (col_name, expr) in &cmd.set_columns {
+            out.extend(lint_check_expr(
+                &format!("command.{cmd_name}.set_columns.{col_name}"),
+                expr,
+            ));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -516,11 +553,16 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
             "slot_parent".to_string(),
             EntityDef {
                 aggregate_head: false,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
                 }),
                 temporal_foreign_keys: vec![],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                check_constraints: vec![],
+                indexes: vec![],
                 ledger: None,
                 columns: vec![
                     ColumnDef {
@@ -552,6 +594,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
             "item".to_string(),
             EntityDef {
                 aggregate_head: true,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
@@ -565,6 +608,10 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     on_delete: Some("NO ACTION".to_string()),
                     on_update: Some("NO ACTION".to_string()),
                 }],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                check_constraints: vec![],
+                indexes: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "item_fact".to_string(),
                     partition_interval: "yearly".to_string(),
@@ -664,6 +711,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     nullable: false,
                 }],
                 sql_body: "SELECT 1".to_string(),
+                trgm_threshold_param: None,
             },
         );
 
@@ -733,6 +781,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                 outbox_ordering: "strict_fifo".to_string(),
                 set_columns,
                 extension_mutation: None,
+                dag_guard: None,
             },
         );
 
@@ -761,6 +810,8 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
             commands,
             events,
             policies,
+            views: BTreeMap::new(),
+            projection_writers: BTreeMap::new(),
         }
     }
 
@@ -949,6 +1000,12 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
             }),
             ("QueryDef.sql_body", |ir, p| {
                 ir.queries.get_mut("list_items").unwrap().sql_body = p.to_string();
+            }),
+            ("QueryDef.trgm_threshold_param", |ir, p| {
+                ir.queries
+                    .get_mut("list_items")
+                    .unwrap()
+                    .trgm_threshold_param = Some(p.to_string());
             }),
             ("CommandDef.set_columns value", |ir, p| {
                 ir.commands

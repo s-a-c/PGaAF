@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 pub(crate) fn validate_ident_msg(ident: &str, field: &str) -> Result<(), String> {
     let valid = !ident.is_empty()
+        && ident.len() <= 63
         && ident
             .bytes()
             .next()
@@ -11,7 +12,7 @@ pub(crate) fn validate_ident_msg(ident: &str, field: &str) -> Result<(), String>
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     if !valid {
         return Err(format!(
-            "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case"
+            "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case (1..=63 bytes)"
         ));
     }
     Ok(())
@@ -266,6 +267,7 @@ pub fn forma_ir_json_schema() -> Value {
                     "type": "object",
                     "properties": {
                         "aggregate_head": { "type": "boolean" },
+                        "read_only_projection": { "type": "boolean" },
                         "temporal_key": {
                             "type": "object",
                             "required": ["key_columns", "range_column"],
@@ -293,6 +295,54 @@ pub fn forma_ir_json_schema() -> Value {
                                     "references_range_column": { "type": "string" },
                                     "on_delete": { "type": "string" },
                                     "on_update": { "type": "string" }
+                                }
+                            }
+                        },
+                        "foreign_keys": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["columns", "references_entity", "references_columns"],
+                                "properties": {
+                                    "columns": { "type": "array", "items": { "type": "string" } },
+                                    "references_entity": { "type": "string" },
+                                    "references_columns": { "type": "array", "items": { "type": "string" } },
+                                    "on_delete": { "enum": ["NO ACTION", "RESTRICT"] },
+                                    "on_update": { "enum": ["NO ACTION", "RESTRICT"] }
+                                }
+                            }
+                        },
+                        "unique_constraints": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["columns"],
+                                "properties": {
+                                    "columns": { "type": "array", "items": { "type": "string" } },
+                                    "name": { "type": "string" }
+                                }
+                            }
+                        },
+                        "check_constraints": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["name", "expr"],
+                                "properties": {
+                                    "name": { "type": "string" },
+                                    "expr": { "type": "string" }
+                                }
+                            }
+                        },
+                        "indexes": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["name", "expressions"],
+                                "properties": {
+                                    "name": { "type": "string" },
+                                    "method": { "enum": ["btree", "gin", "gist", "hash"] },
+                                    "expressions": { "type": "array", "items": { "type": "string" } }
                                 }
                             }
                         },
@@ -333,7 +383,9 @@ pub fn forma_ir_json_schema() -> Value {
             "queries": { "type": "object" },
             "commands": { "type": "object" },
             "events": { "type": "object" },
-            "policies": { "type": "object" }
+            "policies": { "type": "object" },
+            "views": { "type": "object" },
+            "projection_writers": { "type": "object" }
         }
     })
 }
@@ -341,6 +393,14 @@ pub fn forma_ir_json_schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_ident_enforces_pg_63_byte_limit() {
+        let max_ok = "a".repeat(63);
+        let too_long = "a".repeat(64);
+        assert!(validate_ident_msg(&max_ok, "entity").is_ok());
+        assert!(validate_ident_msg(&too_long, "entity").is_err());
+    }
 
     #[test]
     fn is_bare_pg_type_accepts_bare_types_only() {

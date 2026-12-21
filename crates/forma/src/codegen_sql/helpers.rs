@@ -105,6 +105,20 @@ pub(crate) fn escape_sql_literal(s: &str) -> String {
     s.replace('\'', "''")
 }
 
+pub fn bounded_pg_ident(raw: &str, tag: &str) -> String {
+    if raw.len() <= 63 {
+        return raw.to_string();
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(raw.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    let hash8 = &digest[..8];
+    let suffix = format!("_{hash8}_{tag}");
+    let max_prefix = 63 - suffix.len();
+    let prefix: String = raw.chars().take(max_prefix).collect();
+    format!("{prefix}{suffix}")
+}
+
 /// Builds a deterministic PG `<= 63`-byte temporal FK constraint name, appending an 8-hex-char
 /// SHA-256 suffix when the natural name exceeds `NAMEDATALEN - 1` so long table names cannot collide.
 pub fn temporal_fk_constraint_name(entity_name: &str, references_entity: &str, idx: usize) -> String {

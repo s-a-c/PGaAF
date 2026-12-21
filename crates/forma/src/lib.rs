@@ -1,16 +1,23 @@
 #![forbid(unsafe_code)]
 
+pub mod ast_projection;
 pub mod codegen_rust;
 pub mod codegen_sql;
 pub mod ir;
 mod ir_schema;
+mod ir_validate;
 pub mod linter;
 pub mod package;
 
+pub use ast_projection::{
+    AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow,
+    extract_ast_projection,
+};
 pub use ir::{
-    COMPILER_VERSION, CommandKind, EnumDef, ExtensionMutationDef, ExtensionMutationMode,
-    FormaError, FormaIR, FormaTypeRef, OptionalExtensionDef, TemporalForeignKeyDef, TemporalKeyDef,
-    forma_ir_json_schema,
+    COMPILER_VERSION, CommandKind, DagGuardDef, EnumDef, ExtensionMutationDef,
+    ExtensionMutationMode, ForeignKeyDef, FormaError, FormaIR, FormaTypeRef, IndexDef,
+    OptionalExtensionDef, ProjectionColumnDef, ProjectionTargetDef, ProjectionWriterDef,
+    TemporalForeignKeyDef, TemporalKeyDef, UniqueConstraintDef, ViewDef, forma_ir_json_schema,
 };
 pub use linter::{
     LintViolation, LintViolationKind, lint_check_expr, lint_single_statement_with_extensions,
@@ -67,8 +74,13 @@ mod tests {
             "work_item".to_string(),
             EntityDef {
                 aggregate_head: true,
+                read_only_projection: false,
                 temporal_key: None,
                 temporal_foreign_keys: vec![],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                check_constraints: vec![],
+                indexes: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "work_item_fact".to_string(),
                     partition_interval: "yearly".to_string(),
@@ -160,6 +172,7 @@ mod tests {
                     nullable: false,
                 }],
                 sql_body: "SELECT wi.public_id FROM desk.work_item wi INNER JOIN migration_staging.work_item__priority wp ON wp.tenant_id = wi.tenant_id AND wp.app_instance_id = wi.app_instance_id AND wp.id = wi.id".to_string(),
+                trgm_threshold_param: None,
             },
         );
 
@@ -236,6 +249,7 @@ mod tests {
                 outbox_ordering: "strict_fifo".to_string(),
                 set_columns: BTreeMap::new(),
                 extension_mutation: None,
+                dag_guard: None,
             },
         );
 
@@ -253,6 +267,8 @@ mod tests {
             commands,
             events,
             policies: BTreeMap::new(),
+            views: BTreeMap::new(),
+            projection_writers: BTreeMap::new(),
         }
     }
 
@@ -384,11 +400,16 @@ mod tests {
             "resource_window".to_string(),
             EntityDef {
                 aggregate_head: false,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
                 }),
                 temporal_foreign_keys: vec![],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                check_constraints: vec![],
+                indexes: vec![],
                 ledger: None,
                 columns: vec![
                     ColumnDef {
@@ -421,6 +442,7 @@ mod tests {
             "allocation".to_string(),
             EntityDef {
                 aggregate_head: false,
+                read_only_projection: false,
                 temporal_key: Some(TemporalKeyDef {
                     key_columns: vec!["resource_id".to_string()],
                     range_column: "valid_during".to_string(),
@@ -434,6 +456,10 @@ mod tests {
                     on_delete: Some("NO ACTION".to_string()),
                     on_update: Some("NO ACTION".to_string()),
                 }],
+                foreign_keys: vec![],
+                unique_constraints: vec![],
+                check_constraints: vec![],
+                indexes: vec![],
                 ledger: None,
                 columns: vec![
                     ColumnDef {
@@ -492,6 +518,57 @@ mod tests {
         assert!(
             matches!(bad_action.validate(), Err(FormaError::Validation(msg)) if msg.contains("NO ACTION")),
             "expected validation error for unsupported PG 19 PERIOD ON DELETE RESTRICT"
+        );
+
+        // Negative control: temporal_key referencing nonexistent key_column must fail validation.
+        let mut bad_tk = ir.clone();
+        bad_tk
+            .entities
+            .get_mut("resource_window")
+            .unwrap()
+            .temporal_key
+            .as_mut()
+            .unwrap()
+            .key_columns = vec!["no_such_col".to_string()];
+        assert!(
+            matches!(bad_tk.validate(), Err(FormaError::Validation(msg)) if msg.contains("no_such_col")),
+            "expected validation error for nonexistent temporal_key column"
+        );
+
+        // Projection writer preserves declared builtin types (numeric, timestamptz, jsonb).
+        let mut pw_ir = ir.clone();
+        pw_ir.entities.get_mut("allocation").unwrap().read_only_projection = true;
+        pw_ir.projection_writers.insert(
+            "project_typed".to_string(),
+            ProjectionWriterDef {
+                parent_entity: "resource_window".to_string(),
+                parent_id_param: "parent_id".to_string(),
+                targets: vec![ProjectionTargetDef {
+                    entity: "allocation".to_string(),
+                    param_name: "rows".to_string(),
+                    unique_columns: vec!["parent_id".to_string(), "resource_id".to_string()],
+                    columns: vec![
+                        ProjectionColumnDef {
+                            name: "amount".to_string(),
+                            pg_type: "numeric".to_string(),
+                        },
+                        ProjectionColumnDef {
+                            name: "seen_at".to_string(),
+                            pg_type: "timestamptz".to_string(),
+                        },
+                        ProjectionColumnDef {
+                            name: "meta".to_string(),
+                            pg_type: "jsonb".to_string(),
+                        },
+                    ],
+                }],
+            },
+        );
+        let pw_units = crate::codegen_sql::generate_sql_units(&pw_ir, &sha);
+        let pw_sql = &pw_units[2].content;
+        assert!(
+            pw_sql.contains("AS r(amount numeric, seen_at timestamptz, meta jsonb)"),
+            "expected preserved builtin types in jsonb_to_recordset:\n{pw_sql}"
         );
 
         // Negative control: targeting an entity without a temporal_key must fail validation.

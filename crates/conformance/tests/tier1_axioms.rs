@@ -1079,11 +1079,16 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
         "temp_parent_window".to_string(),
         pgaaf_forma::ir::EntityDef {
             aggregate_head: false,
+            read_only_projection: false,
             temporal_key: Some(pgaaf_forma::TemporalKeyDef {
                 key_columns: vec!["resource_id".to_string()],
                 range_column: "valid_during".to_string(),
             }),
             temporal_foreign_keys: vec![],
+            foreign_keys: vec![],
+            unique_constraints: vec![],
+            check_constraints: vec![],
+            indexes: vec![],
             ledger: None,
             columns: vec![
                 pgaaf_forma::ir::ColumnDef {
@@ -1115,6 +1120,7 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
         "temp_child_alloc".to_string(),
         pgaaf_forma::ir::EntityDef {
             aggregate_head: false,
+            read_only_projection: false,
             temporal_key: Some(pgaaf_forma::TemporalKeyDef {
                 key_columns: vec!["resource_id".to_string()],
                 range_column: "valid_during".to_string(),
@@ -1128,6 +1134,10 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
                 on_delete: Some("NO ACTION".to_string()),
                 on_update: None,
             }],
+            foreign_keys: vec![],
+            unique_constraints: vec![],
+            check_constraints: vec![],
+            indexes: vec![],
             ledger: None,
             columns: vec![
                 pgaaf_forma::ir::ColumnDef {
@@ -1170,6 +1180,8 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
         commands: std::collections::BTreeMap::new(),
         events: std::collections::BTreeMap::new(),
         policies: std::collections::BTreeMap::new(),
+        views: std::collections::BTreeMap::new(),
+        projection_writers: std::collections::BTreeMap::new(),
     };
     ir.validate().expect("synthetic temporal FK IR must validate");
     let sha = ir

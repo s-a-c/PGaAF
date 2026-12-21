@@ -5,7 +5,7 @@ description: Unified PostgreSQL 19.0 and Rust custom-datatype architecture acros
 tags: [architecture, postgresql, pg19, custom-datatypes, forma, strata, mcp]
 timestamp: 2026-12-18
 provenance: agent
-status: draft
+status: ratified
 related: [docs/0501, docs/0502, docs/0508, docs/0307, docs/0326, docs/0328, docs/0329, docs/0598]
 ---
 

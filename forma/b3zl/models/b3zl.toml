@@ -4,6 +4,9 @@ columns = [
   { name = "label", domain = "b3zl.bead_label" },
   { name = "state", enum = "b3zl.bead_state", default = "'open'" },
 ]
+indexes = [
+  { name = "bead_label_trgm_idx", method = "gist", expressions = ["tenant_id", "app_instance_id", "label public.gist_trgm_ops"] },
+]
 
 [[entities.bead.extensions]]
 table_name = "bead_ownership"
@@ -26,6 +29,13 @@ columns = [
   { name = "target_bead_id", type = "uuid" },
   { name = "relation", enum = "b3zl.relation_kind" },
 ]
+foreign_keys = [
+  { columns = ["source_bead_id"], references_entity = "bead", references_columns = ["public_id"], on_delete = "RESTRICT" },
+  { columns = ["target_bead_id"], references_entity = "bead", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["source_bead_id", "target_bead_id", "relation"] },
+]
 
 [entities.warp_window]
 aggregate_head = false
@@ -34,10 +44,48 @@ columns = [
   { name = "scheduled_during", domain = "runtime.bounded_tstzrange" },
   { name = "strand", enum = "b3zl.warp_strand" },
 ]
+foreign_keys = [
+  { columns = ["bead_id"], references_entity = "bead", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
 
 [entities.warp_window.temporal_key]
 key_columns = ["bead_id"]
 range_column = "scheduled_during"
+
+[entities.warp_link]
+aggregate_head = false
+columns = [
+  { name = "source_bead_id", type = "uuid" },
+  { name = "target_bead_id", type = "uuid" },
+  { name = "relation", enum = "b3zl.relation_kind" },
+  { name = "valid_during", domain = "runtime.bounded_tstzrange" },
+]
+
+[entities.warp_link.temporal_key]
+key_columns = ["source_bead_id", "target_bead_id", "relation"]
+range_column = "valid_during"
+
+[[entities.warp_link.temporal_foreign_keys]]
+columns = ["source_bead_id"]
+range_column = "valid_during"
+references_entity = "warp_window"
+references_columns = ["bead_id"]
+references_range_column = "scheduled_during"
+on_delete = "NO ACTION"
+on_update = "NO ACTION"
+
+[[entities.warp_link.temporal_foreign_keys]]
+columns = ["target_bead_id"]
+range_column = "valid_during"
+references_entity = "warp_window"
+references_columns = ["bead_id"]
+references_range_column = "scheduled_during"
+on_delete = "NO ACTION"
+on_update = "NO ACTION"
+
+[[entities.warp_link.check_constraints]]
+name = "distinct_beads"
+expr = "source_bead_id <> target_bead_id"
 
 [queries.list_beads]
 summary = "List beads in the active tenant and app instance."
@@ -120,6 +168,101 @@ SELECT
     l.relation
 FROM b3zl.lattice_link l
 ORDER BY l.id DESC
+"""
+
+[queries.list_warp_links]
+summary = "List temporal warp links constrained within parent warp windows."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = []
+returns = [
+  { name = "warp_link_id", pg_type = "uuid" },
+  { name = "source_bead_id", pg_type = "uuid" },
+  { name = "target_bead_id", pg_type = "uuid" },
+  { name = "relation", enum = "b3zl.relation_kind" },
+  { name = "valid_during", domain = "runtime.bounded_tstzrange" },
+]
+sql_body = """
+SELECT
+    wl.public_id,
+    wl.source_bead_id,
+    wl.target_bead_id,
+    wl.relation,
+    wl.valid_during
+FROM b3zl.warp_link wl
+ORDER BY wl.id DESC
+"""
+
+[queries.search_beads]
+summary = "Fuzzy-search beads by label using Core pg_trgm similarity."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+trgm_threshold_param = "min_similarity"
+params = [
+  { name = "query", domain = "b3zl.search_query" },
+  { name = "min_similarity", pg_type = "real", default = "0.15" },
+]
+returns = [
+  { name = "bead_id", pg_type = "uuid" },
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "state", enum = "b3zl.bead_state" },
+  { name = "owner", domain = "b3zl.owner_name", nullable = true },
+  { name = "similarity", pg_type = "real" },
+]
+sql_body = """
+SELECT
+    b.public_id,
+    b.label,
+    b.state,
+    bo.owner,
+    public.similarity(b.label::text, p_query::text)::real AS similarity
+FROM b3zl.bead b
+LEFT JOIN b3zl.bead_ownership bo
+    ON bo.tenant_id = b.tenant_id
+   AND bo.app_instance_id = b.app_instance_id
+   AND bo.id = b.id
+WHERE b.label::text OPERATOR(public.%) p_query::text
+  AND public.similarity(b.label::text, p_query::text) >= p_min_similarity
+ORDER BY public.similarity(b.label::text, p_query::text) DESC, b.created_at DESC
+"""
+
+[queries.list_reachable_beads]
+summary = "Traverse directed DAG lattice links reachable from a source bead."
+required_roles = ["b3zl_viewer", "b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+resource_key_columns = []
+params = [
+  { name = "bead_id", pg_type = "uuid" },
+]
+returns = [
+  { name = "reachable_bead_id", pg_type = "uuid" },
+  { name = "label", domain = "b3zl.bead_label" },
+  { name = "state", enum = "b3zl.bead_state" },
+]
+sql_body = """
+WITH RECURSIVE walk(node_id) AS (
+    SELECT l.target_bead_id
+    FROM b3zl.lattice_link l
+    WHERE l.source_bead_id = p_bead_id
+      AND l.relation::text IN ('depends_on', 'blocks', 'refines')
+    UNION
+    SELECT l.target_bead_id
+    FROM b3zl.lattice_link l
+    JOIN walk w ON l.source_bead_id = w.node_id
+    WHERE l.relation::text IN ('depends_on', 'blocks', 'refines')
+)
+SELECT
+    b.public_id,
+    b.label,
+    b.state
+FROM walk w
+JOIN b3zl.bead b ON b.public_id = w.node_id
+ORDER BY b.created_at DESC
 """
 
 [events.bead_created]
@@ -235,6 +378,12 @@ params = [
   { name = "relation", enum = "b3zl.relation_kind" },
 ]
 
+[commands.link_beads.dag_guard]
+source_column = "source_bead_id"
+target_column = "target_bead_id"
+relation_column = "relation"
+acyclic_relations = ["depends_on", "blocks", "refines"]
+
 [commands.schedule_warp]
 summary = "Schedule a non-overlapping temporal warp window for a bead on a strand."
 required_roles = ["b3zl_operator"]
@@ -250,4 +399,22 @@ params = [
   { name = "bead_id", pg_type = "uuid" },
   { name = "scheduled_during", domain = "runtime.bounded_tstzrange" },
   { name = "strand", enum = "b3zl.warp_strand" },
+]
+
+[commands.schedule_warp_link]
+summary = "Schedule a temporal link between two scheduled beads within their warp windows."
+required_roles = ["b3zl_operator"]
+surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
+mcp_tier = "extended"
+idempotent = true
+entity = "warp_link"
+kind = "insert_temporal"
+outbox_intent_type = "b3zl.warp_link.scheduled"
+outbox_ordering = "strict_fifo"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "source_bead_id", pg_type = "uuid" },
+  { name = "target_bead_id", pg_type = "uuid" },
+  { name = "relation", enum = "b3zl.relation_kind" },
+  { name = "valid_during", domain = "runtime.bounded_tstzrange" },
 ]

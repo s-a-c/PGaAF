@@ -1,25 +1,25 @@
 {
   "forma_ir_version": "3.0",
   "compiler_version": "0.1.0",
-  "package_sha256": "e442a1239733065d9658efa160eb77266bbc799bcf4c9110cf4406ad37e83c96",
+  "package_sha256": "eb2bd64bdfd19873f61ebeb3845363ccefeef8c692857d60d19089111baa6955",
   "schema": "atelier",
   "sql_units": [
     {
       "order": 1,
       "path": "01_types.sql",
-      "sha256": "9a591f2c0030a75426576dac53d9c7c2fff716fc8bf77f8f69fa74867dec11fb",
+      "sha256": "190fe507993496195c0e88aab43baec44630c7c06fcbff5966c29a41ed4c9e99",
       "pre_commit_tx": true
     },
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "f55f7ab640b8790b05ccfe6471073e6362d0719430789fd2ab846f13ede8ce1d",
+      "sha256": "d50765e38132ac2304fe3c5e051965a23343f54593bfc99ab6a8e94f70501539",
       "pre_commit_tx": false
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "afa2549d9af6fa61aba78c30abcc6b0ea492013a35a5b63300c434120534bf5e",
+      "sha256": "d6cee537f9d31d825af859a8dc773a819423b4382933b2ccfe1c2aa7a8204f8d",
       "pre_commit_tx": false
     }
   ],
@@ -27,7 +27,7 @@
     {
       "crate": "crates/decisions/atelier",
       "path": "src/generated/mod.rs",
-      "sha256": "6b65352a7fa2a39293b7a7ea826c61e942f8fa864db0332c9446ba96b042bf72"
+      "sha256": "879c7f5f59feab3c0bce5865bda427def1d49575a45a07f12824cc3c0ebe7608"
     }
   ]
 }

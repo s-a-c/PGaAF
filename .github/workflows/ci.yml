@@ -78,6 +78,10 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test wave5_interactive_atelier -- --test-threads=1 --nocapture
 
+      - name: Run Wave 6 Deep B3ZL and Atelier SQL AST Conformance Matrix (0527)
+        run: |
+          cargo test --package pgaaf-conformance --test wave6_b3zl_and_atelier_ast -- --test-threads=1 --nocapture
+
       - name: Tear down PG 19 Harness
         if: always()
         run: |

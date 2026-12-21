@@ -381,8 +381,9 @@ pub struct DiscoveryEnvelope {
 }
 
 impl DiscoveryEnvelope {
-    /// Selects the default list query for `schema`, preferring zero-argument non-resource
-    /// queries first, then any zero-argument query, then any non-resource query.
+    /// Selects the default list query for `schema`, preferring core-tier zero-argument
+    /// non-resource queries first, then any zero-argument non-resource query, then any
+    /// zero-argument query, then any non-resource query.
     pub fn default_list_query(&self, schema: &str) -> Option<&DiscoveredOperation> {
         let has_no_args = |args: &str| {
             let trimmed = args.trim();
@@ -396,8 +397,17 @@ impl DiscoveryEnvelope {
             .find(|op| {
                 op.schema == schema
                     && op.primitive == "query"
+                    && op.mcp_tier == "core"
                     && (!op.is_resource || op.resource_key_columns.is_empty())
                     && has_no_args(&op.args)
+            })
+            .or_else(|| {
+                self.operations.iter().find(|op| {
+                    op.schema == schema
+                        && op.primitive == "query"
+                        && (!op.is_resource || op.resource_key_columns.is_empty())
+                        && has_no_args(&op.args)
+                })
             })
             .or_else(|| {
                 self.operations.iter().find(|op| {
@@ -1112,6 +1122,21 @@ mod tests {
             Some("catalog.list_items")
         );
         assert!(env.default_list_query("missing").is_none());
+
+        let mut ext_op = make_op("catalog.list_ast_entities", "()", false);
+        ext_op.mcp_tier = "extended".to_string();
+        let tiered_env = DiscoveryEnvelope {
+            schema_version: "3.3".to_string(),
+            surface: "web".to_string(),
+            policy_epoch: 1,
+            operations: vec![ext_op, make_op("catalog.list_items", "()", false)],
+            type_catalog: TypeCatalog::default(),
+            error_catalog: vec![],
+        };
+        assert_eq!(
+            tiered_env.default_list_query("catalog").map(|op| op.contract_id.as_str()),
+            Some("catalog.list_items")
+        );
     }
 
     struct MinimalBackendStub;

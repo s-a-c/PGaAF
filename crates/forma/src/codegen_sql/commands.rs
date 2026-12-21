@@ -1,9 +1,39 @@
 use super::helpers::{
     escape_sql_literal, format_command_params_sig, format_domain_event_notify,
-    format_ledger_payload_jsonb, format_param_as_text, format_request_hash_expr,
+    format_ledger_payload_jsonb, format_param_as_text, format_pg_text_array,
+    format_request_hash_expr,
 };
-use crate::ir::{CommandDef, EntityDef, ExtensionMutationMode, FormaIR};
+use crate::ir::{CommandDef, DagGuardDef, EntityDef, ExtensionMutationMode, FormaIR};
 use std::fmt::Write;
+
+fn format_dag_guard_block(schema: &str, entity_name: &str, dg: Option<&DagGuardDef>) -> String {
+    let Some(dg) = dg else {
+        return String::new();
+    };
+    let src = &dg.source_column;
+    let dst = &dg.target_column;
+    let mut block = String::new();
+    writeln!(
+        block,
+        "\n    IF p_{src} = p_{dst} THEN\n        RAISE EXCEPTION 'Self-referential edge forbidden on {schema}.{entity_name}'\n            USING ERRCODE = 'P0001';\n    END IF;"
+    )
+    .unwrap();
+    if let Some(rel_col) = &dg.relation_column {
+        let rel_arr = format_pg_text_array(&dg.acyclic_relations);
+        writeln!(
+            block,
+            "\n    IF p_{rel_col}::text = ANY({rel_arr}) THEN\n        IF pg_catalog.current_setting('transaction_isolation') = 'repeatable read' THEN\n            RAISE EXCEPTION 'DAG cycle guard on {schema}.{entity_name} requires READ COMMITTED or SERIALIZABLE isolation (REPEATABLE READ snapshots can miss concurrent edges)'\n                USING ERRCODE = '0A000';\n        END IF;\n        PERFORM pg_catalog.pg_advisory_xact_lock(\n            pg_catalog.hashtextextended('{schema}.{entity_name}:' || v_tenant_id::text || ':' || v_app_instance_id::text, 0)\n        );\n        IF EXISTS (\n            WITH RECURSIVE walk(node_id) AS (\n                SELECT p_{dst}\n                UNION\n                SELECT e.{dst}\n                FROM {schema}.{entity_name} e\n                JOIN walk w ON e.{src} = w.node_id\n                WHERE e.tenant_id = v_tenant_id\n                  AND e.app_instance_id = v_app_instance_id\n                  AND e.{rel_col}::text = ANY({rel_arr})\n            )\n            SELECT 1 FROM walk WHERE node_id = p_{src}\n        ) THEN\n            RAISE EXCEPTION 'Directed cycle detected on {schema}.{entity_name}'\n                USING ERRCODE = 'P0001';\n        END IF;\n    END IF;"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            block,
+            "\n    IF pg_catalog.current_setting('transaction_isolation') = 'repeatable read' THEN\n        RAISE EXCEPTION 'DAG cycle guard on {schema}.{entity_name} requires READ COMMITTED or SERIALIZABLE isolation (REPEATABLE READ snapshots can miss concurrent edges)'\n            USING ERRCODE = '0A000';\n    END IF;\n    PERFORM pg_catalog.pg_advisory_xact_lock(\n        pg_catalog.hashtextextended('{schema}.{entity_name}:' || v_tenant_id::text || ':' || v_app_instance_id::text, 0)\n    );\n    IF EXISTS (\n        WITH RECURSIVE walk(node_id) AS (\n            SELECT p_{dst}\n            UNION\n            SELECT e.{dst}\n            FROM {schema}.{entity_name} e\n            JOIN walk w ON e.{src} = w.node_id\n            WHERE e.tenant_id = v_tenant_id\n              AND e.app_instance_id = v_app_instance_id\n        )\n        SELECT 1 FROM walk WHERE node_id = p_{src}\n    ) THEN\n        RAISE EXCEPTION 'Directed cycle detected on {schema}.{entity_name}'\n            USING ERRCODE = 'P0001';\n    END IF;"
+        )
+        .unwrap();
+    }
+    block
+}
 
 fn extension_upsert_param(cmd: &CommandDef) -> Option<&str> {
     match &cmd.extension_mutation {
@@ -187,6 +217,7 @@ pub(crate) fn emit_create_entity_function(
     };
 
     let domain_notify = format_domain_event_notify(schema, cmd.task_event.as_deref(), "v_public_id");
+    let dag_guard_block = format_dag_guard_block(schema, entity_name, cmd.dag_guard.as_ref());
     let intent_type = escape_sql_literal(&cmd.outbox_intent_type);
 
     writeln!(
@@ -272,7 +303,7 @@ BEGIN
             true,
             v_existing_detail::runtime.no_null_jsonb_object
         )::runtime.command_receipt_v1;
-    END IF;
+    END IF;{dag_guard_block}
 
     INSERT INTO {schema}.{entity_name} (
         {insert_cols}
@@ -610,6 +641,7 @@ pub(crate) fn emit_insert_temporal_function(
     }
 
     let domain_notify = format_domain_event_notify(schema, cmd.task_event.as_deref(), "v_public_id");
+    let dag_guard_block = format_dag_guard_block(schema, entity_name, cmd.dag_guard.as_ref());
     let intent_type = escape_sql_literal(&cmd.outbox_intent_type);
 
     writeln!(
@@ -708,7 +740,7 @@ BEGIN
             true,
             v_existing_detail::runtime.no_null_jsonb_object
         )::runtime.command_receipt_v1;
-    END IF;
+    END IF;{dag_guard_block}
 
     INSERT INTO {schema}.{entity_name} (
         {insert_cols}

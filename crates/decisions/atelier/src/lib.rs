@@ -17,9 +17,6 @@ use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AtelierError {
-    EmptyTitle,
-    InvalidTargetSchema,
-    EmptyVersionLabel,
     EmptyManifestToml,
     EmptyModelsToml,
     PreconditionMismatch { expected: i64, actual: i64 },
@@ -28,14 +25,6 @@ pub enum AtelierError {
 impl fmt::Display for AtelierError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::EmptyTitle => write!(f, "project title must be non-empty"),
-            Self::InvalidTargetSchema => {
-                write!(
-                    f,
-                    "target schema must be a valid lowercase snake_case SQL identifier"
-                )
-            }
-            Self::EmptyVersionLabel => write!(f, "version_label must be non-empty"),
             Self::EmptyManifestToml => write!(f, "manifest_toml must be non-empty"),
             Self::EmptyModelsToml => write!(f, "models_toml must be non-empty"),
             Self::PreconditionMismatch { expected, actual } => {
@@ -49,15 +38,6 @@ impl fmt::Display for AtelierError {
 }
 
 impl std::error::Error for AtelierError {}
-
-fn is_valid_sql_ident(ident: &str) -> bool {
-    let mut bytes = ident.bytes();
-    let Some(first) = bytes.next() else {
-        return false;
-    };
-    (first.is_ascii_lowercase() || first == b'_')
-        && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-}
 
 /// Creation decision slice carrying caller-supplied proofs (if any) and target public ID.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,14 +60,8 @@ impl PureDecide for CreateProject {
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
         let slug = cmd.slug.as_base().as_str();
-        let title = cmd.title.trim();
-        if title.is_empty() {
-            return Err(AtelierError::EmptyTitle);
-        }
-        let target_schema = cmd.target_schema.trim();
-        if !is_valid_sql_ident(target_schema) {
-            return Err(AtelierError::InvalidTargetSchema);
-        }
+        let title = cmd.title.as_base().as_str();
+        let target_schema = cmd.target_schema.as_base().as_str();
 
         let aggregate_key =
             AggregateKey(format!("atelier.model_project:{}", slice.proposed_public_id));
@@ -221,10 +195,7 @@ impl PureDecide for RegisterRevision {
         cmd: Self::Command,
         ctx: &DecisionContext,
     ) -> Result<DecisionOutput<Self::Fact>, Self::Error> {
-        let version_label = cmd.version_label.trim();
-        if version_label.is_empty() {
-            return Err(AtelierError::EmptyVersionLabel);
-        }
+        let version_label = cmd.version_label.as_base().as_str();
         if cmd.manifest_toml.trim().is_empty() {
             return Err(AtelierError::EmptyManifestToml);
         }
@@ -341,7 +312,7 @@ impl PureDecide for PublishRelease {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generated::{ProjectSlug, ProjectStatus};
+    use crate::generated::{ProjectSlug, ProjectStatus, ProjectTitle, SchemaIdent, VersionLabel};
     use pgaaf_core_axioms::{IdempotencyKey, PrincipalId};
 
     const SAMPLE_SHA256: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -367,38 +338,16 @@ mod tests {
 
         assert!(ProjectSlug::try_from("Bad_Slug!".to_string()).is_err());
         assert!(ProjectSlug::try_from("a".repeat(65)).is_err());
+        assert!(ProjectTitle::try_from("   ".to_string()).is_err());
+        assert!(SchemaIdent::try_from("B3ZL-Schema".to_string()).is_err());
 
         let slug = ProjectSlug::try_from("b3zl-core".to_string()).expect("valid slug");
-        let empty_title = CreateProject::decide(
-            &slice,
-            CreateProjectCommand {
-                slug: slug.clone(),
-                title: "   ".into(),
-                target_schema: "b3zl".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(empty_title, AtelierError::EmptyTitle);
-
-        let bad_schema = CreateProject::decide(
-            &slice,
-            CreateProjectCommand {
-                slug: slug.clone(),
-                title: "B3ZL".into(),
-                target_schema: "B3ZL-Schema".into(),
-            },
-            &sample_ctx(),
-        )
-        .unwrap_err();
-        assert_eq!(bad_schema, AtelierError::InvalidTargetSchema);
-
         let out = CreateProject::decide(
             &slice,
             CreateProjectCommand {
                 slug,
-                title: "B3ZL Core".into(),
-                target_schema: "b3zl".into(),
+                title: ProjectTitle::try_from("B3ZL Core".to_string()).expect("valid title"),
+                target_schema: SchemaIdent::try_from("b3zl".to_string()).expect("valid schema"),
             },
             &sample_ctx(),
         )
@@ -419,8 +368,8 @@ mod tests {
             internal_id: 1,
             public_id: project_id,
             slug: ProjectSlug::try_from("b3zl".to_string()).unwrap(),
-            title: "B3ZL".into(),
-            target_schema: "b3zl".into(),
+            title: ProjectTitle::try_from("B3ZL".to_string()).unwrap(),
+            target_schema: SchemaIdent::try_from("b3zl".to_string()).unwrap(),
             status: ProjectStatus::Draft,
             latest_ir_sha256: None,
             ledger_seq: 1,
@@ -480,28 +429,15 @@ mod tests {
         assert!(Sha256Digest::from_hex(&"g".repeat(64)).is_err());
         assert!(Sha256Digest::from_hex("deadbeef").is_err());
 
-        assert_eq!(
-            RegisterRevision::decide(
-                &slice,
-                RegisterRevisionCommand {
-                    project_id,
-                    version_label: " ".into(),
-                    manifest_toml: "[package]".into(),
-                    models_toml: "[entities.bead]".into(),
-                    forma_ir_sha256: digest,
-                },
-                &sample_ctx(),
-            )
-            .unwrap_err(),
-            AtelierError::EmptyVersionLabel
-        );
+        assert!(VersionLabel::try_from(" ".to_string()).is_err());
+        let v1 = VersionLabel::try_from("v1.0.0".to_string()).expect("valid version_label");
 
         assert_eq!(
             RegisterRevision::decide(
                 &slice,
                 RegisterRevisionCommand {
                     project_id,
-                    version_label: "v1.0.0".into(),
+                    version_label: v1.clone(),
                     manifest_toml: "   ".into(),
                     models_toml: "[entities.bead]".into(),
                     forma_ir_sha256: digest,
@@ -517,7 +453,7 @@ mod tests {
                 &slice,
                 RegisterRevisionCommand {
                     project_id,
-                    version_label: "v1.0.0".into(),
+                    version_label: v1.clone(),
                     manifest_toml: "[package]".into(),
                     models_toml: "\n\t".into(),
                     forma_ir_sha256: digest,
@@ -532,7 +468,7 @@ mod tests {
             &slice,
             RegisterRevisionCommand {
                 project_id,
-                version_label: "v1.0.0".into(),
+                version_label: v1,
                 manifest_toml: "[package]".into(),
                 models_toml: "[entities.bead]".into(),
                 forma_ir_sha256: digest,

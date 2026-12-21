@@ -4,7 +4,7 @@ mod routines;
 mod sidecars;
 mod tables;
 
-pub use helpers::temporal_fk_constraint_name;
+pub use helpers::{bounded_pg_ident, temporal_fk_constraint_name};
 
 use crate::ir::FormaIR;
 use helpers::escape_sql_literal;

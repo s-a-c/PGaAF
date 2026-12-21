@@ -5,7 +5,7 @@ description: Locked decisions from the interactive grill session on PostgreSQL 1
 tags: [research, postgresql, pg19, extensions, grill, decisions, rejection-gate]
 timestamp: 2026-12-14
 provenance: mixed
-status: draft
+status: ratified
 related: [docs/0301, docs/0323, docs/0398, docs/0502]
 ---
 

@@ -48,7 +48,7 @@ This specification locks six design decisions (`q1` through `q6`) for Wave 4 (`A
 
 ## 3. Why
 
-Milestones `M0`–`M5` and the Post-M5 Backlog Wave (`S-1015`–`S-1018`) completed the PGaAF v3 kernel, `Forma` compiler, and all seven UI surfaces against `LedgerDesk`. Wayfinder Map `S-998` explicitly deferred `Atelier` and `B3ZL` under `Not yet specified`. Code inspection showed that `crates/forma` hardcoded `CommandKind` to `LedgerDesk`, `PgGatewayBackend` hardcoded `desk.*` dispatch and roles, and `Web`, `TUI`, `A2UI`, and `Desktop-Slint` hardcoded `desk.list_work_items`. This interview locked the generic seams and consumer domain slices before Wave 4 implementation begins.
+Milestones `M0`–`M5` and the Post-M5 Backlog Wave (`S-1015`–`S-1018`) completed the PGaAF v3 kernel, `Forma` compiler, and all eight surfaces against `LedgerDesk`. Wayfinder Map `S-998` explicitly deferred `Atelier` and `B3ZL` under `Not yet specified`. Code inspection showed that `crates/forma` hardcoded `CommandKind` to `LedgerDesk`, `PgGatewayBackend` hardcoded `desk.*` dispatch and roles, and `Web`, `TUI`, `A2UI`, and `Desktop-Slint` hardcoded `desk.list_work_items`. This interview locked the generic seams and consumer domain slices before Wave 4 implementation begins.
 
 ## 4. Locked Decisions
 

@@ -1,5 +1,6 @@
 pub use crate::ir_schema::forma_ir_json_schema;
-use crate::ir_schema::{is_bare_pg_type, validate_ascii_pattern_msg, validate_ident_msg};
+pub use crate::ir_validate::validate_ascii_pattern;
+use crate::ir_validate::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -51,6 +52,14 @@ pub struct PackageMeta {
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+
+fn default_index_method() -> String {
+    "btree".to_string()
+}
+
+fn is_btree(s: &str) -> bool {
+    s.eq_ignore_ascii_case("btree")
 }
 
 /// Canonical resolved FormaIR type reference (`0526 §7.4`).
@@ -281,13 +290,92 @@ pub struct ExtensionMutationDef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForeignKeyDef {
+    pub columns: Vec<String>,
+    pub references_entity: String,
+    pub references_columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_delete: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_update: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UniqueConstraintDef {
+    pub columns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexDef {
+    pub name: String,
+    #[serde(default = "default_index_method", skip_serializing_if = "is_btree")]
+    pub method: String,
+    pub expressions: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DagGuardDef {
+    pub source_column: String,
+    pub target_column: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation_column: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acyclic_relations: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ViewDef {
+    pub summary: String,
+    pub sql_body: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionColumnDef {
+    pub name: String,
+    pub pg_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionTargetDef {
+    pub entity: String,
+    pub param_name: String,
+    pub unique_columns: Vec<String>,
+    pub columns: Vec<ProjectionColumnDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectionWriterDef {
+    pub parent_entity: String,
+    pub parent_id_param: String,
+    pub targets: Vec<ProjectionTargetDef>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckConstraintDef {
+    pub name: String,
+    pub expr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntityDef {
     #[serde(default)]
     pub aggregate_head: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only_projection: bool,
     #[serde(default)]
     pub temporal_key: Option<TemporalKeyDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub temporal_foreign_keys: Vec<TemporalForeignKeyDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_keys: Vec<ForeignKeyDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unique_constraints: Vec<UniqueConstraintDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_constraints: Vec<CheckConstraintDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub indexes: Vec<IndexDef>,
     #[serde(default)]
     pub ledger: Option<LedgerDef>,
     #[serde(default)]
@@ -364,6 +452,8 @@ pub struct QueryDef {
     pub params: Vec<ParamDef>,
     pub returns: Vec<ParamDef>,
     pub sql_body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trgm_threshold_param: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +498,8 @@ pub struct CommandDef {
     pub set_columns: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension_mutation: Option<ExtensionMutationDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dag_guard: Option<DagGuardDef>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -463,6 +555,10 @@ struct ModelFragment {
     events: BTreeMap<String, EventDef>,
     #[serde(default)]
     policies: BTreeMap<String, PolicyDef>,
+    #[serde(default)]
+    views: BTreeMap<String, ViewDef>,
+    #[serde(default)]
+    projection_writers: BTreeMap<String, ProjectionWriterDef>,
 }
 
 /// Canonical typed intermediate representation (`0508` §6.1).
@@ -477,6 +573,10 @@ pub struct FormaIR {
     pub commands: BTreeMap<String, CommandDef>,
     pub events: BTreeMap<String, EventDef>,
     pub policies: BTreeMap<String, PolicyDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub views: BTreeMap<String, ViewDef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub projection_writers: BTreeMap<String, ProjectionWriterDef>,
 }
 
 impl FormaIR {
@@ -506,6 +606,8 @@ impl FormaIR {
             commands: root.commands,
             events: root.events,
             policies: root.policies,
+            views: root.views,
+            projection_writers: root.projection_writers,
         };
 
         if let Some(parent) = manifest_path.parent() {
@@ -539,6 +641,12 @@ impl FormaIR {
                     merge_unique(&mut ir.commands, frag.commands, "command")?;
                     merge_unique(&mut ir.events, frag.events, "event")?;
                     merge_unique(&mut ir.policies, frag.policies, "policy")?;
+                    merge_unique(&mut ir.views, frag.views, "view")?;
+                    merge_unique(
+                        &mut ir.projection_writers,
+                        frag.projection_writers,
+                        "projection_writer",
+                    )?;
                 }
             }
         }
@@ -572,6 +680,8 @@ impl FormaIR {
             commands: root.commands,
             events: root.events,
             policies: root.policies,
+            views: root.views,
+            projection_writers: root.projection_writers,
         };
 
         let mut sorted: Vec<(&str, &str)> = model_tomls.to_vec();
@@ -594,6 +704,12 @@ impl FormaIR {
             merge_unique(&mut ir.commands, frag.commands, "command")?;
             merge_unique(&mut ir.events, frag.events, "event")?;
             merge_unique(&mut ir.policies, frag.policies, "policy")?;
+            merge_unique(&mut ir.views, frag.views, "view")?;
+            merge_unique(
+                &mut ir.projection_writers,
+                frag.projection_writers,
+                "projection_writer",
+            )?;
         }
 
         ir.validate()?;
@@ -603,6 +719,8 @@ impl FormaIR {
     pub fn validate(&self) -> Result<(), FormaError> {
         self.validate_package_and_domains()?;
         self.validate_entities()?;
+        self.validate_views()?;
+        self.validate_projection_writers()?;
         self.validate_queries()?;
         self.validate_commands()?;
         self.validate_events_and_policies()?;
@@ -634,6 +752,10 @@ impl FormaIR {
             validate_entity_columns(name, entity)?;
             validate_entity_temporal_key(name, entity)?;
             self.validate_entity_temporal_fks(name, entity)?;
+            self.validate_entity_foreign_keys(name, entity)?;
+            validate_entity_unique_constraints(name, entity)?;
+            validate_entity_check_constraints(name, entity)?;
+            validate_entity_indexes(name, entity)?;
             validate_entity_sidecars(name, entity)?;
             validate_entity_extensions(name, entity)?;
             validate_entity_ledger(entity)?;
@@ -705,6 +827,144 @@ impl FormaIR {
         Ok(())
     }
 
+    fn validate_entity_foreign_keys(
+        &self,
+        name: &str,
+        entity: &EntityDef,
+    ) -> Result<(), FormaError> {
+        for fk in &entity.foreign_keys {
+            if fk.columns.is_empty() || fk.columns.len() != fk.references_columns.len() {
+                return Err(FormaError::Validation(format!(
+                    "entity `{name}` foreign_keys must have non-empty matching columns and references_columns"
+                )));
+            }
+            for c in &fk.columns {
+                validate_ident(c, "foreign_keys.columns")?;
+                if !entity.columns.iter().any(|ec| ec.name == *c) {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` foreign key column `{c}` not found on entity"
+                    )));
+                }
+            }
+            validate_ident(&fk.references_entity, "foreign_keys.references_entity")?;
+            let target = self.entities.get(&fk.references_entity).ok_or_else(|| {
+                FormaError::Validation(format!(
+                    "entity `{name}` foreign key references unknown entity `{}`",
+                    fk.references_entity
+                ))
+            })?;
+            for rc in &fk.references_columns {
+                validate_ident(rc, "foreign_keys.references_columns")?;
+                if rc != "public_id" && rc != "id" && !target.columns.iter().any(|ec| ec.name == *rc)
+                {
+                    return Err(FormaError::Validation(format!(
+                        "entity `{name}` foreign key references unknown column `{}.{rc}`",
+                        fk.references_entity
+                    )));
+                }
+            }
+            if let Some(action) = &fk.on_delete {
+                validate_standard_fk_action(action, "on_delete", name)?;
+            }
+            if let Some(action) = &fk.on_update {
+                validate_standard_fk_action(action, "on_update", name)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_views(&self) -> Result<(), FormaError> {
+        for (name, view) in &self.views {
+            validate_ident(name, "view")?;
+            if view.summary.trim().is_empty() {
+                return Err(FormaError::Validation(format!(
+                    "view `{name}` requires non-empty summary"
+                )));
+            }
+            if view.sql_body.trim().is_empty() {
+                return Err(FormaError::Validation(format!(
+                    "view `{name}` requires non-empty sql_body"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_projection_writers(&self) -> Result<(), FormaError> {
+        for (name, writer) in &self.projection_writers {
+            validate_ident(name, "projection_writer")?;
+            validate_ident(&writer.parent_entity, "projection_writer.parent_entity")?;
+            validate_ident(&writer.parent_id_param, "projection_writer.parent_id_param")?;
+            if !self.entities.contains_key(&writer.parent_entity) {
+                return Err(FormaError::Validation(format!(
+                    "projection_writer `{name}` references unknown parent_entity `{}`",
+                    writer.parent_entity
+                )));
+            }
+            if writer.targets.is_empty() {
+                return Err(FormaError::Validation(format!(
+                    "projection_writer `{name}` requires at least one target"
+                )));
+            }
+            let mut seen_params = BTreeSet::new();
+            for t in &writer.targets {
+                validate_ident(&t.entity, "projection_writer.target.entity")?;
+                validate_ident(&t.param_name, "projection_writer.target.param_name")?;
+                if !seen_params.insert(t.param_name.as_str()) {
+                    return Err(FormaError::Validation(format!(
+                        "projection_writer `{name}` has duplicate param_name `{}`",
+                        t.param_name
+                    )));
+                }
+                let target_ent = self.entities.get(&t.entity).ok_or_else(|| {
+                    FormaError::Validation(format!(
+                        "projection_writer `{name}` references unknown target entity `{}`",
+                        t.entity
+                    ))
+                })?;
+                if !target_ent.read_only_projection {
+                    return Err(FormaError::Validation(format!(
+                        "projection_writer `{name}` target entity `{}` must declare `read_only_projection = true`",
+                        t.entity
+                    )));
+                }
+                if t.unique_columns.is_empty() || t.columns.is_empty() {
+                    return Err(FormaError::Validation(format!(
+                        "projection_writer `{name}` target `{}` requires non-empty unique_columns and columns",
+                        t.entity
+                    )));
+                }
+                for uc in &t.unique_columns {
+                    validate_ident(uc, "projection_writer.target.unique_columns")?;
+                    if !target_ent.columns.iter().any(|c| c.name == *uc) {
+                        return Err(FormaError::Validation(format!(
+                            "projection_writer `{name}` target `{}` unique column `{uc}` not found",
+                            t.entity
+                        )));
+                    }
+                }
+                for col in &t.columns {
+                    validate_ident(&col.name, "projection_writer.target.columns.name")?;
+                    if !target_ent.columns.iter().any(|c| c.name == col.name) {
+                        return Err(FormaError::Validation(format!(
+                            "projection_writer `{name}` target `{}` column `{}` not found",
+                            t.entity, col.name
+                        )));
+                    }
+                    if validate_pg_type(&col.pg_type, "projection_writer.target.columns.pg_type")
+                        .is_err()
+                    {
+                        validate_domain_ref(
+                            &col.pg_type,
+                            "projection_writer.target.columns.pg_type",
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_queries(&self) -> Result<(), FormaError> {
         for (name, q) in &self.queries {
             validate_ident(name, "query")?;
@@ -721,6 +981,23 @@ impl FormaIR {
             for r in &q.returns {
                 validate_ident(&r.name, "query.return")?;
                 validate_param_type(r, &format!("query.{name}.returns.{}", r.name))?;
+            }
+            if let Some(tp) = &q.trgm_threshold_param {
+                validate_ident(tp, "query.trgm_threshold_param")?;
+                let matched = q.params.iter().find(|p| p.name == *tp).ok_or_else(|| {
+                    FormaError::Validation(format!(
+                        "query `{name}` trgm_threshold_param `{tp}` does not match any query param"
+                    ))
+                })?;
+                let pg_ty = matched.resolved_pg_type()?.trim().to_ascii_lowercase();
+                if !matches!(
+                    pg_ty.as_str(),
+                    "real" | "float4" | "double precision" | "float8" | "numeric"
+                ) {
+                    return Err(FormaError::Validation(format!(
+                        "query `{name}` trgm_threshold_param `{tp}` must have a numeric/float pg_type, got `{pg_ty}`"
+                    )));
+                }
             }
         }
         Ok(())
@@ -755,6 +1032,7 @@ impl FormaIR {
             }
             validate_command_set_columns(name, c, entity)?;
             self.validate_command_extension_mutation(name, c)?;
+            validate_command_dag_guard(name, c, entity)?;
             validate_generic_command(name, c, entity)?;
         }
         Ok(())
@@ -865,458 +1143,6 @@ fn merge_unique<V>(
     Ok(())
 }
 
-fn validate_entity_columns(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
-    for col in &entity.columns {
-        validate_ident(&col.name, "column")?;
-        if col.nullable {
-            return Err(FormaError::Validation(format!(
-                "Axiom A3 forbids nullable column `{name}.{}`",
-                col.name
-            )));
-        }
-        let _ = col.resolved_type_ref()?;
-        if let Some(pg_type) = &col.pg_type {
-            validate_pg_type(pg_type, &format!("entity.{name}.{}.pg_type", col.name))?;
-        }
-        if let Some(domain_ref) = &col.domain {
-            validate_domain_ref(domain_ref, &format!("entity.{name}.{}.domain", col.name))?;
-        }
-        if let Some(enum_ref) = &col.enum_ref {
-            validate_domain_ref(enum_ref, &format!("entity.{name}.{}.enum", col.name))?;
-        }
-    }
-    Ok(())
-}
-
-fn validate_entity_temporal_key(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
-    let Some(tk) = &entity.temporal_key else {
-        return Ok(());
-    };
-    if tk.key_columns.is_empty() {
-        return Err(FormaError::Validation(format!(
-            "entity `{name}` temporal_key requires at least one key column"
-        )));
-    }
-    for kcol in &tk.key_columns {
-        validate_ident(kcol, "temporal_key.key_columns")?;
-    }
-    validate_ident(&tk.range_column, "temporal_key.range_column")
-}
-
-fn validate_domain_def(name: &str, domain: &DomainDef) -> Result<(), FormaError> {
-    if !domain.is_structured() {
-        return Err(FormaError::Validation(format!(
-            "domain `{name}` must declare at least one structured constraint"
-        )));
-    }
-    validate_structured_domain_def(name, domain)
-}
-
-fn validate_structured_domain_def(name: &str, domain: &DomainDef) -> Result<(), FormaError> {
-    let base = domain.base.as_deref().unwrap_or("text").trim();
-    match base {
-        "text" => {
-            if domain.int_range.is_some() {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` with base `text` cannot declare `int_range`"
-                )));
-            }
-            if !domain.trim
-                && domain.min_len.is_none()
-                && domain.max_len.is_none()
-                && domain.ascii_pattern.is_none()
-            {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` with base `text` requires at least one of trim, min_len, max_len, or ascii_pattern"
-                )));
-            }
-            if let (Some(min), Some(max)) = (domain.min_len, domain.max_len)
-                && min > max
-            {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` min_len ({min}) exceeds max_len ({max})"
-                )));
-            }
-            if let Some(pat) = &domain.ascii_pattern {
-                validate_ascii_pattern(pat, &format!("domain.{name}.ascii_pattern"))?;
-            }
-            Ok(())
-        }
-        "smallint" | "integer" | "bigint" => {
-            if domain.trim
-                || domain.min_len.is_some()
-                || domain.max_len.is_some()
-                || domain.ascii_pattern.is_some()
-            {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` with integer base `{base}` cannot declare string constraints"
-                )));
-            }
-            let Some([min, max]) = domain.int_range else {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` with integer base `{base}` requires `int_range = [min, max]`"
-                )));
-            };
-            if min > max {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` int_range min ({min}) exceeds max ({max})"
-                )));
-            }
-            let (type_min, type_max) = match base {
-                "smallint" => (i64::from(i16::MIN), i64::from(i16::MAX)),
-                "integer" => (i64::from(i32::MIN), i64::from(i32::MAX)),
-                _ => (i64::MIN, i64::MAX),
-            };
-            if min < type_min || max > type_max {
-                return Err(FormaError::Validation(format!(
-                    "domain `{name}` int_range [{min}, {max}] exceeds `{base}` bounds [{type_min}, {type_max}]"
-                )));
-            }
-            Ok(())
-        }
-        other => Err(FormaError::Validation(format!(
-            "domain `{name}` has unsupported structured base `{other}`; expected text|smallint|integer|bigint"
-        ))),
-    }
-}
-
-fn validate_enum_def(name: &str, enum_def: &EnumDef) -> Result<(), FormaError> {
-    if enum_def.labels.is_empty() {
-        return Err(FormaError::Validation(format!(
-            "enum `{name}` must declare at least one label"
-        )));
-    }
-    let mut seen = BTreeSet::new();
-    for label in &enum_def.labels {
-        validate_ident(label, &format!("enum.{name}.labels"))?;
-        if !seen.insert(label.as_str()) {
-            return Err(FormaError::Validation(format!(
-                "enum `{name}` contains duplicate label `{label}`"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn validate_entity_extensions(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
-    let mut seen_tables = BTreeSet::new();
-    let mut seen_cols = BTreeSet::new();
-    for ext in &entity.extensions {
-        validate_ident(&ext.table_name, &format!("entity.{name}.extensions.table_name"))?;
-        validate_ident(&ext.column_name, &format!("entity.{name}.extensions.column_name"))?;
-        if !seen_tables.insert(ext.table_name.as_str()) {
-            return Err(FormaError::Validation(format!(
-                "entity `{name}` declares duplicate extension table `{}`",
-                ext.table_name
-            )));
-        }
-        if !seen_cols.insert(ext.column_name.as_str())
-            || entity.columns.iter().any(|c| c.name == ext.column_name)
-        {
-            return Err(FormaError::Validation(format!(
-                "entity `{name}` extension column `{}` collides with an existing column",
-                ext.column_name
-            )));
-        }
-        validate_type_ref(
-            &ext.type_ref,
-            &format!("entity.{name}.extensions.{}.type_ref", ext.table_name),
-        )?;
-    }
-    Ok(())
-}
-
-fn validate_type_ref(tr: &FormaTypeRef, field: &str) -> Result<(), FormaError> {
-    match tr {
-        FormaTypeRef::Builtin(t) => validate_pg_type(t, field),
-        FormaTypeRef::Domain(d) | FormaTypeRef::Enum(d) => validate_domain_ref(d, field),
-    }
-}
-
-fn validate_param_type(p: &ParamDef, field: &str) -> Result<(), FormaError> {
-    let tr = p.resolved_type_ref()?;
-    validate_type_ref(&tr, &format!("{field}.pg_type"))
-}
-
-/// Hand-written portable ASCII regex validator (`0526 §7.4`, zero `regex` dependency in `pgaaf-forma`).
-pub fn validate_ascii_pattern(pat: &str, field: &str) -> Result<(), FormaError> {
-    validate_ascii_pattern_msg(pat, field).map_err(FormaError::Validation)
-}
-
-fn validate_entity_sidecars(name: &str, entity: &EntityDef) -> Result<(), FormaError> {
-    for sc in &entity.sidecars {
-        validate_ident(&sc.attribute, "sidecar.attribute")?;
-        validate_pg_type(
-            &sc.pg_type,
-            &format!("sidecar.{name}__{}.pg_type", sc.attribute),
-        )?;
-    }
-    Ok(())
-}
-
-fn validate_entity_ledger(entity: &EntityDef) -> Result<(), FormaError> {
-    let Some(ledger) = &entity.ledger else {
-        return Ok(());
-    };
-    validate_ident(&ledger.table_name, "ledger.table_name")?;
-    if ledger.partitions.is_empty() {
-        return Err(FormaError::Validation(format!(
-            "ledger `{}` must declare at least one initial partition",
-            ledger.table_name
-        )));
-    }
-    for part in &ledger.partitions {
-        validate_partition_suffix(&part.suffix)?;
-        validate_partition_bound(&part.from, "partition.from")?;
-        validate_partition_bound(&part.to, "partition.to")?;
-    }
-    Ok(())
-}
-
-fn validate_command_set_columns(
-    name: &str,
-    c: &CommandDef,
-    entity: &EntityDef,
-) -> Result<(), FormaError> {
-    for (col_name, expr) in &c.set_columns {
-        validate_ident(col_name, "command.set_columns")?;
-        if expr.trim().is_empty() {
-            return Err(FormaError::Validation(format!(
-                "command `{name}` set_columns `{col_name}` must have a non-empty SQL expression"
-            )));
-        }
-        if !entity
-            .columns
-            .iter()
-            .any(|col| col.name == *col_name && col.generated_virtual.is_none())
-        {
-            return Err(FormaError::Validation(format!(
-                "command `{name}` set_columns `{col_name}` does not map to a writable column on entity `{}`",
-                c.entity
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn validate_ident(ident: &str, field: &str) -> Result<(), FormaError> {
-    validate_ident_msg(ident, field).map_err(FormaError::Validation)
-}
-
-fn validate_pg_type(pg_type: &str, field: &str) -> Result<(), FormaError> {
-    if !is_bare_pg_type(pg_type) {
-        return Err(FormaError::Validation(format!(
-            "invalid pg_type `{pg_type}` for {field}"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_domain_ref(domain_ref: &str, field: &str) -> Result<(), FormaError> {
-    let parts: Vec<&str> = domain_ref.split('.').collect();
-    if parts.is_empty() || parts.len() > 2 {
-        return Err(FormaError::Validation(format!(
-            "invalid domain reference `{domain_ref}` for {field}"
-        )));
-    }
-    for part in parts {
-        validate_ident(part, field)?;
-    }
-    Ok(())
-}
-
-fn validate_partition_suffix(suffix: &str) -> Result<(), FormaError> {
-    let valid = !suffix.is_empty()
-        && suffix
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-    if !valid {
-        return Err(FormaError::Validation(format!(
-            "invalid partition.suffix `{suffix}`"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_partition_bound(bound: &str, field: &str) -> Result<(), FormaError> {
-    let valid = (10..=25).contains(&bound.len())
-        && bound
-            .bytes()
-            .all(|b| b.is_ascii_digit() || matches!(b, b'-' | b':' | b'+' | b' '));
-    if !valid {
-        return Err(FormaError::Validation(format!(
-            "invalid {field} `{bound}`"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_outbox_intent_type(intent: &str) -> Result<(), FormaError> {
-    let parts: Vec<&str> = intent.split('.').collect();
-    if parts.is_empty()
-        || parts
-            .iter()
-            .any(|p| validate_ident(p, "outbox_intent_type").is_err())
-    {
-        return Err(FormaError::Validation(format!(
-            "invalid outbox_intent_type `{intent}`"
-        )));
-    }
-    Ok(())
-}
-
-fn validate_mcp_tier(tier: &str, name: &str) -> Result<(), FormaError> {
-    if matches!(tier, "core" | "extended" | "hidden") {
-        Ok(())
-    } else {
-        Err(FormaError::Validation(format!(
-            "invalid mcp_tier `{tier}` on `{name}`; expected core|extended|hidden"
-        )))
-    }
-}
-
-fn validate_fk_action(action: &str, field: &str, entity: &str) -> Result<(), FormaError> {
-    let norm = action.trim().to_ascii_uppercase();
-    if norm == "NO ACTION" {
-        Ok(())
-    } else {
-        Err(FormaError::Validation(format!(
-            "entity `{entity}` temporal foreign key has unsupported PG 19 PERIOD `{field}` action `{action}`; only `NO ACTION` is supported"
-        )))
-    }
-}
-
-fn ext_mutation_param(cmd: &CommandDef) -> Option<&str> {
-    match &cmd.extension_mutation {
-        Some(em) => match &em.mode {
-            ExtensionMutationMode::Upsert { param } => Some(param.as_str()),
-            ExtensionMutationMode::Clear => None,
-        },
-        None => None,
-    }
-}
-
-fn validate_generic_command(
-    name: &str,
-    cmd: &CommandDef,
-    entity: &EntityDef,
-) -> Result<(), FormaError> {
-    let ext_param = ext_mutation_param(cmd);
-    match cmd.kind {
-        CommandKind::CreateWorkItem | CommandKind::AssignWorkItem | CommandKind::ReserveSlot => {
-            Ok(())
-        }
-        CommandKind::CreateEntity => {
-            ensure_idempotency_key_param(name, cmd)?;
-            for p in &cmd.params {
-                validate_ident(&p.name, "command.param")?;
-                if p.name == "idempotency_key" || ext_param == Some(p.name.as_str()) {
-                    continue;
-                }
-                if !entity
-                    .columns
-                    .iter()
-                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
-                {
-                    return Err(FormaError::Validation(format!(
-                        "command `{name}` (create_entity) param `{}` does not map to a writable column on entity `{}`",
-                        p.name, cmd.entity
-                    )));
-                }
-            }
-            Ok(())
-        }
-        CommandKind::UpdateEntity => {
-            if !entity.aggregate_head {
-                return Err(FormaError::Validation(format!(
-                    "command `{name}` (update_entity) must target an entity with `aggregate_head = true` (`{}` is not an aggregate head)",
-                    cmd.entity
-                )));
-            }
-            ensure_idempotency_key_param(name, cmd)?;
-            let target_id_param = format!("{}_id", cmd.entity);
-            let has_target_id = cmd.params.iter().any(|p| {
-                p.name == target_id_param
-                    && p.resolved_pg_type()
-                        .is_ok_and(|t| t.trim().eq_ignore_ascii_case("uuid"))
-            });
-            if !has_target_id {
-                return Err(FormaError::Validation(format!(
-                    "command `{name}` (update_entity) requires a `uuid` target id param named `{target_id_param}`"
-                )));
-            }
-            let has_expected_seq = cmd.params.iter().any(|p| {
-                p.name == "expected_ledger_seq"
-                    && p.resolved_pg_type().is_ok_and(|t| {
-                        matches!(t.trim().to_ascii_lowercase().as_str(), "bigint" | "int8")
-                    })
-            });
-            if !has_expected_seq {
-                return Err(FormaError::Validation(format!(
-                    "command `{name}` (update_entity) requires a `bigint` param named `expected_ledger_seq`"
-                )));
-            }
-            for p in &cmd.params {
-                validate_ident(&p.name, "command.param")?;
-                if p.name == "idempotency_key"
-                    || p.name == target_id_param
-                    || p.name == "expected_ledger_seq"
-                    || ext_param == Some(p.name.as_str())
-                {
-                    continue;
-                }
-                if !entity
-                    .columns
-                    .iter()
-                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
-                {
-                    return Err(FormaError::Validation(format!(
-                        "command `{name}` (update_entity) param `{}` does not map to a writable column on entity `{}`",
-                        p.name, cmd.entity
-                    )));
-                }
-            }
-            Ok(())
-        }
-        CommandKind::InsertTemporal => {
-            if entity.temporal_key.is_none() {
-                return Err(FormaError::Validation(format!(
-                    "command `{name}` (insert_temporal) must target an entity with `temporal_key` (`{}` has none)",
-                    cmd.entity
-                )));
-            }
-            ensure_idempotency_key_param(name, cmd)?;
-            for p in &cmd.params {
-                validate_ident(&p.name, "command.param")?;
-                if p.name == "idempotency_key" || ext_param == Some(p.name.as_str()) {
-                    continue;
-                }
-                if !entity
-                    .columns
-                    .iter()
-                    .any(|col| col.name == p.name && col.generated_virtual.is_none())
-                {
-                    return Err(FormaError::Validation(format!(
-                        "command `{name}` (insert_temporal) param `{}` does not map to a writable column on entity `{}`",
-                        p.name, cmd.entity
-                    )));
-                }
-            }
-            Ok(())
-        }
-    }
-}
-
-fn ensure_idempotency_key_param(name: &str, cmd: &CommandDef) -> Result<(), FormaError> {
-    if !cmd.params.iter().any(|p| p.name == "idempotency_key") {
-        return Err(FormaError::Validation(format!(
-            "command `{name}` requires an `idempotency_key` parameter"
-        )));
-    }
-    Ok(())
-}
-
-
 #[cfg(test)]
 mod fragment_enum_tests {
     use super::FormaIR;
@@ -1391,5 +1217,108 @@ labels = ["draft", "active", "archived"]
             serde_json::to_value(&from_mem).expect("serialize mem IR"),
             "load_from_manifest and load_from_toml_strings must produce identical FormaIR"
         );
+    }
+
+    #[test]
+    fn extract_ast_projection_and_bounded_ident_work() {
+        let manifest = r#"
+[package]
+name = "sample_graph"
+schema = "sample_graph"
+forma_ir_version = "3.0"
+rust_crate = "crates/decisions/sample_graph"
+
+[domains.node_title]
+base = "text"
+trim = true
+min_len = 1
+max_len = 80
+
+[enums.edge_kind]
+labels = ["depends_on", "relates_to"]
+"#;
+        let model = r#"
+[entities.node]
+aggregate_head = true
+columns = [
+  { name = "title", domain = "sample_graph.node_title" },
+]
+indexes = [
+  { name = "node_title_trgm_idx", method = "gin", expressions = ["title public.gin_trgm_ops"] },
+]
+
+[entities.edge]
+aggregate_head = false
+columns = [
+  { name = "source_id", type = "uuid" },
+  { name = "target_id", type = "uuid" },
+  { name = "kind", enum = "sample_graph.edge_kind" },
+]
+foreign_keys = [
+  { columns = ["source_id"], references_entity = "node", references_columns = ["public_id"], on_delete = "RESTRICT" },
+  { columns = ["target_id"], references_entity = "node", references_columns = ["public_id"], on_delete = "RESTRICT" },
+]
+unique_constraints = [
+  { columns = ["source_id", "target_id", "kind"] },
+]
+
+[views.v_nodes]
+summary = "Read-only node view."
+sql_body = "SELECT n.public_id, n.title FROM sample_graph.node n"
+
+[commands.link_nodes]
+summary = "Link two nodes."
+required_roles = ["sample_op"]
+idempotent = true
+entity = "edge"
+kind = "create_entity"
+outbox_intent_type = "sample_graph.edge.created"
+params = [
+  { name = "idempotency_key", pg_type = "text" },
+  { name = "source_id", pg_type = "uuid" },
+  { name = "target_id", pg_type = "uuid" },
+  { name = "kind", enum = "sample_graph.edge_kind" },
+]
+
+[commands.link_nodes.dag_guard]
+source_column = "source_id"
+target_column = "target_id"
+relation_column = "kind"
+acyclic_relations = ["depends_on"]
+"#;
+        let ir = FormaIR::load_from_toml_strings(manifest, &[("models/graph.toml", model)])
+            .expect("valid graph IR");
+        let pkg = crate::FormaPackage::compile_ir(&ir).expect("compile graph IR");
+        assert!(pkg.core_sql_bundle.contains("USING gin (title public.gin_trgm_ops)"));
+        assert!(pkg.core_sql_bundle.contains("CREATE OR REPLACE VIEW sample_graph.v_nodes"));
+        assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id)"));
+        assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id) AS"));
+        assert!(!pkg.core_sql_bundle.contains("UNION ALL"));
+        assert!(
+            pkg.core_sql_bundle
+                .contains("current_setting('transaction_isolation') = 'repeatable read'")
+        );
+        assert!(pkg.core_sql_bundle.contains("ERRCODE = '0A000'"));
+
+        let overlong_entity = "e".repeat(64);
+        let overlong_model = format!(
+            "[entities.{overlong_entity}]\naggregate_head = true\ncolumns = [{{ name = \"title\", type = \"text\" }}]\n"
+        );
+        assert!(
+            FormaIR::load_from_toml_strings(manifest, &[("models/overlong.toml", &overlong_model)])
+                .is_err(),
+            "64-byte entity name must fail Forma validation to match atelier.schema_ident"
+        );
+
+        let ast = crate::extract_ast_projection(&ir);
+        assert_eq!(ast.entities.len(), 2);
+        assert_eq!(ast.columns.len(), 4);
+        assert_eq!(ast.types.len(), 2);
+        assert_eq!(ast.operations.len(), 1);
+
+        let long_name = "a".repeat(80);
+        let bounded = crate::codegen_sql::bounded_pg_ident(&long_name, "fk");
+        assert!(bounded.len() <= 63);
+        assert!(bounded.ends_with("_fk"));
     }
 }

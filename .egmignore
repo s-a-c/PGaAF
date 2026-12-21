@@ -1,5 +1,3 @@
 build/
 docs/
-crates/bin/
-crates/foundation/
-crates/surfaces/
+forma/dist/

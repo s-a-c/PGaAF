@@ -2,11 +2,14 @@
 
 ## Overview
 
-Docker Compose harness and container build specification for a two-node PostgreSQL 19 primary/standby streaming-replication topology with the `plpgsql_check` extension preinstalled. Provides the local database runtime environment against which the PGaAF SQL kernel and conformance suite execute.
+Docker Compose harnesses and container build specifications for the local PostgreSQL 19 runtime environments used by PGaAF:
+1. A Core-only two-node PostgreSQL 19 primary/standby streaming-replication topology (`docker-compose.yml` + `Dockerfile.pg19`) with `plpgsql_check` preinstalled and `pg_stat_statements` preloaded.
+2. A layered optional adapter seams single-node topology (`docker-compose.seams.yml` + `Dockerfile.pg19-seams`) that adds pinned, SHA-256-verified third-party C extensions (`pgaudit`, `pgvector`, `pg_partman`) without polluting the Core-only image.
 
 ## Interface
 
 - `[Dockerfile.pg19:FROM]` Base image `postgres:19` with `plpgsql_check` v2.11.1 compiled via `USE_PGXS=1` against `postgresql-server-dev-19`.
+- `[Dockerfile.pg19-seams:FROM]` Layered image built from `ARG PGAAF_BASE_IMAGE=pgaaf/postgres19-plpgsql-check:19.0-2.11.1`, adding `pgaudit` (`19.0`), `pgvector` (`1.0.0`, compiled with `OPTFLAGS=""`), and `pg_partman` (`5.5.1`) via `USE_PGXS=1` with SHA-256 verification (configurable build ARGs: `PGAUDIT_VERSION`, `PGAUDIT_SHA256`, `PGVECTOR_VERSION`, `PGVECTOR_SHA256`, `PG_PARTMAN_VERSION`, `PG_PARTMAN_SHA256`).
 - `[docker-compose.yml:services.pg19-primary]` Primary database service (`container_name: pgaaf-pg19-primary`, image `${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}`, port `${PGAAF_PRIMARY_PORT:-55432}:5432`).
 - `[docker-compose.yml:services.pg19-primary.environment]` Environment variables: `POSTGRES_USER=postgres`, `POSTGRES_PASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}`, `POSTGRES_DB=postgres`, `PGAAF_REPL_PASSWORD=${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}`.
 - `[docker-compose.yml:services.pg19-primary.volumes]` Mounts `./init-primary.sh:/docker-entrypoint-initdb.d/01-replication.sh:ro` and named volume `pg19_primary_data:/var/lib/postgresql`.
@@ -14,20 +17,26 @@ Docker Compose harness and container build specification for a two-node PostgreS
 - `[docker-compose.yml:services.pg19-standby.environment]` Environment variables: `POSTGRES_USER=postgres`, `POSTGRES_PASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}`, `PGAAF_REPL_PASSWORD=${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}`.
 - `[docker-compose.yml:services.pg19-standby.volumes]` Mounts `./start-standby.sh:/usr/local/bin/start-standby.sh:ro` and named volume `pg19_standby_data:/var/lib/postgresql`.
 - `[docker-compose.yml:volumes]` Named Docker volumes: `pg19_primary_data`, `pg19_standby_data`.
+- `[docker-compose.seams.yml:services.pg19-seams]` Single-node optional adapter seams database service (`container_name: pgaaf-pg19-seams`, image `${PGAAF_PG19_SEAMS_IMAGE:-pgaaf/postgres19-seams:19.0-wave1}`, port `${PGAAF_SEAMS_PORT:-55434}:5432`).
+- `[docker-compose.seams.yml:services.pg19-seams.environment]` Environment variables: `POSTGRES_USER=postgres`, `POSTGRES_PASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}`, `POSTGRES_DB=postgres`.
+- `[docker-compose.seams.yml:services.pg19-seams.volumes]` Mounts `./init-primary-seams.sh:/docker-entrypoint-initdb.d/01-seams.sh:ro` and named volume `pg19_seams_data:/var/lib/postgresql`.
+- `[docker-compose.seams.yml:volumes]` Named Docker volume: `pg19_seams_data`.
 - `[init-primary.sh:CREATE ROLE replicator]` Creates replication role `replicator` (`WITH REPLICATION LOGIN PASSWORD`) using `PGAAF_REPL_PASSWORD` (default `pgaaf_repl_pw`).
-- `[init-primary.sh:postgresql.conf]` Primary PostgreSQL flags: `wal_level = replica`, `max_wal_senders = 10`, `max_replication_slots = 10`, `hot_standby = on`, `synchronous_commit = on`, `track_commit_timestamp = on`.
+- `[init-primary.sh:postgresql.conf]` Primary PostgreSQL flags: `wal_level = replica`, `max_wal_senders = 10`, `max_replication_slots = 10`, `hot_standby = on`, `synchronous_commit = on`, `track_commit_timestamp = on`, `shared_preload_libraries = 'pg_stat_statements'`, `pg_stat_statements.track = all`.
 - `[init-primary.sh:pg_hba.conf]` Replication HBA rules: `host replication replicator 0.0.0.0/0 scram-sha-256` and `host replication replicator ::/0 scram-sha-256`.
+- `[init-primary-seams.sh:postgresql.conf]` Seams PostgreSQL flags: `wal_level = replica`, `synchronous_commit = on`, `track_commit_timestamp = on`, `shared_preload_libraries = 'pg_stat_statements,pgaudit,pg_partman_bgw'`, `pg_stat_statements.track = all`, `pgaudit.log = 'ddl,role'`, `pgaudit.log_catalog = off`, `pg_partman_bgw.interval = 3600`, `pg_partman_bgw.role = 'pgaaf_migration_owner'`, `pg_partman_bgw.dbname = 'postgres'`.
 - `[start-standby.sh:exec]` Standby entrypoint reading `PGAAF_REPL_PASSWORD` (default `pgaaf_repl_pw`) and `PGDATA`, invoking `docker-entrypoint.sh postgres -c hot_standby=on`.
 
 ## Invariants
 
+- `[Dockerfile.pg19]` Default image remains strictly Core-only (`postgres:19` + `plpgsql_check`); optional third-party extensions live exclusively in `Dockerfile.pg19-seams`.
+- `[Dockerfile.pg19-seams:sha256sum]` Every downloaded third-party extension tarball (`pgaudit`, `pgvector`, `pg_partman`) must match its pinned SHA-256 digest before extraction and compilation (`set -eux`).
 - `[docker-compose.yml:services.pg19-primary.healthcheck]` `pg19-primary` is healthy only when `pg_isready -U postgres -d postgres` succeeds (`interval: 2s`, `timeout: 3s`, `retries: 30`).
 - `[docker-compose.yml:services.pg19-standby.depends_on]` `pg19-standby` starts only after `pg19-primary` satisfies `condition: service_healthy`.
 - `[docker-compose.yml:services.pg19-standby.healthcheck]` `pg19-standby` is healthy only when `pg_isready -U postgres -d postgres` succeeds and `SELECT pg_is_in_recovery()` returns `'t'` (`interval: 2s`, `timeout: 3s`, `retries: 30`).
-- `[docker-compose.yml:services.pg19-primary.volumes]` `./init-primary.sh` is mounted read-only (`:ro`).
-- `[docker-compose.yml:services.pg19-standby.volumes]` `./start-standby.sh` is mounted read-only (`:ro`).
-- `[init-primary.sh:set]` Shell strict mode `set -euo pipefail` and `[init-primary.sh:psql]` `-v ON_ERROR_STOP=1` halt initialization on any shell or SQL failure.
-- `[start-standby.sh:set]` Shell strict mode `set -euo pipefail` is active throughout standby bootstrap.
+- `[docker-compose.seams.yml:services.pg19-seams.healthcheck]` `pg19-seams` is healthy only when `pg_isready -U postgres -d postgres` succeeds (`interval: 2s`, `timeout: 3s`, `retries: 30`).
+- `[docker-compose.yml / docker-compose.seams.yml:volumes]` Init and entrypoint scripts (`init-primary.sh`, `init-primary-seams.sh`, `start-standby.sh`) are mounted read-only (`:ro`).
+- `[init-primary.sh / init-primary-seams.sh / start-standby.sh:set]` Shell strict mode `set -euo pipefail` (and `-v ON_ERROR_STOP=1` on `psql` in `init-primary.sh`) halts initialization on any shell or SQL failure.
 - `[start-standby.sh:pg_isready]` Standby blocks in a 1-second polling loop until `pg_isready -h pg19-primary -p 5432 -U replicator` succeeds.
 - `[start-standby.sh:PG_VERSION]` Basebackup initialization executes only when `$PGDATA/PG_VERSION` is absent or empty (`[ ! -s "$PGDATA/PG_VERSION" ]`).
 - `[start-standby.sh:rm]` Guarded expansion `${PGDATA:?}` requires `PGDATA` to be set and non-empty before clearing directory contents.
@@ -37,9 +46,11 @@ Docker Compose harness and container build specification for a two-node PostgreS
 ## Side Effects
 
 - `[Dockerfile.pg19:RUN]` Runs `apt-get update` and installs `build-essential`, `ca-certificates`, `curl`, and `postgresql-server-dev-19`; downloads `plpgsql_check` v2.11.1 over HTTPS from `github.com`, extracts to `/tmp`, compiles and installs via `make USE_PGXS=1 install`, and removes `/tmp/plpgsql_check-2.11.1` and `/var/lib/apt/lists/*`.
+- `[Dockerfile.pg19-seams:RUN]` Runs `apt-get update` and installs `build-essential`, `ca-certificates`, `curl`, `libkrb5-dev`, `libssl-dev`, and `postgresql-server-dev-19`; downloads, SHA-256 verifies, compiles, and installs `pgaudit` 19.0, `pgvector` 1.0.0, and `pg_partman` 5.5.1 from `github.com`, then removes `/tmp/seams-build` and `/var/lib/apt/lists/*`.
 - `[init-primary.sh:CREATE ROLE replicator]` Creates the `replicator` role in the primary PostgreSQL cluster.
-- `[init-primary.sh:postgresql.conf]` Appends replication and commit-timestamp parameters to `$PGDATA/postgresql.conf`.
+- `[init-primary.sh:postgresql.conf]` Appends replication, commit-timestamp, and `pg_stat_statements` parameters to `$PGDATA/postgresql.conf`.
 - `[init-primary.sh:pg_hba.conf]` Appends IPv4 (`0.0.0.0/0`) and IPv6 (`::/0`) `scram-sha-256` replication entries for `replicator` to `$PGDATA/pg_hba.conf`.
+- `[init-primary-seams.sh:postgresql.conf]` Appends replication, `pg_stat_statements`, `pgaudit`, and `pg_partman_bgw` parameters to `$PGDATA/postgresql.conf`.
 - `[start-standby.sh:pg_isready]` Writes `"Waiting for pg19-primary..."` to stdout every second while the primary is not yet ready.
 - `[start-standby.sh:mkdir]` Creates `$PGDATA` and deletes all files under `$PGDATA/*` when `$PGDATA/PG_VERSION` is missing or empty.
 - `[start-standby.sh:pg_basebackup]` Streams a plain-format base backup (`-Fp -Xs -R -P`) from `pg19-primary:5432` as `replicator` into `$PGDATA` and writes standby replication configuration (`-R`).
@@ -48,4 +59,5 @@ Docker Compose harness and container build specification for a two-node PostgreS
 
 ## Verification
 
-- Run: `cargo test -p pgaaf-conformance`
+- Run: `docker compose -f infra/pg19-harness/docker-compose.yml config`
+- Run: `docker compose -f infra/pg19-harness/docker-compose.seams.yml config`
