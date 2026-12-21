@@ -46,22 +46,70 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
     sql
 }
 
-fn emit_rollback_shadow_swap_sql(
+fn emit_drop_prev_outgoing_fks_sql(sql: &mut String, schema: &str, prev_tbl: &str) {
+    writeln!(
+        sql,
+        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT conname FROM pg_catalog.pg_constraint\n        WHERE conrelid = '{schema}.{prev_tbl}'::regclass AND contype = 'f'\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{prev_tbl} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n"
+    )
+    .unwrap();
+}
+
+fn emit_readd_entity_outgoing_fks_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    entity: &EntityDef,
+) {
+    for (idx, fk) in entity.foreign_keys.iter().enumerate() {
+        let constraint = fk_constraint_name(entity_name, fk, idx);
+        let cols = fk.columns.join(", ");
+        let ref_cols = fk.references_columns.join(", ");
+        let on_delete = fk
+            .on_delete
+            .as_deref()
+            .map(|a| a.trim().to_ascii_uppercase())
+            .unwrap_or_else(|| "RESTRICT".to_string());
+        write!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
+            fk.references_entity
+        )
+        .unwrap();
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";\n").unwrap();
+    }
+    for (idx, fk) in entity.temporal_foreign_keys.iter().enumerate() {
+        let constraint = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
+        let cols = fk.columns.join(", ");
+        let ref_cols = fk.references_columns.join(", ");
+        write!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+            fk.range_column, fk.references_entity, fk.references_range_column
+        )
+        .unwrap();
+        if let Some(on_delete) = &fk.on_delete {
+            write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+        }
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";\n").unwrap();
+    }
+}
+
+fn emit_rollback_shadow_swap_reconcile_and_rename_sql(
     sql: &mut String,
     from_ir: &FormaIR,
     to_ir: &FormaIR,
     schema: &str,
     entity_name: &str,
-    shadow_scs: &[&SidecarDef],
     short_sha: &str,
 ) {
     let prev_tbl = bounded_pg_ident(&format!("{entity_name}__prev_{short_sha}"), "prv");
     let rb_tbl = bounded_pg_ident(&format!("{entity_name}__rb_{short_sha}"), "rbk");
-    writeln!(
-        sql,
-        "SET LOCAL lock_timeout = '2s';\nLOCK TABLE {schema}.{entity_name} IN ACCESS EXCLUSIVE MODE;"
-    )
-    .unwrap();
 
     // Reconcile any post-upgrade writes from live v2 table into __prev before swapping back
     if let Some(from_e) = from_ir.entities.get(entity_name) {
@@ -72,8 +120,6 @@ fn emit_rollback_shadow_swap_sql(
         )
         .unwrap();
     }
-
-    emit_drop_incoming_fks(sql, to_ir, schema, entity_name);
 
     if let Some(to_e) = to_ir.entities.get(entity_name) {
         for idx in &to_e.indexes {
@@ -122,12 +168,6 @@ fn emit_rollback_shadow_swap_sql(
             .unwrap();
         }
     }
-
-    emit_rebind_incoming_fks(sql, from_ir, schema, entity_name);
-    for sc in shadow_scs {
-        let sidecar_tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
-        writeln!(sql, "DROP TABLE IF EXISTS {sidecar_tbl};").unwrap();
-    }
     writeln!(sql).unwrap();
 }
 
@@ -147,6 +187,14 @@ fn emit_rollback_added_entities_and_domains_sql(
         if let Some(e) = to_ir.entities.get(*entity_name) {
             for ext in &e.extensions {
                 writeln!(sql, "DROP TABLE IF EXISTS {schema}.{};", ext.table_name).unwrap();
+            }
+            for sc in e.sidecars.iter().filter(|s| s.live_in_base) {
+                writeln!(
+                    sql,
+                    "DROP TABLE IF EXISTS migration_staging.{entity_name}__{};",
+                    sc.attribute
+                )
+                .unwrap();
             }
             for (idx, fk) in e.foreign_keys.iter().enumerate() {
                 let c = fk_constraint_name(entity_name, fk, idx);
@@ -188,6 +236,92 @@ fn emit_rollback_added_entities_and_domains_sql(
     for name in to_ir.domains.keys() {
         if !from_ir.domains.contains_key(name) {
             writeln!(sql, "DROP DOMAIN IF EXISTS {schema}.{name};").unwrap();
+        }
+    }
+}
+
+fn emit_restore_removed_entity_constraints_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    from_e: &EntityDef,
+    to_e: &EntityDef,
+) {
+    for ck in &from_e.check_constraints {
+        if !to_e.check_constraints.contains(ck) {
+            let cname = bounded_pg_ident(&format!("{entity_name}_{}", ck.name), "ck");
+            writeln!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name} ADD CONSTRAINT {cname} CHECK ({});",
+                ck.expr
+            )
+            .unwrap();
+        }
+    }
+    for uq in &from_e.unique_constraints {
+        if !to_e.unique_constraints.contains(uq) {
+            let uq_name = uq_constraint_name(entity_name, uq);
+            let cols = uq.columns.join(", ");
+            writeln!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name} ADD CONSTRAINT {uq_name} UNIQUE (tenant_id, app_instance_id, {cols});"
+            )
+            .unwrap();
+        }
+    }
+    for (idx, fk) in from_e.foreign_keys.iter().enumerate() {
+        if !to_e.foreign_keys.contains(fk) {
+            let fk_name = fk_constraint_name(entity_name, fk, idx);
+            let cols = fk.columns.join(", ");
+            let ref_cols = fk.references_columns.join(", ");
+            let on_delete = fk
+                .on_delete
+                .as_deref()
+                .map(|a| a.trim().to_ascii_uppercase())
+                .unwrap_or_else(|| "RESTRICT".to_string());
+            write!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {fk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
+                fk.references_entity
+            )
+            .unwrap();
+            if let Some(on_update) = &fk.on_update {
+                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+            }
+            writeln!(sql, ";").unwrap();
+        }
+    }
+    for (idx, fk) in from_e.temporal_foreign_keys.iter().enumerate() {
+        if !to_e.temporal_foreign_keys.contains(fk) {
+            let tfk_name = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
+            let cols = fk.columns.join(", ");
+            let ref_cols = fk.references_columns.join(", ");
+            write!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {tfk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+                fk.range_column, fk.references_entity, fk.references_range_column
+            )
+            .unwrap();
+            if let Some(on_delete) = &fk.on_delete {
+                write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+            }
+            if let Some(on_update) = &fk.on_update {
+                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+            }
+            writeln!(sql, ";").unwrap();
+        }
+    }
+    let new_idx_names: BTreeSet<&str> = to_e.indexes.iter().map(|i| i.name.as_str()).collect();
+    for idx in &from_e.indexes {
+        if !new_idx_names.contains(idx.name.as_str()) {
+            let idx_name = bounded_pg_ident(&idx.name, "idx");
+            let method = idx.method.trim().to_ascii_lowercase();
+            let exprs = idx.expressions.join(", ");
+            writeln!(
+                sql,
+                "CREATE INDEX IF NOT EXISTS {idx_name} ON {schema}.{entity_name} USING {method} ({exprs});"
+            )
+            .unwrap();
         }
     }
 }
@@ -255,6 +389,7 @@ fn emit_rollback_existing_entity_sql(
         writeln!(sql, "DROP TABLE IF EXISTS {schema}.{};", new_l.table_name).unwrap();
     }
     if !swapped {
+        emit_restore_removed_entity_constraints_sql(sql, schema, entity_name, from_e, to_e);
         let old_idxs: BTreeMap<&str, &IndexDef> =
             from_e.indexes.iter().map(|i| (i.name.as_str(), i)).collect();
         for idx in &to_e.indexes {
@@ -303,16 +438,40 @@ pub(crate) fn emit_rollback_cutover_and_tables_sql(
             .unwrap();
         }
     }
-    for (entity_name, (_, shadow_scs)) in group_shadow_swap_sidecars(new_sidecars) {
-        emit_rollback_shadow_swap_sql(
-            &mut sql,
-            from_ir,
-            to_ir,
-            schema,
-            entity_name,
-            &shadow_scs,
-            short_sha,
-        );
+    let swapped_map = group_shadow_swap_sidecars(new_sidecars);
+    if !swapped_map.is_empty() {
+        writeln!(sql, "SET LOCAL lock_timeout = '2s';").unwrap();
+        // Phase A: lock all shadow-swapped tables, drop incoming FKs on canonical tables,
+        // and drop outgoing FKs on retained __prev tables so multi-entity TRUNCATE cannot block on FKs.
+        for entity_name in swapped_map.keys() {
+            let prev_tbl = bounded_pg_ident(&format!("{entity_name}__prev_{short_sha}"), "prv");
+            writeln!(sql, "LOCK TABLE {schema}.{entity_name} IN ACCESS EXCLUSIVE MODE;").unwrap();
+            emit_drop_incoming_fks(&mut sql, to_ir, schema, entity_name);
+            emit_drop_prev_outgoing_fks_sql(&mut sql, schema, &prev_tbl);
+        }
+        // Phase B: reconcile live post-upgrade rows into __prev and atomically swap back.
+        for entity_name in swapped_map.keys() {
+            emit_rollback_shadow_swap_reconcile_and_rename_sql(
+                &mut sql,
+                from_ir,
+                to_ir,
+                schema,
+                entity_name,
+                short_sha,
+            );
+        }
+        // Phase C: restore outgoing FKs, rebind incoming FKs, and drop staging sidecars.
+        for (entity_name, (_, shadow_scs)) in &swapped_map {
+            if let Some(from_e) = from_ir.entities.get(*entity_name) {
+                emit_readd_entity_outgoing_fks_sql(&mut sql, schema, entity_name, from_e);
+            }
+            emit_rebind_incoming_fks(&mut sql, from_ir, schema, entity_name);
+            for sc in shadow_scs {
+                let sidecar_tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
+                writeln!(sql, "DROP TABLE IF EXISTS {sidecar_tbl};").unwrap();
+            }
+            writeln!(sql).unwrap();
+        }
     }
 
     for (entity_name, to_e) in &to_ir.entities {

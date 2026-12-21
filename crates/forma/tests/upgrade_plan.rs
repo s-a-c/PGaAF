@@ -1,7 +1,7 @@
 use pgaaf_forma::compat::{CompatibilityVerdict, RollbackCompatibility};
 use pgaaf_forma::ir::{
-    ColumnDef, EntityDef, ForeignKeyDef, FormaIR, IndexDef, LedgerDef, ParamDef,
-    PartitionWindowDef, SidecarConvergence, SidecarDef,
+    CheckConstraintDef, ColumnDef, EntityDef, ForeignKeyDef, FormaIR, IndexDef, LedgerDef,
+    ParamDef, PartitionWindowDef, SidecarConvergence, SidecarDef, UniqueConstraintDef,
 };
 use pgaaf_forma::upgrade::plan_upgrade;
 use std::path::Path;
@@ -418,4 +418,193 @@ fn doc_0508_forma_toml_example_parses_and_validates() {
     let _ = std::fs::remove_dir_all(&tmp);
     assert!(ir.enums.contains_key("work_item_status"));
     assert!(ir.entities.contains_key("work_item"));
+}
+
+#[test]
+fn removed_entity_constraints_and_inline_check_isolation_roundtrip() {
+    let mut from = load_atelier_ir();
+    let proj = from.entities.get_mut("model_project").unwrap();
+    proj.columns
+        .iter_mut()
+        .find(|c| c.name == "title")
+        .unwrap()
+        .check = Some("pg_catalog.char_length(title) <= 200".to_string());
+    proj.check_constraints.push(CheckConstraintDef {
+        name: "title_non_empty".to_string(),
+        expr: "pg_catalog.char_length(pg_catalog.btrim(title)) > 0".to_string(),
+    });
+    proj.check_constraints.push(CheckConstraintDef {
+        name: "legacy_title_guard".to_string(),
+        expr: "title <> 'forbidden'".to_string(),
+    });
+    proj.unique_constraints.push(UniqueConstraintDef {
+        name: Some("uq_model_project_title".to_string()),
+        columns: vec!["title".to_string()],
+    });
+    proj.indexes.push(IndexDef {
+        name: "idx_model_project_legacy".to_string(),
+        method: "btree".to_string(),
+        expressions: vec!["title".to_string()],
+    });
+
+    let mut to = from.clone();
+    let to_proj = to.entities.get_mut("model_project").unwrap();
+    // Remove inline column check while retaining entity-level `title_non_empty` check
+    to_proj
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "title")
+        .unwrap()
+        .check = None;
+    // Remove entity-level check, unique constraint, and index
+    to_proj
+        .check_constraints
+        .retain(|c| c.name != "legacy_title_guard");
+    to_proj
+        .unique_constraints
+        .retain(|u| u.name.as_deref() != Some("uq_model_project_title"));
+    to_proj
+        .indexes
+        .retain(|i| i.name != "idx_model_project_legacy");
+
+    let plan = plan_upgrade(&from, &to).expect("plan constraint removals");
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(
+        expand.contains("AND c.conname NOT IN ('model_project_title_non_empty')"),
+        "inline check drop must preserve retained entity-level check:\n{expand}"
+    );
+    assert!(expand.contains("ALTER TABLE atelier.model_project DROP CONSTRAINT IF EXISTS model_project_legacy_title_guard;"));
+    assert!(expand.contains("ALTER TABLE atelier.model_project DROP CONSTRAINT IF EXISTS uq_model_project_title;"));
+    assert!(expand.contains("DROP INDEX IF EXISTS atelier.idx_model_project_legacy;"));
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(rb_tables.contains("ALTER TABLE atelier.model_project ADD CONSTRAINT model_project_legacy_title_guard CHECK (title <> 'forbidden');"));
+    assert!(rb_tables.contains("ALTER TABLE atelier.model_project ADD CONSTRAINT uq_model_project_title UNIQUE (tenant_id, app_instance_id, title);"));
+    assert!(rb_tables.contains("CREATE INDEX IF NOT EXISTS idx_model_project_legacy ON atelier.model_project USING btree (title);"));
+}
+
+#[test]
+fn multi_entity_shadow_swap_rollback_and_deferred_sidecar_index_and_live_sidecar_drop() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+
+    // ShadowSwap BOTH model_project (parent) and model_revision (child)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .indexes
+        .push(IndexDef {
+            name: "idx_model_project_owner_team".to_string(),
+            method: "btree".to_string(),
+            expressions: vec!["owner_team".to_string()],
+        });
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "build_host".to_string(),
+            pg_type: "text".to_string(),
+            default: "'ci'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+
+    // Add a new entity with a live_in_base = true sidecar
+    to.entities.insert(
+        "release_note".to_string(),
+        EntityDef {
+            aggregate_head: false,
+            read_only_projection: false,
+            temporal_key: None,
+            temporal_foreign_keys: vec![],
+            foreign_keys: vec![],
+            unique_constraints: vec![],
+            check_constraints: vec![],
+            indexes: vec![],
+            ledger: None,
+            columns: vec![ColumnDef {
+                name: "summary".to_string(),
+                pg_type: Some("text".to_string()),
+                domain: None,
+                enum_ref: None,
+                default: Some("''".to_string()),
+                check: None,
+                generated_virtual: None,
+                nullable: false,
+            }],
+            sidecars: vec![SidecarDef {
+                attribute: "author_tag".to_string(),
+                pg_type: "text".to_string(),
+                default: "'bot'".to_string(),
+                check: None,
+                convergence: SidecarConvergence::VerticalExtension,
+                live_in_base: true,
+            }],
+            extensions: vec![],
+        },
+    );
+
+    let plan = plan_upgrade(&from, &to).expect("plan multi-entity shadowswap");
+
+    // P2 #6: Index on new ShadowSwap sidecar attribute must NOT appear in Unit 01, only in Unit 03
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(
+        !expand.contains("idx_model_project_owner_team"),
+        "Unit 01 must defer indexes on shadow-swapped entities:\n{expand}"
+    );
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(
+        cutover.contains("CREATE INDEX idx_model_project_owner_team ON atelier.model_project USING btree (owner_team);"),
+        "Unit 03 post-rename must create index on new sidecar column:\n{cutover}"
+    );
+
+    // P2 #3: Multi-entity rollback must drop outgoing FKs on both __prev tables BEFORE either TRUNCATE,
+    // and re-add outgoing FKs AFTER both renames complete.
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    let drop_rev_prev_fk = rb_tables
+        .find("WHERE conrelid = 'atelier.model_revision__prev_")
+        .expect("drop outgoing FKs on model_revision__prev");
+    let first_truncate = rb_tables
+        .find("TRUNCATE TABLE atelier.")
+        .expect("first TRUNCATE");
+    assert!(
+        drop_rev_prev_fk < first_truncate,
+        "outgoing FKs on __prev tables must be dropped before any TRUNCATE"
+    );
+    let last_rename = rb_tables
+        .rfind("RENAME TO model_revision;")
+        .expect("rename model_revision__prev back");
+    let readd_rev_fk = rb_tables
+        .rfind("REFERENCES atelier.model_project")
+        .expect("re-add FK referencing restored model_project");
+    assert!(
+        last_rename < readd_rev_fk,
+        "FK re-creation must happen after all shadow-swapped entities are restored"
+    );
+
+    // P2 #4: Added entity's live_in_base sidecar must be dropped before its base table
+    let drop_live_sc = rb_tables
+        .find("DROP TABLE IF EXISTS migration_staging.release_note__author_tag;")
+        .expect("drop live sidecar of added entity");
+    let drop_added_entity = rb_tables
+        .find("DROP TABLE IF EXISTS atelier.release_note;")
+        .expect("drop added entity");
+    assert!(
+        drop_live_sc < drop_added_entity,
+        "live sidecar staging table must be dropped before added entity base table"
+    );
 }

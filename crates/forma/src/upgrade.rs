@@ -221,6 +221,46 @@ fn emit_expand_domains_sql(sql: &mut String, from_ir: &FormaIR, to_ir: &FormaIR,
     }
 }
 
+fn emit_drop_removed_entity_constraints_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    from_e: &EntityDef,
+    to_e: &EntityDef,
+) {
+    for ck in &from_e.check_constraints {
+        if !to_e.check_constraints.contains(ck) {
+            let cname = bounded_pg_ident(&format!("{entity_name}_{}", ck.name), "ck");
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {cname};\n").unwrap();
+        }
+    }
+    for uq in &from_e.unique_constraints {
+        if !to_e.unique_constraints.contains(uq) {
+            let uq_name = uq_constraint_name(entity_name, uq);
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {uq_name};\n").unwrap();
+        }
+    }
+    for (idx, fk) in from_e.foreign_keys.iter().enumerate() {
+        if !to_e.foreign_keys.contains(fk) {
+            let fk_name = fk_constraint_name(entity_name, fk, idx);
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {fk_name};\n").unwrap();
+        }
+    }
+    for (idx, fk) in from_e.temporal_foreign_keys.iter().enumerate() {
+        if !to_e.temporal_foreign_keys.contains(fk) {
+            let tfk_name = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {tfk_name};\n").unwrap();
+        }
+    }
+    let new_idx_names: BTreeSet<&str> = to_e.indexes.iter().map(|i| i.name.as_str()).collect();
+    for idx in &from_e.indexes {
+        if !new_idx_names.contains(idx.name.as_str()) {
+            let idx_name = bounded_pg_ident(&idx.name, "idx");
+            writeln!(sql, "DROP INDEX IF EXISTS {schema}.{idx_name};\n").unwrap();
+        }
+    }
+}
+
 fn emit_expand_existing_entity_sql(
     sql: &mut String,
     schema: &str,
@@ -235,13 +275,24 @@ fn emit_expand_existing_entity_sql(
         .iter()
         .map(|c| (c.name.as_str(), c))
         .collect();
+    let retained_ck_filter = if to_e.check_constraints.is_empty() {
+        String::new()
+    } else {
+        let names = to_e
+            .check_constraints
+            .iter()
+            .map(|ck| format!("'{}'", bounded_pg_ident(&format!("{entity_name}_{}", ck.name), "ck")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("\n          AND c.conname NOT IN ({names})")
+    };
     for col in &to_e.columns {
         if let Some(old_col) = old_cols.get(col.name.as_str()) {
             if !is_shadow_swapped {
                 if old_col.check.is_some() && col.check.is_none() {
                     writeln!(
                         sql,
-                        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        JOIN pg_catalog.pg_attribute a\n          ON a.attrelid = c.conrelid\n         AND a.attname = '{}'\n         AND NOT a.attisdropped\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'c'\n          AND c.conkey = ARRAY[a.attnum]\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
+                        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        JOIN pg_catalog.pg_attribute a\n          ON a.attrelid = c.conrelid\n         AND a.attname = '{}'\n         AND NOT a.attisdropped\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'c'\n          AND c.conkey = ARRAY[a.attnum]{retained_ck_filter}\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
                         col.name
                     )
                     .unwrap();
@@ -329,27 +380,30 @@ fn emit_expand_existing_entity_sql(
         _ => {}
     }
 
-    let old_idxs: BTreeMap<&str, _> = from_e
-        .indexes
-        .iter()
-        .map(|i| (i.name.as_str(), i))
-        .collect();
-    for idx in &to_e.indexes {
-        let idx_name = bounded_pg_ident(&idx.name, "idx");
-        let method = idx.method.trim().to_ascii_lowercase();
-        let exprs = idx.expressions.join(", ");
-        match old_idxs.get(idx.name.as_str()) {
-            None => writeln!(
-                sql,
-                "CREATE INDEX IF NOT EXISTS {idx_name} ON {schema}.{entity_name} USING {method} ({exprs});\n"
-            )
-            .unwrap(),
-            Some(old_i) if *old_i != idx => writeln!(
-                sql,
-                "DROP INDEX IF EXISTS {schema}.{idx_name};\nCREATE INDEX {idx_name} ON {schema}.{entity_name} USING {method} ({exprs});\n"
-            )
-            .unwrap(),
-            _ => {}
+    if !is_shadow_swapped {
+        emit_drop_removed_entity_constraints_sql(sql, schema, entity_name, from_e, to_e);
+        let old_idxs: BTreeMap<&str, _> = from_e
+            .indexes
+            .iter()
+            .map(|i| (i.name.as_str(), i))
+            .collect();
+        for idx in &to_e.indexes {
+            let idx_name = bounded_pg_ident(&idx.name, "idx");
+            let method = idx.method.trim().to_ascii_lowercase();
+            let exprs = idx.expressions.join(", ");
+            match old_idxs.get(idx.name.as_str()) {
+                None => writeln!(
+                    sql,
+                    "CREATE INDEX IF NOT EXISTS {idx_name} ON {schema}.{entity_name} USING {method} ({exprs});\n"
+                )
+                .unwrap(),
+                Some(old_i) if *old_i != idx => writeln!(
+                    sql,
+                    "DROP INDEX IF EXISTS {schema}.{idx_name};\nCREATE INDEX {idx_name} ON {schema}.{entity_name} USING {method} ({exprs});\n"
+                )
+                .unwrap(),
+                _ => {}
+            }
         }
     }
 }

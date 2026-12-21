@@ -3,6 +3,9 @@ use crate::ir::{
     ParamDef, QueryDef, SidecarDef,
 };
 use serde::{Deserialize, Serialize};
+use sqlparser::ast::{Expr, SelectItem, SetExpr, Statement};
+use sqlparser::dialect::PostgreSqlDialect;
+use sqlparser::parser::Parser;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const COMPAT_REPORT_SCHEMA_VERSION: &str = "1.0";
@@ -946,6 +949,48 @@ fn diff_entity_constraints_and_indexes(
     }
 }
 
+fn extract_cast_type(expr: &Expr) -> Option<String> {
+    match expr {
+        Expr::Cast { data_type, .. } => Some(data_type.to_string().to_ascii_lowercase()),
+        Expr::Nested(inner) => extract_cast_type(inner),
+        _ => None,
+    }
+}
+
+fn extract_view_output_columns(sql_body: &str) -> Option<Vec<(String, Option<String>)>> {
+    let stmts = Parser::parse_sql(&PostgreSqlDialect {}, sql_body).ok()?;
+    if stmts.len() != 1 {
+        return None;
+    }
+    let Statement::Query(query) = &stmts[0] else {
+        return None;
+    };
+    let mut set_expr = query.body.as_ref();
+    while let SetExpr::SetOperation { left, .. } = set_expr {
+        set_expr = left.as_ref();
+    }
+    let SetExpr::Select(sel) = set_expr else {
+        return None;
+    };
+    let mut cols = Vec::with_capacity(sel.projection.len());
+    for item in &sel.projection {
+        match item {
+            SelectItem::ExprWithAlias { expr, alias } => {
+                cols.push((alias.value.to_ascii_lowercase(), extract_cast_type(expr)));
+            }
+            SelectItem::UnnamedExpr(Expr::Identifier(id)) => {
+                cols.push((id.value.to_ascii_lowercase(), None));
+            }
+            SelectItem::UnnamedExpr(Expr::CompoundIdentifier(ids)) => {
+                let last = ids.last()?;
+                cols.push((last.value.to_ascii_lowercase(), None));
+            }
+            _ => return None,
+        }
+    }
+    Some(cols)
+}
+
 fn diff_views(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange>) {
     for name in to.views.keys() {
         if !from.views.contains_key(name) {
@@ -972,14 +1017,37 @@ fn diff_views(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange>) 
             continue;
         };
         if old_v.sql_body.trim() != new_v.sql_body.trim() {
-            out.push(CompatibilityChange {
-                code: "view_body_changed".to_string(),
-                category: ChangeCategory::View,
-                target: name.clone(),
-                severity: ChangeSeverity::NonBreaking,
-                rollback: RollbackCompatibility::Safe,
-                detail: format!("updated SQL definition of view `{name}`"),
-            });
+            let compatible_shape = match (
+                extract_view_output_columns(&old_v.sql_body),
+                extract_view_output_columns(&new_v.sql_body),
+            ) {
+                (Some(old_cols), Some(new_cols)) => {
+                    new_cols.len() >= old_cols.len()
+                        && old_cols.iter().zip(new_cols.iter()).all(|(o, n)| o == n)
+                }
+                _ => false,
+            };
+            if compatible_shape {
+                out.push(CompatibilityChange {
+                    code: "view_body_changed".to_string(),
+                    category: ChangeCategory::View,
+                    target: name.clone(),
+                    severity: ChangeSeverity::NonBreaking,
+                    rollback: RollbackCompatibility::Safe,
+                    detail: format!("updated SQL definition of view `{name}`"),
+                });
+            } else {
+                out.push(CompatibilityChange {
+                    code: "view_output_columns_changed".to_string(),
+                    category: ChangeCategory::View,
+                    target: name.clone(),
+                    severity: ChangeSeverity::Breaking,
+                    rollback: RollbackCompatibility::DataLossOrBreaking,
+                    detail: format!(
+                        "view `{name}` changed, removed, or could not prove preserved output column contract (incompatible with CREATE OR REPLACE VIEW)"
+                    ),
+                });
+            }
         }
     }
 }

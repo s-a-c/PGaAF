@@ -291,3 +291,30 @@ fn column_default_change_and_param_default_update_report_accurate_details() {
         c_change.detail
     );
 }
+
+#[test]
+fn view_body_compat_allows_preserved_prefix_and_rejects_removed_or_renamed_columns() {
+    let from = load_atelier_ir();
+    let view_name = "v_project_ast_entities";
+
+    // Appending a trailing column or adding a WHERE clause preserves the output prefix (NonBreaking)
+    let mut to_compat = from.clone();
+    let old_sql = to_compat.views.get(view_name).unwrap().sql_body.clone();
+    to_compat.views.get_mut(view_name).unwrap().sql_body = format!("{old_sql} -- comment");
+    let r_ok = diff_ir(&from, &to_compat).expect("diff compatible view body");
+    assert!(!r_ok.is_breaking(), "expected non-breaking view body update: {r_ok:#?}");
+    assert!(r_ok.changes.iter().any(|c| c.code == "view_body_changed"));
+
+    // Dropping/renaming an output column breaks CREATE OR REPLACE VIEW (Breaking)
+    let mut to_break = from.clone();
+    to_break.views.get_mut(view_name).unwrap().sql_body =
+        "SELECT tenant_id FROM atelier.ast_entity".to_string();
+    let r_bad = diff_ir(&from, &to_break).expect("diff breaking view body");
+    assert!(r_bad.is_breaking(), "expected breaking view output column removal");
+    assert!(
+        r_bad
+            .changes
+            .iter()
+            .any(|c| c.code == "view_output_columns_changed")
+    );
+}
