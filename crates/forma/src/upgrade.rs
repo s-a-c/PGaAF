@@ -321,9 +321,14 @@ fn emit_expand_existing_entity_sql(
         }
         let ty = col.resolved_pg_type().expect("validated column type");
         if let Some(expr) = &col.generated_virtual {
+            let chk = col
+                .check
+                .as_ref()
+                .map(|c| format!(" CHECK ({c})"))
+                .unwrap_or_default();
             writeln!(
                 sql,
-                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL;\n",
+                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL{chk};\n",
                 col.name
             )
             .unwrap();
@@ -434,6 +439,32 @@ fn emit_expand_types_tables_sql(
             }
             for sc in to_e.sidecars.iter().filter(|s| s.live_in_base) {
                 emit_live_sidecar_table(&mut sql, schema, entity_name, sc);
+            }
+            for sc in &to_e.sidecars {
+                match sc.convergence {
+                    SidecarConvergence::ShadowSwap
+                        if to_e.columns.iter().all(|c| c.name != sc.attribute) =>
+                    {
+                        let chk = sc
+                            .check
+                            .as_ref()
+                            .map(|c| format!(" CHECK ({c})"))
+                            .unwrap_or_default();
+                        writeln!(
+                            sql,
+                            "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {} NOT NULL DEFAULT {}{chk};\n",
+                            sc.attribute, sc.pg_type, sc.default
+                        )
+                        .unwrap();
+                    }
+                    SidecarConvergence::VerticalExtension => {
+                        if !sc.live_in_base {
+                            emit_live_sidecar_table(&mut sql, schema, entity_name, sc);
+                        }
+                        emit_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+                    }
+                    _ => {}
+                }
             }
             if let Some(ledger) = &to_e.ledger {
                 emit_ledger_table(&mut sql, schema, entity_name, ledger);
@@ -653,8 +684,13 @@ fn emit_shadow_swap_entity_sql(
         }
         let ty = c.resolved_pg_type().expect("validated column type");
         if let Some(expr) = &c.generated_virtual {
+            let chk = c
+                .check
+                .as_ref()
+                .map(|k| format!(" CHECK ({k})"))
+                .unwrap_or_default();
             col_defs.push(format!(
-                "    {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL",
+                "    {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL{chk}",
                 c.name
             ));
         } else {
@@ -858,6 +894,38 @@ fn emit_shadow_swap_post_rename_sql(
     emit_rebind_incoming_fks(sql, to_ir, schema, entity_name);
 }
 
+pub(crate) fn emit_vertical_extension_view_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    sc: &SidecarDef,
+) {
+    let sidecar_tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
+    writeln!(
+        sql,
+        "CREATE OR REPLACE VIEW {schema}.v_{entity_name}_{attr}\nWITH (security_invoker = true) AS\nSELECT b.*, COALESCE(s.{attr}, {def}) AS {attr}\nFROM {schema}.{entity_name} b\nLEFT JOIN {sidecar_tbl} s\n    ON s.tenant_id = b.tenant_id\n   AND s.app_instance_id = b.app_instance_id\n   AND s.id = b.id;\n\nGRANT SELECT ON TABLE {schema}.v_{entity_name}_{attr} TO pgaaf_gateway_role, pgaaf_direct_operator;\n",
+        attr = sc.attribute,
+        def = sc.default
+    )
+    .unwrap();
+}
+
+pub(crate) fn emit_rebind_vertical_extension_view_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    sc: &SidecarDef,
+) {
+    let sidecar_tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
+    let def_escaped = escape_sql_literal(&sc.default);
+    writeln!(
+        sql,
+        "DO $$\nBEGIN\n    IF pg_catalog.to_regclass('{sidecar_tbl}') IS NOT NULL THEN\n        DROP VIEW IF EXISTS {schema}.v_{entity_name}_{attr};\n        EXECUTE 'CREATE VIEW {schema}.v_{entity_name}_{attr} WITH (security_invoker = true) AS SELECT b.*, COALESCE(s.{attr}, {def_escaped}) AS {attr} FROM {schema}.{entity_name} b LEFT JOIN {sidecar_tbl} s ON s.tenant_id = b.tenant_id AND s.app_instance_id = b.app_instance_id AND s.id = b.id';\n        GRANT SELECT ON TABLE {schema}.v_{entity_name}_{attr} TO pgaaf_gateway_role, pgaaf_direct_operator;\n    END IF;\nEND;\n$$;\n",
+        attr = sc.attribute
+    )
+    .unwrap();
+}
+
 fn emit_converge_cutover_sql(
     to_ir: &FormaIR,
     new_sidecars: &[(&str, &EntityDef, &SidecarDef)],
@@ -871,29 +939,41 @@ fn emit_converge_cutover_sql(
     )
     .unwrap();
 
-    for (entity_name, _, sc) in new_sidecars {
-        if sc.convergence == SidecarConvergence::VerticalExtension {
-            let sidecar_tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
-            writeln!(
-                sql,
-                "CREATE OR REPLACE VIEW {schema}.v_{entity_name}_{attr}\nWITH (security_invoker = true) AS\nSELECT b.*, COALESCE(s.{attr}, {def}) AS {attr}\nFROM {schema}.{entity_name} b\nLEFT JOIN {sidecar_tbl} s\n    ON s.tenant_id = b.tenant_id\n   AND s.app_instance_id = b.app_instance_id\n   AND s.id = b.id;\n\nGRANT SELECT ON TABLE {schema}.v_{entity_name}_{attr} TO pgaaf_gateway_role, pgaaf_direct_operator;\n",
-                attr = sc.attribute,
-                def = sc.default
-            )
-            .unwrap();
-        }
-    }
-
-    for (entity_name, (entity, shadow_scs)) in group_shadow_swap_sidecars(new_sidecars) {
+    // 1. Run ShadowSwap cutovers first so canonical table OIDs are final before creating/rebinding views
+    let grouped_shadow = group_shadow_swap_sidecars(new_sidecars);
+    for (entity_name, (entity, shadow_scs)) in &grouped_shadow {
         emit_shadow_swap_entity_sql(
             &mut sql,
             to_ir,
             schema,
             entity_name,
             entity,
-            &shadow_scs,
+            shadow_scs,
             short_sha,
         );
+    }
+
+    // 2. Create newly added VerticalExtension views against final canonical tables
+    let mut emitted_ve: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for (entity_name, _, sc) in new_sidecars {
+        if sc.convergence == SidecarConvergence::VerticalExtension {
+            emit_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+            emitted_ve.insert((*entity_name, sc.attribute.as_str()));
+        }
+    }
+
+    // 3. Rebind any pre-existing VerticalExtension views on shadow-swapped entities
+    for entity_name in grouped_shadow.keys() {
+        let Some(entity) = to_ir.entities.get(*entity_name) else {
+            continue;
+        };
+        for sc in &entity.sidecars {
+            if sc.convergence == SidecarConvergence::VerticalExtension
+                && !emitted_ve.contains(&(*entity_name, sc.attribute.as_str()))
+            {
+                emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+            }
+        }
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();

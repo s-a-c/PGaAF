@@ -689,3 +689,199 @@ fn rollback_handles_view_summary_only_edit_command_default_removal_expanded_shad
         "rollback must drop expanded v2 column from restored __prev shadow table:\n{rb_tables}"
     );
 }
+
+#[test]
+fn vertical_extension_rebinds_after_shadow_swap_and_contraction_added_sidecars_and_virtual_checks_hold() {
+    // 1. Pre-existing + new VerticalExtension views must bind AFTER ShadowSwap cutover in forward Unit 03
+    //    and rebind BEFORE dropping __rb in Rollback Unit 03.
+    let mut from = load_atelier_ir();
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "legacy_tag".to_string(),
+            pg_type: "text".to_string(),
+            default: "'v1'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "title_len".to_string(),
+            pg_type: Some("integer".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: None,
+            check: Some("title_len <= 200".to_string()),
+            generated_virtual: Some("pg_catalog.char_length(title)".to_string()),
+            nullable: false,
+        });
+
+    let mut to = from.clone();
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "billing_tag".to_string(),
+            pg_type: "text".to_string(),
+            default: "'std'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "sha_len".to_string(),
+            pg_type: Some("integer".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: None,
+            check: Some("sha_len > 0".to_string()),
+            generated_virtual: Some("pg_catalog.octet_length(ir_sha256)".to_string()),
+            nullable: false,
+        });
+    to.entities.insert(
+        "release_audit".to_string(),
+        EntityDef {
+            aggregate_head: false,
+            read_only_projection: false,
+            temporal_key: None,
+            temporal_foreign_keys: vec![],
+            foreign_keys: vec![],
+            unique_constraints: vec![],
+            check_constraints: vec![],
+            indexes: vec![],
+            ledger: None,
+            columns: vec![ColumnDef {
+                name: "note".to_string(),
+                pg_type: Some("text".to_string()),
+                domain: None,
+                enum_ref: None,
+                default: Some("''".to_string()),
+                check: None,
+                generated_virtual: None,
+                nullable: false,
+            }],
+            sidecars: vec![
+                SidecarDef {
+                    attribute: "actor_team".to_string(),
+                    pg_type: "text".to_string(),
+                    default: "'ops'".to_string(),
+                    check: None,
+                    convergence: SidecarConvergence::ShadowSwap,
+                    live_in_base: false,
+                },
+                SidecarDef {
+                    attribute: "severity_tag".to_string(),
+                    pg_type: "text".to_string(),
+                    default: "'info'".to_string(),
+                    check: None,
+                    convergence: SidecarConvergence::VerticalExtension,
+                    live_in_base: false,
+                },
+            ],
+            extensions: vec![],
+        },
+    );
+
+    let plan = plan_upgrade(&from, &to).expect("plan combined P1/P2 fixes");
+
+    // Unit 01: virtual generated column CHECK preserved + added entity sidecars materialized
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(expand.contains("GENERATED ALWAYS AS (pg_catalog.octet_length(ir_sha256)) VIRTUAL NOT NULL CHECK (sha_len > 0);"));
+    assert!(expand.contains("ALTER TABLE atelier.release_audit ADD COLUMN IF NOT EXISTS actor_team text NOT NULL DEFAULT 'ops';"));
+    assert!(expand.contains("CREATE TABLE migration_staging.release_audit__severity_tag"));
+    assert!(expand.contains("CREATE OR REPLACE VIEW atelier.v_release_audit_severity_tag"));
+
+    // Unit 03: ShadowSwap preserves virtual generated CHECK, and VerticalExtension views run AFTER rename
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(cutover.contains("GENERATED ALWAYS AS (pg_catalog.char_length(title)) VIRTUAL NOT NULL CHECK (title_len <= 200)"));
+    let rename_pos = cutover
+        .find("RENAME TO model_project;")
+        .expect("shadow swap rename");
+    let new_ve_pos = cutover
+        .find("CREATE OR REPLACE VIEW atelier.v_model_project_billing_tag")
+        .expect("new vertical extension view");
+    let rebind_ve_pos = cutover
+        .find("DROP VIEW IF EXISTS atelier.v_model_project_legacy_tag;")
+        .expect("rebind pre-existing vertical extension view");
+    assert!(rename_pos < new_ve_pos && rename_pos < rebind_ve_pos);
+
+    // Rollback Unit 02: added entity's VerticalExtension view + staging table dropped before entity
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    let drop_ve_view = rb_tables
+        .find("DROP VIEW IF EXISTS atelier.v_release_audit_severity_tag;")
+        .expect("drop added entity VE view");
+    let drop_added = rb_tables
+        .find("DROP TABLE IF EXISTS atelier.release_audit;")
+        .expect("drop added entity");
+    assert!(drop_ve_view < drop_added);
+
+    // Rollback Unit 03: pre-existing VerticalExtension view rebound BEFORE dropping __rb table
+    let rb_restore = &plan.tx2_rollback_units[2].sql;
+    let rb_rebind = rb_restore
+        .find("DROP VIEW IF EXISTS atelier.v_model_project_legacy_tag;")
+        .expect("rollback rebind pre-existing VE view");
+    let rb_drop_tbl = rb_restore
+        .find("DROP TABLE IF EXISTS atelier.model_project__rb_")
+        .expect("drop __rb table");
+    assert!(rb_rebind < rb_drop_tbl);
+
+    // 2. Contraction rollback must NOT drop a previously converged ShadowSwap sidecar column
+    let mut from_c = load_atelier_ir();
+    from_c
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    let mut to_c = load_atelier_ir();
+    to_c.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "owner_team".to_string(),
+            pg_type: Some("text".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("'platform'".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    let plan_c = plan_upgrade(&from_c, &to_c).expect("plan sidecar contraction");
+    let rb_c = &plan_c.tx2_rollback_units[1].sql;
+    assert!(
+        !rb_c.contains("DROP COLUMN IF EXISTS owner_team;"),
+        "contraction rollback must preserve pre-existing converged sidecar column:\n{rb_c}"
+    );
+}

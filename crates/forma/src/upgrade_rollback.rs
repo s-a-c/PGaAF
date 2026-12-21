@@ -5,8 +5,9 @@ use crate::codegen_sql::routines::{
 use crate::ir::{EntityDef, FormaIR, IndexDef, SidecarConvergence, SidecarDef};
 use crate::upgrade::{
     collect_entity_base_columns, emit_drop_incoming_fks, emit_prune_removed_contracts,
-    emit_rebind_incoming_fks, emit_upsert_contract_metadata_and_facets, fk_constraint_name,
-    group_shadow_swap_sidecars, uq_constraint_name,
+    emit_rebind_incoming_fks, emit_rebind_vertical_extension_view_sql,
+    emit_upsert_contract_metadata_and_facets, fk_constraint_name, group_shadow_swap_sidecars,
+    uq_constraint_name,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -213,13 +214,22 @@ fn emit_rollback_added_entities_and_domains_sql(
             for ext in &e.extensions {
                 writeln!(sql, "DROP TABLE IF EXISTS {schema}.{};", ext.table_name).unwrap();
             }
-            for sc in e.sidecars.iter().filter(|s| s.live_in_base) {
-                writeln!(
-                    sql,
-                    "DROP TABLE IF EXISTS migration_staging.{entity_name}__{};",
-                    sc.attribute
-                )
-                .unwrap();
+            for sc in &e.sidecars {
+                if sc.convergence == SidecarConvergence::VerticalExtension {
+                    writeln!(
+                        sql,
+                        "DROP VIEW IF EXISTS {schema}.v_{entity_name}_{};\nDROP TABLE IF EXISTS migration_staging.{entity_name}__{};",
+                        sc.attribute, sc.attribute
+                    )
+                    .unwrap();
+                } else if sc.live_in_base {
+                    writeln!(
+                        sql,
+                        "DROP TABLE IF EXISTS migration_staging.{entity_name}__{};",
+                        sc.attribute
+                    )
+                    .unwrap();
+                }
             }
             for (idx, fk) in e.foreign_keys.iter().enumerate() {
                 let c = fk_constraint_name(entity_name, fk, idx);
@@ -364,8 +374,18 @@ fn emit_rollback_existing_entity_sql(
         .iter()
         .map(|c| (c.name.as_str(), c))
         .collect();
+    let from_shadow_attrs: BTreeSet<&str> = from_e
+        .sidecars
+        .iter()
+        .filter(|s| s.convergence == SidecarConvergence::ShadowSwap)
+        .map(|s| s.attribute.as_str())
+        .collect();
     for col in &to_e.columns {
         let Some(from_col) = old_cols.get(col.name.as_str()) else {
+            // Preserve previously converged ShadowSwap sidecar columns contracted into `to_e.columns`.
+            if from_shadow_attrs.contains(col.name.as_str()) {
+                continue;
+            }
             // Drop v2-only columns on both non-swapped and restored shadow-swapped tables
             // (Unit 01 adds ordinary defaulted columns to the base table before it becomes __prev).
             writeln!(
@@ -598,6 +618,19 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
             "DELETE FROM runtime.contract_type_facets WHERE type_schema = '{schema}' AND type_name = '{enum_name}';"
         )
         .unwrap();
+    }
+
+    // Rebind any pre-existing VerticalExtension views back to restored v1 canonical tables
+    // before dropping __rb tables (prevents 2BP01 dependency errors).
+    for entity_name in shadow_swapped_entities {
+        let Some(from_e) = from_ir.entities.get(entity_name) else {
+            continue;
+        };
+        for sc in &from_e.sidecars {
+            if sc.convergence == SidecarConvergence::VerticalExtension {
+                emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+            }
+        }
     }
 
     // Now that all views and BEGIN ATOMIC queries point back to restored v1 tables, drop __rb tables cleanly
