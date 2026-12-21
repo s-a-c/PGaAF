@@ -1,10 +1,14 @@
 # crates
 
 ## Overview
-Rust Cargo workspace crates (edition 2024, 17 members, 16 headless `default-members` excluding `surfaces/desktop-slint` under Axiom A8). Per `docs/05-architecture/0515-alignment-and-reconciliation-decisions.md` (`q1=B`), this blueprint links only to deep-module contracts; shallow placeholder directories (`bin/`, `forma/`, `foundation/`, `surfaces/`) are excluded via `.egmignore`.
+Single Rust Cargo workspace (edition 2024, 19 members: 18 headless `default-members` plus `surfaces/desktop-slint` isolated under Axiom A8). Organizes pure axioms, the `Forma` compiler, shared surface contracts, the `Strata` PostgreSQL 19 driver layer, three pure domain decision crates, eight driver-free Leaf Surface Crates, three composition binaries, and the live PG 19 conformance harness.
 
 ## Subdirectories & Boundaries
-- **conformance**: [./conformance/README.md](./conformance/README.md) - Zero-runtime-dependency conformance library (`pgaaf-conformance`) exporting primary/standby PostgreSQL DSN and role-password environment lookup helpers.
-- **core-axioms**: [./core-axioms/README.md](./core-axioms/README.md) - Core identity newtypes (`TenantId`, `PrincipalId`, `IdempotencyKey`), validated `PgLsn` parsing and `CausalToken` read-routing, and the `PureDecide` contract (`pgaaf-core-axioms`).
-- **decisions**: [./decisions/README.md](./decisions/README.md) - Pure domain decision crates implementing `PureDecide` under Axiom A4 purity lints (`pgaaf-decision-ledgerdesk`).
-- **strata**: [./strata/README.md](./strata/README.md) - `deadpool-postgres` clean pool-recycling/manager configuration and safe `WAIT FOR LSN` / `application_name` formatting helpers (`pgaaf-strata`).
+- **bin**: [./bin/README.md](./bin/README.md) - Composition binaries for the zero-driver user CLI (`pgaaf-bin-cli`), PostgreSQL 19 migration/maintenance tool (`pgaaf-bin-dba-ops`), and multi-surface API gateway + FIFO outbox worker (`pgaaf-bin-gateway`).
+- **conformance**: [./conformance/README.md](./conformance/README.md) - Axiom conformance & falsification harness library and integration test fixtures (`MockIdp`, `MultiAppEnv`, DSN/password helpers) (`pgaaf-conformance`).
+- **core-axioms**: [./core-axioms/README.md](./core-axioms/README.md) - Pure, driver-free identity newtypes, validated `PgLsn` and timeline-fenced `CausalToken` read-routing, `PureDecide`, PG 19 domain/enum/range/digest value types, and JSONB ingress validation (`pgaaf-core-axioms`).
+- **decisions**: [./decisions/README.md](./decisions/README.md) - Pure domain decision crates (`atelier`, `b3zl`, `ledgerdesk`) implementing `PureDecide` under Axiom A4 static I/O bans (`clippy.toml`).
+- **forma**: [./forma/README.md](./forma/README.md) - Pure-Rust `Forma` compiler library and CLI (`forma`) handling TOML-to-`FormaIR` validation, 3VL SQL AST linting, derived AST projection extraction, dual PG 19 SQL / Rust codegen, and content-addressed `FormaPackage` drift checks (`pgaaf-forma`).
+- **foundation**: [./foundation/README.md](./foundation/README.md) - Driver-free shared surface wire contracts, RFC 9457 error resolution, `DiscoveryEnvelope` + `TypeCatalog` JSON Schema `$defs` and argument coercion, `SurfaceBackend`/`BearerTokenVerifier` traits, coalesced SSE streams, and optional `GatewayHttpClient` (`pgaaf-foundation`).
+- **strata**: [./strata/README.md](./strata/README.md) - Sole runtime PostgreSQL 19 driver layer owning `deadpool-postgres` clean pools, `rustls` TLS/mTLS, `SchemaTypeEpoch` cache invalidation, `CausalReadRouter`, `PolicyEpochCoordinator`, `OutboxFifoWorker`, and binary `PgWire` codecs (`pgaaf-strata`).
+- **surfaces**: [./surfaces/README.md](./surfaces/README.md) - All eight driver-free Leaf Surface Crates (`a2ui`, `cli`, `desktop-slint`, `http`, `mcp`, `rex`, `tui`, `web`) depending solely on `pgaaf-foundation`.

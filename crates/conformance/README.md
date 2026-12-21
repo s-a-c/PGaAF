@@ -1,7 +1,7 @@
-# `pgaaf-conformance` (`crates/conformance`)
+# conformance (`crates/conformance`)
 
 ## Overview
-Crate root for `pgaaf-conformance`, the PGaAF Axiom Conformance & Falsification Harness package. Declares zero runtime `[dependencies]` in `Cargo.toml` (scoping harness crates to `[dev-dependencies]`) and exposes PostgreSQL primary/standby DSN environment resolution helpers from `src`.
+Crate root for `pgaaf-conformance`, the PGaAF Axiom Conformance & Falsification Harness package. Provides DSN/credential environment helpers and reusable live-cluster integration fixtures (`MockIdp`, `MultiAppEnv`, `spawn_sse_reader`) under `src/` for the integration test suites under `tests/`.
 
 ## Subdirectories & Boundaries
-- `src`: [./src/README.md](./src/README.md) - Zero-dependency library target exporting `PRIMARY_DSN_ENV`, `STANDBY_DSN_ENV`, default local primary/standby DSN constants, and `primary_dsn()` / `standby_dsn()` environment lookup helpers.
+- `src`: [./src/README.md](./src/README.md) - Conformance library exporting DSN/password env helpers (`lib.rs`) and live-cluster test fixtures (`harness.rs`: `MockIdp`, `MultiAppEnv`, `SseFrame`, `spawn_sse_reader`).
