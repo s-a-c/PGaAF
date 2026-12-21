@@ -981,3 +981,117 @@ fn catalog_fk_rebind_retained_partition_bounds_and_ident_boundary_view_matching(
     let rb_routines = &plan.tx2_rollback_units[0].sql;
     assert!(!rb_routines.contains("DROP VIEW IF EXISTS atelier.v_unrelated_xy;"));
 }
+
+#[test]
+fn deferred_domain_drop_transitive_views_and_catalog_fk_removal() {
+    use pgaaf_forma::ir::{DomainDef, ViewDef};
+
+    let mut from = load_atelier_ir();
+    // Add an existing FK on model_revision -> model_project so we can remove it and check catalog matching
+    from.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .push(ForeignKeyDef {
+            columns: vec!["project_id".to_string()],
+            references_entity: "model_project".to_string(),
+            references_columns: vec!["id".to_string()],
+            on_delete: Some("RESTRICT".to_string()),
+            on_update: None,
+        });
+    // Add v_inner and unchanged dependent v_outer
+    from.views.insert(
+        "v_inner".to_string(),
+        ViewDef {
+            summary: "Inner view".to_string(),
+            sql_body: "SELECT id FROM atelier.model_project".to_string(),
+        },
+    );
+    from.views.insert(
+        "v_outer".to_string(),
+        ViewDef {
+            summary: "Outer view depending on v_inner".to_string(),
+            sql_body: "SELECT id FROM atelier.v_inner".to_string(),
+        },
+    );
+
+    let mut to = from.clone();
+    // 1. New domain used by a ShadowSwap sidecar on model_project
+    to.domains.insert(
+        "team_tag".to_string(),
+        DomainDef {
+            base: Some("text".to_string()),
+            trim: true,
+            min_len: Some(1),
+            max_len: Some(32),
+            ascii_pattern: None,
+            int_range: None,
+        },
+    );
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "team_label".to_string(),
+            pg_type: None,
+            domain: Some("atelier.team_tag".to_string()),
+            enum_ref: None,
+            default: Some("'core'".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    // 2. Remove the FK from model_revision
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .clear();
+    // 3. Modify v_inner predicate while keeping v_outer unchanged
+    to.views.get_mut("v_inner").unwrap().sql_body =
+        "SELECT id FROM atelier.model_project WHERE id > 0".to_string();
+
+    let plan = plan_upgrade(&from, &to).expect("plan domain + transitive views + catalog fk");
+
+    // Catalog-based FK drop (no ordinal-dependent constraint name guess)
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(expand.contains("AND c.confrelid = 'atelier.model_project'::regclass"));
+    assert!(expand.contains("ARRAY['tenant_id', 'app_instance_id', 'project_id']::text[]"));
+
+    // Transitive dependent v_outer dropped together with v_inner in Rollback Unit 01
+    let rb_routines = &plan.tx2_rollback_units[0].sql;
+    assert!(
+        rb_routines.contains("DROP VIEW IF EXISTS ")
+            && rb_routines.contains("atelier.v_inner")
+            && rb_routines.contains("atelier.v_outer"),
+        "Rollback Unit 01 must drop both modified v_inner and transitive dependent v_outer:\n{rb_routines}"
+    );
+
+    // New domain drop deferred to Rollback Unit 03 AFTER __rb table drop (not in Unit 02)
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(
+        !rb_tables.contains("DROP DOMAIN IF EXISTS atelier.team_tag;"),
+        "Unit 02 must not drop v2 domain while __rb table still exists:\n{rb_tables}"
+    );
+    let rb_restore = &plan.tx2_rollback_units[2].sql;
+    let drop_rb_pos = rb_restore
+        .find("DROP TABLE IF EXISTS atelier.model_project__rb_")
+        .expect("drop __rb table in Unit 03");
+    let drop_dom_pos = rb_restore
+        .find("DROP DOMAIN IF EXISTS atelier.team_tag;")
+        .expect("drop v2 domain in Unit 03");
+    assert!(drop_rb_pos < drop_dom_pos);
+}

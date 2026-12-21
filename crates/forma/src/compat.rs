@@ -436,7 +436,7 @@ fn diff_entities(
         }
         diff_entity_ledger(name, old_e, new_e, out);
         diff_entity_columns(name, old_e, new_e, out);
-        diff_entity_sidecars(name, &old_e.sidecars, &new_e.sidecars, &new_e.columns, out);
+        diff_entity_sidecars(name, &old_e.sidecars, &new_e.sidecars, &old_e.columns, &new_e.columns, out);
         diff_entity_extensions(name, old_e, new_e, out);
         diff_entity_constraints_and_indexes(name, old_e, new_e, out);
     }
@@ -664,34 +664,32 @@ fn diff_entity_sidecars(
     entity: &str,
     old_sidecars: &[SidecarDef],
     new_sidecars: &[SidecarDef],
+    old_columns: &[ColumnDef],
     new_columns: &[ColumnDef],
     out: &mut Vec<CompatibilityChange>,
 ) {
-    let old_map: BTreeMap<&str, &SidecarDef> = old_sidecars
-        .iter()
-        .map(|s| (s.attribute.as_str(), s))
-        .collect();
-    let new_map: BTreeMap<&str, &SidecarDef> = new_sidecars
-        .iter()
-        .map(|s| (s.attribute.as_str(), s))
-        .collect();
-    let new_col_map: BTreeMap<&str, &ColumnDef> = new_columns
-        .iter()
-        .map(|c| (c.name.as_str(), c))
-        .collect();
+    let old_map: BTreeMap<&str, &SidecarDef> = old_sidecars.iter().map(|s| (s.attribute.as_str(), s)).collect();
+    let new_map: BTreeMap<&str, &SidecarDef> = new_sidecars.iter().map(|s| (s.attribute.as_str(), s)).collect();
+    let old_col_names: BTreeSet<&str> = old_columns.iter().map(|c| c.name.as_str()).collect();
+    let new_col_map: BTreeMap<&str, &ColumnDef> = new_columns.iter().map(|c| (c.name.as_str(), c)).collect();
 
     for (attr, new_s) in &new_map {
         match old_map.get(attr) {
+            None if old_col_names.contains(attr) => out.push(CompatibilityChange {
+                code: "sidecar_collides_with_existing_column".to_string(),
+                category: ChangeCategory::Sidecar,
+                target: format!("{entity}.{attr}"),
+                severity: ChangeSeverity::Breaking,
+                rollback: RollbackCompatibility::DataLossOrBreaking,
+                detail: format!("new sidecar `{entity}__{attr}` collides with existing base column `{entity}.{attr}`"),
+            }),
             None => out.push(CompatibilityChange {
                 code: "sidecar_added".to_string(),
                 category: ChangeCategory::Sidecar,
                 target: format!("{entity}.{attr}"),
                 severity: ChangeSeverity::ExpandContract,
                 rollback: RollbackCompatibility::Safe,
-                detail: format!(
-                    "added migration_staging sidecar `{entity}__{attr}` ({:?})",
-                    new_s.convergence
-                ),
+                detail: format!("added migration_staging sidecar `{entity}__{attr}` ({:?})", new_s.convergence),
             }),
             Some(old_s) if old_s != new_s => out.push(CompatibilityChange {
                 code: "sidecar_changed".to_string(),

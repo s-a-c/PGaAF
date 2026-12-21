@@ -44,8 +44,9 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
         }
     }
 
-    // Collect views whose SQL body changed, that were added in `to_ir`, or that reference a rebound VE view
-    let dropped_views: Vec<&str> = to_ir
+    // Collect views whose SQL body changed, that were added in `to_ir`, or that reference a rebound VE view,
+    // then close transitively over view-to-view dependencies in `to_ir.views`.
+    let mut drop_set: BTreeSet<&str> = to_ir
         .views
         .iter()
         .filter(|(view_name, to_v)| {
@@ -54,16 +55,34 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
                 .get(*view_name)
                 .map(|fv| fv.sql_body.trim() != to_v.sql_body.trim())
                 .unwrap_or(true)
-                || rebound_ve_views.iter().any(|vn| sql_references_ident(&to_v.sql_body, vn))
+                || rebound_ve_views
+                    .iter()
+                    .any(|vn| sql_references_ident(&to_v.sql_body, vn))
         })
         .map(|(n, _)| n.as_str())
         .collect();
+    loop {
+        let mut added = false;
+        for (v_name, to_v) in &to_ir.views {
+            if !drop_set.contains(v_name.as_str())
+                && drop_set
+                    .iter()
+                    .any(|dv| sql_references_ident(&to_v.sql_body, dv))
+            {
+                drop_set.insert(v_name.as_str());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
 
     // Drop modified queries (and all queries when any view or rebound VE view is dropped, so BEGIN ATOMIC
     // view dependents never block DROP VIEW; Unit 03 recreates all from_ir views & queries).
     for (q_name, to_q) in &to_ir.queries {
         let modified = from_ir.queries.get(q_name).is_some_and(|fq| fq != to_q);
-        if modified || !dropped_views.is_empty() || !rebound_ve_views.is_empty() {
+        if modified || !drop_set.is_empty() || !rebound_ve_views.is_empty() {
             let to_arg_types = format_arg_types(&to_q.params);
             writeln!(
                 sql,
@@ -85,8 +104,13 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
             .unwrap();
         }
     }
-    for view_name in dropped_views {
-        writeln!(sql, "DROP VIEW IF EXISTS {schema}.{view_name};").unwrap();
+    if !drop_set.is_empty() {
+        let view_list = drop_set
+            .iter()
+            .map(|v| format!("{schema}.{v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(sql, "DROP VIEW IF EXISTS {view_list};").unwrap();
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();
@@ -287,11 +311,6 @@ fn emit_rollback_added_entities_and_domains_sql(
                 "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname FROM pg_catalog.pg_constraint c\n        JOIN pg_catalog.pg_type t ON t.oid = c.contypid\n        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace\n        WHERE n.nspname = '{schema}' AND t.typname = '{name}' AND c.contype = 'c'\n    LOOP\n        EXECUTE pg_catalog.format('ALTER DOMAIN {schema}.{name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\n    EXECUTE 'ALTER DOMAIN {schema}.{name} ADD CHECK ({check})';\nEND;\n$$;\n"
             )
             .unwrap();
-        }
-    }
-    for name in to_ir.domains.keys() {
-        if !from_ir.domains.contains_key(name) {
-            writeln!(sql, "DROP DOMAIN IF EXISTS {schema}.{name};").unwrap();
         }
     }
 }
@@ -658,6 +677,13 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
     for entity_name in shadow_swapped_entities {
         let rb_tbl = bounded_pg_ident(&format!("{entity_name}__rb_{short_sha}"), "rbk");
         writeln!(sql, "DROP TABLE IF EXISTS {schema}.{rb_tbl};").unwrap();
+    }
+
+    // Drop v2-only domains AFTER __rb tables and v2 routines/views are removed (avoids 2BP01)
+    for name in to_ir.domains.keys() {
+        if !from_ir.domains.contains_key(name) {
+            writeln!(sql, "DROP DOMAIN IF EXISTS {schema}.{name};").unwrap();
+        }
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();

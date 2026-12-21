@@ -221,6 +221,31 @@ fn emit_expand_domains_sql(sql: &mut String, from_ir: &FormaIR, to_ir: &FormaIR,
     }
 }
 
+fn emit_drop_fk_by_catalog_def(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    ref_entity: &str,
+    cols: &[&str],
+    ref_cols: &[&str],
+) {
+    let mut all_cols = vec!["'tenant_id'", "'app_instance_id'"];
+    let col_lits: Vec<String> = cols.iter().map(|c| format!("'{c}'")).collect();
+    all_cols.extend(col_lits.iter().map(String::as_str));
+
+    let mut all_ref_cols = vec!["'tenant_id'", "'app_instance_id'"];
+    let ref_lits: Vec<String> = ref_cols.iter().map(|c| format!("'{c}'")).collect();
+    all_ref_cols.extend(ref_lits.iter().map(String::as_str));
+
+    writeln!(
+        sql,
+        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'f'\n          AND c.confrelid = '{schema}.{ref_entity}'::regclass\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
+        all_cols.join(", "),
+        all_ref_cols.join(", ")
+    )
+    .unwrap();
+}
+
 fn emit_drop_removed_entity_constraints_sql(
     sql: &mut String,
     schema: &str,
@@ -240,16 +265,20 @@ fn emit_drop_removed_entity_constraints_sql(
             writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {uq_name};\n").unwrap();
         }
     }
-    for (idx, fk) in from_e.foreign_keys.iter().enumerate() {
+    for fk in &from_e.foreign_keys {
         if !to_e.foreign_keys.contains(fk) {
-            let fk_name = fk_constraint_name(entity_name, fk, idx);
-            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {fk_name};\n").unwrap();
+            let cols: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+            let ref_cols: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols);
         }
     }
-    for (idx, fk) in from_e.temporal_foreign_keys.iter().enumerate() {
+    for fk in &from_e.temporal_foreign_keys {
         if !to_e.temporal_foreign_keys.contains(fk) {
-            let tfk_name = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
-            writeln!(sql, "ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT IF EXISTS {tfk_name};\n").unwrap();
+            let mut cols: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+            cols.push(fk.range_column.as_str());
+            let mut ref_cols: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+            ref_cols.push(fk.references_range_column.as_str());
+            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols);
         }
     }
     let new_idx_names: BTreeSet<&str> = to_e.indexes.iter().map(|i| i.name.as_str()).collect();

@@ -469,3 +469,29 @@ fn view_compat_rejects_uncast_column_swaps_and_union_right_branch_type_changes()
             .any(|c| c.code == "view_output_columns_changed")
     );
 }
+
+#[test]
+fn new_sidecar_colliding_with_existing_base_column_is_breaking() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "manifest_toml".to_string(),
+            pg_type: "text".to_string(),
+            default: "''".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    let report = diff_ir(&from, &to).expect("diff sidecar collision");
+    assert!(report.is_breaking());
+    assert!(
+        report
+            .changes
+            .iter()
+            .any(|c| c.code == "sidecar_collides_with_existing_column")
+    );
+}
