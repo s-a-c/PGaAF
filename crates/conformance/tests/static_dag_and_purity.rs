@@ -595,3 +595,38 @@ fn foundation_strata_and_forma_helpers_match_ratified_contracts() {
     assert_eq!(artifact.target_pg_major, 19);
     assert!(artifact.tenant_scoped);
 }
+
+#[test]
+fn uuid_v4_feature_is_banned_in_workspace_manifests() {
+    let output = Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(workspace_root())
+        .output()
+        .expect("run cargo metadata --no-deps");
+    assert!(
+        output.status.success(),
+        "cargo metadata --no-deps failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meta: Value = serde_json::from_slice(&output.stdout).expect("parse metadata");
+    let mut violations = Vec::new();
+    for pkg in meta["packages"].as_array().expect("packages") {
+        let pkg_name = pkg["name"].as_str().unwrap_or("<unknown>");
+        for dep in pkg["dependencies"].as_array().into_iter().flatten() {
+            if dep["name"].as_str() == Some("uuid") {
+                let has_v4 = dep["features"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|f| f.as_str() == Some("v4"));
+                if has_v4 {
+                    violations.push(pkg_name.to_string());
+                }
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "0515 §4.6 violation: workspace crates must not enable uuid/v4 feature, found in: {violations:?}"
+    );
+}

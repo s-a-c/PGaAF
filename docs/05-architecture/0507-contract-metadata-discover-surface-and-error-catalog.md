@@ -206,8 +206,8 @@ All obsolete v2 codes are removed permanently:
 **Decision:** Accept Option `A`.
 One `SECURITY INVOKER` routine `runtime.discover_surface(p_surface text, p_client_major int, p_mcp_tier text)` serves all waves:
 
-1. Returns a versioned `jsonb` envelope with `schema_version = '3.0'` and the caller's current `policy_epoch`.
-2. Waves 2 and 3 add optional fields under additive minor bumps (`3.1`, `3.2`) without breaking Wave 1 parsers.
+1. Returns a versioned `jsonb` envelope (currently `schema_version = '3.3'` per `0526`, evolving additively from `3.0`/`3.1`/`3.2`) with the caller's current `policy_epoch`, per-operation `arg_specs`, and top-level `types` catalog backed by `runtime.contract_type_facets`.
+2. Minor bumps (`3.1`, `3.2`, `3.3`) add optional fields without breaking Wave 1 parsers.
 3. Unsupported `p_client_major` values raise `P0012` (`UNSUPPORTED_SCHEMA_MAJOR`).
 4. When `p_surface = 'mcp'` and `p_mcp_tier = 'core'`, the projection returns only `mcp_tier = 'core'` rows capped at `<= 4,000` estimated tokens, plus one built-in `pgaaf_discover_tools` search routine for `extended` tools.
 
@@ -296,7 +296,7 @@ CREATE TABLE runtime.principal_bindings (
     app_instance_id uuid        NOT NULL,
     principal_id    uuid        NOT NULL,
     system_user_dn  text        NOT NULL UNIQUE,
-    role_grants     text[]      NOT NULL DEFAULT '{}',
+    role_grants     runtime.no_null_ident_array NOT NULL DEFAULT '{}',
     policy_epoch    bigint      NOT NULL DEFAULT 1 CHECK (policy_epoch >= 1),
     updated_at      timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, app_instance_id, principal_id)
@@ -316,6 +316,12 @@ CREATE POLICY principal_bindings_self_read ON runtime.principal_bindings
         (NOT runtime.is_trusted_pooled_session()
             AND system_user_dn = SYSTEM_USER)
     );
+
+CREATE POLICY principal_bindings_migration_owner ON runtime.principal_bindings
+    FOR ALL
+    TO pgaaf_migration_owner
+    USING (true)
+    WITH CHECK (true);
 
 CREATE FUNCTION runtime.notify_policy_epoch()
 RETURNS trigger
@@ -378,12 +384,12 @@ CREATE TABLE runtime.contract_metadata (
     proc_oid             regprocedure           NOT NULL UNIQUE,
     primitive_kind       runtime.primitive_kind NOT NULL,
     summary              text                   NOT NULL CHECK (length(trim(summary)) > 0),
-    required_roles       text[]                 NOT NULL DEFAULT '{}',
-    surface_visibility   text[]                 NOT NULL DEFAULT '{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}',
-    mcp_tier             runtime.mcp_tier       NOT NULL DEFAULT 'extended',
-    idempotent           boolean                NOT NULL DEFAULT false,
-    read_only            boolean                NOT NULL DEFAULT false,
-    resource_key_columns text[]                 NOT NULL DEFAULT '{}',
+    required_roles       runtime.no_null_ident_array     NOT NULL DEFAULT '{}',
+    surface_visibility   runtime.surface_visibility_list NOT NULL DEFAULT '{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}',
+    mcp_tier             runtime.mcp_tier                NOT NULL DEFAULT 'extended',
+    idempotent           boolean                         NOT NULL DEFAULT false,
+    read_only            boolean                         NOT NULL DEFAULT false,
+    resource_key_columns runtime.no_null_ident_array     NOT NULL DEFAULT '{}',
     min_schema_minor     smallint               NOT NULL DEFAULT 0 CHECK (min_schema_minor >= 0),
     CONSTRAINT chk_query_read_only
         CHECK (primitive_kind <> 'query' OR read_only = true),
@@ -391,11 +397,15 @@ CREATE TABLE runtime.contract_metadata (
         CHECK (cardinality(resource_key_columns) = 0 OR primitive_kind = 'query')
 );
 
--- Zero-NULL 1:1 companion table for Task derivation (0516 §4.3).
+-- Zero-NULL 1:1 companion table for Task derivation (0516 §4.3, 0526 FORCE RLS + validation trigger).
 CREATE TABLE runtime.contract_task_bindings (
     command_proc_oid regprocedure PRIMARY KEY REFERENCES runtime.contract_metadata(proc_oid) ON DELETE CASCADE,
     event_proc_oid   regprocedure NOT NULL REFERENCES runtime.contract_metadata(proc_oid) ON DELETE RESTRICT
 );
+
+ALTER TABLE runtime.contract_task_bindings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runtime.contract_task_bindings FORCE ROW LEVEL SECURITY;
+-- Enforced by trg_validate_contract_task_binding (sql/kernel/02_runtime_schema.sql).
 
 ALTER TABLE runtime.contract_metadata ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runtime.contract_metadata FORCE ROW LEVEL SECURITY;
@@ -438,7 +448,9 @@ SELECT
     (cm.primitive_kind = 'query' AND cardinality(cm.resource_key_columns) > 0) AS is_resource,
     (cm.primitive_kind = 'command' AND EXISTS (
         SELECT 1 FROM runtime.contract_task_bindings tb WHERE tb.command_proc_oid = cm.proc_oid
-    )) AS is_task
+    )) AS is_task,
+    -- Plus constraint_hash_matches joining runtime.contract_type_facets & live pg_enum (0526; see sql/kernel/02_runtime_schema.sql)
+    true AS constraint_hash_matches
 FROM runtime.contract_metadata cm
 INNER JOIN pg_catalog.pg_proc p ON p.oid = cm.proc_oid
 INNER JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace;
@@ -506,11 +518,13 @@ BEGIN
       INTO v_errs
       FROM runtime.error_catalog e;
 
+    -- Schema 3.3 adds per-operation `arg_specs` and top-level `types` catalog from runtime.contract_type_facets (0526; sql/kernel/02_runtime_schema.sql).
     RETURN jsonb_build_object(
-        'schema_version', '3.2',
+        'schema_version', '3.3',
         'surface', p_surface,
         'policy_epoch', v_epoch,
         'operations', v_ops,
+        'types', v_types,
         'error_catalog', v_errs
     );
 END;
@@ -530,7 +544,7 @@ CREATE TABLE runtime.error_catalog (
     problem_type_uri text     NOT NULL,
     title            text     NOT NULL,
     detail_template  text     NOT NULL,
-    surface_tier     text     NOT NULL CHECK (surface_tier IN ('kernel', 'gateway', 'domain')),
+    surface_tier     runtime.surface_tier NOT NULL,
     CONSTRAINT chk_no_pruned_v2_codes
         CHECK (sqlstate NOT IN ('P0008', 'P0014'))
 );

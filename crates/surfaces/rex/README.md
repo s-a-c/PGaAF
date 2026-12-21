@@ -5,3 +5,4 @@ Library crate (`pgaaf-surface-rex`) providing Rex terminal surface integration f
 
 ## Subdirectories & Boundaries
 - `src`: [./src/README.md](./src/README.md) — Core Rust modules (`hygiene`, `lua`, `osc`) and `RexError` / surface identity helpers.
+- `tests`: Child-process environment hygiene integration test (`hygiene_child_env.rs`).

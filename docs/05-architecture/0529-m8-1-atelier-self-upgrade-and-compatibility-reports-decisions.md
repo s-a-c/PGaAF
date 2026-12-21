@@ -38,7 +38,7 @@ type: architecture
 
 ## 1. Summary
 
-This specification locks all six design decisions (`q1` through `q6`) for Milestone `M8.1` (Linear Wayfinder Map `S-1037`, Project `P-S-14`). On `2026-12-21`, the operator accepted Option `A` across every question. `crates/forma` adds a pure-Rust compatibility engine (`pgaaf_forma::compat`) and a diff-driven **Expand/Contract Upgrade Plan** compiler (`plan_upgrade(from_ir, to_ir)`) that preserves `A1` through `A8`, `0526` two-transaction `55P04` enum ordering, and `FORCE RLS`. `crates/bin/dba-ops` enforces compatibility pre-flight gates, resolves baseline `from_ir` from `Atelier` or `--from-manifest`, unlocks guarded `atelier` self-upgrades via `--allow-self-upgrade`, and adds `migrate rollback` plus `migrate verify-upgrade --dry-run` emitting a machine-readable **Rollback Verification Report**. `runtime.schema_migrations` drops `UNIQUE(package_sha256)` idempotently and adds `migration_action` (`apply | upgrade | rollback`) so rollback appends an immutable ledger row that `pgaaf_strata::verify_schema_hash` reads immediately.
+This specification locks all six design decisions (`q1` through `q6`) for Milestone `M8.1` (Linear Wayfinder Map `S-1037`, Project `P-S-14`). On `2026-12-21`, the operator accepted Option `A` across every question. `crates/forma` adds a pure-Rust compatibility engine (`pgaaf_forma::compat`) and a diff-driven **Expand/Contract Upgrade Plan** compiler (`plan_upgrade(from_ir, to_ir)`) that preserves `A1` through `A8`, `0526` two-transaction `55P04` enum ordering, and `FORCE RLS`. `crates/bin/dba-ops` enforces compatibility pre-flight gates and resolves baseline `from_ir` from `Atelier` or `--from-manifest`. It unlocks upgrades via `--allow-upgrade` and guarded `atelier` self-upgrades via `--allow-self-upgrade`. It also adds `migrate upgrade`, `migrate rollback`, and `migrate verify-upgrade --dry-run` with `--contract`, `--allow-tx1-dry-run`, and `--report-out`. `runtime.schema_migrations` drops `UNIQUE(package_sha256)` idempotently and adds an `action` column typed with `runtime.migration_action` (`apply | upgrade | rollback`). Rollback appends an immutable ledger row that `pgaaf_strata::verify_schema_hash` reads immediately.
 
 ```mermaid
 ---
@@ -102,7 +102,7 @@ Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate 
 
 ### 4.1. Diff-Driven Expand/Contract Upgrade Engine and Atelier Self-Upgrade (Q1)
 
-**Decision:** **Option A — Build a diff-driven `Forma` upgrade planner (`plan_upgrade(from_ir, to_ir)`) emitting Tx 1 enum-only `01_types.sql` plus Tx 2 atomic Expand, Backfill, Cutover, and Contract units. Rebind all FKs, indexes, views, queries, metadata, and facets. Execute upgrades in `dba-ops migrate apply-atelier` after closing the `--atelier-dsn` read transaction.**
+**Decision:** **Option A — Build a diff-driven `Forma` upgrade planner (`plan_upgrade(from_ir, to_ir)`) emitting Tx 1 enum-only `01_types.sql` plus Tx 2 atomic Expand, Backfill, Cutover, and Contract units. Rebind all FKs, indexes, views, queries, metadata, and facets. Execute upgrades via `dba-ops migrate apply-atelier --allow-upgrade` or `dba-ops migrate upgrade` (with optional `--contract` and `--report-out`) after closing the `--atelier-dsn` read transaction.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -130,7 +130,7 @@ Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate 
 
 ### 4.3. Append-Only Rollback Ledger and Dry-Run Verification Proofs (Q3)
 
-**Decision:** **Option A — Drop `UNIQUE(package_sha256)` on `runtime.schema_migrations` idempotently and add a `migration_action` enum (`apply | upgrade | rollback`). Add `dba-ops migrate rollback` and `dba-ops migrate verify-upgrade --dry-run` emitting a machine-readable `RollbackVerificationReport` JSON. Prove forward and rollback Gate 1, Gate 2, `A3` `attnotnull`, row parity, and `schema_type_epoch` bumps, while classifying Tx 1 enum additions as catalog-retained and facet-hidden.**
+**Decision:** **Option A — Drop `UNIQUE(package_sha256)` on `runtime.schema_migrations` idempotently and add an `action` column typed `runtime.migration_action` (`apply | upgrade | rollback`). Add `dba-ops migrate rollback` and `dba-ops migrate verify-upgrade --dry-run` (with `--allow-tx1-dry-run` and `--report-out`) emitting a machine-readable `RollbackVerificationReport` JSON. Prove forward and rollback Gate 1, Gate 2, `A3` `attnotnull`, row parity, and `schema_type_epoch` bumps, while classifying Tx 1 enum additions as catalog-retained and facet-hidden.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -144,7 +144,7 @@ Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate 
 
 ### 4.4. Baseline FormaIR Resolution for Upgrades (Q4)
 
-**Decision:** **Option A — Resolve the deployed `package_sha256` against `atelier.list_revisions(project_id)` inside the existing `--atelier-dsn` read transaction. Also support `--from-manifest` (or `--from-package`) on disk for local CLI upgrades and the initial bootstrapped `atelier` v1 self-upgrade.**
+**Decision:** **Option A — Resolve the deployed `package_sha256` against `atelier.list_revisions(project_id)` inside the existing `--atelier-dsn` read transaction. Also support `--from-manifest` on disk for local CLI upgrades and the initial bootstrapped `atelier` v1 self-upgrade.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -158,7 +158,7 @@ Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate 
 
 ### 4.5. Atelier Self-Upgrade Safety Guard and ShadowSwap Rebind Scope (Q5)
 
-**Decision:** **Option A — Require an explicit `--allow-self-upgrade` flag to target `atelier` while keeping `runtime`, `public`, `migration_staging`, `information_schema`, and `pg_*` permanently blocked. Upgrade `ShadowSwap` in `crates/forma/src/codegen_sql/sidecars.rs` to preserve indexes, unique and check constraints, temporal keys, incoming sibling-entity FKs, and `CREATE OR REPLACE VIEW` rebinds, and emit paired `05_rollback.sql` plus `contract_metadata` upsert/prune and `contract_type_facets` restoration.**
+**Decision:** **Option A — Require an explicit `--allow-self-upgrade` flag to target `atelier` while keeping `runtime`, `desk`, `public`, `migration_staging`, `information_schema`, and `pg_*` permanently blocked. Implement full diff-driven `ShadowSwap` rebinding in `crates/forma/src/upgrade.rs` to preserve indexes, unique and check constraints, temporal keys, incoming sibling-entity FKs, and `CREATE OR REPLACE VIEW` rebinds. Emit paired rollback units (`01_rollback_routines_views.sql`, `02_rollback_cutover_tables.sql`, `03_rollback_restore_from_contracts.sql`) plus `contract_metadata` upsert or prune and `contract_type_facets` restoration, keeping `sidecars.rs` and `routines.rs` static to preserve `LedgerDesk` `FORMA_IR_SHA256`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -175,6 +175,8 @@ Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate 
 - **Delivery, Conformance, and Linear `P-S-14` Closeout Scope (`q6` -> Option A):** Publish this specification at `docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md` (`ste-lint.py --disable synonym-rotation` 0 violations). File disjoint implementation child tickets under `S-1037` while preserving `wayfinder:map` as the sole label on `S-1037`. Gate implementation with `.unlazy/m8-1-atelier-self-upgrade/GATES.md`, add `crates/conformance/tests/m8_1_self_upgrade_compat.rs` wired into `scripts/local-ci.sh --lane pg19`, and update `docs/agents/issue-tracker.md` upon completion.
 
 ## 6. Verified Facts
+
+Pre-M8.1 baseline facts verified on `2026-12-21` before implementation:
 
 - `crates/bin/dba-ops/src/main.rs` (lines 151–157, 205–207, 223–228) blocks `atelier` as a reserved target schema, rejects `SchemaHashError::HashMismatch` upgrades, and rejects `04_migrations/` sidecar units with explicit M8.1 deferral messages.
 - `sql/kernel/02_runtime_schema.sql` (lines 1003–1010) declares `package_sha256 runtime.sha256_bytes NOT NULL UNIQUE` on `runtime.schema_migrations`, while `crates/strata/src/lib.rs` (`verify_schema_hash`) queries `ORDER BY migration_seq DESC LIMIT 1`.

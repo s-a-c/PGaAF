@@ -153,4 +153,5 @@ None. All six questions (`q1`–`q6`) settled with explicit operator acceptance.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md)
+- Next: [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

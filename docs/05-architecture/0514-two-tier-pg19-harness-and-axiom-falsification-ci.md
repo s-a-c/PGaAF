@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: Two-Tier Live PG 19 Test Harness and Axiom Falsification CI
-description: Ratified specification and live verification record for the 17-crate Cargo workspace, two-node PostgreSQL 19.0 primary and streaming standby harness, and executable A1-A8 falsification suites.
+description: Ratified specification and live verification record for the 19-crate Cargo workspace (18 headless default-members), two-node PostgreSQL 19.0 primary and streaming standby harness, and executable A1-A8 falsification suites.
 tags: [architecture, postgres19, ci, testing, axioms, ledgerdesk]
 timestamp: 2026-12-14
 provenance: agent
@@ -37,7 +37,7 @@ No mock database or synthetic SQL parser substitutes for PostgreSQL 19.0 executi
 
 ## 2. Harness Topology
 
-The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and `btree_gist`.
+The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and Core `contrib` extensions `btree_gist`, `pg_stat_statements`, `pg_trgm`, `pgstattuple`, and `amcheck` (`0527`).
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'darkMode': true, 'background': '#1e1e2e', 'primaryColor': '#313244', 'primaryTextColor': '#cdd6f4', 'primaryBorderColor': '#89b4fa', 'secondaryColor': '#45475a', 'secondaryTextColor': '#cdd6f4', 'secondaryBorderColor': '#cba6f7', 'tertiaryColor': '#181825', 'tertiaryTextColor': '#cdd6f4', 'tertiaryBorderColor': '#94e2d5', 'lineColor': '#89b4fa', 'textColor': '#cdd6f4', 'nodeTextColor': '#cdd6f4', 'clusterBkg': '#181825', 'clusterBorder': '#89b4fa', 'fontSize': '16px'}}}%%
@@ -73,11 +73,11 @@ This isolates `LISTEN/NOTIFY`, `FOR UPDATE SKIP LOCKED`, `WAIT FOR LSN`, and `RE
 
 ## 3. Workspace and Governance Layout
 
-The root manifest (`Cargo.toml`) defines 17 workspace members matching `0502` §6.3:
+The root manifest (`Cargo.toml`) defines 19 workspace members (18 headless `default-members` plus `surfaces/desktop-slint`) matching `0502` §6.3 and `0522`:
 
 | Layer | Crates | PG Driver Allowed | In `default-members` |
 | --- | --- | --- | --- |
-| Core & Domain | `core-axioms`, `decisions/ledgerdesk`, `forma`, `foundation` | No | Yes |
+| Core & Domain | `core-axioms`, `decisions/{ledgerdesk,atelier,b3zl}`, `forma`, `foundation` | No | Yes |
 | Database Runtime | `strata` | Yes (`tokio-postgres`, `deadpool-postgres`) | Yes |
 | Headless Surfaces | `surfaces/{cli,http,mcp,tui,web,a2ui,rex}` | No | Yes |
 | GUI Surface | `surfaces/desktop-slint` | No | No (`A8` partition) |
@@ -87,21 +87,21 @@ The root manifest (`Cargo.toml`) defines 17 workspace members matching `0502` §
 
 Governance files enforce static rules alongside Cargo tests:
 
-- `deny.toml` enforces permissive license rules, scopes Slint exceptions, and bans `libpq-sys` and `pq-sys`.
-- `crates/decisions/ledgerdesk/clippy.toml` forbids `std::fs`, `std::net`, `std::process`, `std::time::SystemTime`, and `std::env::var`.
+- `deny.toml` enforces permissive license rules, scopes Slint exceptions, and bans `libpq-sys`, `pq-sys`, `libdbus-sys`, `openssl-sys`, and `postgres-types` (outside `strata`/`conformance`).
+- `crates/decisions/{ledgerdesk,atelier,b3zl}/clippy.toml` forbid `std::fs`, `std::net`, `std::process`, `std::time::SystemTime`, and `std::env::var`.
 
 ## 4. Live Axiom Falsification Matrix (A1-A8)
 
 | Axiom | Test Target | Live Proof and Negative Control |
 | --- | --- | --- |
-| `A1` | `tier1_axioms::a1_temporal_without_overlaps_rejects_overlap_with_23p01` | Inserts overlapping `tstzrange` into `desk.resource_reservation` (`WITHOUT OVERLAPS`) and verifies SQLSTATE `23P01`. |
-| `A2` | `tier1_axioms::a2_rls_force_zero_worker_tables_pinned_search_path_and_spoof_blocked` | Verifies `FORCE RLS`, 0 worker-owned tables, pinned `search_path = pg_catalog, pg_temp`, tenant isolation, and blocked `set_config` spoof by `pgaaf_direct_operator` (`42501`). |
-| `A3` | `tier1_axioms::a3_ledger_immutability_replica_role_not_null_and_negative_control` | Verifies 0 nullable columns, proves a nullable negative-control table triggers detection, verifies per-leaf `ENABLE ALWAYS` triggers, and proves `P0007` under `session_replication_role = replica`. |
+| `A1` | `tier1_axioms::a1_temporal_without_overlaps_rejects_overlap_with_23p01` + `a1_no_stored_composite_table_columns_across_all_schemas` | Inserts overlapping `tstzrange` into `desk.resource_reservation` (`WITHOUT OVERLAPS`, SQLSTATE `23P01`) and verifies zero stored composite columns across all schemas (`0526`). |
+| `A2` | `tier1_axioms::a2_rls_force_multi_instance_system_user_parity_and_quotas` | Verifies `FORCE RLS`, 0 worker-owned tables, pinned `search_path = pg_catalog, pg_temp`, multi-instance tenant isolation, subscription quotas, and blocked `set_config` spoof by `pgaaf_direct_operator` (`42501`). |
+| `A3` | `tier1_axioms::a3_ledger_immutability_dual_keys_not_null_and_4phase_sidecar_migration` | Verifies 0 nullable columns, proves a nullable negative-control table triggers detection, verifies per-leaf `ENABLE ALWAYS` triggers, dual keys, 4-phase sidecar migration, and `P0007` under `session_replication_role = replica`. |
 | `A4` | `static_dag_and_purity` + `tier1_axioms::a4_*` + `tier2_distributed::a4_*` | Verifies pure deterministic `Decide`, `ON CONFLICT DO SELECT FOR UPDATE` replay, `P0010` payload conflict, `EXECUTE`-only outbox worker, concurrent `SKIP LOCKED` leases, `ack`, and 3-attempt `dlq`. |
-| `A5` | `tier1_axioms::a5_pg_depend_plpgsql_check_discover_surface_and_pruned_error_catalog` | Verifies `pg_depend` on `BEGIN ATOMIC`, 0 `plpgsql_check` errors, `discover_surface('mcp', 3, 'core') <= 4,000` tokens, and `23514` rejection of pruned `P0008` and `P0014`. |
+| `A5` | `tier1_axioms::a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_handshake` | Verifies `pg_depend` on `BEGIN ATOMIC`, 0 `plpgsql_check` errors, `discover_surface('mcp', 3, 'core') <= 4,000` tokens, gateway handshake, and `23514` rejection of pruned `P0008` and `P0014`. |
 | `A6` | `tier2_distributed::a6_*` | Verifies `LISTEN/NOTIFY` on `pgaaf_policy_epoch`, `WAIT FOR LSN` returning `'success'` on standby and `'not in recovery'` on primary, `PgLsn` SQLi rejection, and failover `timeline_id` fencing. |
 | `A7` | `static_dag_and_purity::a7_*` + `negative_controls_*` | Verifies zero PG drivers in surfaces and `bin/cli` via `cargo metadata`, plus a mutated-graph negative control. |
-| `A8` | `static_dag_and_purity::a8_*` + `.github/workflows/ci.yml` | Verifies `pgaaf-surface-desktop-slint` is excluded from `default-members`, plus a mutated-partition negative control and isolated `gui-slint-lane`. |
+| `A8` | `static_dag_and_purity::a8_*` + `tier1_axioms::a8_core_contrib_extensions_and_operator_only_introspection` + `.github/workflows/ci.yml` | Verifies `pgaaf-surface-desktop-slint` exclusion from `default-members`, Core `contrib` extensions + operator-only introspection (`0527`), mutated-partition negative control, and isolated `gui-slint-lane`. |
 | PG 19 Ops | `tier2_distributed::pg19_online_repack_concurrently` | Executes native `REPACK (CONCURRENTLY) desk.work_item USING INDEX work_item_pkey` and verifies row preservation. |
 
 ## 5. PostgreSQL 19.0 Live Findings
@@ -125,11 +125,14 @@ cargo test --package pgaaf-conformance --test tier2_distributed -- --test-thread
 docker compose -f infra/pg19-harness/docker-compose.yml down -v
 ```
 
-GitHub Actions (`.github/workflows/ci.yml`) runs three jobs:
+Local CI runs through `./scripts/local-ci.sh` (`--lane static`, `--lane archify`, `--lane pg19`, `--lane seams`, `--lane gui`).
 
-- `a8-headless-ci`: runs clippy, per-surface crate tests (`pgaaf-forma`, `web`, `tui`, `a2ui`, `rex`), `forma check --drift`, `static_dag_and_purity`, headless `cargo-deny`, two-node PG 19 Compose boot, Tier 1, Tier 2, and Wave 1–3 surface conformance suites (`wave1_surfaces`, `wave2_surfaces`, `wave3_surfaces`).
+GitHub Actions (`.github/workflows/ci.yml`) runs four jobs:
+
+- `a8-headless-ci`: runs clippy, per-surface crate tests (`pgaaf-forma`, `web`, `tui`, `a2ui`, `rex`), `forma check --drift` for `ledgerdesk`, `atelier`, and `b3zl`, `static_dag_and_purity`, headless `cargo-deny`, two-node PG 19 Compose boot, Tier 1, Tier 2, Waves 1–6 (`wave1_surfaces`, `wave2_surfaces`, `wave3_surfaces`, `wave4_consumer_apps`, `wave5_interactive_atelier`, `wave6_b3zl_and_atelier_ast`), and `m8_1_self_upgrade_compat`.
 - `gui-slint-lane`: runs `cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings`, `cargo test --package pgaaf-surface-desktop-slint`, and workspace `cargo-deny` in isolation.
 - `optional-seams-lane`: builds `Dockerfile.pg19-seams`, boots `docker-compose.seams.yml`, and runs `optional_seams` Gate 4 and Gate 5 falsifiers.
+- `archify-structural-gate`: runs Archify Rust structural analysis (`--config archify.config.json --baseline analysis-baseline.json --fail-on warning`, per `0524`).
 
 ## 7. Navigation
 

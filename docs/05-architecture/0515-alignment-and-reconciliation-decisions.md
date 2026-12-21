@@ -58,7 +58,7 @@ A four-way comparison checked Linear `I-2`, `docs/05-architecture/`, `build/egm_
 
 ### 4.1. EGM README Scope (q1)
 
-**Decision:** **Option B — Keep root `README.md` plus contracts for deep modules (`sql/kernel`, `infra/pg19-harness`, `core-axioms`, `forma`, `strata`, `decisions/ledgerdesk`, `conformance`, plus parent index and `src/` READMEs — 16 retained files per `0520` §5) and delete shallow stub READMEs.**
+**Decision:** **Option B — Keep root `README.md` plus contracts for deep modules (`sql/kernel`, `infra/pg19-harness`, `core-axioms`, `forma`, `strata`, `decisions/ledgerdesk`, `conformance`, plus parent index and `src/` READMEs — 16 retained files per `0520` §5) and delete shallow stub READMEs.** _(Amended 2026-12-21 via `build/egm_artefacts/2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q7`: full-tree EGM `README.md` coverage — 58 project READMEs across workspace crates and `sql/`, with `.egmignore` excluding `build/`, `docs/`, and `forma/dist/` — is ratified now that all 19 crates are implemented.)_
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
