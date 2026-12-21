@@ -825,23 +825,34 @@ fn emit_shadow_swap_post_rename_sql(
             .as_deref()
             .map(|a| a.trim().to_ascii_uppercase())
             .unwrap_or_else(|| "RESTRICT".to_string());
-        writeln!(
+        write!(
             sql,
-            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete};\n",
+            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
             fk.references_entity
         )
         .unwrap();
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";\n").unwrap();
     }
     for (idx, fk) in entity.temporal_foreign_keys.iter().enumerate() {
         let constraint = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
         let cols = fk.columns.join(", ");
         let ref_cols = fk.references_columns.join(", ");
-        writeln!(
+        write!(
             sql,
-            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})\n    ON DELETE NO ACTION ON UPDATE NO ACTION;\n",
+            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
             fk.range_column, fk.references_entity, fk.references_range_column
         )
         .unwrap();
+        if let Some(on_delete) = &fk.on_delete {
+            write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+        }
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";\n").unwrap();
     }
 
     emit_rebind_incoming_fks(sql, to_ir, schema, entity_name);
@@ -953,11 +964,15 @@ pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &
                     .as_deref()
                     .map(|a| a.trim().to_ascii_uppercase())
                     .unwrap_or_else(|| "RESTRICT".to_string());
-                writeln!(
+                write!(
                     sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete};\n"
+                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}"
                 )
                 .unwrap();
+                if let Some(on_update) = &fk.on_update {
+                    write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+                }
+                writeln!(sql, ";\n").unwrap();
             }
         }
         for (idx, fk) in other_e.temporal_foreign_keys.iter().enumerate() {
@@ -966,12 +981,19 @@ pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &
                     temporal_fk_constraint_name(other_name, &fk.references_entity, idx);
                 let cols = fk.columns.join(", ");
                 let ref_cols = fk.references_columns.join(", ");
-                writeln!(
+                write!(
                     sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})\n    ON DELETE NO ACTION ON UPDATE NO ACTION;\n",
+                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
                     fk.range_column, fk.references_range_column
                 )
                 .unwrap();
+                if let Some(on_delete) = &fk.on_delete {
+                    write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+                }
+                if let Some(on_update) = &fk.on_update {
+                    write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+                }
+                writeln!(sql, ";\n").unwrap();
             }
         }
     }

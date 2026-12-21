@@ -608,3 +608,84 @@ fn multi_entity_shadow_swap_rollback_and_deferred_sidecar_index_and_live_sidecar
         "live sidecar staging table must be dropped before added entity base table"
     );
 }
+
+#[test]
+fn rollback_handles_view_summary_only_edit_command_default_removal_expanded_shadow_col_and_fk_on_update() {
+    let mut from = load_atelier_ir();
+    // Give model_revision -> model_project FK an explicit ON UPDATE CASCADE
+    from.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .push(ForeignKeyDef {
+            columns: vec!["project_id".to_string()],
+            references_entity: "model_project".to_string(),
+            references_columns: vec!["id".to_string()],
+            on_delete: Some("RESTRICT".to_string()),
+            on_update: Some("RESTRICT".to_string()),
+        });
+
+    let mut to = from.clone();
+    // 1. Summary-only change on view must NOT emit DROP VIEW (preserves dependent queries)
+    to.views
+        .get_mut("v_project_ast_entities")
+        .unwrap()
+        .summary = "Updated summary only".to_string();
+
+    // 2. Add BOTH a ShadowSwap sidecar AND an ordinary defaulted column on model_project
+    let proj = to.entities.get_mut("model_project").unwrap();
+    proj.sidecars.push(SidecarDef {
+        attribute: "owner_team".to_string(),
+        pg_type: "text".to_string(),
+        default: "'platform'".to_string(),
+        check: None,
+        convergence: SidecarConvergence::ShadowSwap,
+        live_in_base: false,
+    });
+    proj.columns.push(ColumnDef {
+        name: "display_rank".to_string(),
+        pg_type: Some("integer".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("0".to_string()),
+        check: None,
+        generated_virtual: None,
+        nullable: false,
+    });
+
+    // 3. Add a default to an existing command parameter (same arg types; rollback must DROP+recreate)
+    let cmd_name = to
+        .commands
+        .iter()
+        .find(|(_, c)| !c.params.is_empty())
+        .map(|(k, _)| k.clone())
+        .expect("atelier command with params");
+    to.commands.get_mut(&cmd_name).unwrap().params[0].default = Some("'default'".to_string());
+
+    let plan = plan_upgrade(&from, &to).expect("plan combined edge cases");
+
+    // ON UPDATE RESTRICT preserved on incoming FK rebind after ShadowSwap
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(
+        cutover.contains("ON UPDATE RESTRICT"),
+        "ShadowSwap FK rebind must preserve ON UPDATE action:\n{cutover}"
+    );
+
+    // Summary-only view change does NOT drop view; command default removal DOES drop command in Unit 01
+    let rb_routines = &plan.tx2_rollback_units[0].sql;
+    assert!(
+        !rb_routines.contains("DROP VIEW IF EXISTS atelier.v_project_ast_entities;"),
+        "summary-only view edit must not drop view:\n{rb_routines}"
+    );
+    assert!(
+        rb_routines.contains(&format!("DROP FUNCTION IF EXISTS atelier.{cmd_name}(")),
+        "rollback must drop command whose parameter default was added:\n{rb_routines}"
+    );
+
+    // Expanded v2-only column dropped even on ShadowSwapped entity during rollback
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(
+        rb_tables.contains("ALTER TABLE atelier.model_project DROP COLUMN IF EXISTS display_rank;"),
+        "rollback must drop expanded v2 column from restored __prev shadow table:\n{rb_tables}"
+    );
+}

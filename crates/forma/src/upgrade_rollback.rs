@@ -23,11 +23,25 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
     // Remove contracts added in `to_ir` that do not exist in `from_ir`, plus old overloads
     emit_prune_removed_contracts(&mut sql, to_ir, from_ir);
 
-    // Drop modified queries and views before Unit 02 drops v2 columns/extensions/domains (avoids 2BP01)
+    // Collect views whose SQL body changed or that were added in `to_ir`
+    let dropped_views: Vec<&str> = to_ir
+        .views
+        .iter()
+        .filter(|(view_name, to_v)| {
+            from_ir
+                .views
+                .get(*view_name)
+                .map(|fv| fv.sql_body.trim() != to_v.sql_body.trim())
+                .unwrap_or(true)
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
+
+    // Drop modified queries (and all queries when any view is dropped, so BEGIN ATOMIC
+    // view dependents never block DROP VIEW; Unit 03 recreates all from_ir views & queries).
     for (q_name, to_q) in &to_ir.queries {
-        if let Some(from_q) = from_ir.queries.get(q_name)
-            && from_q != to_q
-        {
+        let modified = from_ir.queries.get(q_name).is_some_and(|fq| fq != to_q);
+        if modified || !dropped_views.is_empty() {
             let to_arg_types = format_arg_types(&to_q.params);
             writeln!(
                 sql,
@@ -36,10 +50,21 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
             .unwrap();
         }
     }
-    for (view_name, to_v) in &to_ir.views {
-        if from_ir.views.get(view_name) != Some(to_v) {
-            writeln!(sql, "DROP VIEW IF EXISTS {schema}.{view_name};").unwrap();
+    // Drop commands whose parameter defaults changed (PG CREATE OR REPLACE rejects removing defaults)
+    for (cmd_name, to_cmd) in &to_ir.commands {
+        if let Some(from_cmd) = from_ir.commands.get(cmd_name)
+            && from_cmd.params != to_cmd.params
+        {
+            let to_arg_types = format_arg_types(&to_cmd.params);
+            writeln!(
+                sql,
+                "DELETE FROM runtime.contract_task_bindings WHERE command_proc_oid = pg_catalog.to_regprocedure('{schema}.{cmd_name}({to_arg_types})');\nDROP FUNCTION IF EXISTS {schema}.{cmd_name}({to_arg_types});"
+            )
+            .unwrap();
         }
+    }
+    for view_name in dropped_views {
+        writeln!(sql, "DROP VIEW IF EXISTS {schema}.{view_name};").unwrap();
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();
@@ -334,22 +359,24 @@ fn emit_rollback_existing_entity_sql(
     to_e: &EntityDef,
     swapped: bool,
 ) {
-    if !swapped {
-        let old_cols: BTreeMap<&str, &crate::ir::ColumnDef> = from_e
-            .columns
-            .iter()
-            .map(|c| (c.name.as_str(), c))
-            .collect();
-        for col in &to_e.columns {
-            let Some(from_col) = old_cols.get(col.name.as_str()) else {
-                writeln!(
-                    sql,
-                    "ALTER TABLE {schema}.{entity_name} DROP COLUMN IF EXISTS {};",
-                    col.name
-                )
-                .unwrap();
-                continue;
-            };
+    let old_cols: BTreeMap<&str, &crate::ir::ColumnDef> = from_e
+        .columns
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
+    for col in &to_e.columns {
+        let Some(from_col) = old_cols.get(col.name.as_str()) else {
+            // Drop v2-only columns on both non-swapped and restored shadow-swapped tables
+            // (Unit 01 adds ordinary defaulted columns to the base table before it becomes __prev).
+            writeln!(
+                sql,
+                "ALTER TABLE {schema}.{entity_name} DROP COLUMN IF EXISTS {};",
+                col.name
+            )
+            .unwrap();
+            continue;
+        };
+        if !swapped {
             if from_col.check.is_some() && col.check.is_none() {
                 let chk = from_col.check.as_deref().unwrap();
                 writeln!(sql, "ALTER TABLE {schema}.{entity_name} ADD CHECK ({chk});").unwrap();
