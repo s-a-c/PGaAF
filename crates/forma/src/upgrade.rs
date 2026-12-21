@@ -16,8 +16,8 @@ use crate::ir::{
 };
 use crate::package::lint_ir_sql;
 use crate::upgrade_rollback::{
-    emit_rollback_cutover_and_tables_sql, emit_rollback_restore_from_contracts_sql,
-    emit_rollback_v2_routines_views_sql, topo_sort_views,
+    emit_reconcile_removed_inline_checks_sql, emit_rollback_cutover_and_tables_sql,
+    emit_rollback_restore_from_contracts_sql, emit_rollback_v2_routines_views_sql, topo_sort_views,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -315,44 +315,27 @@ fn emit_expand_existing_entity_sql(
         .iter()
         .map(|c| (c.name.as_str(), c))
         .collect();
-    let retained_ck_filter = if to_e.check_constraints.is_empty() {
-        String::new()
-    } else {
-        let names = to_e
-            .check_constraints
-            .iter()
-            .map(|ck| format!("'{}'", bounded_pg_ident(&format!("{entity_name}_{}", ck.name), "ck")))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("\n          AND c.conname NOT IN ({names})")
-    };
+    if !is_shadow_swapped {
+        emit_reconcile_removed_inline_checks_sql(sql, schema, entity_name, from_e, to_e, &old_cols);
+    }
+    let mut deferred_generated: Vec<&crate::ir::ColumnDef> = Vec::new();
     let mut deferred_checks: Vec<&str> = Vec::new();
     for col in &to_e.columns {
         if let Some(old_col) = old_cols.get(col.name.as_str()) {
-            if !is_shadow_swapped {
-                if old_col.check.is_some() && col.check.is_none() {
-                    writeln!(
+            if !is_shadow_swapped && old_col.default != col.default {
+                match &col.default {
+                    Some(def) => writeln!(
                         sql,
-                        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        JOIN pg_catalog.pg_attribute a\n          ON a.attrelid = c.conrelid\n         AND a.attname = '{}'\n         AND NOT a.attisdropped\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'c'\n          AND c.conkey = ARRAY[a.attnum]{retained_ck_filter}\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
+                        "ALTER TABLE {schema}.{entity_name} ALTER COLUMN {} SET DEFAULT {def};\n",
                         col.name
                     )
-                    .unwrap();
-                }
-                if old_col.default != col.default {
-                    match &col.default {
-                        Some(def) => writeln!(
-                            sql,
-                            "ALTER TABLE {schema}.{entity_name} ALTER COLUMN {} SET DEFAULT {def};\n",
-                            col.name
-                        )
-                        .unwrap(),
-                        None => writeln!(
-                            sql,
-                            "ALTER TABLE {schema}.{entity_name} ALTER COLUMN {} DROP DEFAULT;\n",
-                            col.name
-                        )
-                        .unwrap(),
-                    }
+                    .unwrap(),
+                    None => writeln!(
+                        sql,
+                        "ALTER TABLE {schema}.{entity_name} ALTER COLUMN {} DROP DEFAULT;\n",
+                        col.name
+                    )
+                    .unwrap(),
                 }
             }
             continue;
@@ -360,21 +343,13 @@ fn emit_expand_existing_entity_sql(
         if new_sc_attrs.contains(col.name.as_str()) {
             continue;
         }
-        let ty = col.resolved_pg_type().expect("validated column type");
-        if let Some(expr) = &col.generated_virtual {
-            writeln!(
-                sql,
-                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL;\n",
-                col.name
-            )
-            .unwrap();
-            if let Some(chk) = &col.check {
-                deferred_checks.push(chk.as_str());
-            }
+        if col.generated_virtual.is_some() {
+            deferred_generated.push(col);
         } else if let Some(def) = &col.default {
             // Note: unbacked NOT NULL columns without default, generated_virtual, or a
             // migration_staging sidecar are rejected as Breaking (`column_added_without_default_or_sidecar`,
             // Axiom A3) by `diff_entity_columns` before execution.
+            let ty = col.resolved_pg_type().expect("validated column type");
             writeln!(
                 sql,
                 "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} NOT NULL DEFAULT {def};\n",
@@ -384,6 +359,19 @@ fn emit_expand_existing_entity_sql(
             if let Some(chk) = &col.check {
                 deferred_checks.push(chk.as_str());
             }
+        }
+    }
+    for col in deferred_generated {
+        let ty = col.resolved_pg_type().expect("validated column type");
+        let expr = col.generated_virtual.as_deref().unwrap();
+        writeln!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL;\n",
+            col.name
+        )
+        .unwrap();
+        if let Some(chk) = &col.check {
+            deferred_checks.push(chk.as_str());
         }
     }
     for chk in deferred_checks {

@@ -12,6 +12,72 @@ use crate::upgrade::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
+pub(crate) fn emit_reconcile_removed_inline_checks_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    from_e: &EntityDef,
+    to_e: &EntityDef,
+    old_cols: &BTreeMap<&str, &crate::ir::ColumnDef>,
+) {
+    let has_removed_inline_check = to_e.columns.iter().any(|col| {
+        old_cols
+            .get(col.name.as_str())
+            .is_some_and(|old_col| old_col.check.is_some() && col.check.is_none())
+    });
+    if !has_removed_inline_check {
+        return;
+    }
+    let retained_ck_filter = if to_e.check_constraints.is_empty() {
+        String::new()
+    } else {
+        let names = to_e
+            .check_constraints
+            .iter()
+            .map(|ck| format!("'{}'", bounded_pg_ident(&format!("{entity_name}_{}", ck.name), "ck")))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("\n          AND c.conname NOT IN ({names})")
+    };
+    writeln!(
+        sql,
+        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'c'{retained_ck_filter}\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n"
+    )
+    .unwrap();
+    let from_shadow_attrs: BTreeSet<&str> = from_e
+        .sidecars
+        .iter()
+        .filter(|s| s.convergence == SidecarConvergence::ShadowSwap)
+        .map(|s| s.attribute.as_str())
+        .collect();
+    let from_sidecars: BTreeSet<&str> = from_e
+        .sidecars
+        .iter()
+        .map(|s| s.attribute.as_str())
+        .collect();
+    for col in &to_e.columns {
+        let Some(chk) = &col.check else {
+            continue;
+        };
+        let retained_existing = old_cols.contains_key(col.name.as_str());
+        let contracted_without_add = from_shadow_attrs.contains(col.name.as_str())
+            && col.default.is_none()
+            && col.generated_virtual.is_none();
+        if retained_existing || contracted_without_add {
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} ADD CHECK ({chk});\n").unwrap();
+        }
+    }
+    for sc in &to_e.sidecars {
+        let Some(chk) = &sc.check else {
+            continue;
+        };
+        let on_base = sc.live_in_base || sc.convergence == SidecarConvergence::ShadowSwap;
+        if on_base && from_sidecars.contains(sc.attribute.as_str()) {
+            writeln!(sql, "ALTER TABLE {schema}.{entity_name} ADD CHECK ({chk});\n").unwrap();
+        }
+    }
+}
+
 pub(crate) fn topo_sort_views<'a>(views: &'a BTreeMap<String, ViewDef>) -> Vec<(&'a str, &'a ViewDef)> {
     let mut remaining: BTreeMap<&'a str, &'a ViewDef> =
         views.iter().map(|(k, v)| (k.as_str(), v)).collect();
@@ -447,6 +513,8 @@ fn emit_rollback_existing_entity_sql(
         .filter(|s| s.convergence == SidecarConvergence::ShadowSwap)
         .map(|s| s.attribute.as_str())
         .collect();
+    let mut drop_generated: Vec<&str> = Vec::new();
+    let mut drop_ordinary: Vec<&str> = Vec::new();
     for col in &to_e.columns {
         let Some(from_col) = old_cols.get(col.name.as_str()) else {
             // Preserve previously converged ShadowSwap sidecar columns contracted into `to_e.columns`.
@@ -454,13 +522,12 @@ fn emit_rollback_existing_entity_sql(
                 continue;
             }
             // Drop v2-only columns on both non-swapped and restored shadow-swapped tables
-            // (Unit 01 adds ordinary defaulted columns to the base table before it becomes __prev).
-            writeln!(
-                sql,
-                "ALTER TABLE {schema}.{entity_name} DROP COLUMN IF EXISTS {};",
-                col.name
-            )
-            .unwrap();
+            // (Unit 01 adds ordinary defaulted and generated columns before __prev rename).
+            if col.generated_virtual.is_some() {
+                drop_generated.push(col.name.as_str());
+            } else {
+                drop_ordinary.push(col.name.as_str());
+            }
             continue;
         };
         if !swapped {
@@ -485,6 +552,13 @@ fn emit_rollback_existing_entity_sql(
                 }
             }
         }
+    }
+    for col_name in drop_generated.into_iter().chain(drop_ordinary) {
+        writeln!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name} DROP COLUMN IF EXISTS {col_name};"
+        )
+        .unwrap();
     }
 
     let old_exts: BTreeSet<&str> = from_e

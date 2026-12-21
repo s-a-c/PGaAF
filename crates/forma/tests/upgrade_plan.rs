@@ -187,7 +187,8 @@ fn upgrade_handles_defaulted_query_overload_column_check_removal_task_binding_an
     let plan = plan_upgrade(&from, &to).expect("plan non-breaking evolutions");
     let expand = &plan.tx2_forward_units[0].sql;
     assert!(expand.contains("DROP CONSTRAINT %I"));
-    assert!(expand.contains("a.attname = 'title'"));
+    assert!(expand.contains("c.conrelid = 'atelier.model_project'::regclass"));
+    assert!(!expand.contains("ADD CHECK (pg_catalog.char_length(title) <= 200);"));
 
     let routines = &plan.tx2_forward_units[3].sql;
     assert!(routines.contains("DROP FUNCTION IF EXISTS atelier.list_projects();"));
@@ -1242,4 +1243,118 @@ fn sibling_fk_catalog_rebind_transitive_forward_ve_dependents_and_deferred_colum
         .find("CREATE OR REPLACE VIEW atelier.v_outer_x")
         .expect("create v_outer_x");
     assert!(create_inner < create_outer);
+}
+
+#[test]
+fn multi_column_inline_check_removal_and_generated_column_ordering() {
+    let mut from = load_atelier_ir();
+    let rev_from = from.entities.get_mut("model_revision").unwrap();
+    rev_from.columns.push(ColumnDef {
+        name: "minimum".to_string(),
+        pg_type: Some("integer".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("0".to_string()),
+        check: Some("minimum <= maximum".to_string()),
+        generated_virtual: None,
+        nullable: false,
+    });
+    rev_from.columns.push(ColumnDef {
+        name: "maximum".to_string(),
+        pg_type: Some("integer".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("10".to_string()),
+        check: Some("maximum >= 0".to_string()),
+        generated_virtual: None,
+        nullable: false,
+    });
+    rev_from.check_constraints.push(CheckConstraintDef {
+        name: "bounds_positive".to_string(),
+        expr: "maximum >= 0".to_string(),
+    });
+
+    let mut to = from.clone();
+    let rev_to = to.entities.get_mut("model_revision").unwrap();
+    rev_to
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "minimum")
+        .unwrap()
+        .check = None;
+    // Declare generated virtual column BEFORE its newly added source column.
+    rev_to.columns.push(ColumnDef {
+        name: "double_score".to_string(),
+        pg_type: Some("bigint".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: None,
+        check: Some("double_score >= 0".to_string()),
+        generated_virtual: Some("score * 2".to_string()),
+        nullable: false,
+    });
+    rev_to.columns.push(ColumnDef {
+        name: "score".to_string(),
+        pg_type: Some("bigint".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("0".to_string()),
+        check: Some("score >= 0".to_string()),
+        generated_virtual: None,
+        nullable: false,
+    });
+
+    let plan = plan_upgrade(&from, &to)
+        .expect("plan multi-column inline CHECK removal and generated-before-source column");
+
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(
+        !expand.contains("c.conkey = ARRAY[a.attnum]"),
+        "must not assume single-column conkey when removing inline CHECKs:\n{expand}"
+    );
+    assert!(
+        expand.contains("AND c.conname NOT IN ('model_revision_bounds_positive')"),
+        "must preserve retained named table-level CHECK constraints:\n{expand}"
+    );
+    assert!(
+        expand.contains("ALTER TABLE atelier.model_revision ADD CHECK (maximum >= 0);"),
+        "must re-add retained inline CHECK after reconciling non-table-level CHECKs:\n{expand}"
+    );
+    assert!(
+        !expand.contains("ADD CHECK (minimum <= maximum);"),
+        "must not re-add removed multi-column inline CHECK:\n{expand}"
+    );
+
+    let add_score = expand
+        .find("ALTER TABLE atelier.model_revision ADD COLUMN IF NOT EXISTS score bigint NOT NULL DEFAULT 0;")
+        .expect("ADD COLUMN score");
+    let add_double = expand
+        .find("ALTER TABLE atelier.model_revision ADD COLUMN IF NOT EXISTS double_score bigint GENERATED ALWAYS AS (score * 2) VIRTUAL NOT NULL;")
+        .expect("ADD COLUMN double_score");
+    let chk_score = expand
+        .find("ALTER TABLE atelier.model_revision ADD CHECK (score >= 0);")
+        .expect("ADD CHECK score");
+    let chk_double = expand
+        .find("ALTER TABLE atelier.model_revision ADD CHECK (double_score >= 0);")
+        .expect("ADD CHECK double_score");
+    assert!(
+        add_score < add_double && add_double < chk_score && add_double < chk_double,
+        "ordinary columns must precede generated virtual columns, which must precede deferred checks:\n{expand}"
+    );
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(
+        rb_tables.contains("ALTER TABLE atelier.model_revision ADD CHECK (minimum <= maximum);"),
+        "rollback must restore removed multi-column inline CHECK:\n{rb_tables}"
+    );
+    let drop_double = rb_tables
+        .find("ALTER TABLE atelier.model_revision DROP COLUMN IF EXISTS double_score;")
+        .expect("rollback DROP COLUMN double_score");
+    let drop_score = rb_tables
+        .find("ALTER TABLE atelier.model_revision DROP COLUMN IF EXISTS score;")
+        .expect("rollback DROP COLUMN score");
+    assert!(
+        drop_double < drop_score,
+        "rollback must drop generated virtual columns before ordinary source columns:\n{rb_tables}"
+    );
 }
