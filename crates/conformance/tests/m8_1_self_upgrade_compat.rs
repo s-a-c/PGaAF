@@ -488,7 +488,44 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
         "discover_surface must expose 'nightly' after v2 upgrade: {v2_labels:?}"
     );
 
-    // 4. Live Rollback from v2 back to v1 (ADR-033): append-only ledger + epoch bump + hidden 'nightly' label
+    // 3b. Stale baseline check (Thread 1): upgrading v1 -> v2 while already at v2 must be refused before Tx 1
+    let out_stale = Command::new(dba_ops_bin())
+        .args([
+            "migrate",
+            "upgrade",
+            "--dsn",
+            &apply_dsn,
+            "--from-manifest",
+            v1_manifest_path.to_str().unwrap(),
+            "--to-manifest",
+            tmp_dir.join("v2/forma.toml").to_str().unwrap(),
+            "--allow-self-upgrade",
+        ])
+        .output()
+        .await
+        .expect("run stale baseline upgrade");
+    assert!(
+        !out_stale.status.success(),
+        "stale --from-manifest upgrade must fail when schema is already at v2"
+    );
+    assert!(
+        String::from_utf8_lossy(&out_stale.stderr).contains("expected baseline from_sha256"),
+        "unexpected stale baseline stderr: {}",
+        String::from_utf8_lossy(&out_stale.stderr)
+    );
+
+    // 3c. Post-upgrade write on v2 (Thread 2): update model_project.title and verify it survives ShadowSwap rollback
+    let updated_rows = env
+        .admin
+        .execute(
+            "UPDATE atelier.model_project SET title = 'Alpha Studio Post-V2' WHERE public_id = $1::text::uuid",
+            &[&self_project_id],
+        )
+        .await
+        .expect("post-upgrade title update");
+    assert_eq!(updated_rows, 1, "expected 1 seeded model_project row updated");
+
+    // 4. Live Rollback from v2 back to v1 (ADR-033): append-only ledger + epoch bump + hidden 'nightly' label + post-upgrade write preservation
     let out_rollback = Command::new(dba_ops_bin())
         .args([
             "migrate",
@@ -509,6 +546,20 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
         "live atelier rollback failed:\nstdout={}\nstderr={}",
         String::from_utf8_lossy(&out_rollback.stdout),
         String::from_utf8_lossy(&out_rollback.stderr)
+    );
+
+    let title_after_rb: String = env
+        .admin
+        .query_one(
+            "SELECT title::text FROM atelier.model_project WHERE public_id = $1::text::uuid",
+            &[&self_project_id],
+        )
+        .await
+        .expect("read title after rollback")
+        .get(0);
+    assert_eq!(
+        title_after_rb, "Alpha Studio Post-V2",
+        "post-upgrade write must be preserved across ShadowSwap rollback"
     );
 
     // Append-only ledger check: mig_count_before + 2 (1 upgrade + 1 rollback), head == v1_sha
@@ -573,6 +624,38 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
         "discover_surface must hide Tx 1 'nightly' label after rollback: {rb_labels:?}"
     );
 
+    // 4b. Subsequent forward upgrade while 'nightly' remains catalog-retained and facet-hidden (Thread 8)
+    let v1b_dir = tmp_dir.join("v1b");
+    fs::create_dir_all(v1b_dir.join("models")).unwrap();
+    fs::copy(&v1_manifest_path, v1b_dir.join("forma.toml")).unwrap();
+    let v1_model_text = fs::read_to_string(v1_manifest_path.parent().unwrap().join("models/atelier.toml")).unwrap();
+    let v1b_model_text = format!(
+        "{v1_model_text}\n[[entities.model_project.sidecars]]\nattribute = \"billing_tag\"\npg_type = \"text\"\ndefault = \"'std'\"\nconvergence = \"vertical_extension\"\n"
+    );
+    fs::write(v1b_dir.join("models/atelier.toml"), v1b_model_text).unwrap();
+    let out_subsequent = Command::new(dba_ops_bin())
+        .args([
+            "migrate",
+            "verify-upgrade",
+            "--dsn",
+            &apply_dsn,
+            "--from-manifest",
+            v1_manifest_path.to_str().unwrap(),
+            "--to-manifest",
+            v1b_dir.join("forma.toml").to_str().unwrap(),
+            "--allow-self-upgrade",
+            "--dry-run",
+        ])
+        .output()
+        .await
+        .expect("run subsequent dry-run with retained enum");
+    assert!(
+        out_subsequent.status.success(),
+        "subsequent forward upgrade dry-run failed with previously retained Tx 1 enum:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out_subsequent.stdout),
+        String::from_utf8_lossy(&out_subsequent.stderr)
+    );
+
     // 5. Re-upgrade with --contract to verify __prev and staging sidecar cleanup
     let out_contract = Command::new(dba_ops_bin())
         .args([
@@ -608,5 +691,54 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
     assert!(!sidecar_exists, "--contract must drop migration_staging sidecar");
 
     let _ = fs::remove_dir_all(&tmp_dir);
+    env.teardown().await;
+}
+
+#[tokio::test]
+async fn m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() {
+    let env = M81Env::start().await;
+    let mig_path =
+        workspace_root().join("sql/kernel/migrations/20261221_m8_1_schema_migrations_action.sql");
+    let mig_sql = fs::read_to_string(&mig_path).expect("read standalone kernel migration");
+
+    // Simulate a pre-M8.1 database: drop action column, drop migration_action enum,
+    // and add pre-M8.1 UNIQUE(package_sha256) constraint.
+    env.admin
+        .batch_execute(
+            "SET ROLE pgaaf_migration_owner; \
+             ALTER TABLE runtime.schema_migrations DROP COLUMN action; \
+             DROP TYPE runtime.migration_action; \
+             ALTER TABLE runtime.schema_migrations ADD CONSTRAINT schema_migrations_package_sha256_key UNIQUE (package_sha256); \
+             RESET ROLE;",
+        )
+        .await
+        .expect("simulate pre-M8.1 schema_migrations");
+
+    // Run standalone kernel migration twice to prove runnable upgrade path + idempotency
+    env.admin
+        .batch_execute(&mig_sql)
+        .await
+        .expect("first run of standalone kernel migration");
+    env.admin
+        .batch_execute(&mig_sql)
+        .await
+        .expect("second (idempotent) run of standalone kernel migration");
+
+    // Verify duplicate package_sha256 with 'upgrade' and 'rollback' actions now succeed
+    let dup_sha = Sha256Digest::from_hex(&"ab".repeat(32)).unwrap();
+    let dup_wire = PgWire(dup_sha);
+    for action in ["apply", "upgrade", "rollback"] {
+        env.admin
+            .execute(
+                &format!(
+                    "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver, action) \
+                     VALUES ($1, 'atelier', '3.0', '{action}'::runtime.migration_action)"
+                ),
+                &[&dup_wire],
+            )
+            .await
+            .unwrap_or_else(|e| panic!("insert action={action} after migration failed: {e}"));
+    }
+
     env.teardown().await;
 }

@@ -25,6 +25,8 @@ pub struct PhaseProof {
     pub gate1_realization_count: i64,
     pub gate1_zero_orphans: bool,
     pub gate1_constraint_hash_matches: bool,
+    #[serde(default)]
+    pub gate1_only_retained_enum_mismatches: bool,
     pub gate2_plpgsql_errors: Vec<String>,
     pub a3_attnotnull_violations: i64,
     pub row_parity: Vec<EntityRowParity>,
@@ -33,12 +35,15 @@ pub struct PhaseProof {
 
 impl PhaseProof {
     pub fn passed(&self, allow_retained_tx1_enum_mismatch: bool) -> bool {
+        let hash_ok =
+            self.gate1_constraint_hash_matches || self.gate1_only_retained_enum_mismatches;
+        let hidden_ok = !allow_retained_tx1_enum_mismatch || self.discover_surface_hides_tx1_enums;
         self.gate1_zero_orphans
-            && (self.gate1_constraint_hash_matches || allow_retained_tx1_enum_mismatch)
+            && hash_ok
             && self.gate2_plpgsql_errors.is_empty()
             && self.a3_attnotnull_violations == 0
             && self.row_parity.iter().all(|p| p.matched)
-            && self.discover_surface_hides_tx1_enums
+            && hidden_ok
     }
 }
 
@@ -106,27 +111,153 @@ async fn snapshot_entity_counts(
         return Ok(counts);
     }
     client
-        .batch_execute("SET LOCAL ROLE pgaaf_migration_owner;")
+        .batch_execute("BEGIN READ ONLY; SET LOCAL ROLE pgaaf_migration_owner;")
         .await
-        .map_err(|e| format!("SET LOCAL ROLE pgaaf_migration_owner failed: {e}"))?;
+        .map_err(|e| format!("snapshot BEGIN/SET LOCAL ROLE failed: {e}"))?;
     for entity in entities {
         if !is_safe_ident(schema) || !is_safe_ident(entity) {
-            let _ = client.batch_execute("RESET ROLE;").await;
+            let _ = client.batch_execute("ROLLBACK;").await;
             return Err(format!("unsafe identifier in row parity check: {schema}.{entity}"));
         }
         let sql = format!("SELECT pg_catalog.count(*) FROM {schema}.{entity}");
-        let cnt: i64 = client
-            .query_one(&sql, &[])
-            .await
-            .map_err(|e| format!("row count on {schema}.{entity} failed: {e}"))?
-            .get(0);
-        counts.insert(entity.clone(), cnt);
+        let row = match client.query_one(&sql, &[]).await {
+            Ok(r) => r,
+            Err(e) => {
+                let _ = client.batch_execute("ROLLBACK;").await;
+                return Err(format!("row count on {schema}.{entity} failed: {e}"));
+            }
+        };
+        counts.insert(entity.clone(), row.get(0));
     }
     client
-        .batch_execute("RESET ROLE;")
+        .batch_execute("COMMIT;")
         .await
-        .map_err(|e| format!("RESET ROLE failed: {e}"))?;
+        .map_err(|e| format!("snapshot COMMIT failed: {e}"))?;
     Ok(counts)
+}
+
+async fn verify_live_gates_in_tx(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    baseline_counts: &BTreeMap<String, i64>,
+    expected_hidden_tx1_enums: &[String],
+) -> Result<PhaseProof, String> {
+    client
+        .batch_execute("BEGIN READ ONLY;")
+        .await
+        .map_err(|e| format!("gate verification BEGIN READ ONLY failed: {e}"))?;
+    let proof = match verify_live_gates(client, schema, baseline_counts, expected_hidden_tx1_enums).await {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(e);
+        }
+    };
+    client
+        .batch_execute("COMMIT;")
+        .await
+        .map_err(|e| format!("gate verification COMMIT failed: {e}"))?;
+    Ok(proof)
+}
+
+async fn check_only_retained_enum_mismatches(
+    client: &tokio_postgres::Client,
+) -> Result<bool, String> {
+    let sql = r#"
+        SELECT COALESCE(pg_catalog.bool_and(
+            COALESCE((
+                SELECT pg_catalog.bool_and(
+                    ctf.type_name IS NOT NULL AND (
+                        (
+                            t.typtype = 'd'
+                            AND ctf.type_kind = 'domain'::runtime.contract_type_kind
+                            AND ctf.constraint_def_sha256 = pg_catalog.sha256(
+                                pg_catalog.convert_to(
+                                    COALESCE(
+                                        (
+                                            SELECT pg_catalog.string_agg(
+                                                pg_catalog.pg_get_constraintdef(c.oid), E'\n'
+                                                ORDER BY pg_catalog.pg_get_constraintdef(c.oid)
+                                            )
+                                            FROM pg_catalog.pg_constraint c
+                                            WHERE c.contypid = t.oid
+                                              AND c.contype IN ('c', 'n')
+                                        ),
+                                        ''
+                                    ),
+                                    'UTF8'
+                                )
+                            )
+                        )
+                        OR (
+                            t.typtype = 'e'
+                            AND ctf.type_kind = 'enum'::runtime.contract_type_kind
+                            AND ctf.constraint_def_sha256 = pg_catalog.sha256(''::bytea)
+                            AND pg_catalog.cardinality(ctf.active_enum_labels::text[]) > 0
+                            AND ctf.active_enum_labels::text[] <@ COALESCE(
+                                (
+                                    SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+                                    FROM pg_catalog.pg_enum e
+                                    WHERE e.enumtypid = t.oid
+                                ),
+                                '{}'::text[]
+                            )
+                        )
+                    )
+                )
+                FROM (
+                    SELECT DISTINCT cand.type_oid
+                    FROM (
+                        SELECT CASE
+                            WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                            ELSE t0.oid
+                        END AS type_oid
+                        FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
+                        JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                        UNION
+                        SELECT t1.typbasetype AS type_oid
+                        FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
+                        JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                        JOIN pg_catalog.pg_type t1 ON t1.oid = CASE
+                            WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                            ELSE t0.oid
+                        END
+                        WHERE t1.typtype = 'd' AND t1.typbasetype <> 0
+                    ) cand
+                ) u
+                JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
+                JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+                LEFT JOIN runtime.contract_type_facets ctf
+                    ON ctf.type_schema = tn.nspname
+                   AND ctf.type_name = t.typname
+                WHERE tn.nspname NOT IN ('pg_catalog', 'information_schema', 'runtime')
+                  AND t.typtype IN ('d', 'e')
+            ), true)
+        ), true)
+        FROM runtime.contract_metadata cm
+        INNER JOIN pg_catalog.pg_proc p ON p.oid = cm.proc_oid
+    "#;
+    let ok: bool = client
+        .query_one(sql, &[])
+        .await
+        .map_err(|e| format!("retained-enum facet verification failed: {e:?}"))?
+        .get(0);
+    Ok(ok)
+}
+
+async fn verify_deployed_baseline(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    expected_sha256: &str,
+    op_name: &str,
+) -> Result<(), String> {
+    match verify_schema_hash(client, schema, expected_sha256).await {
+        Ok(()) => Ok(()),
+        Err(SchemaHashError::HashMismatch { actual, .. }) => Err(format!(
+            "{op_name} refused: schema `{schema}` is at {actual}, expected baseline from_sha256 {expected_sha256}"
+        )),
+        Err(e) => Err(format!("{op_name} baseline pre-check failed: {e}")),
+    }
 }
 
 /// Runs Gate 1 (`v_contract_realization`), Gate 2 (`plpgsql_check`), `A3` (`attnotnull`),
@@ -158,6 +289,11 @@ pub async fn verify_live_gates(
         .map_err(|e| format!("query runtime.v_contract_realization failed: {e}"))?;
     let real_cnt: i64 = real_row.get(0);
     let constraint_hash_matches: bool = real_row.get(1);
+    let only_retained_enum_mismatches = if constraint_hash_matches {
+        false
+    } else {
+        check_only_retained_enum_mismatches(client).await?
+    };
 
     // A3: 100% attnotnull across target schema and migration_staging
     let attnotnull_violations: i64 = client
@@ -244,6 +380,7 @@ pub async fn verify_live_gates(
         gate1_realization_count: real_cnt,
         gate1_zero_orphans: meta_cnt == real_cnt,
         gate1_constraint_hash_matches: constraint_hash_matches,
+        gate1_only_retained_enum_mismatches: only_retained_enum_mismatches,
         gate2_plpgsql_errors,
         a3_attnotnull_violations: attnotnull_violations,
         row_parity,
@@ -275,6 +412,7 @@ async fn execute_upgrade_locked(
     plan: &UpgradePlan,
     contract_now: bool,
 ) -> Result<UpgradeOutcome, String> {
+    verify_deployed_baseline(client, &plan.schema, &plan.from_sha256, "upgrade").await?;
     let baseline_counts =
         snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
@@ -549,6 +687,7 @@ async fn verify_upgrade_dry_run_locked(
     client: &tokio_postgres::Client,
     plan: &UpgradePlan,
 ) -> Result<RollbackVerificationReport, String> {
+    verify_deployed_baseline(client, &plan.schema, &plan.from_sha256, "verify-upgrade").await?;
     let epoch_before = read_current_epoch(client).await?;
     let baseline_counts =
         snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
@@ -644,10 +783,10 @@ async fn verify_upgrade_live_roundtrip_locked(
         snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
     let fwd = execute_upgrade_locked(client, plan, false).await?;
-    let forward_proof = verify_live_gates(client, &plan.schema, &baseline_counts, &[]).await?;
+    let forward_proof = verify_live_gates_in_tx(client, &plan.schema, &baseline_counts, &[]).await?;
 
     let rbk = execute_rollback_locked(client, plan).await?;
-    let rollback_proof = verify_live_gates(
+    let rollback_proof = verify_live_gates_in_tx(
         client,
         &plan.schema,
         &baseline_counts,

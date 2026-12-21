@@ -1,0 +1,421 @@
+use pgaaf_forma::compat::{CompatibilityVerdict, RollbackCompatibility};
+use pgaaf_forma::ir::{
+    ColumnDef, EntityDef, ForeignKeyDef, FormaIR, IndexDef, LedgerDef, ParamDef,
+    PartitionWindowDef, SidecarConvergence, SidecarDef,
+};
+use pgaaf_forma::upgrade::plan_upgrade;
+use std::path::Path;
+
+fn load_atelier_ir() -> FormaIR {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../forma/atelier/forma.toml");
+    FormaIR::load_from_manifest(&manifest).expect("load atelier IR")
+}
+
+#[test]
+fn plan_upgrade_emits_tx1_enum_shadowswap_rebind_and_paired_rollback() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+    to.enums
+        .get_mut("release_channel")
+        .unwrap()
+        .labels
+        .push("nightly".to_string());
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: Some("pg_catalog.char_length(owner_team) > 0".to_string()),
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+
+    let plan = plan_upgrade(&from, &to).expect("plan upgrade");
+    assert_eq!(
+        plan.compatibility.verdict,
+        CompatibilityVerdict::ExpandContractRequired
+    );
+    assert_eq!(
+        plan.compatibility.rollback_compatibility,
+        RollbackCompatibility::FacetHiddenEnumLabels
+    );
+    assert_eq!(
+        plan.tx1_enum_additions,
+        vec!["atelier.release_channel:nightly".to_string()]
+    );
+    let tx1 = plan.tx1_enum_sql.as_deref().expect("tx1 sql");
+    assert!(tx1.contains("ALTER TYPE atelier.release_channel ADD VALUE IF NOT EXISTS 'nightly';"));
+    assert_eq!(plan.shadow_swapped_entities, vec!["model_project".to_string()]);
+    assert_eq!(plan.tx2_forward_units.len(), 4);
+    assert_eq!(plan.tx2_rollback_units.len(), 3);
+    assert!(plan.tx2_contract_sql.is_some());
+
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(cutover.contains("SET LOCAL lock_timeout = '2s';"));
+    assert!(cutover.contains("model_project_latest_revision_tenant_id_app_instance_id_id_fkey"));
+
+    let routines = &plan.tx2_forward_units[3].sql;
+    assert!(routines.contains("CREATE OR REPLACE VIEW atelier.v_project_ast_entities"));
+    assert!(routines.contains("ON CONFLICT (contract_id) DO UPDATE SET"));
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(rb_tables.contains("RENAME TO model_project__rb_"));
+    assert!(rb_tables.contains("RENAME TO model_project;"));
+    let rb_restore = &plan.tx2_rollback_units[2].sql;
+    assert!(rb_restore.contains("DROP TABLE IF EXISTS atelier.model_project__rb_"));
+    assert!(rb_restore.contains("ARRAY['canary', 'beta', 'stable']::text[]"));
+}
+
+#[test]
+fn non_enum_upgrade_emits_no_tx1_sql() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "cost_center".to_string(),
+            pg_type: "text".to_string(),
+            default: "'core'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    let plan = plan_upgrade(&from, &to).expect("plan non-enum upgrade");
+    assert!(plan.tx1_enum_sql.is_none());
+    assert!(plan.tx1_enum_additions.is_empty());
+    assert_eq!(
+        plan.compatibility.rollback_compatibility,
+        RollbackCompatibility::Safe
+    );
+}
+
+#[test]
+fn multiple_shadow_swap_sidecars_group_into_single_cutover_with_lock_and_reconcile() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+    let entity = to.entities.get_mut("model_project").unwrap();
+    entity.sidecars.push(SidecarDef {
+        attribute: "owner_team".to_string(),
+        pg_type: "text".to_string(),
+        default: "'platform'".to_string(),
+        check: None,
+        convergence: SidecarConvergence::ShadowSwap,
+        live_in_base: false,
+    });
+    entity.sidecars.push(SidecarDef {
+        attribute: "cost_center".to_string(),
+        pg_type: "text".to_string(),
+        default: "'core'".to_string(),
+        check: None,
+        convergence: SidecarConvergence::ShadowSwap,
+        live_in_base: false,
+    });
+
+    let plan = plan_upgrade(&from, &to).expect("plan multi shadowswap");
+    assert_eq!(plan.shadow_swapped_entities, vec!["model_project".to_string()]);
+
+    let backfill = &plan.tx2_forward_units[1].sql;
+    assert!(backfill.contains("LOCK TABLE atelier.model_project IN SHARE ROW EXCLUSIVE MODE;"));
+
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert_eq!(cutover.matches("RENAME TO model_project__prev_").count(), 1);
+    assert!(cutover.contains("LOCK TABLE atelier.model_project IN SHARE ROW EXCLUSIVE MODE;"));
+    assert!(cutover.contains("migration_staging.model_project__owner_team s0"));
+    assert!(cutover.contains("migration_staging.model_project__cost_center s1"));
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert_eq!(rb_tables.matches("RENAME TO model_project__rb_").count(), 1);
+    assert!(rb_tables.contains("LOCK TABLE atelier.model_project IN ACCESS EXCLUSIVE MODE;"));
+    assert!(rb_tables.contains("TRUNCATE TABLE atelier.model_project__prev_"));
+    assert!(rb_tables.contains("OVERRIDING SYSTEM VALUE"));
+    assert!(rb_tables.contains("DROP TABLE IF EXISTS migration_staging.model_project__owner_team;"));
+    assert!(rb_tables.contains("DROP TABLE IF EXISTS migration_staging.model_project__cost_center;"));
+}
+
+#[test]
+fn upgrade_handles_defaulted_query_overload_column_check_removal_task_binding_and_rollback_deps() {
+    let mut from = load_atelier_ir();
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "title")
+        .unwrap()
+        .check = Some("pg_catalog.char_length(title) <= 200".to_string());
+
+    let mut to = from.clone();
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "title")
+        .unwrap()
+        .check = None;
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "display_order".to_string(),
+            pg_type: Some("integer".to_string()),
+            domain: None,
+            enum_ref: None,
+            nullable: false,
+            default: Some("0".to_string()),
+            check: None,
+            generated_virtual: None,
+        });
+    let q = to.queries.get_mut("list_projects").unwrap();
+    q.params.push(ParamDef {
+        name: "max_rows".to_string(),
+        pg_type: "integer".to_string(),
+        domain: None,
+        enum_ref: None,
+        default: Some("100".to_string()),
+        nullable: false,
+    });
+    q.sql_body = format!("{} -- reads display_order", q.sql_body);
+    to.commands.get_mut("create_project").unwrap().task_event = None;
+
+    let plan = plan_upgrade(&from, &to).expect("plan non-breaking evolutions");
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(expand.contains("DROP CONSTRAINT %I"));
+    assert!(expand.contains("a.attname = 'title'"));
+
+    let routines = &plan.tx2_forward_units[3].sql;
+    assert!(routines.contains("DROP FUNCTION IF EXISTS atelier.list_projects();"));
+    assert!(routines.contains("DELETE FROM runtime.contract_task_bindings WHERE command_proc_oid = 'atelier.create_project("));
+
+    let rb_routines = &plan.tx2_rollback_units[0].sql;
+    assert!(rb_routines.contains("DROP FUNCTION IF EXISTS atelier.list_projects(integer);"));
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(rb_tables.contains("ALTER TABLE atelier.model_project DROP COLUMN IF EXISTS display_order;"));
+    assert!(rb_tables.contains("ALTER TABLE atelier.model_project ADD CHECK (pg_catalog.char_length(title) <= 200);"));
+}
+
+#[test]
+fn sequential_shadow_swap_preserves_prior_converged_sidecar_columns_forward_and_rollback() {
+    let v1 = load_atelier_ir();
+    let mut v2 = v1.clone();
+    v2.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: Some("pg_catalog.char_length(owner_team) > 0".to_string()),
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+
+    let mut v3 = v2.clone();
+    v3.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "cost_center".to_string(),
+            pg_type: "text".to_string(),
+            default: "'core'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+
+    let plan = plan_upgrade(&v2, &v3).expect("plan v2->v3 shadowswap");
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(
+        cutover.contains("owner_team text NOT NULL DEFAULT 'platform' CHECK (pg_catalog.char_length(owner_team) > 0)"),
+        "__next must retain prior ShadowSwap column definition:\n{cutover}"
+    );
+    assert!(
+        cutover.contains("b.owner_team"),
+        "INSERT INTO __next must copy stored prior ShadowSwap values from live base table:\n{cutover}"
+    );
+    assert!(
+        cutover.contains("s0.cost_center"),
+        "INSERT INTO __next must join new ShadowSwap sidecar:\n{cutover}"
+    );
+
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(
+        rb_tables.contains("owner_team") && rb_tables.contains("OVERRIDING SYSTEM VALUE"),
+        "rollback reconciliation must preserve prior ShadowSwap column:\n{rb_tables}"
+    );
+}
+
+#[test]
+fn vertical_extension_view_uses_left_join_coalesce_and_existing_entity_evolutions_roundtrip() {
+    let from = load_atelier_ir();
+    let mut to = from.clone();
+
+    // 1. VerticalExtension sidecar (Linear #5)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "billing_tag".to_string(),
+            pg_type: "text".to_string(),
+            default: "'std'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+
+    // 2. Column DEFAULT change (Linear #6)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .iter_mut()
+        .find(|c| c.name == "status")
+        .unwrap()
+        .default = Some("'verified'::atelier.project_status".to_string());
+
+    // 3. Add ledger to existing entity without one (Linear #7)
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .ledger = Some(LedgerDef {
+        table_name: "model_revision_fact".to_string(),
+        partition_interval: "yearly".to_string(),
+        partitions: vec![PartitionWindowDef {
+            suffix: "2026".to_string(),
+            from: "2026-01-01 00:00:00+00".to_string(),
+            to: "2027-01-01 00:00:00+00".to_string(),
+        }],
+    });
+
+    // 4. Add a defaulted column to existing entity AND a new entity with FK referencing it (Graphify ...V2)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "external_code".to_string(),
+            pg_type: Some("text".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("'default-code'".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    to.entities.insert(
+        "project_tag".to_string(),
+        EntityDef {
+            aggregate_head: false,
+            read_only_projection: false,
+            temporal_key: None,
+            temporal_foreign_keys: vec![],
+            foreign_keys: vec![ForeignKeyDef {
+                columns: vec!["project_external_code".to_string()],
+                references_entity: "model_project".to_string(),
+                references_columns: vec!["external_code".to_string()],
+                on_delete: Some("RESTRICT".to_string()),
+                on_update: None,
+            }],
+            unique_constraints: vec![],
+            check_constraints: vec![],
+            indexes: vec![],
+            ledger: None,
+            columns: vec![ColumnDef {
+                name: "project_external_code".to_string(),
+                pg_type: Some("text".to_string()),
+                domain: None,
+                enum_ref: None,
+                default: None,
+                check: None,
+                generated_virtual: None,
+                nullable: false,
+            }],
+            sidecars: vec![],
+            extensions: vec![],
+        },
+    );
+
+    // 5. Modify an existing index definition keeping the same name (Graphify ...Vm)
+    let mut from_with_idx = from.clone();
+    from_with_idx
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .indexes
+        .push(IndexDef {
+            name: "idx_model_project_lookup".to_string(),
+            method: "btree".to_string(),
+            expressions: vec!["slug".to_string()],
+        });
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .indexes
+        .push(IndexDef {
+            name: "idx_model_project_lookup".to_string(),
+            method: "btree".to_string(),
+            expressions: vec!["slug".to_string(), "status".to_string()],
+        });
+
+    let plan = plan_upgrade(&from_with_idx, &to).expect("plan combined evolutions");
+
+    // Verify VerticalExtension view uses LEFT JOIN + COALESCE
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(cutover.contains("LEFT JOIN migration_staging.model_project__billing_tag s"));
+    assert!(cutover.contains("COALESCE(s.billing_tag, 'std') AS billing_tag"));
+
+    // Verify Unit 01: column DEFAULT change, ledger creation, and existing-entity ADD COLUMN before new-entity FK
+    let expand = &plan.tx2_forward_units[0].sql;
+    assert!(expand.contains("ALTER TABLE atelier.model_project ALTER COLUMN status SET DEFAULT 'verified'::atelier.project_status;"));
+    assert!(expand.contains("CREATE TABLE atelier.model_revision_fact"));
+    let add_col_pos = expand
+        .find("ALTER TABLE atelier.model_project ADD COLUMN IF NOT EXISTS external_code")
+        .expect("ADD COLUMN external_code");
+    let fk_pos = expand
+        .find("REFERENCES atelier.model_project (tenant_id, app_instance_id, external_code)")
+        .expect("new entity FK referencing external_code");
+    assert!(
+        add_col_pos < fk_pos,
+        "existing-entity ADD COLUMN must run before new-entity FK creation"
+    );
+
+    // Verify Rollback Unit 02: default restored, added ledger dropped, modified same-name index restored
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    assert!(rb_tables.contains("ALTER TABLE atelier.model_project ALTER COLUMN status SET DEFAULT"));
+    assert!(rb_tables.contains("DROP TABLE IF EXISTS atelier.model_revision_fact;"));
+    assert!(rb_tables.contains("DROP INDEX IF EXISTS atelier.idx_model_project_lookup;"));
+    assert!(rb_tables.contains("CREATE INDEX idx_model_project_lookup ON atelier.model_project USING btree (slug);"));
+}
+
+#[test]
+fn doc_0508_forma_toml_example_parses_and_validates() {
+    let doc_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md");
+    let doc = std::fs::read_to_string(&doc_path).expect("read 0508 doc");
+    let start = doc
+        .find("```toml\n# forma.toml")
+        .expect("find §6.1 forma.toml fence")
+        + "```toml\n".len();
+    let end = doc[start..].find("```").expect("find closing fence") + start;
+    let snippet = &doc[start..end];
+
+    let tmp = std::env::temp_dir().join(format!("pgaaf-doc-0508-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).expect("create temp dir");
+    let manifest_path = tmp.join("forma.toml");
+    std::fs::write(&manifest_path, snippet).expect("write temp forma.toml");
+    let ir = FormaIR::load_from_manifest(&manifest_path)
+        .expect("parse and validate 0508 §6.1 TOML example via FormaIR::load_from_manifest");
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert!(ir.enums.contains_key("work_item_status"));
+    assert!(ir.entities.contains_key("work_item"));
+}

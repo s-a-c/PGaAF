@@ -1015,51 +1015,7 @@ CREATE TABLE runtime.schema_migrations (
 CREATE INDEX IF NOT EXISTS idx_schema_migrations_schema_seq
     ON runtime.schema_migrations (schema_name, migration_seq DESC);
 
--- Idempotent upgrade path for pre-M8.1 UNIQUE(package_sha256) and missing action column (0529 Q3)
-DO $$
-DECLARE
-    v_conname text;
-BEGIN
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_catalog.pg_type t
-        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-        WHERE n.nspname = 'runtime' AND t.typname = 'migration_action'
-    ) THEN
-        CREATE TYPE runtime.migration_action AS ENUM ('apply', 'upgrade', 'rollback');
-    END IF;
-
-    FOR v_conname IN
-        SELECT con.conname
-        FROM pg_catalog.pg_constraint con
-        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'runtime'
-          AND c.relname = 'schema_migrations'
-          AND con.contype = 'u'
-          AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '%package_sha256%'
-    LOOP
-        EXECUTE pg_catalog.format(
-            'ALTER TABLE runtime.schema_migrations DROP CONSTRAINT %I',
-            v_conname
-        );
-    END LOOP;
-
-    IF NOT EXISTS (
-        SELECT 1
-        FROM pg_catalog.pg_attribute a
-        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
-        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-        WHERE n.nspname = 'runtime'
-          AND c.relname = 'schema_migrations'
-          AND a.attname = 'action'
-          AND NOT a.attisdropped
-    ) THEN
-        ALTER TABLE runtime.schema_migrations
-            ADD COLUMN action runtime.migration_action NOT NULL DEFAULT 'apply'::runtime.migration_action;
-    END IF;
-END;
-$$;
+-- Existing pre-M8.1 databases upgrade via sql/kernel/migrations/20261221_m8_1_schema_migrations_action.sql (0529 Q3).
 
 -- Idempotent upgrade path for pre-Wave-3 char(64) package_sha256 columns (0526 §13.1.3)
 DO $$

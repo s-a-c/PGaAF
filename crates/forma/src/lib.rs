@@ -10,6 +10,7 @@ mod ir_validate;
 pub mod linter;
 pub mod package;
 pub mod upgrade;
+mod upgrade_rollback;
 
 pub use ast_projection::{
     AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow,

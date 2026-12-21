@@ -179,6 +179,9 @@ pub fn diff_ir(from: &FormaIR, to: &FormaIR) -> Result<CompatibilityReport, Form
     })
 }
 
+/// Classifies domain constraint deltas as `(tightened, widened)`.
+/// Note (`ADR-032`): regex-to-regex `ascii_pattern` changes fail closed as `tightened` (`Breaking`)
+/// because general regex language inclusion is undecidable without a DFA prover; removing a pattern is `widened`.
 fn classify_domain_constraint_change(old_d: &DomainDef, new_d: &DomainDef) -> (bool, bool) {
     let mut tightened = (!old_d.trim && new_d.trim)
         || matches!((old_d.min_len, new_d.min_len), (None, Some(_)))
@@ -603,6 +606,16 @@ fn diff_entity_columns(
                         severity: ChangeSeverity::Breaking,
                         rollback: RollbackCompatibility::DataLossOrBreaking,
                         detail: format!("column `{entity}.{col_name}` generated expression changed"),
+                    });
+                }
+                if old_c.default != new_c.default {
+                    out.push(CompatibilityChange {
+                        code: "column_default_changed".to_string(),
+                        category: ChangeCategory::Column,
+                        target: format!("{entity}.{col_name}"),
+                        severity: ChangeSeverity::NonBreaking,
+                        rollback: RollbackCompatibility::Safe,
+                        detail: format!("changed default on `{entity}.{col_name}`"),
                     });
                 }
                 if old_c.check != new_c.check {
@@ -1041,13 +1054,39 @@ fn diff_queries(
                 detail: format!("incompatible parameter signature change on query `{name}`"),
             });
         } else if old_q.params != new_q.params {
+            let detail = if new_q.params.len() > old_q.params.len() {
+                format!("appended defaulted parameter(s) to query `{name}`")
+            } else {
+                format!("updated parameter default(s) on query `{name}`")
+            };
             out.push(CompatibilityChange {
                 code: "query_params_extended".to_string(),
                 category: ChangeCategory::Query,
                 target: name.clone(),
                 severity: ChangeSeverity::NonBreaking,
                 rollback: RollbackCompatibility::Safe,
-                detail: format!("appended defaulted parameter(s) to query `{name}`"),
+                detail,
+            });
+        }
+        if !old_q.resource_key_columns.is_empty()
+            && old_q.resource_key_columns != new_q.resource_key_columns
+        {
+            out.push(CompatibilityChange {
+                code: "query_resource_keys_changed".to_string(),
+                category: ChangeCategory::Query,
+                target: name.clone(),
+                severity: ChangeSeverity::Breaking,
+                rollback: RollbackCompatibility::DataLossOrBreaking,
+                detail: format!("removed or changed MCP resource_key_columns on query `{name}`"),
+            });
+        } else if old_q.resource_key_columns.is_empty() && !new_q.resource_key_columns.is_empty() {
+            out.push(CompatibilityChange {
+                code: "query_resource_keys_added".to_string(),
+                category: ChangeCategory::Query,
+                target: name.clone(),
+                severity: ChangeSeverity::NonBreaking,
+                rollback: RollbackCompatibility::Safe,
+                detail: format!("added MCP resource_key_columns on query `{name}`"),
             });
         }
         if old_q.returns != new_q.returns {
@@ -1148,13 +1187,18 @@ fn diff_commands(
                 detail: format!("incompatible parameter signature change on command `{name}`"),
             });
         } else if old_c.params != new_c.params {
+            let detail = if new_c.params.len() > old_c.params.len() {
+                format!("appended defaulted parameter(s) to command `{name}`")
+            } else {
+                format!("updated parameter default(s) on command `{name}`")
+            };
             out.push(CompatibilityChange {
                 code: "command_params_extended".to_string(),
                 category: ChangeCategory::Command,
                 target: name.clone(),
                 severity: ChangeSeverity::NonBreaking,
                 rollback: RollbackCompatibility::Safe,
-                detail: format!("appended defaulted parameter(s) to command `{name}`"),
+                detail,
             });
         }
         if roles_tightened(&old_c.required_roles, &new_c.required_roles) {
@@ -1221,7 +1265,24 @@ fn diff_events(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange>)
                 rollback: RollbackCompatibility::DataLossOrBreaking,
                 detail: format!("changed entity on event `{name}`"),
             });
-        } else if old_ev != new_ev {
+            continue;
+        }
+        let tightened = roles_tightened(&old_ev.required_roles, &new_ev.required_roles);
+        if tightened {
+            out.push(CompatibilityChange {
+                code: "event_roles_tightened".to_string(),
+                category: ChangeCategory::Event,
+                target: name.clone(),
+                severity: ChangeSeverity::Breaking,
+                rollback: RollbackCompatibility::Safe,
+                detail: format!("tightened required_roles on event `{name}`"),
+            });
+        }
+        if old_ev.summary != new_ev.summary
+            || old_ev.mcp_tier != new_ev.mcp_tier
+            || old_ev.surface_visibility != new_ev.surface_visibility
+            || (!tightened && old_ev.required_roles != new_ev.required_roles)
+        {
             out.push(CompatibilityChange {
                 code: "event_updated".to_string(),
                 category: ChangeCategory::Event,
@@ -1259,7 +1320,22 @@ fn diff_policies(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange
             });
             continue;
         };
-        if old_p != new_p {
+        let tightened = roles_tightened(&old_p.required_roles, &new_p.required_roles);
+        if tightened {
+            out.push(CompatibilityChange {
+                code: "policy_roles_tightened".to_string(),
+                category: ChangeCategory::Policy,
+                target: name.clone(),
+                severity: ChangeSeverity::Breaking,
+                rollback: RollbackCompatibility::Safe,
+                detail: format!("tightened required_roles on policy `{name}`"),
+            });
+        }
+        if old_p.summary != new_p.summary
+            || old_p.mcp_tier != new_p.mcp_tier
+            || old_p.surface_visibility != new_p.surface_visibility
+            || (!tightened && old_p.required_roles != new_p.required_roles)
+        {
             out.push(CompatibilityChange {
                 code: "policy_updated".to_string(),
                 category: ChangeCategory::Policy,
@@ -1310,130 +1386,3 @@ fn diff_projection_writers(from: &FormaIR, to: &FormaIR, out: &mut Vec<Compatibi
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ir::SidecarConvergence;
-    use std::path::Path;
-
-    fn load_atelier_ir() -> FormaIR {
-        let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../forma/atelier/forma.toml");
-        FormaIR::load_from_manifest(&manifest).expect("load atelier IR")
-    }
-
-    #[test]
-    fn identical_ir_produces_compatible_empty_report() {
-        let ir = load_atelier_ir();
-        let r1 = diff_ir(&ir, &ir).expect("diff identical");
-        let r2 = diff_ir(&ir, &ir).expect("diff identical 2");
-        assert_eq!(r1, r2);
-        assert_eq!(r1.verdict, CompatibilityVerdict::Compatible);
-        assert_eq!(r1.rollback_compatibility, RollbackCompatibility::Safe);
-        assert!(r1.changes.is_empty());
-        assert_eq!(r1.from_sha256, r1.to_sha256);
-    }
-
-    #[test]
-    fn enum_append_and_sidecar_require_expand_contract_with_facet_hidden_rollback() {
-        let from = load_atelier_ir();
-        let mut to = from.clone();
-        to.enums
-            .get_mut("release_channel")
-            .unwrap()
-            .labels
-            .push("nightly".to_string());
-        to.entities
-            .get_mut("model_project")
-            .unwrap()
-            .sidecars
-            .push(SidecarDef {
-                attribute: "owner_team".to_string(),
-                pg_type: "text".to_string(),
-                default: "'platform'".to_string(),
-                check: Some("pg_catalog.char_length(owner_team) > 0".to_string()),
-                convergence: SidecarConvergence::ShadowSwap,
-                live_in_base: false,
-            });
-
-        let report = diff_ir(&from, &to).expect("diff expand-contract");
-        assert_eq!(report.verdict, CompatibilityVerdict::ExpandContractRequired);
-        assert_eq!(
-            report.rollback_compatibility,
-            RollbackCompatibility::FacetHiddenEnumLabels
-        );
-        assert_eq!(report.breaking_count, 0);
-        assert_eq!(report.expand_contract_count, 2);
-        assert!(report.changes.iter().any(|c| c.code == "enum_labels_added"));
-        assert!(report.changes.iter().any(|c| c.code == "sidecar_added"));
-
-        let json = report.to_pretty_json().expect("serialize json");
-        let parsed: CompatibilityReport = serde_json::from_str(&json).expect("roundtrip json");
-        assert_eq!(parsed, report);
-    }
-
-    #[test]
-    fn breaking_changes_detected_across_domains_enums_columns_and_views() {
-        let from = load_atelier_ir();
-        let mut to = from.clone();
-
-        // Tighten domain max_len
-        to.domains.get_mut("project_title").unwrap().max_len = Some(80);
-        // Remove enum label
-        to.enums.get_mut("release_channel").unwrap().labels.pop();
-        // Remove view
-        to.views.remove("v_project_ast_entities");
-        // Add required column without default or sidecar
-        to.entities
-            .get_mut("model_project")
-            .unwrap()
-            .columns
-            .push(ColumnDef {
-                name: "mandatory_no_default".to_string(),
-                pg_type: Some("text".to_string()),
-                domain: None,
-                enum_ref: None,
-                default: None,
-                check: None,
-                generated_virtual: None,
-                nullable: false,
-            });
-
-        let report = diff_ir(&from, &to).expect("diff breaking");
-        assert!(report.is_breaking());
-        assert_eq!(
-            report.rollback_compatibility,
-            RollbackCompatibility::DataLossOrBreaking
-        );
-        assert!(report
-            .changes
-            .iter()
-            .any(|c| c.code == "domain_constraint_tightened"));
-        assert!(report
-            .changes
-            .iter()
-            .any(|c| c.code == "enum_labels_removed"));
-        assert!(report.changes.iter().any(|c| c.code == "view_removed"));
-        assert!(report
-            .changes
-            .iter()
-            .any(|c| c.code == "column_added_without_default_or_sidecar"));
-    }
-
-    #[test]
-    fn domain_widening_is_non_breaking_forward_but_data_loss_on_rollback() {
-        let from = load_atelier_ir();
-        let mut to = from.clone();
-        to.domains.get_mut("project_title").unwrap().max_len = Some(320);
-
-        let report = diff_ir(&from, &to).expect("diff widened");
-        assert_eq!(report.verdict, CompatibilityVerdict::Compatible);
-        assert_eq!(
-            report.rollback_compatibility,
-            RollbackCompatibility::DataLossOrBreaking
-        );
-        assert!(report
-            .changes
-            .iter()
-            .any(|c| c.code == "domain_constraint_widened"));
-    }
-}

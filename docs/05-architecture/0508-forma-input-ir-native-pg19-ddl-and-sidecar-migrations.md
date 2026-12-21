@@ -154,28 +154,41 @@ trim = true
 min_len = 1
 max_len = 200
 
+[domains.assignee_name]
+base = "text"
+trim = true
+min_len = 1
+max_len = 120
+
 [enums.work_item_status]
-values = ["open", "in_progress", "done"]
+labels = ["open", "in_progress", "done"]
 
 [entities.work_item]
 aggregate_head = true
 columns = [
   { name = "title", domain = "desk.work_title" },
-  { name = "status", enum_ref = "desk.work_item_status", default = "'open'" }
+  { name = "status", enum = "desk.work_item_status", default = "'open'" }
 ]
 
 [[entities.work_item.extensions]]
 table_name = "work_item_assignment"
-columns = [{ name = "assignee", domain = "desk.assignee_name" }]
+column_name = "assignee"
+type_ref = { kind = "domain", name = "desk.assignee_name" }
 
 [[entities.work_item.sidecars]]
-name = "priority"
+attribute = "priority"
+pg_type = "smallint"
+default = "2"
+check = "priority BETWEEN 0 AND 4"
 convergence = "vertical_extension"
-columns = [{ name = "priority", domain = "desk.work_priority" }]
+live_in_base = true
 
 [entities.work_item.ledger]
 table_name = "work_item_fact"
 partition_interval = "yearly"
+partitions = [
+  { suffix = "2026", from = "2026-01-01 00:00:00+00", to = "2027-01-01 00:00:00+00" }
+]
 
 [commands.create_work_item]
 summary = "Create a work item with strict NOT NULL invariants."
@@ -183,6 +196,12 @@ required_roles = ["desk_operator"]
 mcp_tier = "core"
 idempotent = true
 precondition = { entity = "work_item", lock = "for_update" }
+entity = "work_item"
+kind = "create_work_item"
+params = [
+  { name = "p_title", domain = "desk.work_title" }
+]
+outbox_intent_type = "work_item.created"
 ```
 
 Each `forma build` run writes one content-addressed `FormaPackage` manifest under `forma/dist/<package_sha256>/manifest.json` (with `pre_commit_tx: true` on `01_types.sql` per `0526` §7.4):
