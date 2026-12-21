@@ -33,3 +33,4 @@ related: [docs/0317, docs/0526, docs/0529]
 2. Keep `wayfinder:*` labels as the sole labels on every `wayfinder:map` issue (`S-998`, `S-1019`, `S-1026`–`S-1030`, `S-1037`, `S-1055`) and its child decision tickets.
 3. Move a ticket to `In Progress` before work starts, post a one-sentence decision comment on resolution, and close it.
 4. Keep `git add`, `git commit`, and `git push` gated on explicit operator authorization.
+5. When closing the final milestone map of a project, move the parent Linear project (`P-S-*`) to `Completed` in the same step.

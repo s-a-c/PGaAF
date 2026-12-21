@@ -800,3 +800,171 @@ async fn m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() 
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn m8_1_ddl_roundtrip_matrix_live_pg19() {
+    ensure_binaries_built().await;
+
+    with_m81_env(|env| async move {
+        let root = workspace_root();
+        let apply_role = format!("pgaaf_m81_matrix_{}", Uuid::now_v7().simple());
+        let apply_pw = "pgaaf_m81_matrix_pw";
+        env.admin
+            .batch_execute(&format!(
+                "CREATE ROLE {apply_role} LOGIN PASSWORD '{apply_pw}' NOSUPERUSER NOBYPASSRLS INHERIT; \
+                 GRANT CREATE ON DATABASE {} TO {apply_role}; \
+                 GRANT pgaaf_migration_owner, pgaaf_kernel_exec TO {apply_role};",
+                env.db_name
+            ))
+            .await
+            .expect("provision matrix apply role");
+        let apply_dsn = dsn_for_role(&primary_dsn(), &apply_role, apply_pw, &env.db_name);
+
+        let v1_manifest_path = root.join("forma/atelier/forma.toml");
+        let v1_models_path = root.join("forma/atelier/models/atelier.toml");
+        let v1_manifest_src = fs::read_to_string(&v1_manifest_path).expect("read v1 manifest");
+        let v1_models_src = fs::read_to_string(&v1_models_path).expect("read v1 models");
+
+        let tmp_dir = std::env::temp_dir().join(format!("pgaaf-m81-matrix-{}", Uuid::now_v7()));
+        let _tmp_guard = TempDirGuard(tmp_dir.clone());
+        let v2_dir = tmp_dir.join("v2");
+        let v2b_dir = tmp_dir.join("v2b");
+        fs::create_dir_all(v2_dir.join("models")).unwrap();
+        fs::create_dir_all(v2b_dir.join("models")).unwrap();
+
+        // v2 exercises the combined DDL matrix on live PG 19:
+        // - new enum `release_tier` (Tx 1)
+        // - ShadowSwap sidecar `owner_team` on `model_project` (drops __prev outgoing FKs on cutover)
+        // - VerticalExtension sidecar `billing_tag` on non-swapped `model_revision`
+        // - generated_virtual column `double_score` declared BEFORE its new source column `score`
+        // - wildcard view `v_rev_star` + uppercase unquoted view dependency `a_summary -> atelier.Z_SOURCE`
+        // - query-calling-query pair `z_consumer -> atelier.a_source()`
+        let v2_manifest_src = format!(
+            "{v1_manifest_src}\n[enums.release_tier]\nlabels = [\"free\", \"pro\"]\n"
+        );
+        let v2_models_with_cols = v1_models_src.replacen(
+            "  { name = \"models_toml\", type = \"text\" },\n  { name = \"forma_ir_sha256\", domain = \"runtime.sha256_bytes\" },\n]",
+            "  { name = \"models_toml\", type = \"text\" },\n  { name = \"forma_ir_sha256\", domain = \"runtime.sha256_bytes\" },\n\
+  { name = \"double_score\", type = \"bigint\", generated_virtual = \"score * 2\", check = \"double_score >= 0\" },\n\
+  { name = \"score\", type = \"bigint\", default = \"0\", check = \"score >= 0\" },\n]",
+            1,
+        );
+        let v2_models_src = format!(
+            "{v2_models_with_cols}\n\
+[[entities.model_project.sidecars]]\n\
+attribute = \"owner_team\"\n\
+pg_type = \"text\"\n\
+default = \"'platform'\"\n\
+convergence = \"shadow_swap\"\n\
+live_in_base = false\n\n\
+[[entities.model_revision.sidecars]]\n\
+attribute = \"billing_tag\"\n\
+pg_type = \"text\"\n\
+default = \"'std'\"\n\
+convergence = \"vertical_extension\"\n\
+live_in_base = false\n\n\
+[views.v_rev_star]\n\
+summary = \"Wildcard view over model_revision.\"\n\
+sql_body = \"SELECT * FROM atelier.model_revision\"\n\n\
+[views.z_source]\n\
+summary = \"Base source view for case-folded dependency test.\"\n\
+sql_body = \"SELECT id FROM atelier.model_project\"\n\n\
+[views.a_summary]\n\
+summary = \"Summary view referencing uppercase unquoted atelier.Z_SOURCE.\"\n\
+sql_body = \"SELECT id FROM atelier.Z_SOURCE\"\n\n\
+[queries.a_source]\n\
+summary = \"Base source query.\"\n\
+required_roles = [\"atelier_viewer\", \"atelier_author\"]\n\
+surface_visibility = [\"cli\", \"mcp\"]\n\
+mcp_tier = \"extended\"\n\
+resource_key_columns = []\n\
+params = []\n\
+returns = [{{ name = \"id\", pg_type = \"bigint\" }}]\n\
+sql_body = \"SELECT id FROM atelier.model_project\"\n\n\
+[queries.z_consumer]\n\
+summary = \"Consumer query calling atelier.a_source().\"\n\
+required_roles = [\"atelier_viewer\", \"atelier_author\"]\n\
+surface_visibility = [\"cli\", \"mcp\"]\n\
+mcp_tier = \"extended\"\n\
+resource_key_columns = []\n\
+params = []\n\
+returns = [{{ name = \"id\", pg_type = \"bigint\" }}]\n\
+sql_body = \"SELECT id FROM atelier.a_source()\"\n"
+        );
+        fs::write(v2_dir.join("forma.toml"), &v2_manifest_src).unwrap();
+        fs::write(v2_dir.join("models/atelier.toml"), &v2_models_src).unwrap();
+
+        // 1. Live roundtrip proof: v1 -> v2 (forward + Gate 1/2) -> v1 (rollback + Gate 1/2)
+        let report_path = tmp_dir.join("matrix-verify-report.json");
+        let out_verify = Command::new(dba_ops_bin())
+            .args([
+                "migrate",
+                "verify-upgrade",
+                "--dsn",
+                &apply_dsn,
+                "--from-manifest",
+                v1_manifest_path.to_str().unwrap(),
+                "--to-manifest",
+                v2_dir.join("forma.toml").to_str().unwrap(),
+                "--allow-self-upgrade",
+                "--report-out",
+                report_path.to_str().unwrap(),
+            ])
+            .output()
+            .await
+            .expect("run live matrix verify-upgrade");
+        assert!(
+            out_verify.status.success(),
+            "live DDL matrix verify-upgrade failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out_verify.stdout),
+            String::from_utf8_lossy(&out_verify.stderr)
+        );
+        let report: Value =
+            serde_json::from_str(&fs::read_to_string(&report_path).unwrap()).unwrap();
+        assert_eq!(report["verified"], json!(true));
+        assert_eq!(report["forward_proof"]["gate1_zero_orphans"], json!(true));
+        assert_eq!(report["forward_proof"]["gate1_constraint_hash_matches"], json!(true));
+        assert_eq!(report["forward_proof"]["gate2_plpgsql_errors"], json!([]));
+        assert_eq!(report["rollback_proof"]["gate1_zero_orphans"], json!(true));
+        assert_eq!(report["rollback_proof"]["gate1_constraint_hash_matches"], json!(true));
+        assert_eq!(report["rollback_proof"]["gate2_plpgsql_errors"], json!([]));
+        assert_eq!(report["rollback_proof"]["a3_attnotnull_violations"], json!(0));
+
+        // 2. Re-upgrade from rolled-back v1 -> v2b adding a new label 'enterprise' to retained enum `release_tier`
+        //    and using `'enterprise'::atelier.release_tier` as a column default in Tx 2.
+        let v2b_manifest_src = format!(
+            "{v1_manifest_src}\n[enums.release_tier]\nlabels = [\"free\", \"pro\", \"enterprise\"]\n"
+        );
+        let v2b_models_src = v2_models_src.replace(
+            "  { name = \"score\", type = \"bigint\", default = \"0\", check = \"score >= 0\" },\n]",
+            "  { name = \"score\", type = \"bigint\", default = \"0\", check = \"score >= 0\" },\n\
+  { name = \"tier_code\", enum = \"atelier.release_tier\", default = \"'enterprise'::atelier.release_tier\" },\n]",
+        );
+        fs::write(v2b_dir.join("forma.toml"), &v2b_manifest_src).unwrap();
+        fs::write(v2b_dir.join("models/atelier.toml"), &v2b_models_src).unwrap();
+
+        let out_reupgrade = Command::new(dba_ops_bin())
+            .args([
+                "migrate",
+                "upgrade",
+                "--dsn",
+                &apply_dsn,
+                "--from-manifest",
+                v1_manifest_path.to_str().unwrap(),
+                "--to-manifest",
+                v2b_dir.join("forma.toml").to_str().unwrap(),
+                "--allow-self-upgrade",
+                "--contract",
+            ])
+            .output()
+            .await
+            .expect("run live re-upgrade with retained enum new label");
+        assert!(
+            out_reupgrade.status.success(),
+            "re-upgrade with retained enum new label failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out_reupgrade.stdout),
+            String::from_utf8_lossy(&out_reupgrade.stderr)
+        );
+    })
+    .await;
+}

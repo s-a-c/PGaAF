@@ -137,8 +137,8 @@ run_static_lane() {
     echo ">>> [static] cargo clippy --all-targets -- -D warnings"
     cargo clippy --all-targets -- -D warnings
 
-    echo ">>> [static] cargo test --lib --bins"
-    cargo test --lib --bins
+    echo ">>> [static] cargo test --workspace --exclude pgaaf-conformance --exclude pgaaf-surface-desktop-slint --lib --bins --tests"
+    cargo test --workspace --exclude pgaaf-conformance --exclude pgaaf-surface-desktop-slint --lib --bins --tests
 
     echo ">>> [static] forma check --drift (ledgerdesk, atelier, b3zl + 3 active dist dirs)"
     cargo run -p pgaaf-forma --bin forma -- check --drift \

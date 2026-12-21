@@ -1,4 +1,5 @@
 # Local agent state
+.unlazy/
 .unlazy-hook-state.json
 .claude/settings.local.json
 build/*
