@@ -848,6 +848,13 @@ fn vertical_extension_rebinds_after_shadow_swap_and_contraction_added_sidecars_a
         .expect("drop __rb table");
     assert!(rb_rebind < rb_drop_tbl);
 
+    // Task binding OID transition: old binding must be deleted before updating contract_metadata.proc_oid
+    let routines = &plan.tx2_forward_units[3].sql;
+    assert!(
+        routines.contains("DELETE FROM runtime.contract_task_bindings\nWHERE command_proc_oid = (SELECT proc_oid FROM runtime.contract_metadata WHERE contract_id = 'atelier.create_project')\n  AND command_proc_oid <> 'atelier.create_project("),
+        "must delete stale task binding before updating command proc_oid:\n{routines}"
+    );
+
     // 2. Contraction rollback must NOT drop a previously converged ShadowSwap sidecar column
     let mut from_c = load_atelier_ir();
     from_c

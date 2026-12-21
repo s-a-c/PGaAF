@@ -24,7 +24,27 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
     // Remove contracts added in `to_ir` that do not exist in `from_ir`, plus old overloads
     emit_prune_removed_contracts(&mut sql, to_ir, from_ir);
 
-    // Collect views whose SQL body changed or that were added in `to_ir`
+    // Collect pre-existing VerticalExtension view names on shadow-swapped entities
+    // (Unit 03 will DROP+CREATE these views to rebind them back to restored v1 tables).
+    let mut rebound_ve_views: Vec<String> = Vec::new();
+    for (entity_name, to_e) in &to_ir.entities {
+        let Some(from_e) = from_ir.entities.get(entity_name) else {
+            continue;
+        };
+        let old_sc: BTreeSet<&str> = from_e.sidecars.iter().map(|s| s.attribute.as_str()).collect();
+        let swapped = to_e.sidecars.iter().any(|s| {
+            s.convergence == SidecarConvergence::ShadowSwap && !old_sc.contains(s.attribute.as_str())
+        });
+        if swapped {
+            for sc in &from_e.sidecars {
+                if sc.convergence == SidecarConvergence::VerticalExtension {
+                    rebound_ve_views.push(format!("v_{entity_name}_{}", sc.attribute));
+                }
+            }
+        }
+    }
+
+    // Collect views whose SQL body changed, that were added in `to_ir`, or that reference a rebound VE view
     let dropped_views: Vec<&str> = to_ir
         .views
         .iter()
@@ -34,15 +54,16 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
                 .get(*view_name)
                 .map(|fv| fv.sql_body.trim() != to_v.sql_body.trim())
                 .unwrap_or(true)
+                || rebound_ve_views.iter().any(|vn| to_v.sql_body.contains(vn.as_str()))
         })
         .map(|(n, _)| n.as_str())
         .collect();
 
-    // Drop modified queries (and all queries when any view is dropped, so BEGIN ATOMIC
+    // Drop modified queries (and all queries when any view or rebound VE view is dropped, so BEGIN ATOMIC
     // view dependents never block DROP VIEW; Unit 03 recreates all from_ir views & queries).
     for (q_name, to_q) in &to_ir.queries {
         let modified = from_ir.queries.get(q_name).is_some_and(|fq| fq != to_q);
-        if modified || !dropped_views.is_empty() {
+        if modified || !dropped_views.is_empty() || !rebound_ve_views.is_empty() {
             let to_arg_types = format_arg_types(&to_q.params);
             writeln!(
                 sql,
@@ -552,6 +573,19 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
     )
     .unwrap();
 
+    // Rebind any pre-existing VerticalExtension views back to restored v1 canonical tables
+    // before recreating from_ir views/queries and before dropping __rb tables.
+    for entity_name in shadow_swapped_entities {
+        let Some(from_e) = from_ir.entities.get(entity_name) else {
+            continue;
+        };
+        for sc in &from_e.sidecars {
+            if sc.convergence == SidecarConvergence::VerticalExtension {
+                emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+            }
+        }
+    }
+
     for (view_name, view) in &from_ir.views {
         let body = view.sql_body.trim().trim_end_matches(';');
         writeln!(
@@ -618,19 +652,6 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
             "DELETE FROM runtime.contract_type_facets WHERE type_schema = '{schema}' AND type_name = '{enum_name}';"
         )
         .unwrap();
-    }
-
-    // Rebind any pre-existing VerticalExtension views back to restored v1 canonical tables
-    // before dropping __rb tables (prevents 2BP01 dependency errors).
-    for entity_name in shadow_swapped_entities {
-        let Some(from_e) = from_ir.entities.get(entity_name) else {
-            continue;
-        };
-        for sc in &from_e.sidecars {
-            if sc.convergence == SidecarConvergence::VerticalExtension {
-                emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
-            }
-        }
     }
 
     // Now that all views and BEGIN ATOMIC queries point back to restored v1 tables, drop __rb tables cleanly

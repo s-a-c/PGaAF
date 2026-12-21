@@ -86,7 +86,7 @@ pub fn plan_upgrade(from_ir: &FormaIR, to_ir: &FormaIR) -> Result<UpgradePlan, F
 
     let unit1_expand = emit_expand_types_tables_sql(from_ir, to_ir, &new_sidecars, &to_sha256);
     let unit2_backfill = emit_backfill_sidecars_sql(schema, &new_sidecars);
-    let unit3_cutover = emit_converge_cutover_sql(to_ir, &new_sidecars, short_sha);
+    let unit3_cutover = emit_converge_cutover_sql(from_ir, to_ir, &new_sidecars, short_sha);
     let unit4_routines = emit_upgrade_routines_views_metadata_sql(from_ir, to_ir, &to_sha256);
 
     let tx2_forward_units = vec![
@@ -927,6 +927,7 @@ pub(crate) fn emit_rebind_vertical_extension_view_sql(
 }
 
 fn emit_converge_cutover_sql(
+    from_ir: &FormaIR,
     to_ir: &FormaIR,
     new_sidecars: &[(&str, &EntityDef, &SidecarDef)],
     short_sha: &str,
@@ -962,7 +963,9 @@ fn emit_converge_cutover_sql(
         }
     }
 
-    // 3. Rebind any pre-existing VerticalExtension views on shadow-swapped entities
+    // 3. Rebind any pre-existing VerticalExtension views on shadow-swapped entities.
+    // Drop dependent from_ir queries/views first so DROP VIEW never hits 2BP01; Unit 04 recreates all views/queries.
+    let mut rebind_views: Vec<(&str, &SidecarDef, String)> = Vec::new();
     for entity_name in grouped_shadow.keys() {
         let Some(entity) = to_ir.entities.get(*entity_name) else {
             continue;
@@ -971,8 +974,24 @@ fn emit_converge_cutover_sql(
             if sc.convergence == SidecarConvergence::VerticalExtension
                 && !emitted_ve.contains(&(*entity_name, sc.attribute.as_str()))
             {
-                emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
+                rebind_views.push((*entity_name, sc, format!("v_{entity_name}_{}", sc.attribute)));
             }
+        }
+    }
+    if !rebind_views.is_empty() {
+        for (q_name, q) in &from_ir.queries {
+            if rebind_views.iter().any(|(_, _, vn)| q.sql_body.contains(vn.as_str())) {
+                let arg_types = format_arg_types(&q.params);
+                writeln!(sql, "DROP FUNCTION IF EXISTS {schema}.{q_name}({arg_types});").unwrap();
+            }
+        }
+        for (v_name, v) in &from_ir.views {
+            if rebind_views.iter().any(|(_, _, vn)| v.sql_body.contains(vn.as_str())) {
+                writeln!(sql, "DROP VIEW IF EXISTS {schema}.{v_name};").unwrap();
+            }
+        }
+        for (entity_name, sc, _) in rebind_views {
+            emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
         }
     }
 
@@ -1226,7 +1245,7 @@ pub(crate) fn emit_upsert_contract_metadata_and_facets(sql: &mut String, ir: &Fo
         let summary = escape_sql_literal(&cmd.summary);
         writeln!(
             sql,
-            "INSERT INTO runtime.contract_metadata (\n    contract_id, proc_oid, primitive_kind, summary, required_roles,\n    surface_visibility, mcp_tier, idempotent, read_only, resource_key_columns, min_schema_minor\n) VALUES (\n    '{schema}.{cmd_name}', '{schema}.{cmd_name}({arg_types})'::regprocedure, 'command', '{summary}', {roles_arr},\n    {surf_arr}, '{}'::runtime.mcp_tier, {}, false, '{{}}'::text[], 0\n) ON CONFLICT (contract_id) DO UPDATE SET\n    proc_oid = EXCLUDED.proc_oid,\n    primitive_kind = EXCLUDED.primitive_kind,\n    summary = EXCLUDED.summary,\n    required_roles = EXCLUDED.required_roles,\n    surface_visibility = EXCLUDED.surface_visibility,\n    mcp_tier = EXCLUDED.mcp_tier,\n    idempotent = EXCLUDED.idempotent,\n    read_only = EXCLUDED.read_only,\n    resource_key_columns = EXCLUDED.resource_key_columns,\n    min_schema_minor = EXCLUDED.min_schema_minor;\n",
+            "DELETE FROM runtime.contract_task_bindings\nWHERE command_proc_oid = (SELECT proc_oid FROM runtime.contract_metadata WHERE contract_id = '{schema}.{cmd_name}')\n  AND command_proc_oid <> '{schema}.{cmd_name}({arg_types})'::regprocedure;\n\nINSERT INTO runtime.contract_metadata (\n    contract_id, proc_oid, primitive_kind, summary, required_roles,\n    surface_visibility, mcp_tier, idempotent, read_only, resource_key_columns, min_schema_minor\n) VALUES (\n    '{schema}.{cmd_name}', '{schema}.{cmd_name}({arg_types})'::regprocedure, 'command', '{summary}', {roles_arr},\n    {surf_arr}, '{}'::runtime.mcp_tier, {}, false, '{{}}'::text[], 0\n) ON CONFLICT (contract_id) DO UPDATE SET\n    proc_oid = EXCLUDED.proc_oid,\n    primitive_kind = EXCLUDED.primitive_kind,\n    summary = EXCLUDED.summary,\n    required_roles = EXCLUDED.required_roles,\n    surface_visibility = EXCLUDED.surface_visibility,\n    mcp_tier = EXCLUDED.mcp_tier,\n    idempotent = EXCLUDED.idempotent,\n    read_only = EXCLUDED.read_only,\n    resource_key_columns = EXCLUDED.resource_key_columns,\n    min_schema_minor = EXCLUDED.min_schema_minor;\n",
             cmd.mcp_tier, cmd.idempotent
         )
         .unwrap();
