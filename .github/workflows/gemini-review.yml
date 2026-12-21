@@ -246,7 +246,7 @@ jobs:
 
           project = os.environ["GOOGLE_CLOUD_PROJECT"]
           location = (os.environ.get("GOOGLE_CLOUD_LOCATION") or "global").strip()
-          model = (os.environ.get("GEMINI_MODEL") or "gemini-2.5-pro").strip()
+          model = (os.environ.get("GEMINI_MODEL") or "gemini-3.1-pro-preview").strip()
           token = os.environ["VERTEX_ACCESS_TOKEN"]
           repo = os.environ["REPOSITORY"]
           pr_number = os.environ["PR_NUMBER"]
