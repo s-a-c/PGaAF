@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, sha256_hex};
+mod upgrade;
+
+use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, plan_upgrade, sha256_hex};
 use pgaaf_strata::tokio_postgres;
 use pgaaf_core_axioms::Sha256Digest;
 use pgaaf_strata::{PgWire, SchemaHashError, connect_checked, verify_schema_hash};
@@ -29,6 +31,11 @@ async fn main() -> ExitCode {
         [a, b, rest @ ..] if a == "migrate" && b == "apply-atelier" => {
             cmd_migrate_apply_atelier(rest).await
         }
+        [a, b, rest @ ..] if a == "migrate" && b == "upgrade" => cmd_migrate_upgrade(rest).await,
+        [a, b, rest @ ..] if a == "migrate" && b == "rollback" => cmd_migrate_rollback(rest).await,
+        [a, b, rest @ ..] if a == "migrate" && b == "verify-upgrade" => {
+            cmd_migrate_verify_upgrade(rest).await
+        }
         [a, b, rest @ ..] if a == "outbox" && b == "replay" => {
             cmd_outbox_op(rest, "outbox_operator_replay").await
         }
@@ -42,7 +49,7 @@ async fn main() -> ExitCode {
         }
         [a, rest @ ..] if a == "epoch-sync" => cmd_epoch_sync(rest).await,
         _ => Err(
-            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
+            "usage: pgaaf-bin-dba-ops <migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
                 .to_string(),
         ),
     };
@@ -65,7 +72,11 @@ fn flag_value(args: &[String], flag: &str) -> Option<String> {
         .map(|w| w[1].clone())
 }
 
-fn is_safe_ident(ident: &str) -> bool {
+fn has_flag(args: &[String], flag: &str) -> bool {
+    args.iter().any(|a| a == flag)
+}
+
+pub(crate) fn is_safe_ident(ident: &str) -> bool {
     !ident.is_empty()
         && ident
             .bytes()
@@ -88,12 +99,18 @@ pub struct ApplyAtelierArgs {
     pub atelier_dsn: String,
     pub project: Uuid,
     pub selector: RevisionSelector,
+    pub allow_upgrade: bool,
+    pub allow_self_upgrade: bool,
+    pub from_manifest: Option<PathBuf>,
+    pub contract: bool,
+    pub report_out: Option<PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Occupancy {
     AlreadyApplied,
     Proceed,
+    Upgrade { from_sha256: String },
 }
 
 fn parse_apply_atelier_args(args: &[String]) -> Result<ApplyAtelierArgs, String> {
@@ -132,22 +149,18 @@ fn parse_apply_atelier_args(args: &[String]) -> Result<ApplyAtelierArgs, String>
         atelier_dsn,
         project,
         selector,
+        allow_upgrade: has_flag(args, "--allow-upgrade"),
+        allow_self_upgrade: has_flag(args, "--allow-self-upgrade"),
+        from_manifest: flag_value(args, "--from-manifest").map(PathBuf::from),
+        contract: has_flag(args, "--contract"),
+        report_out: flag_value(args, "--report-out").map(PathBuf::from),
     })
 }
 
-fn compile_and_verify_atelier_revision(
-    manifest_toml: &str,
-    models_toml: &str,
-    expected_sha256: &str,
-) -> Result<FormaPackage, String> {
-    if expected_sha256.trim().is_empty() {
-        return Err("expected forma_ir_sha256 must be non-empty".to_string());
+fn check_target_schema_allowed(schema: &str, allow_self_upgrade: bool) -> Result<(), String> {
+    if schema == "atelier" && allow_self_upgrade {
+        return Ok(());
     }
-
-    let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
-        .map_err(|e| format!("FormaIR load failed: {e}"))?;
-
-    let schema = ir.package.schema.as_str();
     if matches!(
         schema,
         "runtime" | "atelier" | "desk" | "public" | "migration_staging" | "information_schema"
@@ -155,12 +168,38 @@ fn compile_and_verify_atelier_revision(
     {
         return Err(format!("reserved target schema '{schema}'"));
     }
-
     if !is_safe_ident(schema) {
         return Err(format!(
             "invalid target schema '{schema}'; use lowercase ASCII snake_case"
         ));
     }
+    Ok(())
+}
+
+#[cfg(test)]
+fn compile_and_verify_atelier_revision(
+    manifest_toml: &str,
+    models_toml: &str,
+    expected_sha256: &str,
+) -> Result<FormaPackage, String> {
+    compile_and_verify_atelier_revision_with_guard(manifest_toml, models_toml, expected_sha256, false)
+        .map(|(_, pkg)| pkg)
+}
+
+fn compile_and_verify_atelier_revision_with_guard(
+    manifest_toml: &str,
+    models_toml: &str,
+    expected_sha256: &str,
+    allow_self_upgrade: bool,
+) -> Result<(FormaIR, FormaPackage), String> {
+    if expected_sha256.trim().is_empty() {
+        return Err("expected forma_ir_sha256 must be non-empty".to_string());
+    }
+
+    let ir = FormaIR::load_from_toml_strings(manifest_toml, &[("models.toml", models_toml)])
+        .map_err(|e| format!("FormaIR load failed: {e}"))?;
+
+    check_target_schema_allowed(ir.package.schema.as_str(), allow_self_upgrade)?;
 
     let pkg = FormaPackage::compile_ir(&ir).map_err(|e| format!("FormaPackage compile failed: {e}"))?;
 
@@ -171,7 +210,7 @@ fn compile_and_verify_atelier_revision(
         ));
     }
 
-    Ok(pkg)
+    Ok((ir, pkg))
 }
 
 fn pick_release_revision(revision_ids: &[Uuid], channel: &str) -> Result<Uuid, String> {
@@ -195,15 +234,30 @@ fn ensure_target_schema(project_target: Option<&str>, package_schema: &str) -> R
     }
 }
 
+#[cfg(test)]
 fn occupancy_outcome(
     result: Result<(), SchemaHashError>,
     schema_exists: bool,
     tx1_resumable: bool,
 ) -> Result<Occupancy, String> {
+    occupancy_outcome_with_upgrade(result, schema_exists, tx1_resumable, false)
+}
+
+fn occupancy_outcome_with_upgrade(
+    result: Result<(), SchemaHashError>,
+    schema_exists: bool,
+    tx1_resumable: bool,
+    allow_upgrade: bool,
+) -> Result<Occupancy, String> {
     match result {
         Ok(()) => Ok(Occupancy::AlreadyApplied),
+        Err(SchemaHashError::HashMismatch { actual, .. }) if allow_upgrade => {
+            Ok(Occupancy::Upgrade {
+                from_sha256: actual,
+            })
+        }
         Err(SchemaHashError::HashMismatch { schema, actual, .. }) => Err(format!(
-            "schema '{schema}' is already deployed with package_sha256 {actual}; in-place upgrades are deferred to M8.1"
+            "schema '{schema}' is already deployed with package_sha256 {actual}; pass --allow-upgrade to execute expand/contract upgrade"
         )),
         Err(SchemaHashError::MissingMigration { .. }) if !schema_exists || tx1_resumable => {
             Ok(Occupancy::Proceed)
@@ -231,7 +285,7 @@ fn atelier_core_units(pkg: &FormaPackage) -> Result<Vec<(String, String, bool)>,
     Ok(core)
 }
 
-async fn acquire_schema_migration_lock(
+pub(crate) async fn acquire_schema_migration_lock(
     client: &tokio_postgres::Client,
     schema: &str,
 ) -> Result<(), String> {
@@ -249,7 +303,7 @@ async fn acquire_schema_migration_lock(
     Ok(())
 }
 
-async fn release_schema_migration_lock(client: &tokio_postgres::Client, schema: &str) {
+pub(crate) async fn release_schema_migration_lock(client: &tokio_postgres::Client, schema: &str) {
     let _ = client
         .execute(
             "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('pgaaf:migrate:' || $1, 0))",
@@ -259,7 +313,7 @@ async fn release_schema_migration_lock(client: &tokio_postgres::Client, schema: 
     let _ = client.batch_execute("RESET lock_timeout;").await;
 }
 
-async fn bump_schema_type_epoch(
+pub(crate) async fn bump_schema_type_epoch(
     client: &tokio_postgres::Client,
 ) -> Result<(i64, i32, String), String> {
     // Capture checkpoint timeline + WAL LSN before switching to pgaaf_migration_owner so both
@@ -460,9 +514,8 @@ async fn apply_compiled_sql_units(
     };
     let rec = client
         .execute(
-            "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver)
-             VALUES ($1, $2, $3)
-             ON CONFLICT (package_sha256) DO NOTHING",
+            "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver, action)
+             VALUES ($1, $2, $3, 'apply'::runtime.migration_action)",
             &[&package_sha_wire, &schema, &forma_ir_version],
         )
         .await;
@@ -617,28 +670,35 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
         }
     };
 
-    let rev_row = atelier_client
-        .query_opt(
-            "SELECT manifest_toml, models_toml, forma_ir_sha256
-             FROM atelier.list_revisions($1)
-             WHERE revision_id = $2",
-            &[&parsed.project, &revision_id],
+    let all_rev_rows = atelier_client
+        .query(
+            "SELECT revision_id, manifest_toml, models_toml, forma_ir_sha256
+             FROM atelier.list_revisions($1)",
+            &[&parsed.project],
         )
         .await
         .map_err(|e| format!("query atelier.list_revisions failed: {e}"))?;
-    let Some(rev_row) = rev_row else {
+    let mut revision_snapshots: Vec<(Uuid, String, String, String)> =
+        Vec::with_capacity(all_rev_rows.len());
+    for row in all_rev_rows {
+        let rid: Uuid = row.get(0);
+        let m_toml: String = row.get(1);
+        let mod_toml: String = row.get(2);
+        let sha: String = row.get::<_, PgWire<Sha256Digest>>(3).0.to_hex();
+        revision_snapshots.push((rid, m_toml, mod_toml, sha));
+    }
+
+    let Some((_, manifest_toml, models_toml, forma_ir_sha256)) = revision_snapshots
+        .iter()
+        .find(|(rid, _, _, _)| *rid == revision_id)
+        .cloned()
+    else {
         let _ = atelier_client.batch_execute("ROLLBACK;").await;
         return Err(format!(
             "revision {revision_id} for project {} not found or not visible under FORCE RLS; confirm that the --atelier-dsn SYSTEM_USER is bound in runtime.principal_bindings",
             parsed.project
         ));
     };
-    let manifest_toml: String = rev_row.get(0);
-    let models_toml: String = rev_row.get(1);
-    let forma_ir_sha256: String = rev_row
-        .get::<_, PgWire<Sha256Digest>>(2)
-        .0
-        .to_hex();
 
     atelier_client
         .batch_execute("COMMIT;")
@@ -647,9 +707,18 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
     drop(atelier_client);
 
     // 3. Compile & verify in memory before opening --dsn (ADR-044).
-    let pkg = compile_and_verify_atelier_revision(&manifest_toml, &models_toml, &forma_ir_sha256)?;
+    let (to_ir, pkg) = compile_and_verify_atelier_revision_with_guard(
+        &manifest_toml,
+        &models_toml,
+        &forma_ir_sha256,
+        parsed.allow_self_upgrade,
+    )?;
     ensure_target_schema(project_target_schema.as_deref(), &pkg.manifest.schema)?;
-    let core_units = atelier_core_units(&pkg)?;
+    let core_units = if parsed.allow_upgrade {
+        None
+    } else {
+        Some(atelier_core_units(&pkg)?)
+    };
 
     // 4. Connect to --dsn and enforce non-superuser, non-bypassrls, INHERIT, CREATE, and role memberships.
     let client = connect_checked(&parsed.dsn).await?;
@@ -675,51 +744,230 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
         );
     }
 
-    // 5. Acquire session-scoped per-schema advisory lock (lock_timeout='30s'), run occupancy probe, then Tx 1 + Tx 2 (`0526 §7.4`).
-    acquire_schema_migration_lock(&client, &pkg.manifest.schema).await?;
-
-    let res = async {
-        let hash_res = verify_schema_hash(
-            &client,
-            &pkg.manifest.schema,
-            &pkg.manifest.package_sha256,
+    // 5. Probe occupancy, then execute initial apply OR diff-driven expand/contract upgrade.
+    let hash_res = verify_schema_hash(
+        &client,
+        &pkg.manifest.schema,
+        &pkg.manifest.package_sha256,
+    )
+    .await;
+    let schema_row = client
+        .query_opt(
+            "SELECT pg_catalog.obj_description(n.oid, 'pg_namespace') \
+             FROM pg_catalog.pg_namespace n \
+             WHERE n.nspname = $1",
+            &[&pkg.manifest.schema],
         )
-        .await;
-        let schema_row = client
-            .query_opt(
-                "SELECT pg_catalog.obj_description(n.oid, 'pg_namespace') \
-                 FROM pg_catalog.pg_namespace n \
-                 WHERE n.nspname = $1",
-                &[&pkg.manifest.schema],
-            )
-            .await
-            .map_err(|e| format!("schema existence probe failed: {e}"))?;
-        let schema_exists = schema_row.is_some();
-        let schema_comment: Option<String> = schema_row.and_then(|r| r.get(0));
-        let expected_pending = format!("pgaaf:tx1_pending:{}", pkg.manifest.package_sha256);
-        let tx1_resumable = schema_comment.as_deref() == Some(expected_pending.as_str());
+        .await
+        .map_err(|e| format!("schema existence probe failed: {e}"))?;
+    let schema_exists = schema_row.is_some();
+    let schema_comment: Option<String> = schema_row.and_then(|r| r.get(0));
+    let expected_pending = format!("pgaaf:tx1_pending:{}", pkg.manifest.package_sha256);
+    let tx1_resumable = schema_comment.as_deref() == Some(expected_pending.as_str());
 
-        match occupancy_outcome(hash_res, schema_exists, tx1_resumable)? {
-            Occupancy::AlreadyApplied => Ok(format!(
-                "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
-                pkg.manifest.schema, pkg.manifest.package_sha256
-            )),
-            Occupancy::Proceed => {
-                apply_compiled_sql_units(
-                    &client,
-                    &pkg.manifest.schema,
-                    &pkg.manifest.package_sha256,
-                    &pkg.manifest.forma_ir_version,
-                    &core_units,
-                )
-                .await
+    match occupancy_outcome_with_upgrade(
+        hash_res,
+        schema_exists,
+        tx1_resumable,
+        parsed.allow_upgrade,
+    )? {
+        Occupancy::AlreadyApplied => Ok(format!(
+            "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
+            pkg.manifest.schema, pkg.manifest.package_sha256
+        )),
+        Occupancy::Proceed => {
+            let units = match core_units {
+                Some(u) => u,
+                None => atelier_core_units(&pkg)?,
+            };
+            acquire_schema_migration_lock(&client, &pkg.manifest.schema).await?;
+            let res = apply_compiled_sql_units(
+                &client,
+                &pkg.manifest.schema,
+                &pkg.manifest.package_sha256,
+                &pkg.manifest.forma_ir_version,
+                &units,
+            )
+            .await;
+            release_schema_migration_lock(&client, &pkg.manifest.schema).await;
+            res
+        }
+        Occupancy::Upgrade { from_sha256 } => {
+            let from_ir = resolve_baseline_ir(
+                &revision_snapshots,
+                &from_sha256,
+                parsed.from_manifest.as_deref(),
+            )?;
+            let plan = plan_upgrade(&from_ir, &to_ir)
+                .map_err(|e| format!("plan_upgrade failed: {e}"))?;
+            if let Some(report_path) = &parsed.report_out {
+                let json = plan
+                    .compatibility
+                    .to_pretty_json()
+                    .map_err(|e| e.to_string())?;
+                fs::write(report_path, format!("{json}\n"))
+                    .map_err(|e| format!("write {}: {e}", report_path.display()))?;
             }
+            let out = upgrade::execute_upgrade(&client, &plan, parsed.contract).await?;
+            Ok(format!(
+                "dba-ops migrate upgrade ok: schema={} from={} to={} contracts={} contracted={} epoch={} ddl_timeline_id={} ddl_lsn={}",
+                out.schema,
+                out.from_sha256,
+                out.to_sha256,
+                out.contracts,
+                out.contracted,
+                out.epoch,
+                out.ddl_timeline_id,
+                out.ddl_lsn
+            ))
         }
     }
-    .await;
+}
 
-    release_schema_migration_lock(&client, &pkg.manifest.schema).await;
-    res
+fn resolve_baseline_ir(
+    revision_snapshots: &[(Uuid, String, String, String)],
+    deployed_sha256: &str,
+    from_manifest: Option<&std::path::Path>,
+) -> Result<FormaIR, String> {
+    if let Some((_, m_toml, mod_toml, _)) = revision_snapshots
+        .iter()
+        .find(|(_, _, _, sha)| sha == deployed_sha256)
+    {
+        let ir = FormaIR::load_from_toml_strings(m_toml, &[("models.toml", mod_toml)])
+            .map_err(|e| format!("load baseline FormaIR from Atelier revision failed: {e}"))?;
+        let computed = ir
+            .ir_sha256(pgaaf_forma::COMPILER_VERSION)
+            .map_err(|e| format!("hash baseline Atelier revision failed: {e}"))?;
+        if computed != deployed_sha256 {
+            return Err(format!(
+                "baseline Atelier revision digest mismatch: deployed={deployed_sha256}, compiled={computed}"
+            ));
+        }
+        return Ok(ir);
+    }
+
+    let Some(manifest_path) = from_manifest else {
+        return Err(format!(
+            "deployed baseline package_sha256 {deployed_sha256} not found in Atelier revisions; pass --from-manifest <FILE>"
+        ));
+    };
+    let ir = FormaIR::load_from_manifest(manifest_path)
+        .map_err(|e| format!("load --from-manifest {}: {e}", manifest_path.display()))?;
+    let computed = ir
+        .ir_sha256(pgaaf_forma::COMPILER_VERSION)
+        .map_err(|e| format!("hash --from-manifest failed: {e}"))?;
+    if computed != deployed_sha256 {
+        return Err(format!(
+            "--from-manifest digest mismatch: deployed={deployed_sha256}, manifest={computed}"
+        ));
+    }
+    Ok(ir)
+}
+
+async fn cmd_migrate_upgrade(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let from_path = PathBuf::from(flag_value(args, "--from-manifest").ok_or("missing --from-manifest")?);
+    let to_path = PathBuf::from(flag_value(args, "--to-manifest").ok_or("missing --to-manifest")?);
+    let allow_self_upgrade = has_flag(args, "--allow-self-upgrade");
+    let contract = has_flag(args, "--contract");
+    let report_out = flag_value(args, "--report-out").map(PathBuf::from);
+
+    let from_ir = FormaIR::load_from_manifest(&from_path).map_err(|e| e.to_string())?;
+    let to_ir = FormaIR::load_from_manifest(&to_path).map_err(|e| e.to_string())?;
+    check_target_schema_allowed(&to_ir.package.schema, allow_self_upgrade)?;
+
+    let plan = plan_upgrade(&from_ir, &to_ir).map_err(|e| format!("plan_upgrade failed: {e}"))?;
+    if let Some(path) = &report_out {
+        let json = plan
+            .compatibility
+            .to_pretty_json()
+            .map_err(|e| e.to_string())?;
+        fs::write(path, format!("{json}\n"))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+
+    let client = connect_checked(&dsn).await?;
+    let out = upgrade::execute_upgrade(&client, &plan, contract).await?;
+    Ok(format!(
+        "dba-ops migrate upgrade ok: schema={} from={} to={} contracts={} contracted={} epoch={} ddl_timeline_id={} ddl_lsn={}",
+        out.schema,
+        out.from_sha256,
+        out.to_sha256,
+        out.contracts,
+        out.contracted,
+        out.epoch,
+        out.ddl_timeline_id,
+        out.ddl_lsn
+    ))
+}
+
+async fn cmd_migrate_rollback(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let from_path = PathBuf::from(flag_value(args, "--from-manifest").ok_or("missing --from-manifest")?);
+    let to_path = PathBuf::from(flag_value(args, "--to-manifest").ok_or("missing --to-manifest")?);
+    let allow_self_upgrade = has_flag(args, "--allow-self-upgrade");
+    let report_out = flag_value(args, "--report-out").map(PathBuf::from);
+
+    let from_ir = FormaIR::load_from_manifest(&from_path).map_err(|e| e.to_string())?;
+    let to_ir = FormaIR::load_from_manifest(&to_path).map_err(|e| e.to_string())?;
+    check_target_schema_allowed(&to_ir.package.schema, allow_self_upgrade)?;
+
+    let plan = plan_upgrade(&from_ir, &to_ir).map_err(|e| format!("plan_upgrade failed: {e}"))?;
+    let client = connect_checked(&dsn).await?;
+    let out = upgrade::execute_rollback(&client, &plan).await?;
+    if let Some(path) = &report_out {
+        let json = serde_json::to_string_pretty(&serde_json::json!({
+            "schema": out.schema,
+            "rolled_back_from": out.rolled_back_from,
+            "restored_sha256": out.restored_sha256,
+            "contracts": out.contracts,
+            "epoch": out.epoch,
+            "ddl_timeline_id": out.ddl_timeline_id,
+            "ddl_lsn": out.ddl_lsn
+        }))
+        .map_err(|e| format!("serialize rollback output: {e}"))?;
+        fs::write(path, format!("{json}\n"))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    Ok(format!(
+        "dba-ops migrate rollback ok: schema={} from={} restored={} contracts={} epoch={} ddl_timeline_id={} ddl_lsn={}",
+        out.schema,
+        out.rolled_back_from,
+        out.restored_sha256,
+        out.contracts,
+        out.epoch,
+        out.ddl_timeline_id,
+        out.ddl_lsn
+    ))
+}
+
+async fn cmd_migrate_verify_upgrade(args: &[String]) -> Result<String, String> {
+    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
+    let from_path = PathBuf::from(flag_value(args, "--from-manifest").ok_or("missing --from-manifest")?);
+    let to_path = PathBuf::from(flag_value(args, "--to-manifest").ok_or("missing --to-manifest")?);
+    let allow_self_upgrade = has_flag(args, "--allow-self-upgrade");
+    let dry_run = has_flag(args, "--dry-run");
+    let allow_tx1_dry_run = has_flag(args, "--allow-tx1-dry-run");
+    let report_out = flag_value(args, "--report-out").map(PathBuf::from);
+
+    let from_ir = FormaIR::load_from_manifest(&from_path).map_err(|e| e.to_string())?;
+    let to_ir = FormaIR::load_from_manifest(&to_path).map_err(|e| e.to_string())?;
+    check_target_schema_allowed(&to_ir.package.schema, allow_self_upgrade)?;
+
+    let plan = plan_upgrade(&from_ir, &to_ir).map_err(|e| format!("plan_upgrade failed: {e}"))?;
+    let client = connect_checked(&dsn).await?;
+    let report = upgrade::execute_verify_upgrade(&client, &plan, dry_run, allow_tx1_dry_run).await?;
+    let json = serde_json::to_string_pretty(&report)
+        .map_err(|e| format!("serialize rollback verification report: {e}"))?;
+
+    if let Some(path) = &report_out {
+        fs::write(path, format!("{json}\n"))
+            .map_err(|e| format!("write {}: {e}", path.display()))?;
+    }
+    if !report.verified {
+        return Err(format!("verify-upgrade failed:\n{json}"));
+    }
+    Ok(json)
 }
 
 async fn cmd_backfill(args: &[String]) -> Result<String, String> {
@@ -1179,6 +1427,62 @@ mod tests {
         assert!(
             err.contains("does not deploy sidecar units"),
             "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    fn self_upgrade_guard_and_upgrade_flags_work_as_specified() {
+        let project_id = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000001").unwrap();
+        let rev_id = uuid::Uuid::parse_str("01900000-0000-7000-8000-000000000002").unwrap();
+        let s = |v: &str| v.to_string();
+
+        let parsed = parse_apply_atelier_args(&[
+            s("--dsn"),
+            s("postgres://mig@127.0.0.1/db"),
+            s("--atelier-dsn"),
+            s("postgres://op@127.0.0.1/db"),
+            s("--project"),
+            project_id.to_string(),
+            s("--revision"),
+            rev_id.to_string(),
+            s("--allow-upgrade"),
+            s("--allow-self-upgrade"),
+            s("--contract"),
+            s("--from-manifest"),
+            s("forma/atelier/forma.toml"),
+        ])
+        .expect("parse upgrade flags");
+        assert!(parsed.allow_upgrade);
+        assert!(parsed.allow_self_upgrade);
+        assert!(parsed.contract);
+        assert_eq!(
+            parsed.from_manifest,
+            Some(PathBuf::from("forma/atelier/forma.toml"))
+        );
+
+        // Self-upgrade guard allows atelier only with --allow-self-upgrade, never runtime/desk/pg_*
+        assert!(check_target_schema_allowed("atelier", false).is_err());
+        assert!(check_target_schema_allowed("atelier", true).is_ok());
+        assert!(check_target_schema_allowed("runtime", true).is_err());
+        assert!(check_target_schema_allowed("desk", true).is_err());
+        assert!(check_target_schema_allowed("pg_temp", true).is_err());
+
+        // Occupancy upgrade transition
+        assert_eq!(
+            occupancy_outcome_with_upgrade(
+                Err(pgaaf_strata::SchemaHashError::HashMismatch {
+                    schema: "atelier".to_string(),
+                    expected: "aaa".to_string(),
+                    actual: "bbb".to_string(),
+                }),
+                true,
+                false,
+                true,
+            )
+            .unwrap(),
+            Occupancy::Upgrade {
+                from_sha256: "bbb".to_string()
+            }
         );
     }
 }

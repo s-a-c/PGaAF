@@ -108,7 +108,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 
 ### 4.5. Self-Contained Desktop-Slint Client and Binary Target (Q5)
 
-**Decision:** **Option A — Keep `crates/surfaces/desktop-slint` self-contained outside `default-members` with `.slint` UI (including `AboutSlint`), pure `DesktopState`, async `DesktopClient` (`reqwest` HTTP/SSE + Bearer + `(TLI, LSN)`), `i-slint-backend-testing` mock-time tests, and an optional `pgaaf-desktop` binary target.**
+**Decision:** **Option A — Keep `crates/surfaces/desktop-slint` self-contained outside `default-members` with `.slint` UI (including `AboutSlint`), pure `DesktopState`, async `DesktopClient` (wrapping `pgaaf_foundation::GatewayHttpClient` via `pgaaf-foundation`'s `http-client` feature with no direct `reqwest` dependency, handling HTTP/SSE + Bearer + `(TLI, LSN)`), `i-slint-backend-testing` mock-time tests, and an optional `pgaaf-desktop` binary target.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |

@@ -1,8 +1,8 @@
 mod commands;
-mod helpers;
-mod routines;
+pub(crate) mod helpers;
+pub(crate) mod routines;
 mod sidecars;
-mod tables;
+pub(crate) mod tables;
 
 pub use helpers::{bounded_pg_ident, temporal_fk_constraint_name};
 

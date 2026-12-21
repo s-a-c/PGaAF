@@ -997,17 +997,25 @@ END;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 8. Schema migrations ledger (0508 §6.5)
+-- 8. Schema migrations ledger (0508 §6.5, 0529 Q3 / ADR-033 append-only action)
 -- ---------------------------------------------------------------------------
 
+CREATE TYPE runtime.migration_action AS ENUM ('apply', 'upgrade', 'rollback');
+
 CREATE TABLE runtime.schema_migrations (
-    migration_seq  bigint               GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    package_sha256 runtime.sha256_bytes NOT NULL UNIQUE,
-    schema_name    text                 NOT NULL,
-    forma_ir_ver   text                 NOT NULL,
-    applied_by     text                 NOT NULL DEFAULT SYSTEM_USER,
-    applied_at     timestamptz          NOT NULL DEFAULT pg_catalog.clock_timestamp()
+    migration_seq  bigint                   GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    package_sha256 runtime.sha256_bytes     NOT NULL,
+    schema_name    text                     NOT NULL,
+    forma_ir_ver   text                     NOT NULL,
+    action         runtime.migration_action NOT NULL DEFAULT 'apply'::runtime.migration_action,
+    applied_by     text                     NOT NULL DEFAULT SYSTEM_USER,
+    applied_at     timestamptz              NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
+
+CREATE INDEX IF NOT EXISTS idx_schema_migrations_schema_seq
+    ON runtime.schema_migrations (schema_name, migration_seq DESC);
+
+-- Existing pre-M8.1 databases upgrade via sql/kernel/migrations/20261221_m8_1_schema_migrations_action.sql (0529 Q3).
 
 -- Idempotent upgrade path for pre-Wave-3 char(64) package_sha256 columns (0526 §13.1.3)
 DO $$

@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-20
+timestamp: 2026-12-21
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -36,7 +36,7 @@ None
 - **Cargo Workspace Crate DAG**: [Single Cargo Workspace Crate DAG and CI Partition](0502-axiom-core-rejection-gate-and-workspace-dag.md#63-single-cargo-workspace-crate-dag-and-ci-partition)
 - **CLI Dynamic Dispatch (`clap`)**: [CLI Dynamic Dispatch and Deterministic Exit Codes](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#65-cli-dynamic-dispatch-and-deterministic-exit-codes)
 - **Command Idempotency (`ON CONFLICT DO SELECT`)**: [Commit Precondition Check and Command Idempotency DDL](0504-gather-decide-commit-abi-and-outbox-rls.md#62-commit-precondition-check-and-command-idempotency-ddl)
-- **Contract Metadata and Derived Projections**: [Contract Metadata Table and FORCE RLS](0507-contract-metadata-discover-surface-and-error-catalog.md#52-contract-metadata-table-and-force-rls)
+- **Contract Metadata and Derived Surface Projections**: [Contract Metadata Table and FORCE RLS](0507-contract-metadata-discover-surface-and-error-catalog.md#52-contract-metadata-table-and-force-rls)
 - **Core MCP `2026-07-28` (`<= 4,000` Tokens)**: [Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#63-core-mcp-2026-07-28-transports-and-two-tier-tool-discovery)
 - **Drift Reconciliation Decisions (`q1`–`q6`)**: [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md#4-locked-decisions)
 - **Dual `BIGINT` + `uuidv7()` Keys**: [Entity Key Strategy: Dual BIGINT PK + Universal UUIDv7 (q7)](0515-alignment-and-reconciliation-decisions.md#46-entity-key-strategy-dual-bigint-pk--universal-uuidv7-q7)
@@ -51,15 +51,17 @@ None
 - **Milestone M3 Wave 1 Implementation Seams (`q1`–`q4`)**: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md#4-locked-decisions)
 - **Milestone M4 Wave 2 Implementation Seams (`q1`–`q5`)**: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md#4-locked-decisions)
 - **Milestone M5 Wave 3 Implementation Seams (`q1`–`q5`)**: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md#4-locked-decisions)
+- **Milestone M8.1 `Atelier` Self-Upgrade and Compatibility Reports (`S-1037`, `ADR-022`, `ADR-032`, `ADR-033`)**: [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
 - **PostgreSQL 19 Custom Datatypes Architecture**: [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md#7-technical-plan-architecture)
+- **Post-M5 Backlog Wave (`S-1015`–`S-1018`: OAuth CLI, Dynamic `clap`, MCP Tasks, `PERIOD` FKs)**: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md#4-locked-decisions)
 - **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)
 - **Ratatui TUI Wire Contract (Wave 2)**: [Ratified Ratatui TUI Contract](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#3-ratified-ratatui-tui-contract)
 - **Rejection Gate (Gates 1–5)**: [Five-Gate Mechanical Rejection Gate](0502-axiom-core-rejection-gate-and-workspace-dag.md#62-five-gate-mechanical-rejection-gate)
 - **Server-Driven Hypermedia Web UI (Wave 2)**: [Ratified Wave 2 Web UI Contract](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#2-ratified-wave-2-web-ui-contract)
-- **Session Context Binding (`is_trusted_pooled_session`)**: [Dual-Path is_trusted_pooled_session() Contract](0504-gather-decide-commit-abi-and-outbox-rls.md#64-dual-path-istrustedpooledsession-contract)
+- **Session Context Binding (`is_trusted_pooled_session`)**: [Dual-Path is_trusted_pooled_session() Contract](0504-gather-decide-commit-abi-and-outbox-rls.md#64-dual-path-is_trusted_pooled_session-contract)
 - **Sidecar Migration Table (`migration_staging`)**: [Four-Phase NOT NULL Sidecar Migration Protocol](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#64-four-phase-not-null-sidecar-migration-protocol)
 - **Static SQL 3VL Linter (`sqlparser`)**: [Static SQL 3VL Linter and Two-Stage Routine Verification](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#63-static-sql-3vl-linter-and-two-stage-routine-verification)
 - **Surface Discovery (`discover_surface`)**: [Contract Realization View and Discovery Function](0507-contract-metadata-discover-surface-and-error-catalog.md#53-contract-realization-view-and-discovery-function)
@@ -76,18 +78,22 @@ None
 - **Causal Token**: The `(timeline_id, lsn)` watermark (`<tli>:<lsn>`) returned after a write and sent on subsequent reads for monotonic Read-Your-Writes ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **CoalescedEventStream**: Shared 50ms-windowed SSE stream adapter in `crates/foundation` that batches burst domain wakeups and short-circuits on revocation ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).
 - **Command Idempotency Receipt**: Stored commit outcome partitioned across a 7-day UTC window, keyed by `(tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)` with `request_sha256` payload verification (`P0010`) and returning `runtime.strict_command_receipt_v1` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms), [Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
+- **Compatibility Report**: Deterministic versioned JSON verdict emitted by `pgaaf-forma` comparing two `FormaIR` snapshots across types, entities, operations, and views ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
 - **Composition Binary**: A runnable workspace binary connecting runtime libraries (and, for surface hosts, Leaf Surface Crates) for deployment or operator tasks ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Contract Realization View**: The invoker-scoped read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc`, `runtime.contract_type_facets`, and live `pg_enum` labels ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **Contract-Seam Composite**: A PostgreSQL `CREATE TYPE ... AS (...)` composite wrapped in a strict non-null domain (`runtime.strict_command_receipt_v1`) restricted strictly to SQL, PL/pgSQL, and wire routine seams and banned from physical table storage ([Design](0526-pg19-custom-datatypes-architecture-design.md#72-contract-seam-composite-runtimecommand_receipt_v1-and-flat-idempotency)).
 - **Core MCP Tier**: The default subset of authorized operations exposed by `tools/list` within `<= 4,000` tokens, paired with `pgaaf_discover_tools` ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **Derived AST Projection**: Normalized read-only projection table and invoker-scoped view derived atomically from a canonical `FormaIR` revision in `Atelier` with direct writes revoked ([Terms](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Derived Surface Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event` via `runtime.contract_task_bindings`) projected in the Surface Discovery Envelope ([Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
 - **DomainModule**: The deep-module gateway seam encapsulating a compiled consumer app's `FORMA_IR_SHA256`, pure `Decide` dispatch, and PG 19 routine bindings ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes across all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Expand/Contract Upgrade Plan**: Deterministic multi-phase DDL sequence computed from two `FormaIR` versions preserving `NOT NULL`, `FORCE RLS`, and two-transaction PG 19 enum rules ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest, ordered PG 19 SQL units (including pre-commit enum-only `01_types.sql`), and generated Rust enum ADTs, validated domain newtypes, and slice/command/fact structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and `TypeCatalog` JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
 - **Forma Preview Seam**: A `crates/foundation` trait or method allowing `Web` to invoke `pgaaf-forma` parse, 3VL-lint, and digest verification through `crates/bin/gateway` without violating `A7` exact edges ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
+- **Gate 5 Optional Seam**: An isolated extension schema (such as `seam_vector`) whose removal via `DROP SCHEMA ... CASCADE` leaves core schemas and `runtime.contract_metadata` intact ([Terms](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0515`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0520-drift-reconciliation-decisions.md#2-terms)).
@@ -99,11 +105,13 @@ None
 - **OutboxIntent**: A pure post-commit side-effect descriptor persisted atomically to `runtime.outbox` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **PreconditionProof**: The typed optimistic concurrency token pairing an aggregate key with its expected `ledger_seq` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Principal Policy Epoch**: A monotonic `bigint` counter scoped per `(tenant_id, app_instance_id, principal_id)` in `runtime.principal_bindings` that triggers `pgaaf_policy_epoch` on revocation ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
-- **Read-Only Projection**: A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth with direct writes revoked ([Wave 6](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
+- **Read-Only Projection**: A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth with direct writes revoked ([Terms](0528-glossary-and-adr-reconciliation-decisions.md#2-terms)).
 - **Reference Domain**: The minimal, zero-coupling domain schema (`LedgerDesk`) proving `A1`–`A8` and all eight surfaces across Waves 1–3 on live PG 19 ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **Rejection Gate**: The five-step mechanical gate (derivation, falsifiable necessity/impossibility, binary minimality, executable falsifier, containment) blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **RexSecretHygiene**: Startup token capture into `Zeroizing<String>` plus pre-runtime process-env scrub and `Command::env_remove` enforcement ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
+- **Rollback Verification Report**: Machine-readable proof artifact recording Gate 1, Gate 2, `A3` `attnotnull`, row parity, and `schema_type_epoch` checks across both forward cutover and rollback ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
 - **Schema Switcher**: Surface control selecting an active discovered schema from `DiscoveryEnvelope` and rebinding list queries, command dispatch, and SSE refresh without per-app hardcoding ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Sidecar Migration Table**: A temporary 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for mandatory backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Surface Discovery Envelope**: The versioned `jsonb` document (`3.3`) returned by `runtime.discover_surface()` containing operations, `types` for `TypeCatalog`, derived surface projections, and error mappings for all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Temporal Link**: A temporal relationship table bounded by PostgreSQL 19 `WITHOUT OVERLAPS` and `FOREIGN KEY ... PERIOD` containment constraints ([Terms](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **WebSurfaceState**: Deep-module state struct passed to `crates/surfaces/web::build_web_router` containing a `SurfaceBackend` and bearer verifier ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).

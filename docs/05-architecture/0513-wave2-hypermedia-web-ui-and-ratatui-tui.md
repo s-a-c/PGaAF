@@ -86,7 +86,7 @@ Diagram summary: Both `crates/surfaces/web` and `crates/surfaces/tui` consume th
 
 ### 2.1. Variant A Layout and Native HTML Primitives
 
-`crates/surfaces/web` lives inside `default-members` (`A8`) and depends ONLY on `crates/foundation` (`A7`). It consumes `runtime.discover_surface('web', 3, 'all')` under additive minor version `3.2` (`0507` §4.4, `0519` §4.1) and renders **Variant A (Operational Table + Native `<dialog>` Modal)** via `axum` and `maud`:
+`crates/surfaces/web` lives inside `default-members` (`A8`) and depends ONLY on `crates/foundation` (`A7`). It consumes `runtime.discover_surface('web', 3, 'all')` under additive minor version `3.3` (`0507` §4.4, `0526`) and renders **Variant A (Operational Table + Native `<dialog>` Modal)** via `axum` and `maud`:
 
 - **Theme and contrast:** Declare `<meta name="color-scheme" content="light dark">` and `:root { color-scheme: light dark; }` with Catppuccin Mocha and Latte high-contrast CSS custom properties.
 - **Native modal creation:** Trigger command dialogs via `<button type="button" commandfor="create-modal" command="show-modal">` and close via `command="close"`. Apply `overscroll-behavior: contain` on `dialog:modal` and `dialog::backdrop` (`overflow: hidden`) without redundant `role="dialog"` or `aria-modal` attributes.
@@ -99,8 +99,8 @@ Diagram summary: Both `crates/surfaces/web` and `crates/surfaces/tui` consume th
 Pure zero-JS HTML cannot apply live DOM updates from Server-Sent Events (`0316` §2.5). Wave 2 resolves this trade-off with a strict boundary:
 
 1. **Zero JS build toolchain (`A8`):** The repository MUST NOT add `package.json`, `node_modules`, npm, Bun, Vite, or TypeScript to `crates/surfaces/web`.
-2. **Coalesced 50ms HTML fragments:** The gateway buffers burst delta wakeups over a 50ms window and streams `maud`-rendered HTML fragments (`event: board`, `event: state`, `event: revoked`) over `GET /web/events`.
-3. **Bounded inline listener (`<= 2 KB`):** `maud` embeds one inline `<script type="module">` (`~0.9 KB` in the prototype, hard cap `<= 2 KB` in CI). It opens `EventSource('/web/events?schema=<schema>')` (Wave 5 parameterized `?schema=`, defaulting to `desk`), swaps `#board-region` (or `#app-region` on `/web/apps/{schema}`) and `#state-strip`, shows `#revoked-banner` on `policy_epoch` bump, and loads `invokers-polyfill` only when `'commandForElement'` is absent.
+2. **Coalesced 50ms HTML fragments:** The gateway buffers burst delta wakeups over a 50ms window and streams `maud`-rendered HTML fragments (`event: board`, `event: app` for `/web/apps/{schema}`, `event: state`, `event: revoked`) over `GET /web/events`.
+3. **Bounded inline listener (`<= 2 KB`):** `maud` embeds one inline `<script type="module">` (`~0.9 KB` in the prototype, hard cap `<= 2 KB` in CI). It opens `EventSource('/web/events?schema=<schema>')` (Wave 5 parameterized `?schema=`, defaulting to `desk`), swaps `#board-region` (or `#app-region` on `/web/apps/{schema}`) and `#state-strip`, intercepts `#atelier-preview-form` via `fetch()` (`0523`), shows `#revoked-banner` on `policy_epoch` bump, and loads `invokers-polyfill` only when `'commandForElement'` is absent.
 
 ## 3. Ratified Ratatui TUI Contract
 

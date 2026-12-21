@@ -42,7 +42,7 @@ This document locks four design decisions (`q1` through `q4`) for the Post-M5 Ba
 ## 2. Terms
 
 - **TokenStore:** The pluggable CLI credential seam in `crates/surfaces/cli` that stores OAuth tokens without plaintext files on disk. Avoid: `token file`, `credential cache`.
-- **McpTask:** An MCP `2026-07-28` asynchronous task handle exposed by `McpServer` for operations marked `is_task = true`. Avoid: `background job`, `worker queue`.
+- **McpTask (`McpTaskStatus` / `McpTaskRecord`):** An MCP `2026-07-28` asynchronous task handle (`pub enum McpTaskStatus`, `pub(crate) struct McpTaskRecord` in `crates/surfaces/mcp/src/types.rs`) exposed by `McpServer` for operations marked `is_task = true`. Avoid: `background job`, `worker queue`.
 - **TemporalForeignKey:** A `FormaIR` entity constraint emitting a PostgreSQL 19 `FOREIGN KEY (..., PERIOD <range_col>) REFERENCES ... (..., PERIOD <ref_range_col>)` temporal referential check. Avoid: `range join`, `soft period link`.
 
 ## 3. Why
@@ -79,7 +79,7 @@ Commit `8c6296c` closed all original `M0`–`M5` milestones and reconciled `docs
 
 ### 4.3. MCP 2026-07-28 Tasks Orchestration in McpServer (Q3 — S-1017)
 
-**Decision:** **Option A — Manage `McpTask` state in gateway-scoped `McpServer` memory keyed by `(tenant_id, app_instance_id, principal_id)`. Execute commands via `SurfaceBackend::execute_command` in background Tokio tasks, evict on `policy_epoch` bump, and keep PG kernel DDL unchanged.**
+**Decision:** **Option A — Manage `McpTaskRecord` / `McpTaskStatus` state (`crates/surfaces/mcp/src/types.rs`) in gateway-scoped `McpServer` memory keyed by `(tenant_id, app_instance_id, principal_id)`. Execute commands via `SurfaceBackend::execute_command` in background Tokio tasks, evict on `policy_epoch` bump, and keep PG kernel DDL unchanged.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -108,7 +108,7 @@ None. All four questions carried durable architectural seam decisions.
 ## 6. Verified Facts
 
 - `crates/surfaces/cli/src/lib.rs` defines `TokenStore`, `MemoryTokenStore`, `CausalTokenCache`, and `build_dynamic_cli`.
-- `crates/surfaces/mcp/src/lib.rs` emits `execution: { taskSupport: "optional" }` for `is_task = true` operations and enforces `policy_epoch` eviction on `McpSession`.
+- `crates/surfaces/mcp/src/types.rs` (split from `lib.rs` in `0524` Q4) emits `execution: { taskSupport: "optional" }` for `is_task = true` operations and defines `McpSession`, `McpTaskStatus`, and `McpTaskRecord` with `policy_epoch` eviction in `McpServer`.
 - `crates/forma/src/ir.rs` serializes `FormaIR` deterministically into `FORMA_IR_SHA256`, verified by `crates/conformance/tests/static_dag_and_purity.rs`.
 - Local PostgreSQL 19 (`127.0.0.1:5432`) and `cargo-deny` are available for Tier 1 verification.
 
@@ -129,4 +129,5 @@ None.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md)
+- Next: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

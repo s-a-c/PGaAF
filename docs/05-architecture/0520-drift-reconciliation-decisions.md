@@ -121,7 +121,7 @@ An EGM drift audit across all 14 files in `docs/05-architecture/` found 1 clean 
 
 ## 5. Routine Choices
 
-- **README retention scope (`q6` -> Option A):** Keep all 16 existing `README.md` files (recognizing `crates/forma` as a deep module) and update `0515` §4.1 to document the actual 16-file contract set.
+- **README retention scope (`q6` -> Option A):** Keep all 16 existing `README.md` files (recognizing `crates/forma` as a deep module) and update `0515` §4.1 to document the actual 16-file contract set. _(Amended 2026-12-21 via `build/egm_artefacts/2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q7`: full-tree EGM `README.md` coverage — 58 project READMEs across implemented crates and `sql/`, `.egmignore` excluding `build/`, `docs/`, and `forma/dist/` — is now the ratified convention.)_
 
 ## 6. Verified Facts
 

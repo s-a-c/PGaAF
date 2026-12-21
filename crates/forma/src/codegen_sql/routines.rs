@@ -118,7 +118,7 @@ pub(crate) fn emit_routines_metadata_sql(ir: &FormaIR, sha: &str) -> String {
     sql
 }
 
-fn emit_contract_type_facets_sql(sql: &mut String, ir: &FormaIR) {
+pub(crate) fn emit_contract_type_facets_sql(sql: &mut String, ir: &FormaIR) {
     let schema = &ir.package.schema;
     for (name, domain) in &ir.domains {
         let facets_str = escape_sql_literal(&domain.facets_json().to_string());
@@ -204,7 +204,7 @@ fn recordset_raw_type(pg_type: &str) -> &str {
     }
 }
 
-fn emit_projection_writer_function(
+pub(crate) fn emit_projection_writer_function(
     sql: &mut String,
     schema: &str,
     name: &str,
@@ -301,7 +301,7 @@ GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role;
     .unwrap();
 }
 
-fn emit_command_function(
+pub(crate) fn emit_command_function(
     sql: &mut String,
     ir: &FormaIR,
     schema: &str,

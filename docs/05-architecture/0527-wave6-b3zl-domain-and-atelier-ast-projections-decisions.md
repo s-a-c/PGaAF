@@ -187,7 +187,7 @@ Wave 5 (`0523`, `M7`, `S-1026`) completed the live `Atelier` authoring and `dba-
 - **LedgerDesk `FORMA_IR_SHA256` drift (`q5`):** Adding fields to `FormaIR`, `EntityDef`, or `CommandDef` can shift canonical JSON serialization. Mitigation: annotate every new optional field with `#[serde(default, skip_serializing_if = "...")]` and assert exact `LedgerDesk` digest parity in `forma check --drift`.
 - **PostgreSQL 63-byte identifier collisions (`q3`, `q5`):** Generated constraint and index names for dual `FOREIGN KEY ... PERIOD` or composite unique constraints can exceed `NAMEDATALEN - 1`. Mitigation: route all new constraint and index name builders through deterministic SHA-256 suffix truncation (`CODING_STANDARDS.md` §3).
 - **MCP Core token budget overflow (`q6`):** Exposing new AST projection or graph traversal queries on the `core` tier could exceed `4,000` tokens. Mitigation: mark all new secondary inspection and search operations `mcp_tier = "extended"` and verify `estimate_mcp_tokens <= 4_000` in CI.
-- **Accidental `B3ZL` vocabulary leakage into `crates/forma` (`q5`):** Naming DAG or temporal hooks after `bead` or `lattice` breaks `wave4_b3zl_vocabulary_isolation_from_core`. Mitigation: use strictly neutral graph and AST terms (`dag_guard`, `source_column`, `target_column`, `derived_projections`) in `crates/forma`.
+- **Accidental `B3ZL` vocabulary leakage into `crates/forma` (`q5`):** Naming DAG or temporal hooks after `bead` or `lattice` breaks `wave4_b3zl_vocabulary_isolation_from_core`. Mitigation: use strictly neutral graph and AST terms (`dag_guard`, `source_column`, `target_column`, `projection_writers`) in `crates/forma`.
 - **Gate 5 `pgvector` seam coupling (`q4`):** Any direct `b3zl` dependency on `seam_vector` breaks Gate 5 removal containment. Mitigation: keep all `vector` DDL in `sql/seams/05_b3zl_vector_seam.sql` and assert `DROP SCHEMA seam_vector CASCADE` leaves `b3zl` and `runtime.contract_metadata` green in `--lane seams`.
 
 ## 8. Deferred
@@ -204,4 +204,5 @@ None. All six questions (`q1`–`q6`) settled with explicit operator acceptance 
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md)
+- Next: [GLOSSARY.md Domain Model and ADR Reconciliation Decisions](0528-glossary-and-adr-reconciliation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

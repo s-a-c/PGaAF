@@ -6,7 +6,7 @@ tags: [architecture, archify, refactoring, wayfinder, ci]
 timestamp: 2026-12-16
 provenance: agent
 status: stable
-related: [docs/agents/issue-tracker.md, GLOSSARY.md]
+related: [docs/0501, docs/0598, docs/agents/issue-tracker.md, GLOSSARY.md]
 ---
 
 # PGaAF v3 Archify Findings Resolution Design
@@ -28,7 +28,7 @@ Archify analyzed 51 Rust source files across 22 Cargo library and binary targets
 
 ### Q1. Definition of "resolved" for the 34 findings
 
-**Decision:** **Option A.** Refactor the 9 real warning hotspots and configure Rust `src/lib.rs` entry rules. Record **Baseline Acceptance** with written reasons for intentional signals (`pgaaf_foundation`, inherent walkers, Rust mod cycles).
+**Decision:** **Option A.** Refactor the 9 real warning hotspots, ignore the false-positive `"coupling/internal-leak"` rule in `archify.config.json` (`"ignore": ["coupling/internal-leak"]`), and record **Baseline Acceptance** in `analysis-baseline.json` (`COUP-b489c54c6a81` for the intentional `pgaaf_foundation` `coupling/concentration` boundary).
 
 | Option | User experience | Technical correctness | Risk | Cost |
 |---|---|---|---|---|
@@ -86,7 +86,7 @@ Archify analyzed 51 Rust source files across 22 Cargo library and binary targets
 
 ## Routine choices
 
-- **Q3 (Archify config and overlay mapping):** Commit `archify.config.json` (declaring Rust `src/lib.rs` entry files and Axiom layer boundaries) plus `overlay-map.json` for diagram alignment, and wire `archify code-analysis check` into CI (Option A).
+- **Q3 (Archify config and overlay mapping):** Commit `archify.config.json` (declaring Axiom layer boundaries and `"ignore": ["coupling/internal-leak"]`) plus `overlay-map.json` for diagram alignment, and wire `archify code-analysis check` into CI (Option A).
 
 ## Verified facts
 
@@ -117,5 +117,14 @@ Archify analyzed 51 Rust source files across 22 Cargo library and binary targets
 - None. The user answered all 6 frontier questions in Rounds 1 and 2.
 
 ## Open threads
+
+None.
+
+## Navigation
+
+- Up: [Architecture Documentation Contents](0501-contents.md)
+- Previous: [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md)
+- Next: [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md)
+- Index: [Architecture Semantic Index and Glossary](0598-index.md)
 
 - None.

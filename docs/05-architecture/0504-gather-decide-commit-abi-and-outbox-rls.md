@@ -77,7 +77,7 @@ Without a locked `Gather-Decide-Commit` ABI, `crates/decisions/*` and PG 19 comm
 
 ### 4.2. Optimistic Concurrency Token, Isolation Level, and Retry Budget (q2)
 
-**Decision:** **Option A — Check per-aggregate monotonic `ledger_seq BIGINT NOT NULL` inside a `READ COMMITTED` `Commit` transaction using `SELECT ... FOR UPDATE` on the aggregate head row. Use canonical key lock order for multi-aggregate writes and raise `SQLSTATE P0009` on mismatch. The gateway runs bounded re-gather and re-decide retries (max 3 attempts, truncated exponential backoff with full jitter `10ms`–`100ms`) before HTTP `409 Conflict`.**
+**Decision:** **Option A — Check per-aggregate monotonic `ledger_seq BIGINT NOT NULL` inside a `READ COMMITTED` `Commit` transaction using `SELECT ... FOR UPDATE` on the aggregate head row. Use canonical key lock order for multi-aggregate writes and raise `SQLSTATE P0009` on mismatch. The gateway currently returns HTTP `409 Conflict` immediately on `P0009` (wrapping calls only in `0A000` stale type-cache retry), with automatic bounded re-gather/re-decide retries (max 3 attempts, `10ms`–`100ms` full jitter) deferred to `M9` (`S-1028`, per `2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q4`).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -231,45 +231,46 @@ sequenceDiagram
     participant DEC as Pure Decide (crates/decisions/*)
     participant PG as PG 19 Primary (SECURITY DEFINER)
     C->>GW: Command + Idempotency-Key
-    loop Attempt 1..=3 (Full Jitter 10-100ms on P0009)
-        GW->>PG: Gather: Read-Only DecisionSlice + ledger_seq
-        PG-->>GW: DecisionSlice
-        GW->>DEC: decide(&slice, cmd, &ctx)
-        DEC-->>GW: DecisionOutput(facts, intents, proofs)
-        GW->>PG: Commit (READ COMMITTED): ON CONFLICT DO SELECT + FOR UPDATE + Append Facts + Insert Outbox
-        alt Committed or Idempotent Replay
-            PG-->>GW: Receipt + (TLI, LSN)
-            GW-->>C: 200 OK + X-Pg-Commit-Token
-        else SQLSTATE P0009 (Conflict)
-            PG-->>GW: Rollback (0 outbox rows)
-        else SQLSTATE P0010 (Hash Mismatch)
-            PG-->>GW: Abort -> HTTP 409 / 422
-        end
+    Note over GW,PG: Automatic 3-attempt jittered P0009 retries deferred to M9 (S-1028); gateway currently returns 409 immediately
+    GW->>PG: Gather: Read-Only DecisionSlice + ledger_seq
+    PG-->>GW: DecisionSlice
+    GW->>DEC: decide(&slice, cmd, &ctx)
+    DEC-->>GW: DecisionOutput(facts, intents, proofs)
+    GW->>PG: Commit (READ COMMITTED): ON CONFLICT DO SELECT + FOR UPDATE + Append Facts + Insert Outbox
+    alt Committed or Idempotent Replay
+        PG-->>GW: Receipt + (TLI, LSN)
+        GW-->>C: 201 Created / 200 OK + X-Pg-Commit-Token
+    else SQLSTATE P0009 (Conflict)
+        PG-->>GW: Rollback (0 outbox rows) -> HTTP 409 Conflict
+    else SQLSTATE P0010 (Hash Mismatch)
+        PG-->>GW: Abort -> HTTP 409 / 422
     end
-    GW-->>C: After 3 P0009 Conflicts -> HTTP 409 Conflict
 ```
 
-Diagram summary: The gateway gathers outside write locks, runs pure Rust `Decide`, commits atomically with `ON CONFLICT DO SELECT` and `FOR UPDATE`, and retries `P0009` up to three times.
+Diagram summary: The gateway gathers outside write locks, runs pure Rust `Decide`, commits atomically with `ON CONFLICT DO SELECT` and `FOR UPDATE`, and returns `409 Conflict` on `P0009` (server-side retries deferred to `M9` `S-1028`).
 
 ### 6.2. Commit Precondition Check and Command Idempotency DDL
 
 Every `Commit` transaction runs under `READ COMMITTED` with `set_config(..., true)` context GUCs and executes four atomic steps:
 
-1. **Idempotency gate (PG 19 `ON CONFLICT DO SELECT`):** Insert into `runtime.command_idempotency` (`PARTITION BY RANGE (created_at)`, 7-day default retention rotated via `DETACH PARTITION CONCURRENTLY`). If a row already exists with matching `request_sha256`, return the stored `receipt_json` immediately with zero fact inserts and zero dead tuples. If `request_sha256` differs, raise `SQLSTATE P0010`.
+1. **Idempotency gate (PG 19 `ON CONFLICT DO SELECT`):** Insert into `runtime.command_idempotency` (`PARTITION BY RANGE (bucket_day)` per `0516` §4.1, 7-day default retention rotated via `DETACH PARTITION CONCURRENTLY`). If a row already exists with matching `request_sha256` (`runtime.sha256_bytes`), return the stored flat receipt columns (`attempt_id`, `public_id`, `ledger_seq`, `detail` projected as `runtime.strict_command_receipt_v1` per `0526`) immediately with zero fact inserts and zero dead tuples. If `request_sha256` differs, raise `SQLSTATE P0010`.
 2. **Canonical `FOR UPDATE` precondition lock:** Lock every aggregate head row referenced in `proofs` in ascending `aggregate_key` order (`SELECT ledger_seq FROM <head> WHERE ... FOR UPDATE`). If any `ledger_seq <> expected_ledger_seq`, raise `SQLSTATE P0009`.
-3. **Immutable fact append and state projection:** Append facts to the `A3` ledger (incrementing `ledger_seq`), update `NOT NULL` domain projections, and persist `receipt_json` in `runtime.command_idempotency`.
+3. **Immutable fact append and state projection:** Append facts to the `A3` ledger (incrementing `ledger_seq`), update `NOT NULL` domain projections, and persist flat receipt columns (`attempt_id`, `public_id`, `ledger_seq`, `detail`) in `runtime.command_idempotency`.
 4. **Atomic outbox enqueue:** Insert `OutboxIntent` rows into `runtime.outbox` inside the same transaction. Rollback leaves zero outbox rows (`A4`).
 
 ```sql
 CREATE TABLE runtime.command_idempotency (
-    tenant_id       UUID        NOT NULL,
-    app_instance_id UUID        NOT NULL,
-    aggregate_key   TEXT        NOT NULL,
-    idempotency_key TEXT        NOT NULL,
-    bucket_day      DATE        NOT NULL DEFAULT (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date,
-    request_sha256  BYTEA       NOT NULL CHECK (octet_length(request_sha256) = 32),
-    receipt_json    JSONB       NOT NULL,
-    created_at      TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
+    tenant_id       UUID                         NOT NULL,
+    app_instance_id UUID                         NOT NULL,
+    aggregate_key   TEXT                         NOT NULL,
+    idempotency_key TEXT                         NOT NULL,
+    bucket_day      DATE                         NOT NULL DEFAULT (pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date,
+    request_sha256  runtime.sha256_bytes         NOT NULL,
+    attempt_id      UUID                         NOT NULL,
+    public_id       UUID                         NOT NULL,
+    ledger_seq      BIGINT                       NOT NULL,
+    detail          runtime.no_null_jsonb_object NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ                  NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (tenant_id, app_instance_id, aggregate_key, idempotency_key, bucket_day)
 ) PARTITION BY RANGE (bucket_day);
 ```
@@ -289,7 +290,7 @@ CREATE TABLE runtime.outbox (
     aggregate_key   TEXT                     NOT NULL,
     intent_type   TEXT                     NOT NULL,
     ordering      runtime.outbox_ordering  NOT NULL DEFAULT 'strict_fifo',
-    payload_json  JSONB                    NOT NULL,
+    payload_json  runtime.no_null_jsonb_object NOT NULL,
     status        runtime.outbox_status    NOT NULL DEFAULT 'pending',
     attempt_count INTEGER                  NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
     max_attempts  INTEGER                  NOT NULL DEFAULT 10 CHECK (max_attempts > 0),
@@ -356,7 +357,7 @@ Diagram summary: Outbox rows move from `pending` through fenced `in_flight` leas
 
 ### 6.4. Dual-Path is_trusted_pooled_session() Contract
 
-Every `FORCE RLS` policy evaluates principal and tenant context through `runtime.current_tenant_id()` and `runtime.current_principal_id()`, which branch on `runtime.is_trusted_pooled_session()`:
+Every `FORCE RLS` policy evaluates principal, tenant, and instance context through `runtime.current_tenant_id()`, `runtime.current_app_instance_id()`, and `runtime.current_principal_id()`, which branch on `runtime.is_trusted_pooled_session()`:
 
 - **Pooled path (`session_user = 'pgaaf_gateway_role'`):** Reads `current_setting('app.tenant_id', true)`, `current_setting('app.instance_id', true)`, and `current_setting('app.principal_id', true)` set transaction-locally (`set_config(..., true)`). Fails closed (returns zero rows) if any GUC is missing or blank (`0515` §4.7).
 - **Direct mTLS path (`session_user <> 'pgaaf_gateway_role'`):** Ignores `app.*` GUCs completely and resolves `(tenant_id, principal_id)` strictly from PostgreSQL 19 `SYSTEM_USER` via `runtime.principal_bindings`. Direct `set_config('app.*', ...)` therefore cannot elevate visibility (`A2`).
@@ -411,8 +412,8 @@ Diagram summary: Checking `session_user` separates trusted pooled gateway transa
 ## 8. Risks
 
 - **Multi-aggregate deadlock under `FOR UPDATE` (`q2`):** Unordered head-row locks across multiple aggregates can deadlock. Mitigation: `DecisionOutput::proofs` MUST sort `PreconditionProof` entries canonically by `aggregate_key`, enforced by a Tier 1 `A4` unit test.
-- **Head-of-line pause on poison `dead_letter` (`q5`):** A strict-FIFO intent hitting `dead_letter` pauses later strict-ordered intents for that aggregate. Mitigation: emit `pgaaf_outbox_lag_seconds{state="dlq"}` alerts and expose `crates/bin/dba-ops outbox replay|skip`.
-- **Partitioned idempotency key uniqueness (`q4`):** Because `runtime.command_idempotency` partitions by `created_at`, PostgreSQL requires `created_at` in the primary key. Mitigation: `Commit` queries the active and prior partition window before inserting, or uses a non-partitioned unlogged/rolling table if cross-boundary replays exceed 7 days (`S-1004` DDL check).
+- **Head-of-line pause on poison `dead_letter` (`q5`):** A strict-FIFO intent hitting `dead_letter` pauses later strict-ordered intents for that aggregate. Mitigation: expose `crates/bin/dba-ops outbox replay|skip` now, and emit `pgaaf_outbox_lag_seconds{state="dlq"}` alerts once `M9` (`S-1028` OTel telemetry hardening) ships.
+- **Partitioned idempotency key uniqueness (`q4`):** Because `runtime.command_idempotency` partitions by UTC `bucket_day` (`0516` §4.1), PostgreSQL requires `bucket_day` in the primary key. Mitigation: `Commit` probes the rolling 7-day partition window before inserting into the current UTC `bucket_day` partition.
 
 ## 9. Deferred
 

@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_forma::{FormaPackage, forma_ir_json_schema, lint_sql};
+use pgaaf_forma::{FormaIR, FormaPackage, diff_ir, forma_ir_json_schema, lint_sql};
 use std::env;
 use std::fs;
 use std::path::PathBuf;
@@ -10,11 +10,12 @@ fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() {
         eprintln!(
-            "usage: forma <build|check|schema-export|lint-sql> [options]\n\
+            "usage: forma <build|check|compat|schema-export|lint-sql> [options]\n\
              \n\
              Commands:\n\
                build --manifest <forma.toml> --out <dist_dir> --rust-out <mod.rs> [--sql-bundle-out <file.sql>]\n\
                check --drift --manifest <forma.toml> --out <dist_dir> --rust-out <mod.rs> [--sql-bundle-out <file.sql>]\n\
+               compat --from <v1/forma.toml> --to <v2/forma.toml> [--json] [--out <report.json>] [--fail-on-breaking]\n\
                schema-export [--out <schema.json>]\n\
                lint-sql <file.sql>"
         );
@@ -24,6 +25,7 @@ fn main() -> ExitCode {
     let result = match args[0].as_str() {
         "build" => cmd_build(&args[1..]),
         "check" => cmd_check(&args[1..]),
+        "compat" => cmd_compat(&args[1..]),
         "schema-export" => cmd_schema_export(&args[1..]),
         "lint-sql" => cmd_lint_sql(&args[1..]),
         other => Err(format!("unknown subcommand `{other}`")),
@@ -82,6 +84,53 @@ fn cmd_check(args: &[String]) -> Result<String, String> {
         "forma check --drift ok: sha256={} (zero drift)",
         pkg.manifest.package_sha256
     ))
+}
+
+fn cmd_compat(args: &[String]) -> Result<String, String> {
+    let from_path = PathBuf::from(flag_value(args, "--from").ok_or("missing --from")?);
+    let to_path = PathBuf::from(flag_value(args, "--to").ok_or("missing --to")?);
+    let as_json = args.iter().any(|a| a == "--json");
+    let fail_on_breaking = args.iter().any(|a| a == "--fail-on-breaking");
+    let out_path = flag_value(args, "--out");
+
+    let from_ir = FormaIR::load_from_manifest(&from_path).map_err(|e| e.to_string())?;
+    from_ir.validate().map_err(|e| e.to_string())?;
+    let to_ir = FormaIR::load_from_manifest(&to_path).map_err(|e| e.to_string())?;
+    to_ir.validate().map_err(|e| e.to_string())?;
+
+    let report = diff_ir(&from_ir, &to_ir).map_err(|e| e.to_string())?;
+    let json = report.to_pretty_json().map_err(|e| e.to_string())?;
+
+    if let Some(out) = &out_path {
+        fs::write(out, format!("{json}\n")).map_err(|e| format!("write {out}: {e}"))?;
+    }
+
+    if fail_on_breaking && report.is_breaking() {
+        if as_json {
+            println!("{json}");
+        }
+        return Err(format!(
+            "breaking compatibility changes detected for schema `{}` ({} breaking, {} expand_contract, {} non_breaking)",
+            report.schema,
+            report.breaking_count,
+            report.expand_contract_count,
+            report.non_breaking_count
+        ));
+    }
+
+    if as_json {
+        Ok(json)
+    } else {
+        Ok(format!(
+            "forma compat ok: schema={} verdict={:?} rollback={:?} breaking={} expand_contract={} non_breaking={}",
+            report.schema,
+            report.verdict,
+            report.rollback_compatibility,
+            report.breaking_count,
+            report.expand_contract_count,
+            report.non_breaking_count
+        ))
+    }
 }
 
 fn cmd_schema_export(args: &[String]) -> Result<String, String> {

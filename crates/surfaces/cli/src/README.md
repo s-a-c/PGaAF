@@ -42,7 +42,7 @@ Implements the dynamic CLI surface library (`pgaaf-surface-cli`) for PGaAF. It m
 - Reads the `PGAAF_OAUTH_BEARER` environment variable in `resolve_bearer_token`.
 - Reads and atomically writes JSON files (and creates missing parent directories) in `CliConfig::load`, `CliConfig::save`, `CausalTokenCache::load`, and `CausalTokenCache::save`.
 - Acquires an internal `Mutex` in `MemoryTokenStore`.
-- Generates random UUIDv4 bytes for `PkceChallenge::generate`.
+- Reads 32 OS CSPRNG bytes via `getrandom::fill` for `PkceChallenge::generate`.
 
 ## Verification
 - Run: `cargo test -p pgaaf-surface-cli`

@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Mutex;
-use uuid::Uuid;
 
 pub const BEARER_ENV_VAR: &str = "PGAAF_OAUTH_BEARER";
 pub const STATIC_RESERVED_SUBCOMMANDS: &[&str] =
@@ -119,8 +118,7 @@ pub struct PkceChallenge {
 impl PkceChallenge {
     pub fn generate() -> Self {
         let mut bytes = [0u8; 32];
-        bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
-        bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+        getrandom::fill(&mut bytes).expect("OS CSPRNG unavailable for PKCE verifier");
         let verifier = URL_SAFE_NO_PAD.encode(bytes);
         Self::from_verifier(verifier)
     }

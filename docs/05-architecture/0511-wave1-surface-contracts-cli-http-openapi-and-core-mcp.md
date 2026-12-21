@@ -62,7 +62,7 @@ Milestone `M0` locked the Axiom Core (`0502`), `Gather-Decide-Commit` (`0504`), 
 
 ### 4.1. OAuth 2.1 Bearer Flow for CLI and HTTP Gateway (q1)
 
-**Decision:** **Option A — Use OAuth 2.1 Authorization Code + PKCE (`S256`) on `127.0.0.1` loopback for `pgaaf auth login`, with Device Authorization Grant (`RFC 8628`) for headless SSH and Client Credentials for M2M services. Store refresh tokens only in the OS keychain and scrub `PGAAF_OAUTH_BEARER` from child processes. Check RS256/EdDSA JWTs locally in `crates/bin/gateway` against cached JWKS (`<= 5m` TTL) plus `pgaaf_policy_epoch` `NOTIFY` revocation, then bind `app.*` GUCs via `set_config(..., true)`.**
+**Decision:** **Option A — Use OAuth 2.1 Authorization Code + PKCE (`S256`) on `127.0.0.1` loopback for `pgaaf auth login`, with Device Authorization Grant (`RFC 8628`) for headless SSH and Client Credentials for M2M services. Store refresh tokens only in the OS keychain and scrub `PGAAF_OAUTH_BEARER` from child processes. Check `EdDSA` (`OKP`/`Ed25519`, per `0517` §4.2) JWTs locally in `crates/bin/gateway` against cached JWKS (`<= 5m` TTL) plus `pgaaf_policy_epoch` `NOTIFY` revocation, then bind `app.*` GUCs via `set_config(..., true)`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -190,7 +190,7 @@ Security rules enforced by `crates/bin/cli` and `crates/bin/gateway`:
 
 1. Interactive login uses OAuth 2.1 Authorization Code + PKCE (`S256`) on `127.0.0.1` with an ephemeral port. Headless environments use Device Authorization Grant (`RFC 8628`). Service accounts use Client Credentials.
 2. Refresh tokens live only in the OS keychain (`keyring`). `crates/bin/cli` writes zero plaintext tokens to disk and scrubs `PGAAF_OAUTH_BEARER` from any spawned child process (`0307` §4 #8).
-3. `crates/bin/gateway` checks `iss`, `aud`, `exp`, `sub`, `tenant_id`, and `roles` against cached JWKS (`RS256` or `EdDSA`, access token TTL `<= 5m`). If the caller's epoch trails `runtime.principal_bindings.policy_epoch`, the gateway rejects with `P0004` (`409 Conflict`).
+3. `crates/bin/gateway` checks `iss`, `aud`, `exp`, `sub`, `tenant_id`, and `roles` against cached JWKS (`EdDSA` / `OKP` `Ed25519` only per `0517` §4.2; `RS256` rejected; access token TTL `<= 5m`). If the caller's epoch trails `runtime.principal_bindings.policy_epoch`, the gateway rejects with `P0004` (`409 Conflict`).
 
 ### 6.2. HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence
 
@@ -199,7 +199,7 @@ Security rules enforced by `crates/bin/cli` and `crates/bin/gateway`:
 | Endpoint | Method | Required / Optional Headers | Response & Semantics |
 | --- | --- | --- | --- |
 | `/openapi.json` | `GET` | `Authorization: Bearer` | OpenAPI 3.1 JSON projected from caller-visible `discover_surface('http', 3, 'all')`. |
-| `/v3/surface` | `GET` | `Authorization: Bearer`, `If-None-Match` | Versioned `3.0` `Surface Discovery Envelope` + `ETag` + `X-Pg-Policy-Epoch`. |
+| `/v3/surface` | `GET` | `Authorization: Bearer`, `If-None-Match` | Versioned `3.3` `Surface Discovery Envelope` (`0526`) + `ETag` + `X-Pg-Policy-Epoch`. |
 | `/v3/commands/{contract_id}` | `POST` | `Authorization`, `Idempotency-Key` (req), `traceparent` | Executes `Gather-Decide-Commit`. Returns `201 CREATED` (`202 ACCEPTED` for `is_task`, `200 OK` on idempotent replay), `X-Pg-Commit-Token: <tli>:<lsn>`, and `X-Pg-Policy-Epoch`. |
 | `/v3/queries/{contract_id}` | `GET` | `Authorization`, `X-Pg-After-Token` (opt), `traceparent` | Routes standby `WAIT FOR LSN` (`0319`). Returns rows and `X-Pg-Observed-Token: <tli>:<lsn>`. |
 | `/v3/resources/{contract_id}/{key}` | `GET` | `Authorization`, `X-Pg-After-Token` (opt), `traceparent` | Derived `Resource` (`is_resource = true`) keyed lookup returning entity JSON and `X-Pg-Observed-Token`. |
@@ -213,7 +213,7 @@ Error and causal rules:
 
 ### 6.3. Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery
 
-`crates/surfaces/mcp` implements a lean pure-Rust JSON-RPC 2.0 `McpServer` (`0517` §4.1; MCP Tasks protocol methods deferred per `0520` §8) exposing MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
+`crates/surfaces/mcp` implements a lean pure-Rust JSON-RPC 2.0 `McpServer` (`0517` §4.1, with MCP Tasks `tasks/{get,list,result,cancel}` implemented in `0521` / `S-1017`) exposing MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
 
 ```mermaid
 ---
@@ -270,12 +270,12 @@ Mandatory MCP `2026-07-28` rules:
 
 | Component | Name | Specification | Axioms Proved |
 | --- | --- | --- | --- |
-| **Table** | `desk.work_item` | `(tenant_id, app_instance_id, id)` PK + unique `public_id`, `title desk.work_title NOT NULL`, `status text NOT NULL`, `assignee text NOT NULL`, `ledger_seq bigint NOT NULL`, `FORCE RLS` | `A1`, `A2`, `A3` |
+| **Table** | `desk.work_item` | `(tenant_id, app_instance_id, id)` PK + unique `public_id`, `title desk.work_title NOT NULL`, `status desk.work_item_status NOT NULL`, `ledger_seq bigint NOT NULL`, `FORCE RLS` (`0526` moves `assignee` into 1:1 optional extension `desk.work_item_assignment`) | `A1`, `A2`, `A3` |
 | **Table** | `desk.resource_reservation` | `PRIMARY KEY (tenant_id, app_instance_id, resource_id, valid_during WITHOUT OVERLAPS)` via `btree_gist 1.9`, `FORCE RLS` | `A1`, `A2`, `A8` |
 | **Ledger** | `desk.work_item_fact` | `PARTITION BY RANGE (occurred_at)`, per-leaf `ENABLE ALWAYS` `BEFORE UPDATE OR DELETE FOR EACH ROW` plus `BEFORE TRUNCATE FOR EACH STATEMENT` triggers (`P0007`) | `A3` |
-| **Sidecar** | `migration_staging.work_item__priority` | 1:1 PK `NOT NULL` sidecar exercising four-phase expand, backfill, vertical extension, and rollback (`0508` §6.4) | `A3` |
+| **Sidecars** | `migration_staging.work_item__priority`, `work_item__category` | 1:1 PK `NOT NULL` sidecars exercising four-phase expand, backfill, vertical extension (`priority`), shadow swap (`category`), and rollback (`0508` §6.4, `0526`) | `A3` |
 | **Command** | `desk.create_work_item` | `mcp_tier = 'core'`, `idempotent = true`, pure Rust `Decide` + `ON CONFLICT DO SELECT`, derived `Task` linked to `desk.work_item_created` | `A4`, `A5` |
-| **Command** | `desk.assign_work_item` | `mcp_tier = 'core'`, emits `OutboxIntent` (`ledgerdesk.work_item.assigned`), derived `Task` linked to `desk.work_item_assigned` | `A4`, `A5` |
+| **Command** | `desk.assign_work_item`, `desk.unassign_work_item` | `mcp_tier = 'core'`, upserts/clears `desk.work_item_assignment`, emits `OutboxIntent` (`ledgerdesk.work_item.assigned`), derived `Task` linked to `desk.work_item_assigned` (`0526`) | `A4`, `A5` |
 | **Command** | `desk.reserve_slot` | `mcp_tier = 'extended'`, proves `WITHOUT OVERLAPS` `23P01` rejection and `pgaaf_discover_tools` discovery | `A1`, `A5` |
 | **Query** | `desk.get_work_item` | `BEGIN ATOMIC`, `is_resource = true`, `resource_key_columns = '{work_item_id}'` (HTTP `/v3/resources/...`, MCP `resources/read`) | `A5`, `A6` |
 | **Query** | `desk.list_work_items` | `BEGIN ATOMIC`, `mcp_tier = 'core'`, proves standby `WAIT FOR LSN` Read-Your-Writes | `A5`, `A6` |
@@ -286,8 +286,8 @@ Mandatory MCP `2026-07-28` rules:
 
 `crates/bin/cli` (`pgaaf`) depends only on `crates/foundation` and `crates/surfaces/{cli,tui,rex}` (`A7`).
 
-- **Active commands (`0517` §4.2, `0520` §4.3):** `pgaaf surface {inspect,refresh}`, `pgaaf run <contract_id> [--arg k=v] [--json <payload>]`, `pgaaf mcp serve --stdio`, `pgaaf tui [--smoke]`, `pgaaf rex emit-lua`, with `--after-token`/`--causal-token` and `--no-causal` overrides. Interactive `pgaaf auth {login,logout,status}`, `pgaaf config`, OS `keyring`, and dynamic `<schema> <proc>` subcommands are deferred post-M5 (`0520` §8).
-- **Output and exit codes:** Default `--format json` when stdout is not a TTY and `--format table` on interactive TTYs. Exit `0` on success. Map every failure strictly to `runtime.error_catalog.cli_exit_code` (`64` usage/cursor, `65` data/validation/conflict, `66` not found, `70` redacted fallback, `75` retryable conflict/timeout, `77` auth/forbidden).
+- **Active commands (`0517` §4.2, `0520` §4.3, `0521` / `S-1015`–`S-1016`):** `pgaaf auth {login,logout,status}` (with OS `keyring`), `pgaaf config`, `pgaaf surface {inspect,refresh}`, dynamic `<schema> <proc>` subcommands, `pgaaf run <contract_id> [--arg k=v] [--json <payload>]`, `pgaaf mcp serve --stdio`, `pgaaf tui [--smoke]`, `pgaaf rex emit-lua`, with `--after-token`/`--causal-token` and `--no-causal` overrides.
+- **Output and exit codes:** Unconditionally default to `--format json` (`CliFormat::Json`, per `2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q5`; pass `--format table` explicitly for ASCII tables). Exit `0` on success. Map every failure strictly to `runtime.error_catalog.cli_exit_code` (`64` usage/cursor, `65` data/validation/conflict, `66` not found, `70` redacted fallback, `75` retryable conflict/timeout, `77` auth/forbidden).
 
 ## 7. Verified Facts
 

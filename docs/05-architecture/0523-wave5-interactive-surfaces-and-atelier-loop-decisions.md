@@ -211,4 +211,5 @@ None. All six questions (`q1`–`q6`) settled with explicit operator confirmatio
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md)
+- Next: [Archify Findings Resolution Design](0524-archify-findings-resolution-design.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)
