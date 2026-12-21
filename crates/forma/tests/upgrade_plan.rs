@@ -1358,3 +1358,129 @@ fn multi_column_inline_check_removal_and_generated_column_ordering() {
         "rollback must drop generated virtual columns before ordinary source columns:\n{rb_tables}"
     );
 }
+
+#[test]
+fn rollback_fk_dedup_pg_ident_case_and_retained_new_enum_labels() {
+    use pgaaf_forma::ir::{EnumDef, ViewDef};
+
+    let mut from = load_atelier_ir();
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "x".to_string(),
+            pg_type: "text".to_string(),
+            default: "'a'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    from.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .push(ForeignKeyDef {
+            columns: vec!["project_id".to_string()],
+            references_entity: "model_project".to_string(),
+            references_columns: vec!["id".to_string()],
+            on_delete: Some("RESTRICT".to_string()),
+            on_update: None,
+        });
+    from.views.insert(
+        "v_upper_ve".to_string(),
+        ViewDef {
+            summary: "View referencing uppercase unquoted VE view".to_string(),
+            sql_body: "SELECT id FROM atelier.V_MODEL_PROJECT_X".to_string(),
+        },
+    );
+
+    let mut to = from.clone();
+    // 1. ShadowSwap model_project while removing model_revision's FK to model_project
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .retain(|fk| fk.references_entity != "model_project");
+
+    // 2. Add a brand-new enum (must reconcile all labels via ADD VALUE IF NOT EXISTS in Tx 1)
+    to.enums.insert(
+        "status_v2".to_string(),
+        EnumDef {
+            labels: vec!["draft".to_string(), "published".to_string()],
+        },
+    );
+
+    // 3. Add views using uppercase unquoted PostgreSQL relation identifiers
+    to.views.insert(
+        "z_source".to_string(),
+        ViewDef {
+            summary: "Source view".to_string(),
+            sql_body: "SELECT id FROM atelier.model_project".to_string(),
+        },
+    );
+    to.views.insert(
+        "a_summary".to_string(),
+        ViewDef {
+            summary: "Summary view referencing uppercase unquoted Z_SOURCE".to_string(),
+            sql_body: "SELECT id FROM atelier.Z_SOURCE".to_string(),
+        },
+    );
+
+    let plan = plan_upgrade(&from, &to)
+        .expect("plan rollback FK dedup, PG ident case folding, and retained new enum labels");
+
+    // 1. Tx 1 reconciles labels even when a new enum type was retained from a prior rollback
+    let tx1 = plan.tx1_enum_sql.as_deref().expect("tx1 enum SQL");
+    assert!(tx1.contains("CREATE TYPE atelier.status_v2 AS ENUM ('draft', 'published');"));
+    assert!(tx1.contains("ALTER TYPE atelier.status_v2 ADD VALUE IF NOT EXISTS 'draft';"));
+    assert!(tx1.contains("ALTER TYPE atelier.status_v2 ADD VALUE IF NOT EXISTS 'published';"));
+
+    // 2. Unit 03 drops v_upper_ve before rebinding v_model_project_x
+    let cutover = &plan.tx2_forward_units[2].sql;
+    let drop_upper_ve = cutover
+        .find("DROP VIEW IF EXISTS atelier.v_upper_ve;")
+        .expect("drop uppercase-referencing dependent view");
+    let rebind_ve = cutover
+        .find("DROP VIEW IF EXISTS atelier.v_model_project_x;")
+        .expect("rebind VE view");
+    assert!(
+        drop_upper_ve < rebind_ve,
+        "v_upper_ve must be dropped before rebinding v_model_project_x:\n{cutover}"
+    );
+
+    // 3. Unit 04 creates z_source before a_summary despite uppercase unquoted atelier.Z_SOURCE
+    let routines = &plan.tx2_forward_units[3].sql;
+    let create_z = routines
+        .find("CREATE OR REPLACE VIEW atelier.z_source")
+        .expect("create z_source");
+    let create_a = routines
+        .find("CREATE OR REPLACE VIEW atelier.a_summary")
+        .expect("create a_summary");
+    assert!(
+        create_z < create_a,
+        "z_source must be created before a_summary:\n{routines}"
+    );
+
+    // 4. Rollback Unit 02 restores model_revision -> model_project FK exactly once (no duplicate)
+    let rb_tables = &plan.tx2_rollback_units[1].sql;
+    let fk_restore_count = rb_tables
+        .matches("ALTER TABLE atelier.model_revision ADD CONSTRAINT ")
+        .count();
+    assert_eq!(
+        fk_restore_count, 1,
+        "removed incoming FK targeting shadow-swapped entity must be restored exactly once:\n{rb_tables}"
+    );
+}

@@ -161,6 +161,12 @@ fn emit_tx1_enum_upgrade_sql(from_ir: &FormaIR, to_ir: &FormaIR) -> (Option<Stri
                 )
                 .unwrap();
                 for label in &to_e.labels {
+                    let escaped = escape_sql_literal(label);
+                    writeln!(
+                        body,
+                        "ALTER TYPE {schema}.{name} ADD VALUE IF NOT EXISTS '{escaped}';"
+                    )
+                    .unwrap();
                     additions.push(format!("{schema}.{name}:{label}"));
                 }
             }
@@ -977,12 +983,25 @@ pub(crate) fn sql_references_ident(sql: &str, ident: &str) -> bool {
     if ident.is_empty() {
         return false;
     }
-    let bytes = sql.as_bytes();
+    let dialect = sqlparser::dialect::PostgreSqlDialect {};
+    if let Ok(tokens) = sqlparser::tokenizer::Tokenizer::new(&dialect, sql).tokenize() {
+        return tokens.iter().any(|tok| match tok {
+            sqlparser::tokenizer::Token::Word(w) => match w.quote_style {
+                Some('"') => w.value == ident,
+                None => w.value.eq_ignore_ascii_case(ident),
+                _ => false,
+            },
+            _ => false,
+        });
+    }
+    let lower_sql = sql.to_ascii_lowercase();
+    let lower_ident = ident.to_ascii_lowercase();
+    let bytes = lower_sql.as_bytes();
     let is_ident_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
     let mut start = 0;
-    while let Some(rel) = sql[start..].find(ident) {
+    while let Some(rel) = lower_sql[start..].find(&lower_ident) {
         let pos = start + rel;
-        let end = pos + ident.len();
+        let end = pos + lower_ident.len();
         let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
         let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
         if before_ok && after_ok {

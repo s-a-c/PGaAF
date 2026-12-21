@@ -414,6 +414,7 @@ fn emit_restore_removed_entity_constraints_sql(
     entity_name: &str,
     from_e: &EntityDef,
     to_e: &EntityDef,
+    swapped_entities: &BTreeSet<&str>,
 ) {
     for ck in &from_e.check_constraints {
         if !to_e.check_constraints.contains(ck) {
@@ -438,46 +439,52 @@ fn emit_restore_removed_entity_constraints_sql(
         }
     }
     for (idx, fk) in from_e.foreign_keys.iter().enumerate() {
-        if !to_e.foreign_keys.contains(fk) {
-            let fk_name = fk_constraint_name(entity_name, fk, idx);
-            let cols = fk.columns.join(", ");
-            let ref_cols = fk.references_columns.join(", ");
-            let on_delete = fk
-                .on_delete
-                .as_deref()
-                .map(|a| a.trim().to_ascii_uppercase())
-                .unwrap_or_else(|| "RESTRICT".to_string());
-            write!(
-                sql,
-                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {fk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
-                fk.references_entity
-            )
-            .unwrap();
-            if let Some(on_update) = &fk.on_update {
-                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
-            }
-            writeln!(sql, ";").unwrap();
+        if to_e.foreign_keys.contains(fk)
+            || swapped_entities.contains(fk.references_entity.as_str())
+        {
+            continue;
         }
+        let fk_name = fk_constraint_name(entity_name, fk, idx);
+        let cols = fk.columns.join(", ");
+        let ref_cols = fk.references_columns.join(", ");
+        let on_delete = fk
+            .on_delete
+            .as_deref()
+            .map(|a| a.trim().to_ascii_uppercase())
+            .unwrap_or_else(|| "RESTRICT".to_string());
+        write!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {fk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}",
+            fk.references_entity
+        )
+        .unwrap();
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";").unwrap();
     }
     for (idx, fk) in from_e.temporal_foreign_keys.iter().enumerate() {
-        if !to_e.temporal_foreign_keys.contains(fk) {
-            let tfk_name = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
-            let cols = fk.columns.join(", ");
-            let ref_cols = fk.references_columns.join(", ");
-            write!(
-                sql,
-                "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {tfk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
-                fk.range_column, fk.references_entity, fk.references_range_column
-            )
-            .unwrap();
-            if let Some(on_delete) = &fk.on_delete {
-                write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
-            }
-            if let Some(on_update) = &fk.on_update {
-                write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
-            }
-            writeln!(sql, ";").unwrap();
+        if to_e.temporal_foreign_keys.contains(fk)
+            || swapped_entities.contains(fk.references_entity.as_str())
+        {
+            continue;
         }
+        let tfk_name = temporal_fk_constraint_name(entity_name, &fk.references_entity, idx);
+        let cols = fk.columns.join(", ");
+        let ref_cols = fk.references_columns.join(", ");
+        write!(
+            sql,
+            "ALTER TABLE {schema}.{entity_name}\n    ADD CONSTRAINT {tfk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+            fk.range_column, fk.references_entity, fk.references_range_column
+        )
+        .unwrap();
+        if let Some(on_delete) = &fk.on_delete {
+            write!(sql, "\n    ON DELETE {}", on_delete.trim().to_ascii_uppercase()).unwrap();
+        }
+        if let Some(on_update) = &fk.on_update {
+            write!(sql, "\n    ON UPDATE {}", on_update.trim().to_ascii_uppercase()).unwrap();
+        }
+        writeln!(sql, ";").unwrap();
     }
     let new_idx_names: BTreeSet<&str> = to_e.indexes.iter().map(|i| i.name.as_str()).collect();
     for idx in &from_e.indexes {
@@ -500,8 +507,9 @@ fn emit_rollback_existing_entity_sql(
     entity_name: &str,
     from_e: &EntityDef,
     to_e: &EntityDef,
-    swapped: bool,
+    swapped_entities: &BTreeSet<&str>,
 ) {
+    let swapped = swapped_entities.contains(entity_name);
     let old_cols: BTreeMap<&str, &crate::ir::ColumnDef> = from_e
         .columns
         .iter()
@@ -577,7 +585,14 @@ fn emit_rollback_existing_entity_sql(
         writeln!(sql, "DROP TABLE IF EXISTS {schema}.{};", new_l.table_name).unwrap();
     }
     if !swapped {
-        emit_restore_removed_entity_constraints_sql(sql, schema, entity_name, from_e, to_e);
+        emit_restore_removed_entity_constraints_sql(
+            sql,
+            schema,
+            entity_name,
+            from_e,
+            to_e,
+            swapped_entities,
+        );
         let old_idxs: BTreeMap<&str, &IndexDef> =
             from_e.indexes.iter().map(|i| (i.name.as_str(), i)).collect();
         for idx in &to_e.indexes {
@@ -662,14 +677,19 @@ pub(crate) fn emit_rollback_cutover_and_tables_sql(
         }
     }
 
+    let swapped_entities: BTreeSet<&str> = swapped_map.keys().copied().collect();
     for (entity_name, to_e) in &to_ir.entities {
         let Some(from_e) = from_ir.entities.get(entity_name) else {
             continue;
         };
-        let swapped = new_sidecars.iter().any(|(e, _, s)| {
-            *e == entity_name.as_str() && s.convergence == SidecarConvergence::ShadowSwap
-        });
-        emit_rollback_existing_entity_sql(&mut sql, schema, entity_name, from_e, to_e, swapped);
+        emit_rollback_existing_entity_sql(
+            &mut sql,
+            schema,
+            entity_name,
+            from_e,
+            to_e,
+            &swapped_entities,
+        );
     }
 
     emit_rollback_added_entities_and_domains_sql(&mut sql, from_ir, to_ir, schema);
