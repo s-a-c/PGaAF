@@ -39,7 +39,7 @@ jobs:
         )
       )
     runs-on: 'ubuntu-latest'
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: 'read'
       id-token: 'write'
@@ -120,7 +120,7 @@ jobs:
             '{repository: $repo, pull_request_number: $pr, additional_context: $context}' > .gemini/context.json
 
       - name: 'Run Gemini pull request review'
-        uses: 'google-github-actions/run-gemini-cli@v0'
+        uses: 'google-github-actions/run-gemini-cli@9cf9fde495d46c76c738de06b5dcbc322260e65b' # main (2026-12-18; --consent fix for extension install)
         id: 'gemini_pr_review'
         env:
           GEMINI_CLI_TRUST_WORKSPACE: 'true'
