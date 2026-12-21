@@ -172,6 +172,7 @@ mod tests {
                     nullable: false,
                 }],
                 sql_body: "SELECT wi.public_id FROM desk.work_item wi INNER JOIN migration_staging.work_item__priority wp ON wp.tenant_id = wi.tenant_id AND wp.app_instance_id = wi.app_instance_id AND wp.id = wi.id".to_string(),
+                trgm_threshold_param: None,
             },
         );
 

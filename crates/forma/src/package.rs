@@ -711,6 +711,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                     nullable: false,
                 }],
                 sql_body: "SELECT 1".to_string(),
+                trgm_threshold_param: None,
             },
         );
 
@@ -999,6 +1000,12 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
             }),
             ("QueryDef.sql_body", |ir, p| {
                 ir.queries.get_mut("list_items").unwrap().sql_body = p.to_string();
+            }),
+            ("QueryDef.trgm_threshold_param", |ir, p| {
+                ir.queries
+                    .get_mut("list_items")
+                    .unwrap()
+                    .trgm_threshold_param = Some(p.to_string());
             }),
             ("CommandDef.set_columns value", |ir, p| {
                 ir.commands

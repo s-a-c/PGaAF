@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 pub(crate) fn validate_ident_msg(ident: &str, field: &str) -> Result<(), String> {
     let valid = !ident.is_empty()
+        && ident.len() <= 63
         && ident
             .bytes()
             .next()
@@ -11,7 +12,7 @@ pub(crate) fn validate_ident_msg(ident: &str, field: &str) -> Result<(), String>
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
     if !valid {
         return Err(format!(
-            "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case"
+            "invalid SQL identifier `{ident}` for {field}; use lowercase ASCII snake_case (1..=63 bytes)"
         ));
     }
     Ok(())
@@ -392,6 +393,14 @@ pub fn forma_ir_json_schema() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn validate_ident_enforces_pg_63_byte_limit() {
+        let max_ok = "a".repeat(63);
+        let too_long = "a".repeat(64);
+        assert!(validate_ident_msg(&max_ok, "entity").is_ok());
+        assert!(validate_ident_msg(&too_long, "entity").is_err());
+    }
 
     #[test]
     fn is_bare_pg_type_accepts_bare_types_only() {

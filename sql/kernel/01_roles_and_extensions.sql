@@ -5,6 +5,9 @@ CREATE EXTENSION IF NOT EXISTS btree_gist;
 CREATE EXTENSION IF NOT EXISTS plpgsql_check;
 CREATE EXTENSION IF NOT EXISTS pg_stat_statements;
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- Allow FORCE RLS queries to push pg_trgm's pure C similarity operator (%) into
+-- tenant-scoped GiST trigram indexes without weakening RLS barriers (A2).
+ALTER FUNCTION public.similarity_op(text, text) LEAKPROOF;
 CREATE EXTENSION IF NOT EXISTS pgstattuple;
 CREATE EXTENSION IF NOT EXISTS amcheck;
 

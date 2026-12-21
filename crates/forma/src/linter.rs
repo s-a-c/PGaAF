@@ -1051,4 +1051,14 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn pg_trgm_schema_qualified_operator_parses_and_lints_cleanly() {
+        let ok = "SELECT w.public_id FROM desk.work_item w WHERE w.title::text OPERATOR(public.%) p_query::text";
+        assert!(parse_single_statement(ok).is_ok());
+        assert!(lint_single_statement_with_extensions("q.search", ok, &BTreeSet::new()).is_empty());
+
+        let multi_stmt = "SELECT 1 OPERATOR(public.%) 2; DROP TABLE desk.work_item";
+        assert!(parse_single_statement(multi_stmt).is_err());
+    }
 }

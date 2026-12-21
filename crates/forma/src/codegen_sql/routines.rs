@@ -163,12 +163,20 @@ pub(crate) fn emit_query_function(sql: &mut String, schema: &str, name: &str, q:
         .join(",\n");
     let arg_types = format_arg_types(&q.params);
 
-    writeln!(
-        sql,
-        "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nSTABLE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nBEGIN ATOMIC\n    {};\nEND;\n",
-        q.sql_body.trim().trim_end_matches(';')
-    )
-    .unwrap();
+    let body = q.sql_body.trim().trim_end_matches(';');
+    if let Some(tp) = &q.trgm_threshold_param {
+        writeln!(
+            sql,
+            "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nVOLATILE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nSET pg_trgm.similarity_threshold = '0.15'\nBEGIN ATOMIC\n    SELECT pg_catalog.set_config(\n        'pg_trgm.similarity_threshold',\n        LEAST(\n            GREATEST(\n                COALESCE(NULLIF(p_{tp}::real, 'NaN'::real), 1.0::real),\n                0.0::real\n            ),\n            1.0::real\n        )::text,\n        true\n    );\n    {body};\nEND;\n"
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            sql,
+            "CREATE OR REPLACE FUNCTION {schema}.{name}({params})\nRETURNS TABLE (\n{returns}\n)\nLANGUAGE sql\nSTABLE\nSECURITY INVOKER\nSET search_path = pg_catalog, pg_temp\nBEGIN ATOMIC\n    {body};\nEND;\n"
+        )
+        .unwrap();
+    }
     writeln!(
         sql,
         "GRANT EXECUTE ON FUNCTION {schema}.{name}({arg_types}) TO pgaaf_gateway_role, pgaaf_direct_operator;\n"

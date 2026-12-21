@@ -5,7 +5,7 @@ columns = [
   { name = "state", enum = "b3zl.bead_state", default = "'open'" },
 ]
 indexes = [
-  { name = "bead_label_trgm_idx", method = "gin", expressions = ["label public.gin_trgm_ops"] },
+  { name = "bead_label_trgm_idx", method = "gist", expressions = ["tenant_id", "app_instance_id", "label public.gist_trgm_ops"] },
 ]
 
 [[entities.bead.extensions]]
@@ -201,6 +201,7 @@ required_roles = ["b3zl_viewer", "b3zl_operator"]
 surface_visibility = ["cli", "http", "mcp", "web", "tui", "desktop-slint", "a2ui", "rex"]
 mcp_tier = "extended"
 resource_key_columns = []
+trgm_threshold_param = "min_similarity"
 params = [
   { name = "query", domain = "b3zl.search_query" },
   { name = "min_similarity", pg_type = "real", default = "0.15" },
@@ -224,7 +225,8 @@ LEFT JOIN b3zl.bead_ownership bo
     ON bo.tenant_id = b.tenant_id
    AND bo.app_instance_id = b.app_instance_id
    AND bo.id = b.id
-WHERE public.similarity(b.label::text, p_query::text) >= p_min_similarity
+WHERE b.label::text OPERATOR(public.%) p_query::text
+  AND public.similarity(b.label::text, p_query::text) >= p_min_similarity
 ORDER BY public.similarity(b.label::text, p_query::text) DESC, b.created_at DESC
 """
 

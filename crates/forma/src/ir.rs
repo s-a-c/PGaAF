@@ -452,6 +452,8 @@ pub struct QueryDef {
     pub params: Vec<ParamDef>,
     pub returns: Vec<ParamDef>,
     pub sql_body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trgm_threshold_param: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -980,6 +982,23 @@ impl FormaIR {
                 validate_ident(&r.name, "query.return")?;
                 validate_param_type(r, &format!("query.{name}.returns.{}", r.name))?;
             }
+            if let Some(tp) = &q.trgm_threshold_param {
+                validate_ident(tp, "query.trgm_threshold_param")?;
+                let matched = q.params.iter().find(|p| p.name == *tp).ok_or_else(|| {
+                    FormaError::Validation(format!(
+                        "query `{name}` trgm_threshold_param `{tp}` does not match any query param"
+                    ))
+                })?;
+                let pg_ty = matched.resolved_pg_type()?.trim().to_ascii_lowercase();
+                if !matches!(
+                    pg_ty.as_str(),
+                    "real" | "float4" | "double precision" | "float8" | "numeric"
+                ) {
+                    return Err(FormaError::Validation(format!(
+                        "query `{name}` trgm_threshold_param `{tp}` must have a numeric/float pg_type, got `{pg_ty}`"
+                    )));
+                }
+            }
         }
         Ok(())
     }
@@ -1275,6 +1294,21 @@ acyclic_relations = ["depends_on"]
         assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id)"));
         assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id) AS"));
         assert!(!pkg.core_sql_bundle.contains("UNION ALL"));
+        assert!(
+            pkg.core_sql_bundle
+                .contains("current_setting('transaction_isolation') = 'repeatable read'")
+        );
+        assert!(pkg.core_sql_bundle.contains("ERRCODE = '0A000'"));
+
+        let overlong_entity = "e".repeat(64);
+        let overlong_model = format!(
+            "[entities.{overlong_entity}]\naggregate_head = true\ncolumns = [{{ name = \"title\", type = \"text\" }}]\n"
+        );
+        assert!(
+            FormaIR::load_from_toml_strings(manifest, &[("models/overlong.toml", &overlong_model)])
+                .is_err(),
+            "64-byte entity name must fail Forma validation to match atelier.schema_ident"
+        );
 
         let ast = crate::extract_ast_projection(&ir);
         assert_eq!(ast.entities.len(), 2);

@@ -431,6 +431,241 @@ async fn wave6_b3zl_cycles_period_fks_trgm_search_and_pg19_guard() {
         "Tenant B must see 0 beads from Tenant A via search_beads under FORCE RLS"
     );
 
+    // 13. Verify bead_label_trgm_idx (tenant-scoped composite GiST) is chosen by PG 19's default
+    //     planner under FORCE RLS via OPERATOR(public.%), respects caller thresholds, and restores
+    //     caller's pg_trgm.similarity_threshold GUC on exit.
+    let bench_tenant = Uuid::now_v7();
+    env.admin
+        .execute(
+            "INSERT INTO b3zl.bead (tenant_id, app_instance_id, label, created_by) \
+             SELECT $1, $2, (md5(g::text) || ' ' || md5((g * 7)::text))::b3zl.bead_label, $3 \
+             FROM generate_series(1, 1000) g",
+            &[&bench_tenant, &instance, &actor],
+        )
+        .await
+        .expect("seed 1000 bench_tenant beads for EXPLAIN");
+    env.admin
+        .execute(
+            "INSERT INTO b3zl.bead (tenant_id, app_instance_id, label, created_by) \
+             VALUES ($1, $2, 'Fuzzy trigram matcher'::b3zl.bead_label, $3)",
+            &[&bench_tenant, &instance, &actor],
+        )
+        .await
+        .expect("seed matching bench_tenant bead");
+    env.admin
+        .batch_execute("ANALYZE b3zl.bead;")
+        .await
+        .expect("analyze b3zl.bead");
+
+    gw_sql
+        .batch_execute("BEGIN;")
+        .await
+        .expect("begin trgm explain & threshold test");
+    gw_sql
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'b3zl_viewer', true)",
+            &[&bench_tenant.to_string(), &instance.to_string(), &actor.to_string()],
+        )
+        .await
+        .expect("set pooled ctx for bench_tenant EXPLAIN");
+    let plan_json: Value = gw_sql
+        .query_one(
+            "EXPLAIN (FORMAT JSON) \
+             SELECT b.public_id FROM b3zl.bead b \
+             WHERE b.label::text OPERATOR(public.%) 'trigram matcher'::text",
+            &[],
+        )
+        .await
+        .expect("explain trgm predicate")
+        .get(0);
+    let plan_str = plan_json.to_string();
+    assert!(
+        plan_str.contains("bead_label_trgm_idx") && plan_str.contains("Index Cond"),
+        "expected Index Scan/Cond using bead_label_trgm_idx in EXPLAIN plan, got: {plan_str}"
+    );
+    gw_sql
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true)",
+            &[&tenant_a.to_string()],
+        )
+        .await
+        .expect("switch pooled ctx back to tenant_a");
+    let before_thr: String = gw_sql
+        .query_one("SELECT current_setting('pg_trgm.similarity_threshold')", &[])
+        .await
+        .expect("read before threshold")
+        .get(0);
+    let low_thr_rows = gw_sql
+        .query(
+            "SELECT bead_id FROM b3zl.search_beads('trigram matcher'::b3zl.search_query, 0.05::real)",
+            &[],
+        )
+        .await
+        .expect("search_beads low threshold");
+    assert!(
+        !low_thr_rows.is_empty(),
+        "search_beads with min_similarity=0.05 must return matches"
+    );
+    let high_thr_rows = gw_sql
+        .query(
+            "SELECT bead_id FROM b3zl.search_beads('trigram matcher'::b3zl.search_query, 0.99::real)",
+            &[],
+        )
+        .await
+        .expect("search_beads high threshold");
+    assert!(
+        high_thr_rows.is_empty(),
+        "search_beads with min_similarity=0.99 must filter out partial matches"
+    );
+    let after_thr: String = gw_sql
+        .query_one("SELECT current_setting('pg_trgm.similarity_threshold')", &[])
+        .await
+        .expect("read after threshold")
+        .get(0);
+    assert_eq!(
+        before_thr, after_thr,
+        "b3zl.search_beads must not leak pg_trgm.similarity_threshold to caller"
+    );
+    gw_sql
+        .batch_execute("ROLLBACK;")
+        .await
+        .expect("rollback trgm test");
+
+    // 14. DAG guard rejects REPEATABLE READ on acyclic relations (0A000) while allowing relates_to,
+    //     and SERIALIZABLE SSI prevents concurrent stale-snapshot cycles.
+    let d_uuid = Uuid::parse_str(d).expect("d uuid");
+    gw_sql
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ;")
+        .await
+        .expect("begin repeatable read acyclic test");
+    gw_sql
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'b3zl_operator', true)",
+            &[&tenant_a.to_string(), &instance.to_string(), &actor.to_string()],
+        )
+        .await
+        .expect("set pooled ctx for repeatable read acyclic");
+    let rr_err = gw_sql
+        .query_one(
+            "SELECT b3zl.link_beads('rr-acyclic-key', $1, $2, 'depends_on'::b3zl.relation_kind)",
+            &[&c_uuid, &d_uuid],
+        )
+        .await
+        .expect_err("REPEATABLE READ must be rejected by DAG cycle guard");
+    assert_eq!(
+        rr_err.code().map(|e| e.code()),
+        Some("0A000"),
+        "REPEATABLE READ DAG guard must raise SQLSTATE 0A000"
+    );
+    gw_sql
+        .batch_execute("ROLLBACK;")
+        .await
+        .expect("rollback repeatable read acyclic");
+
+    gw_sql
+        .batch_execute("BEGIN ISOLATION LEVEL REPEATABLE READ;")
+        .await
+        .expect("begin repeatable read relates_to test");
+    gw_sql
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'b3zl_operator', true)",
+            &[&tenant_a.to_string(), &instance.to_string(), &actor.to_string()],
+        )
+        .await
+        .expect("set pooled ctx for repeatable read relates_to");
+    gw_sql
+        .query_one(
+            "SELECT b3zl.link_beads('rr-relates-key', $1, $2, 'relates_to'::b3zl.relation_kind)",
+            &[&c_uuid, &d_uuid],
+        )
+        .await
+        .expect("non-acyclic relates_to must remain allowed under REPEATABLE READ");
+    gw_sql
+        .batch_execute("ROLLBACK;")
+        .await
+        .expect("rollback repeatable read relates_to");
+
+    // Concurrent SERIALIZABLE stale-snapshot cycle attempt on two fresh isolated beads:
+    // tx1 commits E1 -> E2, tx2 tries E2 -> E1 with a pre-existing snapshot.
+    let e1_uuid: Uuid = env
+        .admin
+        .query_one(
+            "INSERT INTO b3zl.bead (tenant_id, app_instance_id, label, created_by) \
+             VALUES ($1, $2, 'Serializable Bead E1'::b3zl.bead_label, $3) RETURNING public_id",
+            &[&tenant_a, &instance, &actor],
+        )
+        .await
+        .expect("seed e1")
+        .get(0);
+    let e2_uuid: Uuid = env
+        .admin
+        .query_one(
+            "INSERT INTO b3zl.bead (tenant_id, app_instance_id, label, created_by) \
+             VALUES ($1, $2, 'Serializable Bead E2'::b3zl.bead_label, $3) RETURNING public_id",
+            &[&tenant_a, &instance, &actor],
+        )
+        .await
+        .expect("seed e2")
+        .get(0);
+    let gw_sql2 = connect_raw(&gw_dsn).await;
+    for conn in [&gw_sql, &gw_sql2] {
+        conn.batch_execute("BEGIN ISOLATION LEVEL SERIALIZABLE;")
+            .await
+            .expect("begin serializable");
+        conn.execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'b3zl_operator', true)",
+            &[&tenant_a.to_string(), &instance.to_string(), &actor.to_string()],
+        )
+        .await
+        .expect("set pooled ctx for serializable");
+        // Establish both snapshots before either transaction writes.
+        let _: i64 = conn
+            .query_one("SELECT count(*) FROM b3zl.lattice_link", &[])
+            .await
+            .expect("pin serializable snapshot")
+            .get(0);
+    }
+    gw_sql
+        .query_one(
+            "SELECT b3zl.link_beads('ser-e1e2-key', $1, $2, 'depends_on'::b3zl.relation_kind)",
+            &[&e1_uuid, &e2_uuid],
+        )
+        .await
+        .expect("serializable tx1 E1 -> E2");
+    gw_sql
+        .batch_execute("COMMIT;")
+        .await
+        .expect("commit serializable tx1");
+    let tx2_res = match gw_sql2
+        .query_one(
+            "SELECT b3zl.link_beads('ser-e2e1-key', $1, $2, 'depends_on'::b3zl.relation_kind)",
+            &[&e2_uuid, &e1_uuid],
+        )
+        .await
+    {
+        Ok(_) => gw_sql2.batch_execute("COMMIT;").await,
+        Err(e) => Err(e),
+    };
+    let tx2_err = tx2_res.expect_err("concurrent SERIALIZABLE opposite edge E2 -> E1 must abort");
+    let tx2_code = tx2_err.code().map(|e| e.code());
+    assert!(
+        matches!(tx2_code, Some("40001") | Some("P0001")),
+        "expected SQLSTATE 40001 or P0001 on concurrent SERIALIZABLE cycle, got {tx2_code:?}: {tx2_err}"
+    );
+    let _ = gw_sql2.batch_execute("ROLLBACK;").await;
+
     env.teardown().await;
 }
 

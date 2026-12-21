@@ -866,7 +866,7 @@ mod tests {
     }
 
     const B3ZL_IR_SHA256: &str =
-        "b111b48f516bc2f051cc33e842318fc841c3aed489de2cc9c447b4f83d028e4a";
+        "8f961c6ebda0d8a6749e372ac2cbf2b63e11be764cada496965fbbc4afa9f86a";
 
     fn b3zl_toml_pair() -> (String, String) {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
