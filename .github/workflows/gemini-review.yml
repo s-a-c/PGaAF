@@ -1,0 +1,195 @@
+name: '🔎 Gemini PR Review (On-Demand)'
+
+on:
+  issue_comment:
+    types:
+      - 'created'
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        type: 'string'
+        description: 'Pull request number to review'
+        required: true
+      additional_context:
+        type: 'string'
+        description: 'Optional focus instructions for the review'
+        required: false
+        default: ''
+
+concurrency:
+  group: 'gemini-review-${{ github.event.inputs.pr_number || github.event.issue.number }}'
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: 'bash'
+
+jobs:
+  review:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.issue.pull_request != null &&
+        github.event.sender.type == 'User' &&
+        contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          startsWith(github.event.comment.body, '@gemini-cli /review') ||
+          startsWith(github.event.comment.body, '/gemini review')
+        )
+      )
+    runs-on: 'ubuntu-latest'
+    timeout-minutes: 10
+    permissions:
+      contents: 'read'
+      id-token: 'write'
+      issues: 'write'
+      pull-requests: 'write'
+    steps:
+      - name: 'Parse trigger context'
+        id: 'parse'
+        env:
+          EVENT_NAME: '${{ github.event_name }}'
+          COMMENT_BODY: '${{ github.event.comment.body }}'
+          DISPATCH_PR: '${{ github.event.inputs.pr_number }}'
+          DISPATCH_CONTEXT: '${{ github.event.inputs.additional_context }}'
+          EVENT_PR: '${{ github.event.issue.number }}'
+        run: |-
+          set -euo pipefail
+
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
+            PR_NUMBER="${DISPATCH_PR}"
+            ADDITIONAL_CONTEXT="${DISPATCH_CONTEXT}"
+          else
+            PR_NUMBER="${EVENT_PR}"
+            RAW_BODY="${COMMENT_BODY}"
+            if [[ "${RAW_BODY}" == "@gemini-cli /review"* ]]; then
+              ADDITIONAL_CONTEXT="${RAW_BODY#@gemini-cli /review}"
+            elif [[ "${RAW_BODY}" == "/gemini review"* ]]; then
+              ADDITIONAL_CONTEXT="${RAW_BODY#/gemini review}"
+            else
+              ADDITIONAL_CONTEXT=""
+            fi
+          fi
+
+          # Trim leading and trailing whitespace
+          PR_NUMBER="$(printf '%s' "${PR_NUMBER}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          ADDITIONAL_CONTEXT="$(printf '%s' "${ADDITIONAL_CONTEXT}" | sed -e '1s/^[[:space:]]*//' -e '$s/[[:space:]]*$//')"
+
+          if [[ ! "${PR_NUMBER}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Invalid pull request number: '${PR_NUMBER}'"
+            exit 1
+          fi
+
+          DELIM="EOF_$(openssl rand -hex 12)"
+          {
+            echo "pr_number=${PR_NUMBER}"
+            echo "additional_context<<${DELIM}"
+            printf '%s\n' "${ADDITIONAL_CONTEXT}"
+            echo "${DELIM}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: 'Acknowledge request'
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          PR_NUMBER: '${{ steps.parse.outputs.pr_number }}'
+          REPOSITORY: '${{ github.repository }}'
+          MESSAGE: |-
+            Gemini PR review started for #${{ steps.parse.outputs.pr_number }} (requested by @${{ github.actor }}). Track progress in the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+        run: |-
+          gh issue comment "${PR_NUMBER}" \
+            --body "${MESSAGE}" \
+            --repo "${REPOSITORY}"
+
+      - name: 'Checkout repository'
+        uses: 'actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8' # v6
+        with:
+          persist-credentials: false
+
+      - name: 'Prepare prompt context'
+        env:
+          REPOSITORY: '${{ github.repository }}'
+          PULL_REQUEST_NUMBER: '${{ steps.parse.outputs.pr_number }}'
+          ADDITIONAL_CONTEXT: '${{ steps.parse.outputs.additional_context }}'
+        run: |-
+          mkdir -p .gemini
+          jq -n \
+            --arg repo "${REPOSITORY}" \
+            --arg pr "${PULL_REQUEST_NUMBER}" \
+            --arg context "${ADDITIONAL_CONTEXT}" \
+            '{repository: $repo, pull_request_number: $pr, additional_context: $context}' > .gemini/context.json
+
+      - name: 'Run Gemini pull request review'
+        uses: 'google-github-actions/run-gemini-cli@v0'
+        id: 'gemini_pr_review'
+        env:
+          GEMINI_CLI_TRUST_WORKSPACE: 'true'
+          GITHUB_TOKEN: '${{ github.token }}'
+          REPOSITORY: '${{ github.repository }}'
+          PULL_REQUEST_NUMBER: '${{ steps.parse.outputs.pr_number }}'
+          ADDITIONAL_CONTEXT: '${{ steps.parse.outputs.additional_context }}'
+          ISSUE_TITLE: '${{ github.event.issue.title }}'
+          ISSUE_BODY: '${{ github.event.issue.body }}'
+        with:
+          gcp_location: '${{ vars.GOOGLE_CLOUD_LOCATION }}'
+          gcp_project_id: '${{ vars.GOOGLE_CLOUD_PROJECT }}'
+          gcp_service_account: '${{ vars.SERVICE_ACCOUNT_EMAIL }}'
+          gcp_workload_identity_provider: '${{ vars.GCP_WIF_PROVIDER }}'
+          use_vertex_ai: '${{ vars.GOOGLE_GENAI_USE_VERTEXAI }}'
+          gemini_model: '${{ vars.GEMINI_MODEL }}'
+          gemini_debug: '${{ fromJSON(vars.GEMINI_DEBUG || vars.ACTIONS_STEP_DEBUG || false) }}'
+          workflow_name: 'gemini-review'
+          github_pr_number: '${{ steps.parse.outputs.pr_number }}'
+          settings: |-
+            {
+              "model": {
+                "maxSessionTurns": 25
+              },
+              "telemetry": {
+                "enabled": false
+              },
+              "mcpServers": {
+                "github": {
+                  "command": "docker",
+                  "args": [
+                    "run",
+                    "-i",
+                    "--rm",
+                    "-e",
+                    "GITHUB_PERSONAL_ACCESS_TOKEN",
+                    "ghcr.io/github/github-mcp-server:v0.27.0"
+                  ],
+                  "includeTools": [
+                    "add_comment_to_pending_review",
+                    "pull_request_read",
+                    "pull_request_review_write"
+                  ],
+                  "env": {
+                    "GITHUB_PERSONAL_ACCESS_TOKEN": "${GITHUB_TOKEN}"
+                  }
+                }
+              },
+              "tools": {
+                "core": []
+              }
+            }
+          extensions: |
+            [
+              "https://github.com/gemini-cli-extensions/code-review"
+            ]
+          prompt: '/pr-code-review'
+
+      - name: 'Notify on failure'
+        if: failure()
+        env:
+          GH_TOKEN: '${{ github.token }}'
+          PR_NUMBER: '${{ steps.parse.outputs.pr_number }}'
+          REPOSITORY: '${{ github.repository }}'
+          MESSAGE: |-
+            Gemini PR review failed for #${{ steps.parse.outputs.pr_number }}. See the [workflow logs](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) for details.
+        run: |-
+          if [[ -n "${PR_NUMBER}" ]]; then
+            gh issue comment "${PR_NUMBER}" \
+              --body "${MESSAGE}" \
+              --repo "${REPOSITORY}"
+          fi
