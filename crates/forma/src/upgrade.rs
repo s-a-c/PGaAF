@@ -16,8 +16,9 @@ use crate::ir::{
 };
 use crate::package::lint_ir_sql;
 use crate::upgrade_rollback::{
-    emit_reconcile_removed_inline_checks_sql, emit_rollback_cutover_and_tables_sql,
-    emit_rollback_restore_from_contracts_sql, emit_rollback_v2_routines_views_sql, topo_sort_views,
+    emit_reconcile_removed_inline_checks_sql, emit_refresh_vertical_extension_views_sql,
+    emit_rollback_cutover_and_tables_sql, emit_rollback_restore_from_contracts_sql,
+    emit_rollback_v2_routines_views_sql, topo_sort_queries, topo_sort_views,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -868,6 +869,7 @@ fn emit_shadow_swap_entity_sql(
         "ALTER TABLE {schema}.{entity_name} RENAME TO {prev_tbl};\nALTER TABLE {schema}.{next_tbl} RENAME TO {entity_name};\n"
     )
     .unwrap();
+    emit_drop_table_fks_by_catalog(sql, &format!("{schema}.{prev_tbl}"));
 
     emit_shadow_swap_post_rename_sql(sql, to_ir, schema, entity_name, entity);
 }
@@ -1049,62 +1051,16 @@ fn emit_converge_cutover_sql(
         }
     }
 
-    // 3. Rebind any pre-existing VerticalExtension views on shadow-swapped entities.
+    // 3. Refresh pre-existing VerticalExtension views on shadow-swapped or column-expanded entities.
     // Drop dependent from_ir queries/views first so DROP VIEW never hits 2BP01; Unit 04 recreates all views/queries.
-    let mut rebind_views: Vec<(&str, &SidecarDef, String)> = Vec::new();
-    for entity_name in grouped_shadow.keys() {
-        let Some(entity) = to_ir.entities.get(*entity_name) else {
-            continue;
-        };
-        for sc in &entity.sidecars {
-            if sc.convergence == SidecarConvergence::VerticalExtension
-                && !emitted_ve.contains(&(*entity_name, sc.attribute.as_str()))
-            {
-                rebind_views.push((*entity_name, sc, format!("v_{entity_name}_{}", sc.attribute)));
-            }
-        }
-    }
-    if !rebind_views.is_empty() {
-        let mut drop_views: BTreeSet<&str> = from_ir
-            .views
-            .iter()
-            .filter(|(_, v)| rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&v.sql_body, vn)))
-            .map(|(n, _)| n.as_str())
-            .collect();
-        loop {
-            let mut added = false;
-            for (v_name, v) in &from_ir.views {
-                if !drop_views.contains(v_name.as_str())
-                    && drop_views.iter().any(|dv| sql_references_ident(&v.sql_body, dv))
-                {
-                    drop_views.insert(v_name.as_str());
-                    added = true;
-                }
-            }
-            if !added {
-                break;
-            }
-        }
-        for (q_name, q) in &from_ir.queries {
-            let refs_rebind = rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&q.sql_body, vn));
-            let refs_drop = drop_views.iter().any(|dv| sql_references_ident(&q.sql_body, dv));
-            if refs_rebind || refs_drop {
-                let arg_types = format_arg_types(&q.params);
-                writeln!(sql, "DROP FUNCTION IF EXISTS {schema}.{q_name}({arg_types});").unwrap();
-            }
-        }
-        if !drop_views.is_empty() {
-            let view_list = drop_views
-                .iter()
-                .map(|v| format!("{schema}.{v}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            writeln!(sql, "DROP VIEW IF EXISTS {view_list};").unwrap();
-        }
-        for (entity_name, sc, _) in rebind_views {
-            emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
-        }
-    }
+    emit_refresh_vertical_extension_views_sql(
+        &mut sql,
+        from_ir,
+        to_ir,
+        schema,
+        &grouped_shadow,
+        &emitted_ve,
+    );
 
     writeln!(sql, "RESET ROLE;").unwrap();
     sql
@@ -1287,8 +1243,8 @@ fn emit_upgrade_routines_views_metadata_sql(
         .unwrap();
     }
 
-    // 2. Re-emit queries & events
-    for (q_name, q) in &to_ir.queries {
+    // 2. Re-emit queries & events (callees before callers)
+    for (q_name, q) in topo_sort_queries(&to_ir.queries) {
         emit_query_function(&mut sql, schema, q_name, q);
     }
     for (ev_name, ev) in &to_ir.events {

@@ -1484,3 +1484,159 @@ fn rollback_fk_dedup_pg_ident_case_and_retained_new_enum_labels() {
         "removed incoming FK targeting shadow-swapped entity must be restored exactly once:\n{rb_tables}"
     );
 }
+
+#[test]
+fn ve_refresh_on_base_col_add_prev_fk_drop_query_deps_and_wildcard_view_rollback() {
+    use pgaaf_forma::ir::{QueryDef, ViewDef};
+
+    let mut from = load_atelier_ir();
+    from.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "x".to_string(),
+            pg_type: "text".to_string(),
+            default: "'a'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    from.views.insert(
+        "v_rev_star".to_string(),
+        ViewDef {
+            summary: "Wildcard view over model_revision".to_string(),
+            sql_body: "SELECT * FROM atelier.model_revision".to_string(),
+        },
+    );
+    from.queries.insert(
+        "a_source".to_string(),
+        QueryDef {
+            summary: "Source query".to_string(),
+            required_roles: vec!["atelier_viewer".to_string()],
+            surface_visibility: vec!["mcp".to_string()],
+            mcp_tier: "extended".to_string(),
+            resource_key_columns: vec![],
+            params: vec![],
+            returns: vec![ParamDef {
+                name: "id".to_string(),
+                pg_type: "bigint".to_string(),
+                domain: None,
+                enum_ref: None,
+                default: None,
+                nullable: false,
+            }],
+            sql_body: "SELECT id FROM atelier.model_project".to_string(),
+            trgm_threshold_param: None,
+        },
+    );
+    from.queries.insert(
+        "z_consumer".to_string(),
+        QueryDef {
+            summary: "Consumer query calling a_source".to_string(),
+            required_roles: vec!["atelier_viewer".to_string()],
+            surface_visibility: vec!["mcp".to_string()],
+            mcp_tier: "extended".to_string(),
+            resource_key_columns: vec![],
+            params: vec![],
+            returns: vec![ParamDef {
+                name: "id".to_string(),
+                pg_type: "bigint".to_string(),
+                domain: None,
+                enum_ref: None,
+                default: None,
+                nullable: false,
+            }],
+            sql_body: "SELECT id FROM atelier.a_source()".to_string(),
+            trgm_threshold_param: None,
+        },
+    );
+
+    let mut to = from.clone();
+    // 1. ShadowSwap model_project (verify __prev outgoing FKs dropped during forward cutover)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    // 2. Add defaulted base column to non-swapped model_revision (expands v_model_revision_x and v_rev_star)
+    to.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "revision_note".to_string(),
+            pg_type: Some("text".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("''".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    // 3. Summary-only edit on a_source (must NOT drop a_source in Rollback Unit 01)
+    to.queries.get_mut("a_source").unwrap().summary = "Updated summary".to_string();
+
+    let plan = plan_upgrade(&from, &to)
+        .expect("plan VE refresh on col add, __prev FK drop, query deps, and wildcard view rollback");
+
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(
+        cutover.contains("WHERE conrelid = 'atelier.model_project__prev_"),
+        "forward cutover must drop outgoing FKs from retained __prev table:\n{cutover}"
+    );
+    assert!(
+        cutover.contains("DROP VIEW IF EXISTS atelier.v_model_revision_x;"),
+        "forward cutover must refresh VE view on non-swapped entity when base column is added:\n{cutover}"
+    );
+
+    let rb_routines = &plan.tx2_rollback_units[0].sql;
+    assert!(
+        !rb_routines.contains("DROP FUNCTION IF EXISTS atelier.a_source();"),
+        "rollback must preserve same-signature query with summary-only edit in place:\n{rb_routines}"
+    );
+    assert!(
+        rb_routines.contains("atelier.v_rev_star"),
+        "rollback must drop unchanged wildcard view over column-expanded table:\n{rb_routines}"
+    );
+    assert!(
+        rb_routines.contains("DROP VIEW IF EXISTS atelier.v_model_revision_x;"),
+        "rollback must drop expanded VE view before Unit 02 drops v2 column:\n{rb_routines}"
+    );
+
+    let rb_restore = &plan.tx2_rollback_units[2].sql;
+    assert!(
+        rb_restore.contains("CREATE VIEW atelier.v_model_revision_x"),
+        "rollback Unit 03 must rebind expanded VE view back to v1 columns:\n{rb_restore}"
+    );
+
+    // 4. When a_source adds a defaulted parameter (signature change), rollback must drop caller z_consumer before callee a_source
+    let mut to_sig = from.clone();
+    to_sig.queries.get_mut("a_source").unwrap().params.push(ParamDef {
+        name: "lim".to_string(),
+        pg_type: "integer".to_string(),
+        domain: None,
+        enum_ref: None,
+        default: Some("10".to_string()),
+        nullable: false,
+    });
+    let plan_sig = plan_upgrade(&from, &to_sig).expect("plan query param default addition");
+    let rb_sig = &plan_sig.tx2_rollback_units[0].sql;
+    let drop_consumer = rb_sig
+        .find("DROP FUNCTION IF EXISTS atelier.z_consumer();")
+        .expect("rollback drops caller z_consumer");
+    let drop_source = rb_sig
+        .find("DROP FUNCTION IF EXISTS atelier.a_source(integer);")
+        .expect("rollback drops callee a_source");
+    assert!(
+        drop_consumer < drop_source,
+        "rollback must drop calling query z_consumer before called query a_source:\n{rb_sig}"
+    );
+}

@@ -2,7 +2,7 @@ use crate::codegen_sql::helpers::{bounded_pg_ident, escape_sql_literal, format_a
 use crate::codegen_sql::routines::{
     emit_command_function, emit_projection_writer_function, emit_query_function,
 };
-use crate::ir::{EntityDef, FormaIR, IndexDef, SidecarConvergence, SidecarDef, ViewDef};
+use crate::ir::{EntityDef, FormaIR, IndexDef, QueryDef, SidecarConvergence, SidecarDef, ViewDef};
 use crate::upgrade::{
     collect_entity_base_columns, emit_drop_incoming_fks, emit_prune_removed_contracts,
     emit_rebind_incoming_fks, emit_rebind_vertical_extension_view_sql,
@@ -78,6 +78,163 @@ pub(crate) fn emit_reconcile_removed_inline_checks_sql(
     }
 }
 
+pub(crate) fn entity_added_base_column(from_e: &EntityDef, to_e: &EntityDef) -> bool {
+    let from_cols: BTreeSet<&str> = from_e.columns.iter().map(|c| c.name.as_str()).collect();
+    to_e.columns
+        .iter()
+        .any(|c| !from_cols.contains(c.name.as_str()))
+}
+
+pub(crate) fn topo_sort_queries<'a>(
+    queries: &'a BTreeMap<String, QueryDef>,
+) -> Vec<(&'a str, &'a QueryDef)> {
+    let mut remaining: BTreeMap<&'a str, &'a QueryDef> =
+        queries.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let mut ordered = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        let ready: Vec<&'a str> = remaining
+            .iter()
+            .filter(|(name, query)| {
+                !remaining
+                    .keys()
+                    .any(|other| other != *name && sql_references_ident(&query.sql_body, other))
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        if ready.is_empty() {
+            ordered.extend(remaining);
+            break;
+        }
+        for name in ready {
+            if let Some(query) = remaining.remove(name) {
+                ordered.push((name, query));
+            }
+        }
+    }
+    ordered
+}
+
+pub(crate) fn emit_refresh_vertical_extension_views_sql(
+    sql: &mut String,
+    from_ir: &FormaIR,
+    to_ir: &FormaIR,
+    schema: &str,
+    grouped_shadow: &BTreeMap<&str, (&EntityDef, Vec<&SidecarDef>)>,
+    emitted_ve: &BTreeSet<(&str, &str)>,
+) {
+    let mut rebind_views: Vec<(&str, &SidecarDef, String)> = Vec::new();
+    for (entity_name, to_e) in &to_ir.entities {
+        let needs_refresh = grouped_shadow.contains_key(entity_name.as_str())
+            || from_ir
+                .entities
+                .get(entity_name)
+                .is_some_and(|from_e| entity_added_base_column(from_e, to_e));
+        if !needs_refresh {
+            continue;
+        }
+        for sc in &to_e.sidecars {
+            if sc.convergence == SidecarConvergence::VerticalExtension
+                && !emitted_ve.contains(&(entity_name.as_str(), sc.attribute.as_str()))
+            {
+                rebind_views.push((entity_name.as_str(), sc, format!("v_{entity_name}_{}", sc.attribute)));
+            }
+        }
+    }
+    if rebind_views.is_empty() {
+        return;
+    }
+    let rebind_names: Vec<&str> = rebind_views.iter().map(|(_, _, vn)| vn.as_str()).collect();
+    let drop_views = close_dependent_views(&from_ir.views, &rebind_names, BTreeSet::new());
+    let drop_queries = close_dependent_queries(&from_ir.queries, &rebind_names, &drop_views, BTreeSet::new());
+    emit_drop_queries_reverse_topo(sql, schema, &from_ir.queries, &drop_queries);
+    if !drop_views.is_empty() {
+        let view_list = drop_views
+            .iter()
+            .map(|v| format!("{schema}.{v}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        writeln!(sql, "DROP VIEW IF EXISTS {view_list};").unwrap();
+    }
+    for (entity_name, sc, _) in rebind_views {
+        emit_rebind_vertical_extension_view_sql(sql, schema, entity_name, sc);
+    }
+}
+
+fn close_dependent_views<'a>(
+    views: &'a BTreeMap<String, ViewDef>,
+    seed_idents: &[&str],
+    mut drop_views: BTreeSet<&'a str>,
+) -> BTreeSet<&'a str> {
+    for (v_name, v) in views {
+        if seed_idents.iter().any(|id| sql_references_ident(&v.sql_body, id)) {
+            drop_views.insert(v_name.as_str());
+        }
+    }
+    loop {
+        let mut added = false;
+        for (v_name, v) in views {
+            if !drop_views.contains(v_name.as_str())
+                && drop_views.iter().any(|dv| sql_references_ident(&v.sql_body, dv))
+            {
+                drop_views.insert(v_name.as_str());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    drop_views
+}
+
+fn close_dependent_queries<'a>(
+    queries: &'a BTreeMap<String, QueryDef>,
+    seed_idents: &[&str],
+    drop_views: &BTreeSet<&str>,
+    mut drop_queries: BTreeSet<&'a str>,
+) -> BTreeSet<&'a str> {
+    for (q_name, q) in queries {
+        let refs_seed = seed_idents.iter().any(|id| sql_references_ident(&q.sql_body, id));
+        let refs_view = drop_views.iter().any(|dv| sql_references_ident(&q.sql_body, dv));
+        if refs_seed || refs_view {
+            drop_queries.insert(q_name.as_str());
+        }
+    }
+    loop {
+        let mut added = false;
+        for (q_name, q) in queries {
+            if !drop_queries.contains(q_name.as_str())
+                && drop_queries.iter().any(|dq| sql_references_ident(&q.sql_body, dq))
+            {
+                drop_queries.insert(q_name.as_str());
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    drop_queries
+}
+
+fn emit_drop_queries_reverse_topo(
+    sql: &mut String,
+    schema: &str,
+    queries: &BTreeMap<String, QueryDef>,
+    drop_queries: &BTreeSet<&str>,
+) {
+    if drop_queries.is_empty() {
+        return;
+    }
+    let ordered = topo_sort_queries(queries);
+    for (q_name, q) in ordered.into_iter().rev() {
+        if drop_queries.contains(q_name) {
+            let arg_types = format_arg_types(&q.params);
+            writeln!(sql, "DROP FUNCTION IF EXISTS {schema}.{q_name}({arg_types});").unwrap();
+        }
+    }
+}
+
 pub(crate) fn topo_sort_views<'a>(views: &'a BTreeMap<String, ViewDef>) -> Vec<(&'a str, &'a ViewDef)> {
     let mut remaining: BTreeMap<&'a str, &'a ViewDef> =
         views.iter().map(|(k, v)| (k.as_str(), v)).collect();
@@ -114,11 +271,20 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
     )
     .unwrap();
 
-    // Remove contracts added in `to_ir` that do not exist in `from_ir`, plus old overloads
-    emit_prune_removed_contracts(&mut sql, to_ir, from_ir);
+    let expanded_entities: BTreeSet<&str> = to_ir
+        .entities
+        .iter()
+        .filter(|(entity_name, to_e)| {
+            from_ir
+                .entities
+                .get(*entity_name)
+                .is_some_and(|from_e| entity_added_base_column(from_e, to_e))
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
 
-    // Collect pre-existing VerticalExtension view names on shadow-swapped entities
-    // (Unit 03 will DROP+CREATE these views to rebind them back to restored v1 tables).
+    // Collect pre-existing VerticalExtension view names on shadow-swapped or column-expanded entities
+    // (Unit 01 drops them before Unit 02 drops v2 columns; Unit 03 rebinds them back to v1 tables).
     let mut rebound_ve_views: Vec<String> = Vec::new();
     for (entity_name, to_e) in &to_ir.entities {
         let Some(from_e) = from_ir.entities.get(entity_name) else {
@@ -128,7 +294,7 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
         let swapped = to_e.sidecars.iter().any(|s| {
             s.convergence == SidecarConvergence::ShadowSwap && !old_sc.contains(s.attribute.as_str())
         });
-        if swapped {
+        if swapped || expanded_entities.contains(entity_name.as_str()) {
             for sc in &from_e.sidecars {
                 if sc.convergence == SidecarConvergence::VerticalExtension {
                     rebound_ve_views.push(format!("v_{entity_name}_{}", sc.attribute));
@@ -137,53 +303,48 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
         }
     }
 
-    // Collect views whose SQL body changed, that were added in `to_ir`, or that reference a rebound VE view,
-    // then close transitively over view-to-view dependencies in `to_ir.views`.
-    let mut drop_set: BTreeSet<&str> = to_ir
+    // Collect views whose SQL body changed, that were added in `to_ir`, that use `*` over an expanded entity,
+    // or that reference a rebound VE view, then close transitively over `to_ir.views`.
+    let seed_views: BTreeSet<&str> = to_ir
         .views
         .iter()
         .filter(|(view_name, to_v)| {
-            from_ir
+            let body_changed_or_new = from_ir
                 .views
                 .get(*view_name)
                 .map(|fv| fv.sql_body.trim() != to_v.sql_body.trim())
-                .unwrap_or(true)
-                || rebound_ve_views
+                .unwrap_or(true);
+            let wildcard_expanded = to_v.sql_body.contains('*')
+                && expanded_entities
                     .iter()
-                    .any(|vn| sql_references_ident(&to_v.sql_body, vn))
+                    .any(|en| sql_references_ident(&to_v.sql_body, en));
+            body_changed_or_new || wildcard_expanded
         })
         .map(|(n, _)| n.as_str())
         .collect();
-    loop {
-        let mut added = false;
-        for (v_name, to_v) in &to_ir.views {
-            if !drop_set.contains(v_name.as_str())
-                && drop_set
-                    .iter()
-                    .any(|dv| sql_references_ident(&to_v.sql_body, dv))
-            {
-                drop_set.insert(v_name.as_str());
-                added = true;
-            }
-        }
-        if !added {
-            break;
-        }
-    }
+    let ve_refs: Vec<&str> = rebound_ve_views.iter().map(String::as_str).collect();
+    let drop_set = close_dependent_views(&to_ir.views, &ve_refs, seed_views);
 
-    // Drop modified queries (and all queries when any view or rebound VE view is dropped, so BEGIN ATOMIC
-    // view dependents never block DROP VIEW; Unit 03 recreates all from_ir views & queries).
-    for (q_name, to_q) in &to_ir.queries {
-        let modified = from_ir.queries.get(q_name).is_some_and(|fq| fq != to_q);
-        if modified || !drop_set.is_empty() || !rebound_ve_views.is_empty() {
-            let to_arg_types = format_arg_types(&to_q.params);
-            writeln!(
-                sql,
-                "DROP FUNCTION IF EXISTS {schema}.{q_name}({to_arg_types});"
-            )
-            .unwrap();
-        }
-    }
+    // Seed queries that must be dropped (v2-only, signature/return/default changes, or view dependents),
+    // close transitively over query-to-query calls, and drop callers before callees BEFORE pruning contracts.
+    let seed_queries: BTreeSet<&str> = to_ir
+        .queries
+        .iter()
+        .filter(|(q_name, to_q)| {
+            from_ir
+                .queries
+                .get(*q_name)
+                .map(|fq| fq.params != to_q.params || fq.returns != to_q.returns)
+                .unwrap_or(true)
+        })
+        .map(|(n, _)| n.as_str())
+        .collect();
+    let drop_queries = close_dependent_queries(&to_ir.queries, &ve_refs, &drop_set, seed_queries);
+    emit_drop_queries_reverse_topo(&mut sql, schema, &to_ir.queries, &drop_queries);
+
+    // Remove contracts added in `to_ir` that do not exist in `from_ir`, plus old overloads
+    emit_prune_removed_contracts(&mut sql, to_ir, from_ir);
+
     // Drop commands whose parameter defaults changed (PG CREATE OR REPLACE rejects removing defaults)
     for (cmd_name, to_cmd) in &to_ir.commands {
         if let Some(from_cmd) = from_ir.commands.get(cmd_name)
@@ -204,6 +365,9 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
             .collect::<Vec<_>>()
             .join(", ");
         writeln!(sql, "DROP VIEW IF EXISTS {view_list};").unwrap();
+    }
+    for vn in &rebound_ve_views {
+        writeln!(sql, "DROP VIEW IF EXISTS {schema}.{vn};").unwrap();
     }
 
     writeln!(sql, "RESET ROLE;").unwrap();
@@ -713,9 +877,22 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
     )
     .unwrap();
 
-    // Rebind any pre-existing VerticalExtension views back to restored v1 canonical tables
-    // before recreating from_ir views/queries and before dropping __rb tables.
-    for entity_name in shadow_swapped_entities {
+    // Rebind any pre-existing VerticalExtension views on shadow-swapped or column-expanded entities
+    // back to restored v1 canonical tables before recreating from_ir views/queries and before dropping __rb tables.
+    let mut ve_rebind_entities: BTreeSet<&str> = shadow_swapped_entities
+        .iter()
+        .map(String::as_str)
+        .collect();
+    for (entity_name, from_e) in &from_ir.entities {
+        if to_ir
+            .entities
+            .get(entity_name)
+            .is_some_and(|to_e| entity_added_base_column(from_e, to_e))
+        {
+            ve_rebind_entities.insert(entity_name.as_str());
+        }
+    }
+    for entity_name in ve_rebind_entities {
         let Some(from_e) = from_ir.entities.get(entity_name) else {
             continue;
         };
@@ -734,7 +911,7 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
         )
         .unwrap();
     }
-    for (q_name, q) in &from_ir.queries {
+    for (q_name, q) in topo_sort_queries(&from_ir.queries) {
         emit_query_function(&mut sql, schema, q_name, q);
     }
     for (ev_name, ev) in &from_ir.events {
