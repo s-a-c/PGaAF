@@ -3,11 +3,30 @@ name: PGaAF Axiom Falsification CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   a8-headless-ci:
     name: Headless A1-A8 Axiom Falsification (Two-Node PG 19)
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
     runs-on: ubuntu-latest
     env:
       PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
@@ -93,6 +112,13 @@ jobs:
 
   gui-slint-lane:
     name: Isolated GUI Surface Build (A8 Partition)
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -127,6 +153,13 @@ jobs:
 
   optional-seams-lane:
     name: Optional Adapter Seams (S-1014 Gate 4 & Gate 5)
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
     runs-on: ubuntu-latest
     env:
       PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
@@ -166,6 +199,13 @@ jobs:
 
   archify-structural-gate:
     name: Archify Rust Structural & Boundary Gate
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
     runs-on: ubuntu-latest
     env:
       ARCHIFY_REF: v3.3.5
