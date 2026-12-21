@@ -184,7 +184,14 @@ fn recordset_raw_type(pg_type: &str) -> &str {
         "bigint" | "int8" => "bigint",
         "real" | "float4" => "real",
         "double precision" | "float8" => "double precision",
+        "numeric" => "numeric",
         "uuid" => "uuid",
+        "timestamptz" | "timestamp with time zone" => "timestamptz",
+        "timestamp" | "timestamp without time zone" => "timestamp",
+        "date" => "date",
+        "jsonb" => "jsonb",
+        "bytea" => "bytea",
+        "text" => "text",
         _ => "text",
     }
 }
@@ -219,7 +226,7 @@ fn emit_projection_writer_function(
             insert_cols.push(col.name.clone());
             let raw_ty = recordset_raw_type(&col.pg_type);
             rec_cols.push(format!("{} {raw_ty}", col.name));
-            if col.pg_type.contains('.') {
+            if col.pg_type.contains('.') || raw_ty != col.pg_type {
                 select_exprs.push(format!("r.{}::{}", col.name, col.pg_type));
             } else {
                 select_exprs.push(format!("r.{}", col.name));

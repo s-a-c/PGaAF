@@ -83,6 +83,10 @@ references_range_column = "scheduled_during"
 on_delete = "NO ACTION"
 on_update = "NO ACTION"
 
+[[entities.warp_link.check_constraints]]
+name = "distinct_beads"
+expr = "source_bead_id <> target_bead_id"
+
 [queries.list_beads]
 summary = "List beads in the active tenant and app instance."
 required_roles = ["b3zl_viewer", "b3zl_operator"]

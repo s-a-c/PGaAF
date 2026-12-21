@@ -155,11 +155,12 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
         .unwrap();
     }
 
-    let trailing_comma = if entity.unique_constraints.is_empty() {
-        ""
-    } else {
-        ","
-    };
+    let trailing_comma =
+        if entity.unique_constraints.is_empty() && entity.check_constraints.is_empty() {
+            ""
+        } else {
+            ","
+        };
     if let Some(tk) = &entity.temporal_key {
         let keys = tk.key_columns.join(", ");
         writeln!(
@@ -189,7 +190,9 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
             .clone()
             .unwrap_or_else(|| format!("{name}__{}_uq", uc.columns.join("_")));
         let cname = bounded_pg_ident(&raw, "uq");
-        let comma = if idx + 1 < entity.unique_constraints.len() {
+        let comma = if idx + 1 < entity.unique_constraints.len()
+            || !entity.check_constraints.is_empty()
+        {
             ","
         } else {
             ""
@@ -199,6 +202,15 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
             "    CONSTRAINT {cname} UNIQUE (tenant_id, app_instance_id, {cols}){comma}"
         )
         .unwrap();
+    }
+    for (idx, ck) in entity.check_constraints.iter().enumerate() {
+        let cname = bounded_pg_ident(&format!("{name}_{}", ck.name), "ck");
+        let comma = if idx + 1 < entity.check_constraints.len() {
+            ","
+        } else {
+            ""
+        };
+        writeln!(sql, "    CONSTRAINT {cname} CHECK ({}){comma}", ck.expr).unwrap();
     }
     writeln!(sql, ");\n").unwrap();
 

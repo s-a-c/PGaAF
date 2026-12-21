@@ -353,6 +353,12 @@ pub struct ProjectionWriterDef {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CheckConstraintDef {
+    pub name: String,
+    pub expr: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntityDef {
     #[serde(default)]
     pub aggregate_head: bool,
@@ -366,6 +372,8 @@ pub struct EntityDef {
     pub foreign_keys: Vec<ForeignKeyDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unique_constraints: Vec<UniqueConstraintDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub check_constraints: Vec<CheckConstraintDef>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub indexes: Vec<IndexDef>,
     #[serde(default)]
@@ -744,6 +752,7 @@ impl FormaIR {
             self.validate_entity_temporal_fks(name, entity)?;
             self.validate_entity_foreign_keys(name, entity)?;
             validate_entity_unique_constraints(name, entity)?;
+            validate_entity_check_constraints(name, entity)?;
             validate_entity_indexes(name, entity)?;
             validate_entity_sidecars(name, entity)?;
             validate_entity_extensions(name, entity)?;
@@ -1264,7 +1273,8 @@ acyclic_relations = ["depends_on"]
         assert!(pkg.core_sql_bundle.contains("USING gin (title public.gin_trgm_ops)"));
         assert!(pkg.core_sql_bundle.contains("CREATE OR REPLACE VIEW sample_graph.v_nodes"));
         assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id)"));
-        assert!(pkg.core_sql_bundle.contains("CYCLE node_id SET is_cycle USING path"));
+        assert!(pkg.core_sql_bundle.contains("WITH RECURSIVE walk(node_id) AS"));
+        assert!(!pkg.core_sql_bundle.contains("UNION ALL"));
 
         let ast = crate::extract_ast_projection(&ir);
         assert_eq!(ast.entities.len(), 2);

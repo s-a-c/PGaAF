@@ -13,7 +13,7 @@ use pgaaf_core_axioms::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum B3zlError {
@@ -275,13 +275,19 @@ impl PureDecide for LinkBeads {
         }
 
         if is_acyclic_relation(cmd.relation) {
+            let mut outgoing: BTreeMap<Uuid, Vec<Uuid>> = BTreeMap::new();
+            for &(src, dst, rel) in &slice.existing_edges {
+                if is_acyclic_relation(rel) {
+                    outgoing.entry(src).or_default().push(dst);
+                }
+            }
             let mut visited = BTreeSet::new();
             let mut queue = VecDeque::new();
             visited.insert(cmd.target_bead_id);
             queue.push_back(cmd.target_bead_id);
             while let Some(curr) = queue.pop_front() {
-                for &(src, dst, rel) in &slice.existing_edges {
-                    if src == curr && is_acyclic_relation(rel) {
+                if let Some(neighbors) = outgoing.get(&curr) {
+                    for &dst in neighbors {
                         if dst == cmd.source_bead_id {
                             return Err(B3zlError::CycleDetected {
                                 source_bead_id: cmd.source_bead_id,

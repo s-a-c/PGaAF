@@ -135,10 +135,11 @@ async fn wave6_b3zl_cycles_period_fks_trgm_search_and_pg19_guard() {
         (a, d, "refines"),
         (d, c, "depends_on"),
     ] {
+        let link_key = format!("w6-link-{}", Uuid::now_v7());
         let resp = http
             .post(format!("{base}/v3/commands/b3zl.link_beads"))
             .bearer_auth(&jwt_a)
-            .header(IDEMPOTENCY_KEY_HEADER, format!("w6-link-{}", Uuid::now_v7()))
+            .header(IDEMPOTENCY_KEY_HEADER, &link_key)
             .json(&json!({
                 "source_bead_id": src,
                 "target_bead_id": dst,
@@ -148,6 +149,29 @@ async fn wave6_b3zl_cycles_period_fks_trgm_search_and_pg19_guard() {
             .await
             .expect("POST valid link_beads");
         assert_eq!(resp.status().as_u16(), 202, "valid DAG link must succeed");
+        let first_body: Value = resp.json().await.expect("first link_beads json");
+
+        // Retrying the exact same link with the same idempotency key must replay cleanly (200, replayed=true)
+        let replay_resp = http
+            .post(format!("{base}/v3/commands/b3zl.link_beads"))
+            .bearer_auth(&jwt_a)
+            .header(IDEMPOTENCY_KEY_HEADER, &link_key)
+            .json(&json!({
+                "source_bead_id": src,
+                "target_bead_id": dst,
+                "relation": rel
+            }))
+            .send()
+            .await
+            .expect("POST replay link_beads");
+        assert_eq!(
+            replay_resp.status().as_u16(),
+            200,
+            "idempotent retry of b3zl.link_beads must succeed with 200 replay"
+        );
+        let replay_body: Value = replay_resp.json().await.expect("replay link_beads json");
+        assert_eq!(replay_body["replayed"], json!(true));
+        assert_eq!(replay_body["public_id"], first_body["public_id"]);
     }
 
     // 5. Multi-hop cycle C -> A via directed relation must fail with 422 (P0001)
@@ -273,7 +297,7 @@ async fn wave6_b3zl_cycles_period_fks_trgm_search_and_pg19_guard() {
         "A reaches B, C, D (3 unique beads), got: {reachable}"
     );
 
-    // 11. FOREIGN KEY ... PERIOD temporal links (`b3zl.warp_link`, NO ACTION)
+    // 11. FOREIGN KEY ... PERIOD temporal links (`b3zl.warp_link`, NO ACTION) + DB CHECK distinct endpoints
     for (bead_id, window) in [
         (a, "[2026-09-01 08:00:00+00, 2026-09-01 12:00:00+00)"),
         (b, "[2026-09-01 09:00:00+00, 2026-09-01 13:00:00+00)"),
@@ -332,6 +356,33 @@ async fn wave6_b3zl_cycles_period_fks_trgm_search_and_pg19_guard() {
         422,
         "out-of-range warp_link must fail with 422 (PG 19 FOREIGN KEY ... PERIOD 23503)"
     );
+
+    // Direct SQL INSERT into b3zl.warp_link with identical endpoints must fail with 23514 (CHECK constraint)
+    gw_sql.batch_execute("BEGIN;").await.expect("begin direct warp_link self check");
+    gw_sql
+        .execute(
+            "SELECT set_config('app.tenant_id', $1, true), \
+                    set_config('app.instance_id', $2, true), \
+                    set_config('app.principal_id', $3, true), \
+                    set_config('app.roles', 'b3zl_operator', true)",
+            &[&tenant_a.to_string(), &instance.to_string(), &actor.to_string()],
+        )
+        .await
+        .expect("set pooled ctx for warp_link check");
+    let self_wl_err = gw_sql
+        .execute(
+            "INSERT INTO b3zl.warp_link (tenant_id, app_instance_id, source_bead_id, target_bead_id, relation, valid_during) \
+             VALUES ($1, $2, $3, $3, 'depends_on'::b3zl.relation_kind, '[2026-09-01 09:30:00+00, 2026-09-01 11:30:00+00)'::runtime.bounded_tstzrange)",
+            &[&tenant_a, &instance, &a_uuid],
+        )
+        .await
+        .expect_err("direct SQL self-link on b3zl.warp_link must fail CHECK constraint");
+    assert_eq!(
+        self_wl_err.code().map(|e| e.code()),
+        Some("23514"),
+        "b3zl.warp_link self-link must raise SQLSTATE 23514 (check_violation)"
+    );
+    gw_sql.batch_execute("ROLLBACK;").await.expect("rollback direct warp_link self check");
 
     let warp_links: Value = http
         .get(format!("{base}/v3/queries/b3zl.list_warp_links"))

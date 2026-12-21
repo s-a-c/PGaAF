@@ -225,8 +225,16 @@ impl DomainModule for B3zlDomainModule {
                     existing_edges,
                     proofs: vec![],
                 };
-                LinkBeads::decide(&slice, cmd.clone(), decision_ctx)
-                    .map_err(|e| TypeCacheCallError::Other(Self::map_decide_err(error_catalog, e, cid)))?;
+                match LinkBeads::decide(&slice, cmd.clone(), decision_ctx) {
+                    Ok(_) | Err(B3zlError::DuplicateLink { .. }) => {}
+                    Err(e) => {
+                        return Err(TypeCacheCallError::Other(Self::map_decide_err(
+                            error_catalog,
+                            e,
+                            cid,
+                        )));
+                    }
+                }
                 let rel_wire = PgEnumWire(cmd.relation);
                 let row = tx
                     .query_one(

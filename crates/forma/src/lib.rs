@@ -79,6 +79,7 @@ mod tests {
                 temporal_foreign_keys: vec![],
                 foreign_keys: vec![],
                 unique_constraints: vec![],
+                check_constraints: vec![],
                 indexes: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "work_item_fact".to_string(),
@@ -406,6 +407,7 @@ mod tests {
                 temporal_foreign_keys: vec![],
                 foreign_keys: vec![],
                 unique_constraints: vec![],
+                check_constraints: vec![],
                 indexes: vec![],
                 ledger: None,
                 columns: vec![
@@ -455,6 +457,7 @@ mod tests {
                 }],
                 foreign_keys: vec![],
                 unique_constraints: vec![],
+                check_constraints: vec![],
                 indexes: vec![],
                 ledger: None,
                 columns: vec![
@@ -514,6 +517,57 @@ mod tests {
         assert!(
             matches!(bad_action.validate(), Err(FormaError::Validation(msg)) if msg.contains("NO ACTION")),
             "expected validation error for unsupported PG 19 PERIOD ON DELETE RESTRICT"
+        );
+
+        // Negative control: temporal_key referencing nonexistent key_column must fail validation.
+        let mut bad_tk = ir.clone();
+        bad_tk
+            .entities
+            .get_mut("resource_window")
+            .unwrap()
+            .temporal_key
+            .as_mut()
+            .unwrap()
+            .key_columns = vec!["no_such_col".to_string()];
+        assert!(
+            matches!(bad_tk.validate(), Err(FormaError::Validation(msg)) if msg.contains("no_such_col")),
+            "expected validation error for nonexistent temporal_key column"
+        );
+
+        // Projection writer preserves declared builtin types (numeric, timestamptz, jsonb).
+        let mut pw_ir = ir.clone();
+        pw_ir.entities.get_mut("allocation").unwrap().read_only_projection = true;
+        pw_ir.projection_writers.insert(
+            "project_typed".to_string(),
+            ProjectionWriterDef {
+                parent_entity: "resource_window".to_string(),
+                parent_id_param: "parent_id".to_string(),
+                targets: vec![ProjectionTargetDef {
+                    entity: "allocation".to_string(),
+                    param_name: "rows".to_string(),
+                    unique_columns: vec!["parent_id".to_string(), "resource_id".to_string()],
+                    columns: vec![
+                        ProjectionColumnDef {
+                            name: "amount".to_string(),
+                            pg_type: "numeric".to_string(),
+                        },
+                        ProjectionColumnDef {
+                            name: "seen_at".to_string(),
+                            pg_type: "timestamptz".to_string(),
+                        },
+                        ProjectionColumnDef {
+                            name: "meta".to_string(),
+                            pg_type: "jsonb".to_string(),
+                        },
+                    ],
+                }],
+            },
+        );
+        let pw_units = crate::codegen_sql::generate_sql_units(&pw_ir, &sha);
+        let pw_sql = &pw_units[2].content;
+        assert!(
+            pw_sql.contains("AS r(amount numeric, seen_at timestamptz, meta jsonb)"),
+            "expected preserved builtin types in jsonb_to_recordset:\n{pw_sql}"
         );
 
         // Negative control: targeting an entity without a temporal_key must fail validation.

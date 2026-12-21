@@ -322,6 +322,17 @@ pub fn forma_ir_json_schema() -> Value {
                                 }
                             }
                         },
+                        "check_constraints": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "required": ["name", "expr"],
+                                "properties": {
+                                    "name": { "type": "string" },
+                                    "expr": { "type": "string" }
+                                }
+                            }
+                        },
                         "indexes": {
                             "type": "array",
                             "items": {

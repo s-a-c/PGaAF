@@ -561,6 +561,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                 temporal_foreign_keys: vec![],
                 foreign_keys: vec![],
                 unique_constraints: vec![],
+                check_constraints: vec![],
                 indexes: vec![],
                 ledger: None,
                 columns: vec![
@@ -609,6 +610,7 @@ type = "integer DEFAULT 0; ALTER TABLE atelier.model_revision DISABLE ROW LEVEL 
                 }],
                 foreign_keys: vec![],
                 unique_constraints: vec![],
+                check_constraints: vec![],
                 indexes: vec![],
                 ledger: Some(LedgerDef {
                     table_name: "item_fact".to_string(),

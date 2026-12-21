@@ -1087,6 +1087,7 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
             temporal_foreign_keys: vec![],
             foreign_keys: vec![],
             unique_constraints: vec![],
+            check_constraints: vec![],
             indexes: vec![],
             ledger: None,
             columns: vec![
@@ -1135,6 +1136,7 @@ async fn temporal_foreign_key_period_enforced_by_live_pg19() {
             }],
             foreign_keys: vec![],
             unique_constraints: vec![],
+            check_constraints: vec![],
             indexes: vec![],
             ledger: None,
             columns: vec![

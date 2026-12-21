@@ -4,7 +4,7 @@ use pgaaf_core_axioms::{AppInstanceId, DomainValidationError, PgDomainValue, PgE
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-pub const FORMA_IR_SHA256: &str = "a00eaa3b838f528cedde5ea07370eca140904ae8a15b8f2704cd395a94a055eb";
+pub const FORMA_IR_SHA256: &str = "b111b48f516bc2f051cc33e842318fc841c3aed489de2cc9c447b4f83d028e4a";
 pub const FORMA_SCHEMA_NAME: &str = "b3zl";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -42,8 +42,51 @@ pub(crate) fn validate_entity_temporal_key(
     }
     for kcol in &tk.key_columns {
         validate_ident(kcol, "temporal_key.key_columns")?;
+        if !entity.columns.iter().any(|col| col.name == *kcol) {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` temporal_key key column `{kcol}` does not exist"
+            )));
+        }
     }
-    validate_ident(&tk.range_column, "temporal_key.range_column")
+    validate_ident(&tk.range_column, "temporal_key.range_column")?;
+    if !entity.columns.iter().any(|col| col.name == tk.range_column) {
+        return Err(FormaError::Validation(format!(
+            "entity `{name}` temporal_key range column `{}` does not exist",
+            tk.range_column
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_entity_check_constraints(
+    name: &str,
+    entity: &EntityDef,
+) -> Result<(), FormaError> {
+    let mut seen = BTreeSet::new();
+    for ck in &entity.check_constraints {
+        validate_ident(&ck.name, "check_constraints.name")?;
+        if !seen.insert(ck.name.clone()) {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` declares duplicate check_constraints name `{}`",
+                ck.name
+            )));
+        }
+        if ck.expr.trim().is_empty() {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` check constraint `{}` requires a non-empty expr",
+                ck.name
+            )));
+        }
+        let ctx = format!("entity.{name}.check.{}", ck.name);
+        let violations = crate::linter::lint_check_expr(&ctx, &ck.expr);
+        if let Some(first) = violations.first() {
+            return Err(FormaError::Validation(format!(
+                "entity `{name}` check constraint `{}` failed 3VL lint: {}",
+                ck.name, first.detail
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_domain_def(name: &str, domain: &DomainDef) -> Result<(), FormaError> {
