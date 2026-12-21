@@ -807,9 +807,10 @@ fn vertical_extension_rebinds_after_shadow_swap_and_contraction_added_sidecars_a
 
     let plan = plan_upgrade(&from, &to).expect("plan combined P1/P2 fixes");
 
-    // Unit 01: virtual generated column CHECK preserved + added entity sidecars materialized
+    // Unit 01: virtual generated column CHECK deferred after column add + added entity sidecars materialized
     let expand = &plan.tx2_forward_units[0].sql;
-    assert!(expand.contains("GENERATED ALWAYS AS (pg_catalog.octet_length(ir_sha256)) VIRTUAL NOT NULL CHECK (sha_len > 0);"));
+    assert!(expand.contains("GENERATED ALWAYS AS (pg_catalog.octet_length(ir_sha256)) VIRTUAL NOT NULL;"));
+    assert!(expand.contains("ALTER TABLE atelier.model_revision ADD CHECK (sha_len > 0);"));
     assert!(expand.contains("ALTER TABLE atelier.release_audit ADD COLUMN IF NOT EXISTS actor_team text NOT NULL DEFAULT 'ops';"));
     assert!(expand.contains("CREATE TABLE migration_staging.release_audit__severity_tag"));
     assert!(expand.contains("CREATE OR REPLACE VIEW atelier.v_release_audit_severity_tag"));
@@ -1094,4 +1095,151 @@ fn deferred_domain_drop_transitive_views_and_catalog_fk_removal() {
         .find("DROP DOMAIN IF EXISTS atelier.team_tag;")
         .expect("drop v2 domain in Unit 03");
     assert!(drop_rb_pos < drop_dom_pos);
+}
+
+#[test]
+fn sibling_fk_catalog_rebind_transitive_forward_ve_dependents_and_deferred_column_checks() {
+    use pgaaf_forma::ir::{QueryDef, ViewDef};
+
+    let mut from = load_atelier_ir();
+    // Sibling FK on model_revision -> model_project
+    from.entities
+        .get_mut("model_revision")
+        .unwrap()
+        .foreign_keys
+        .push(ForeignKeyDef {
+            columns: vec!["project_id".to_string()],
+            references_entity: "model_project".to_string(),
+            references_columns: vec!["id".to_string()],
+            on_delete: Some("RESTRICT".to_string()),
+            on_update: None,
+        });
+    // Pre-existing VE sidecar `x` -> v_inner -> v_outer -> q_reads_outer
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "x".to_string(),
+            pg_type: "text".to_string(),
+            default: "'a'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    from.views.insert(
+        "v_inner_x".to_string(),
+        ViewDef {
+            summary: "Inner view over VE".to_string(),
+            sql_body: "SELECT id FROM atelier.v_model_project_x".to_string(),
+        },
+    );
+    from.views.insert(
+        "v_outer_x".to_string(),
+        ViewDef {
+            summary: "Outer view over v_inner_x".to_string(),
+            sql_body: "SELECT id FROM atelier.v_inner_x".to_string(),
+        },
+    );
+    from.queries.insert(
+        "q_reads_outer_x".to_string(),
+        QueryDef {
+            summary: "Query reading v_outer_x".to_string(),
+            required_roles: vec!["atelier_viewer".to_string()],
+            surface_visibility: vec!["mcp".to_string()],
+            mcp_tier: "extended".to_string(),
+            resource_key_columns: vec![],
+            params: vec![],
+            returns: vec![ParamDef {
+                name: "id".to_string(),
+                pg_type: "bigint".to_string(),
+                domain: None,
+                enum_ref: None,
+                default: None,
+                nullable: false,
+            }],
+            sql_body: "SELECT id FROM atelier.v_outer_x".to_string(),
+            trgm_threshold_param: None,
+        },
+    );
+
+    let mut to = from.clone();
+    // ShadowSwap model_project (triggers sibling FK rebind + transitive VE view rebind)
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    // Add two defaulted columns where the first column's CHECK references the second column
+    let rev = to.entities.get_mut("model_revision").unwrap();
+    rev.columns.push(ColumnDef {
+        name: "minimum".to_string(),
+        pg_type: Some("bigint".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("0".to_string()),
+        check: Some("minimum <= maximum".to_string()),
+        generated_virtual: None,
+        nullable: false,
+    });
+    rev.columns.push(ColumnDef {
+        name: "maximum".to_string(),
+        pg_type: Some("bigint".to_string()),
+        domain: None,
+        enum_ref: None,
+        default: Some("100".to_string()),
+        check: None,
+        generated_virtual: None,
+        nullable: false,
+    });
+
+    let plan = plan_upgrade(&from, &to).expect("plan sibling FK + transitive VE + deferred checks");
+
+    // 1. Both ADD COLUMN statements precede deferred ADD CHECK (minimum <= maximum)
+    let expand = &plan.tx2_forward_units[0].sql;
+    let add_min = expand
+        .find("ALTER TABLE atelier.model_revision ADD COLUMN IF NOT EXISTS minimum bigint NOT NULL DEFAULT 0;")
+        .expect("ADD COLUMN minimum");
+    let add_max = expand
+        .find("ALTER TABLE atelier.model_revision ADD COLUMN IF NOT EXISTS maximum bigint NOT NULL DEFAULT 100;")
+        .expect("ADD COLUMN maximum");
+    let add_chk = expand
+        .find("ALTER TABLE atelier.model_revision ADD CHECK (minimum <= maximum);")
+        .expect("deferred ADD CHECK");
+    assert!(add_min < add_chk && add_max < add_chk);
+
+    // 2. Sibling FK rebind uses catalog-definition lookup (allowing __prev_ / __rb_ aliases)
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(cutover.contains("cr.relname LIKE 'model_project__prev_%'"));
+    assert!(cutover.contains("ARRAY['tenant_id', 'app_instance_id', 'project_id']::text[]"));
+
+    // 3. Forward VE rebind drops query referencing v_outer_x and drops both v_inner_x + v_outer_x before rebind
+    let drop_q = cutover
+        .find("DROP FUNCTION IF EXISTS atelier.q_reads_outer_x();")
+        .expect("drop transitive query dependent");
+    let drop_v = cutover
+        .find("DROP VIEW IF EXISTS ")
+        .expect("drop transitive views");
+    let rebind_ve = cutover
+        .find("DROP VIEW IF EXISTS atelier.v_model_project_x;")
+        .expect("rebind VE view");
+    assert!(drop_q < drop_v && drop_v < rebind_ve);
+    assert!(cutover.contains("atelier.v_inner_x") && cutover.contains("atelier.v_outer_x"));
+
+    // 4. Unit 04 recreates v_inner_x before v_outer_x (topological order)
+    let routines = &plan.tx2_forward_units[3].sql;
+    let create_inner = routines
+        .find("CREATE OR REPLACE VIEW atelier.v_inner_x")
+        .expect("create v_inner_x");
+    let create_outer = routines
+        .find("CREATE OR REPLACE VIEW atelier.v_outer_x")
+        .expect("create v_outer_x");
+    assert!(create_inner < create_outer);
 }

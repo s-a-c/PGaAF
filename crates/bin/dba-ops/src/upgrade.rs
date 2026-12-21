@@ -106,63 +106,41 @@ async fn read_current_epoch(client: &tokio_postgres::Client) -> Result<i64, Stri
     Ok(row.get(0))
 }
 
-async fn snapshot_entity_counts(
+async fn snapshot_entity_counts_in_tx(
     client: &tokio_postgres::Client,
     schema: &str,
     entities: &[String],
+    lock_mode: &str,
 ) -> Result<BTreeMap<String, i64>, String> {
     let mut counts = BTreeMap::new();
     if entities.is_empty() {
         return Ok(counts);
     }
     client
-        .batch_execute("BEGIN READ ONLY; SET LOCAL ROLE pgaaf_migration_owner;")
+        .batch_execute("SET LOCAL ROLE pgaaf_migration_owner; SET LOCAL lock_timeout = '2s';")
         .await
-        .map_err(|e| format!("snapshot BEGIN/SET LOCAL ROLE failed: {e}"))?;
+        .map_err(|e| format!("locked snapshot SET LOCAL ROLE failed: {e}"))?;
     for entity in entities {
         if !is_safe_ident(schema) || !is_safe_ident(entity) {
-            let _ = client.batch_execute("ROLLBACK;").await;
             return Err(format!("unsafe identifier in row parity check: {schema}.{entity}"));
         }
+        let lock_sql = format!("LOCK TABLE {schema}.{entity} IN {lock_mode} MODE;");
+        client
+            .batch_execute(&lock_sql)
+            .await
+            .map_err(|e| format!("lock on {schema}.{entity} ({lock_mode}) failed: {e}"))?;
         let sql = format!("SELECT pg_catalog.count(*) FROM {schema}.{entity}");
-        let row = match client.query_one(&sql, &[]).await {
-            Ok(r) => r,
-            Err(e) => {
-                let _ = client.batch_execute("ROLLBACK;").await;
-                return Err(format!("row count on {schema}.{entity} failed: {e}"));
-            }
-        };
+        let row = client
+            .query_one(&sql, &[])
+            .await
+            .map_err(|e| format!("row count on {schema}.{entity} failed: {e}"))?;
         counts.insert(entity.clone(), row.get(0));
     }
     client
-        .batch_execute("COMMIT;")
+        .batch_execute("RESET ROLE;")
         .await
-        .map_err(|e| format!("snapshot COMMIT failed: {e}"))?;
+        .map_err(|e| format!("locked snapshot RESET ROLE failed: {e}"))?;
     Ok(counts)
-}
-
-async fn verify_live_gates_in_tx(
-    client: &tokio_postgres::Client,
-    schema: &str,
-    baseline_counts: &BTreeMap<String, i64>,
-    expected_hidden_tx1_enums: &[String],
-) -> Result<PhaseProof, String> {
-    client
-        .batch_execute("BEGIN READ ONLY;")
-        .await
-        .map_err(|e| format!("gate verification BEGIN READ ONLY failed: {e}"))?;
-    let proof = match verify_live_gates(client, schema, baseline_counts, expected_hidden_tx1_enums).await {
-        Ok(p) => p,
-        Err(e) => {
-            let _ = client.batch_execute("ROLLBACK;").await;
-            return Err(e);
-        }
-    };
-    client
-        .batch_execute("COMMIT;")
-        .await
-        .map_err(|e| format!("gate verification COMMIT failed: {e}"))?;
-    Ok(proof)
 }
 
 async fn check_only_retained_enum_mismatches(
@@ -434,7 +412,9 @@ pub async fn execute_upgrade(
     }
 
     acquire_schema_migration_lock(client, &plan.schema).await?;
-    let result = execute_upgrade_locked(client, plan, contract_now).await;
+    let result = execute_upgrade_locked(client, plan, contract_now)
+        .await
+        .map(|(outcome, _)| outcome);
     release_schema_migration_lock(client, &plan.schema).await;
     result
 }
@@ -443,10 +423,8 @@ async fn execute_upgrade_locked(
     client: &tokio_postgres::Client,
     plan: &UpgradePlan,
     contract_now: bool,
-) -> Result<UpgradeOutcome, String> {
+) -> Result<(UpgradeOutcome, PhaseProof), String> {
     verify_deployed_baseline(client, &plan.schema, &plan.from_sha256, "upgrade").await?;
-    let baseline_counts =
-        snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
     // Tx 1: Enum-only DDL (`55P04` safe)
     if let Some(tx1_sql) = &plan.tx1_enum_sql {
@@ -476,11 +454,26 @@ async fn execute_upgrade_locked(
             .map_err(|e| format!("upgrade Tx 1 COMMIT failed: {e}"))?;
     }
 
-    // Tx 2: Expand -> Backfill -> Cutover -> Routines/Views/Metadata + Gates + Append-only Ledger
+    // Tx 2: Lock + Snapshot -> Expand -> Backfill -> Cutover -> Routines/Views/Metadata + Gates + Append-only Ledger
     client
         .batch_execute("BEGIN;")
         .await
         .map_err(|e| format!("upgrade Tx 2 BEGIN failed: {e}"))?;
+
+    let baseline_counts = match snapshot_entity_counts_in_tx(
+        client,
+        &plan.schema,
+        &plan.shadow_swapped_entities,
+        "SHARE ROW EXCLUSIVE",
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(e);
+        }
+    };
 
     for unit in &plan.tx2_forward_units {
         if let Err(e) = client.batch_execute(&unit.sql).await {
@@ -554,16 +547,19 @@ async fn execute_upgrade_locked(
 
     let (epoch, ddl_timeline_id, ddl_lsn) = bump_schema_type_epoch(client).await?;
 
-    Ok(UpgradeOutcome {
-        schema: plan.schema.clone(),
-        from_sha256: plan.from_sha256.clone(),
-        to_sha256: plan.to_sha256.clone(),
-        contracts: proof.gate1_contract_count,
-        contracted,
-        epoch,
-        ddl_timeline_id,
-        ddl_lsn,
-    })
+    Ok((
+        UpgradeOutcome {
+            schema: plan.schema.clone(),
+            from_sha256: plan.from_sha256.clone(),
+            to_sha256: plan.to_sha256.clone(),
+            contracts: proof.gate1_contract_count,
+            contracted,
+            epoch,
+            ddl_timeline_id,
+            ddl_lsn,
+        },
+        proof,
+    ))
 }
 
 /// Rolls back an upgraded schema from `plan.to_sha256` back to `plan.from_sha256` (`ADR-033`).
@@ -572,7 +568,9 @@ pub async fn execute_rollback(
     plan: &UpgradePlan,
 ) -> Result<RollbackOutcome, String> {
     acquire_schema_migration_lock(client, &plan.schema).await?;
-    let result = execute_rollback_locked(client, plan).await;
+    let result = execute_rollback_locked(client, plan)
+        .await
+        .map(|(outcome, _)| outcome);
     release_schema_migration_lock(client, &plan.schema).await;
     result
 }
@@ -580,7 +578,7 @@ pub async fn execute_rollback(
 async fn execute_rollback_locked(
     client: &tokio_postgres::Client,
     plan: &UpgradePlan,
-) -> Result<RollbackOutcome, String> {
+) -> Result<(RollbackOutcome, PhaseProof), String> {
     match verify_schema_hash(client, &plan.schema, &plan.to_sha256).await {
         Ok(()) => {}
         Err(SchemaHashError::HashMismatch { actual, .. }) => {
@@ -592,13 +590,25 @@ async fn execute_rollback_locked(
         Err(e) => return Err(format!("rollback pre-check failed: {e}")),
     }
 
-    let baseline_counts =
-        snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
-
     client
         .batch_execute("BEGIN;")
         .await
         .map_err(|e| format!("rollback BEGIN failed: {e}"))?;
+
+    let baseline_counts = match snapshot_entity_counts_in_tx(
+        client,
+        &plan.schema,
+        &plan.shadow_swapped_entities,
+        "ACCESS EXCLUSIVE",
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(e);
+        }
+    };
 
     for unit in &plan.tx2_rollback_units {
         if let Err(e) = client.batch_execute(&unit.sql).await {
@@ -674,15 +684,18 @@ async fn execute_rollback_locked(
 
     let (epoch, ddl_timeline_id, ddl_lsn) = bump_schema_type_epoch(client).await?;
 
-    Ok(RollbackOutcome {
-        schema: plan.schema.clone(),
-        rolled_back_from: plan.to_sha256.clone(),
-        restored_sha256: plan.from_sha256.clone(),
-        contracts: proof.gate1_contract_count,
-        epoch,
-        ddl_timeline_id,
-        ddl_lsn,
-    })
+    Ok((
+        RollbackOutcome {
+            schema: plan.schema.clone(),
+            rolled_back_from: plan.to_sha256.clone(),
+            restored_sha256: plan.from_sha256.clone(),
+            contracts: proof.gate1_contract_count,
+            epoch,
+            ddl_timeline_id,
+            ddl_lsn,
+        },
+        proof,
+    ))
 }
 
 /// Runs the forward + rollback verification proof harness (`--dry-run` transactional or live round-trip) (`ADR-033`).
@@ -721,8 +734,6 @@ async fn verify_upgrade_dry_run_locked(
 ) -> Result<RollbackVerificationReport, String> {
     verify_deployed_baseline(client, &plan.schema, &plan.from_sha256, "verify-upgrade").await?;
     let epoch_before = read_current_epoch(client).await?;
-    let baseline_counts =
-        snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
     let mut tx1_retained = false;
     if let Some(tx1_sql) = &plan.tx1_enum_sql {
@@ -745,6 +756,21 @@ async fn verify_upgrade_dry_run_locked(
         .batch_execute("BEGIN;")
         .await
         .map_err(|e| format!("dry-run BEGIN failed: {e}"))?;
+
+    let baseline_counts = match snapshot_entity_counts_in_tx(
+        client,
+        &plan.schema,
+        &plan.shadow_swapped_entities,
+        "SHARE ROW EXCLUSIVE",
+    )
+    .await
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = client.batch_execute("ROLLBACK;").await;
+            return Err(e);
+        }
+    };
 
     for unit in &plan.tx2_forward_units {
         if let Err(e) = client.batch_execute(&unit.sql).await {
@@ -811,31 +837,11 @@ async fn verify_upgrade_live_roundtrip_locked(
     plan: &UpgradePlan,
 ) -> Result<RollbackVerificationReport, String> {
     let epoch_before = read_current_epoch(client).await?;
-    let baseline_counts =
-        snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
-    let fwd = execute_upgrade_locked(client, plan, false).await?;
-    let forward_proof = match verify_live_gates_in_tx(client, &plan.schema, &baseline_counts, &[]).await {
-        Ok(p) => p,
-        Err(gate_err) => {
-            let comp = match execute_rollback_locked(client, plan).await {
-                Ok(_) => "compensating rollback succeeded".to_string(),
-                Err(rb_err) => format!("compensating rollback ALSO failed: {rb_err}"),
-            };
-            return Err(format!("live round-trip post-forward gate check failed ({comp}): {gate_err}"));
-        }
-    };
-
-    let rbk = execute_rollback_locked(client, plan)
+    let (fwd, forward_proof) = execute_upgrade_locked(client, plan, false).await?;
+    let (rbk, rollback_proof) = execute_rollback_locked(client, plan)
         .await
         .map_err(|e| format!("live round-trip rollback failed (forward upgrade remains committed; manual recovery required): {e}"))?;
-    let rollback_proof = verify_live_gates_in_tx(
-        client,
-        &plan.schema,
-        &baseline_counts,
-        &plan.tx1_enum_additions,
-    )
-    .await?;
 
     let tx1_retained = !plan.tx1_enum_additions.is_empty();
     let epochs_monotonic = fwd.epoch > epoch_before && rbk.epoch > fwd.epoch;

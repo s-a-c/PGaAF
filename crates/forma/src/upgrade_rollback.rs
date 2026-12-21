@@ -2,7 +2,7 @@ use crate::codegen_sql::helpers::{bounded_pg_ident, escape_sql_literal, format_a
 use crate::codegen_sql::routines::{
     emit_command_function, emit_projection_writer_function, emit_query_function,
 };
-use crate::ir::{EntityDef, FormaIR, IndexDef, SidecarConvergence, SidecarDef};
+use crate::ir::{EntityDef, FormaIR, IndexDef, SidecarConvergence, SidecarDef, ViewDef};
 use crate::upgrade::{
     collect_entity_base_columns, emit_drop_incoming_fks, emit_prune_removed_contracts,
     emit_rebind_incoming_fks, emit_rebind_vertical_extension_view_sql,
@@ -11,6 +11,33 @@ use crate::upgrade::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+
+pub(crate) fn topo_sort_views<'a>(views: &'a BTreeMap<String, ViewDef>) -> Vec<(&'a str, &'a ViewDef)> {
+    let mut remaining: BTreeMap<&'a str, &'a ViewDef> =
+        views.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    let mut ordered = Vec::with_capacity(remaining.len());
+    while !remaining.is_empty() {
+        let ready: Vec<&'a str> = remaining
+            .iter()
+            .filter(|(name, view)| {
+                !remaining
+                    .keys()
+                    .any(|other| other != *name && sql_references_ident(&view.sql_body, other))
+            })
+            .map(|(n, _)| *n)
+            .collect();
+        if ready.is_empty() {
+            ordered.extend(remaining);
+            break;
+        }
+        for name in ready {
+            if let Some(view) = remaining.remove(name) {
+                ordered.push((name, view));
+            }
+        }
+    }
+    ordered
+}
 
 pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &FormaIR) -> String {
     let schema = &from_ir.package.schema;
@@ -605,7 +632,7 @@ pub(crate) fn emit_rollback_restore_from_contracts_sql(
         }
     }
 
-    for (view_name, view) in &from_ir.views {
+    for (view_name, view) in topo_sort_views(&from_ir.views) {
         let body = view.sql_body.trim().trim_end_matches(';');
         writeln!(
             sql,

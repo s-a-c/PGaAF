@@ -17,7 +17,7 @@ use crate::ir::{
 use crate::package::lint_ir_sql;
 use crate::upgrade_rollback::{
     emit_rollback_cutover_and_tables_sql, emit_rollback_restore_from_contracts_sql,
-    emit_rollback_v2_routines_views_sql,
+    emit_rollback_v2_routines_views_sql, topo_sort_views,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -228,6 +228,7 @@ fn emit_drop_fk_by_catalog_def(
     ref_entity: &str,
     cols: &[&str],
     ref_cols: &[&str],
+    allow_shadow_aliases: bool,
 ) {
     let mut all_cols = vec!["'tenant_id'", "'app_instance_id'"];
     let col_lits: Vec<String> = cols.iter().map(|c| format!("'{c}'")).collect();
@@ -237,9 +238,19 @@ fn emit_drop_fk_by_catalog_def(
     let ref_lits: Vec<String> = ref_cols.iter().map(|c| format!("'{c}'")).collect();
     all_ref_cols.extend(ref_lits.iter().map(String::as_str));
 
+    let target_join = if allow_shadow_aliases {
+        format!(
+            "JOIN pg_catalog.pg_class cr ON cr.oid = c.confrelid\n        JOIN pg_catalog.pg_namespace crn ON crn.oid = cr.relnamespace\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'f'\n          AND crn.nspname = '{schema}'\n          AND (cr.relname = '{ref_entity}' OR cr.relname LIKE '{ref_entity}__prev_%' OR cr.relname LIKE '{ref_entity}__rb_%')"
+        )
+    } else {
+        format!(
+            "WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'f'\n          AND c.confrelid = '{schema}.{ref_entity}'::regclass"
+        )
+    };
+
     writeln!(
         sql,
-        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        WHERE c.conrelid = '{schema}.{entity_name}'::regclass\n          AND c.contype = 'f'\n          AND c.confrelid = '{schema}.{ref_entity}'::regclass\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
+        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    FOR v_con IN\n        SELECT c.conname\n        FROM pg_catalog.pg_constraint c\n        {target_join}\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.conkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n          AND (\n              SELECT pg_catalog.array_agg(a.attname::text ORDER BY u.ord)\n              FROM pg_catalog.unnest(c.confkey) WITH ORDINALITY AS u(attnum, ord)\n              JOIN pg_catalog.pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = u.attnum\n          ) = ARRAY[{}]::text[]\n    LOOP\n        EXECUTE pg_catalog.format('ALTER TABLE {schema}.{entity_name} DROP CONSTRAINT %I', v_con);\n    END LOOP;\nEND;\n$$;\n",
         all_cols.join(", "),
         all_ref_cols.join(", ")
     )
@@ -269,7 +280,7 @@ fn emit_drop_removed_entity_constraints_sql(
         if !to_e.foreign_keys.contains(fk) {
             let cols: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
             let ref_cols: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
-            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols);
+            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols, false);
         }
     }
     for fk in &from_e.temporal_foreign_keys {
@@ -278,7 +289,7 @@ fn emit_drop_removed_entity_constraints_sql(
             cols.push(fk.range_column.as_str());
             let mut ref_cols: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
             ref_cols.push(fk.references_range_column.as_str());
-            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols);
+            emit_drop_fk_by_catalog_def(sql, schema, entity_name, &fk.references_entity, &cols, &ref_cols, false);
         }
     }
     let new_idx_names: BTreeSet<&str> = to_e.indexes.iter().map(|i| i.name.as_str()).collect();
@@ -315,6 +326,7 @@ fn emit_expand_existing_entity_sql(
             .join(", ");
         format!("\n          AND c.conname NOT IN ({names})")
     };
+    let mut deferred_checks: Vec<&str> = Vec::new();
     for col in &to_e.columns {
         if let Some(old_col) = old_cols.get(col.name.as_str()) {
             if !is_shadow_swapped {
@@ -350,33 +362,32 @@ fn emit_expand_existing_entity_sql(
         }
         let ty = col.resolved_pg_type().expect("validated column type");
         if let Some(expr) = &col.generated_virtual {
-            let chk = col
-                .check
-                .as_ref()
-                .map(|c| format!(" CHECK ({c})"))
-                .unwrap_or_default();
             writeln!(
                 sql,
-                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL{chk};\n",
+                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} GENERATED ALWAYS AS ({expr}) VIRTUAL NOT NULL;\n",
                 col.name
             )
             .unwrap();
+            if let Some(chk) = &col.check {
+                deferred_checks.push(chk.as_str());
+            }
         } else if let Some(def) = &col.default {
             // Note: unbacked NOT NULL columns without default, generated_virtual, or a
             // migration_staging sidecar are rejected as Breaking (`column_added_without_default_or_sidecar`,
             // Axiom A3) by `diff_entity_columns` before execution.
-            let chk = col
-                .check
-                .as_ref()
-                .map(|c| format!(" CHECK ({c})"))
-                .unwrap_or_default();
             writeln!(
                 sql,
-                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} NOT NULL DEFAULT {def}{chk};\n",
+                "ALTER TABLE {schema}.{entity_name} ADD COLUMN IF NOT EXISTS {} {ty} NOT NULL DEFAULT {def};\n",
                 col.name
             )
             .unwrap();
+            if let Some(chk) = &col.check {
+                deferred_checks.push(chk.as_str());
+            }
         }
+    }
+    for chk in deferred_checks {
+        writeln!(sql, "ALTER TABLE {schema}.{entity_name} ADD CHECK ({chk});\n").unwrap();
     }
 
     let old_exts: BTreeSet<&str> = from_e
@@ -390,6 +401,24 @@ fn emit_expand_existing_entity_sql(
         }
     }
 
+    emit_expand_existing_entity_ledger_and_indexes_sql(
+        sql,
+        schema,
+        entity_name,
+        from_e,
+        to_e,
+        is_shadow_swapped,
+    );
+}
+
+fn emit_expand_existing_entity_ledger_and_indexes_sql(
+    sql: &mut String,
+    schema: &str,
+    entity_name: &str,
+    from_e: &EntityDef,
+    to_e: &EntityDef,
+    is_shadow_swapped: bool,
+) {
     match (&from_e.ledger, &to_e.ledger) {
         (None, Some(new_l)) => {
             emit_ledger_table(sql, schema, entity_name, new_l);
@@ -1029,16 +1058,41 @@ fn emit_converge_cutover_sql(
         }
     }
     if !rebind_views.is_empty() {
+        let mut drop_views: BTreeSet<&str> = from_ir
+            .views
+            .iter()
+            .filter(|(_, v)| rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&v.sql_body, vn)))
+            .map(|(n, _)| n.as_str())
+            .collect();
+        loop {
+            let mut added = false;
+            for (v_name, v) in &from_ir.views {
+                if !drop_views.contains(v_name.as_str())
+                    && drop_views.iter().any(|dv| sql_references_ident(&v.sql_body, dv))
+                {
+                    drop_views.insert(v_name.as_str());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
         for (q_name, q) in &from_ir.queries {
-            if rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&q.sql_body, vn)) {
+            let refs_rebind = rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&q.sql_body, vn));
+            let refs_drop = drop_views.iter().any(|dv| sql_references_ident(&q.sql_body, dv));
+            if refs_rebind || refs_drop {
                 let arg_types = format_arg_types(&q.params);
                 writeln!(sql, "DROP FUNCTION IF EXISTS {schema}.{q_name}({arg_types});").unwrap();
             }
         }
-        for (v_name, v) in &from_ir.views {
-            if rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&v.sql_body, vn)) {
-                writeln!(sql, "DROP VIEW IF EXISTS {schema}.{v_name};").unwrap();
-            }
+        if !drop_views.is_empty() {
+            let view_list = drop_views
+                .iter()
+                .map(|v| format!("{schema}.{v}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            writeln!(sql, "DROP VIEW IF EXISTS {view_list};").unwrap();
         }
         for (entity_name, sc, _) in rebind_views {
             emit_rebind_vertical_extension_view_sql(&mut sql, schema, entity_name, sc);
@@ -1119,6 +1173,9 @@ pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &
         for (idx, fk) in other_e.foreign_keys.iter().enumerate() {
             if fk.references_entity == target_entity {
                 let constraint = fk_constraint_name(other_name, fk, idx);
+                let col_refs: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+                let ref_col_refs: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+                emit_drop_fk_by_catalog_def(sql, schema, other_name, target_entity, &col_refs, &ref_col_refs, true);
                 let cols = fk.columns.join(", ");
                 let ref_cols = fk.references_columns.join(", ");
                 let on_delete = fk
@@ -1128,7 +1185,7 @@ pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &
                     .unwrap_or_else(|| "RESTRICT".to_string());
                 write!(
                     sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}"
+                    "ALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols})\n    ON DELETE {on_delete}"
                 )
                 .unwrap();
                 if let Some(on_update) = &fk.on_update {
@@ -1141,11 +1198,16 @@ pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &
             if fk.references_entity == target_entity {
                 let constraint =
                     temporal_fk_constraint_name(other_name, &fk.references_entity, idx);
+                let mut col_refs: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+                col_refs.push(fk.range_column.as_str());
+                let mut ref_col_refs: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+                ref_col_refs.push(fk.references_range_column.as_str());
+                emit_drop_fk_by_catalog_def(sql, schema, other_name, target_entity, &col_refs, &ref_col_refs, true);
                 let cols = fk.columns.join(", ");
                 let ref_cols = fk.references_columns.join(", ");
                 write!(
                     sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};\nALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
+                    "ALTER TABLE {schema}.{other_name} ADD CONSTRAINT {constraint}\n    FOREIGN KEY (tenant_id, app_instance_id, {cols}, PERIOD {})\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, {ref_cols}, PERIOD {})",
                     fk.range_column, fk.references_range_column
                 )
                 .unwrap();
@@ -1176,25 +1238,20 @@ pub(crate) fn emit_drop_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &st
         if other_name == target_entity {
             continue;
         }
-        for (idx, fk) in other_e.foreign_keys.iter().enumerate() {
+        for fk in &other_e.foreign_keys {
             if fk.references_entity == target_entity {
-                let constraint = fk_constraint_name(other_name, fk, idx);
-                writeln!(
-                    sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};"
-                )
-                .unwrap();
+                let col_refs: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+                let ref_col_refs: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+                emit_drop_fk_by_catalog_def(sql, schema, other_name, target_entity, &col_refs, &ref_col_refs, true);
             }
         }
-        for (idx, fk) in other_e.temporal_foreign_keys.iter().enumerate() {
+        for fk in &other_e.temporal_foreign_keys {
             if fk.references_entity == target_entity {
-                let constraint =
-                    temporal_fk_constraint_name(other_name, &fk.references_entity, idx);
-                writeln!(
-                    sql,
-                    "ALTER TABLE {schema}.{other_name} DROP CONSTRAINT IF EXISTS {constraint};"
-                )
-                .unwrap();
+                let mut col_refs: Vec<&str> = fk.columns.iter().map(String::as_str).collect();
+                col_refs.push(fk.range_column.as_str());
+                let mut ref_col_refs: Vec<&str> = fk.references_columns.iter().map(String::as_str).collect();
+                ref_col_refs.push(fk.references_range_column.as_str());
+                emit_drop_fk_by_catalog_def(sql, schema, other_name, target_entity, &col_refs, &ref_col_refs, true);
             }
         }
     }
@@ -1213,8 +1270,8 @@ fn emit_upgrade_routines_views_metadata_sql(
     )
     .unwrap();
 
-    // 1. Re-emit views (rebinds OIDs after any ShadowSwap)
-    for (view_name, view) in &to_ir.views {
+    // 1. Re-emit views in topological dependency order (rebinds OIDs after any ShadowSwap)
+    for (view_name, view) in topo_sort_views(&to_ir.views) {
         let body = view.sql_body.trim().trim_end_matches(';');
         writeln!(
             sql,
