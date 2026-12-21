@@ -34,10 +34,15 @@ pub struct PhaseProof {
 }
 
 impl PhaseProof {
-    pub fn passed(&self, allow_retained_tx1_enum_mismatch: bool) -> bool {
+    /// Returns true when all live gates pass.
+    /// `gate1_only_retained_enum_mismatches` is intentionally accepted across subsequent forward upgrades
+    /// once proven by `check_only_retained_enum_mismatches` (all domains match and at least one enum
+    /// carries a verified facet-hidden catalog label); `require_tx1_enums_hidden` additionally asserts
+    /// that newly rolled-back Tx 1 labels are absent from `active_enum_labels`.
+    pub fn passed(&self, require_tx1_enums_hidden: bool) -> bool {
         let hash_ok =
             self.gate1_constraint_hash_matches || self.gate1_only_retained_enum_mismatches;
-        let hidden_ok = !allow_retained_tx1_enum_mismatch || self.discover_surface_hides_tx1_enums;
+        let hidden_ok = !require_tx1_enums_hidden || self.discover_surface_hides_tx1_enums;
         self.gate1_zero_orphans
             && hash_ok
             && self.gate2_plpgsql_errors.is_empty()
@@ -164,76 +169,103 @@ async fn check_only_retained_enum_mismatches(
     client: &tokio_postgres::Client,
 ) -> Result<bool, String> {
     let sql = r#"
-        SELECT COALESCE(pg_catalog.bool_and(
-            COALESCE((
-                SELECT pg_catalog.bool_and(
-                    ctf.type_name IS NOT NULL AND (
-                        (
-                            t.typtype = 'd'
-                            AND ctf.type_kind = 'domain'::runtime.contract_type_kind
-                            AND ctf.constraint_def_sha256 = pg_catalog.sha256(
-                                pg_catalog.convert_to(
-                                    COALESCE(
-                                        (
-                                            SELECT pg_catalog.string_agg(
-                                                pg_catalog.pg_get_constraintdef(c.oid), E'\n'
-                                                ORDER BY pg_catalog.pg_get_constraintdef(c.oid)
-                                            )
-                                            FROM pg_catalog.pg_constraint c
-                                            WHERE c.contypid = t.oid
-                                              AND c.contype IN ('c', 'n')
+        SELECT (
+            COALESCE(pg_catalog.bool_and(
+                COALESCE((
+                    SELECT pg_catalog.bool_and(
+                        ctf.type_name IS NOT NULL AND (
+                            (
+                                t.typtype = 'd'
+                                AND ctf.type_kind = 'domain'::runtime.contract_type_kind
+                                AND ctf.constraint_def_sha256 = pg_catalog.sha256(
+                                    pg_catalog.convert_to(
+                                        COALESCE(
+                                            (
+                                                SELECT pg_catalog.string_agg(
+                                                    pg_catalog.pg_get_constraintdef(c.oid), E'\n'
+                                                    ORDER BY pg_catalog.pg_get_constraintdef(c.oid)
+                                                )
+                                                FROM pg_catalog.pg_constraint c
+                                                WHERE c.contypid = t.oid
+                                                  AND c.contype IN ('c', 'n')
+                                            ),
+                                            ''
                                         ),
-                                        ''
+                                        'UTF8'
+                                    )
+                                )
+                            )
+                            OR (
+                                t.typtype = 'e'
+                                AND ctf.type_kind = 'enum'::runtime.contract_type_kind
+                                AND ctf.constraint_def_sha256 = pg_catalog.sha256(''::bytea)
+                                AND pg_catalog.cardinality(ctf.active_enum_labels::text[]) > 0
+                                AND ctf.active_enum_labels::text[] <@ COALESCE(
+                                    (
+                                        SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+                                        FROM pg_catalog.pg_enum e
+                                        WHERE e.enumtypid = t.oid
                                     ),
-                                    'UTF8'
+                                    '{}'::text[]
                                 )
                             )
                         )
-                        OR (
-                            t.typtype = 'e'
-                            AND ctf.type_kind = 'enum'::runtime.contract_type_kind
-                            AND ctf.constraint_def_sha256 = pg_catalog.sha256(''::bytea)
-                            AND pg_catalog.cardinality(ctf.active_enum_labels::text[]) > 0
-                            AND ctf.active_enum_labels::text[] <@ COALESCE(
-                                (
-                                    SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
-                                    FROM pg_catalog.pg_enum e
-                                    WHERE e.enumtypid = t.oid
-                                ),
-                                '{}'::text[]
-                            )
-                        )
                     )
-                )
-                FROM (
-                    SELECT DISTINCT cand.type_oid
                     FROM (
-                        SELECT CASE
-                            WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
-                            ELSE t0.oid
-                        END AS type_oid
-                        FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
-                        JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
-                        UNION
-                        SELECT t1.typbasetype AS type_oid
-                        FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
-                        JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
-                        JOIN pg_catalog.pg_type t1 ON t1.oid = CASE
-                            WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
-                            ELSE t0.oid
-                        END
-                        WHERE t1.typtype = 'd' AND t1.typbasetype <> 0
-                    ) cand
-                ) u
-                JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
-                JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
-                LEFT JOIN runtime.contract_type_facets ctf
-                    ON ctf.type_schema = tn.nspname
-                   AND ctf.type_name = t.typname
-                WHERE tn.nspname NOT IN ('pg_catalog', 'information_schema', 'runtime')
-                  AND t.typtype IN ('d', 'e')
-            ), true)
-        ), true)
+                        SELECT DISTINCT cand.type_oid
+                        FROM (
+                            SELECT CASE
+                                WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                                ELSE t0.oid
+                            END AS type_oid
+                            FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
+                            JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                            UNION
+                            SELECT t1.typbasetype AS type_oid
+                            FROM pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::oid[]) || ARRAY[p.prorettype]) AS raw_oid
+                            JOIN pg_catalog.pg_type t0 ON t0.oid = raw_oid
+                            JOIN pg_catalog.pg_type t1 ON t1.oid = CASE
+                                WHEN t0.typlen = -1 AND t0.typelem <> 0 AND t0.typcategory = 'A' THEN t0.typelem
+                                ELSE t0.oid
+                            END
+                            WHERE t1.typtype = 'd' AND t1.typbasetype <> 0
+                        ) cand
+                    ) u
+                    JOIN pg_catalog.pg_type t ON t.oid = u.type_oid
+                    JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
+                    LEFT JOIN runtime.contract_type_facets ctf
+                        ON ctf.type_schema = tn.nspname
+                       AND ctf.type_name = t.typname
+                    WHERE tn.nspname NOT IN ('pg_catalog', 'information_schema', 'runtime')
+                      AND t.typtype IN ('d', 'e')
+                ), true)
+            ), false)
+            AND EXISTS (
+                SELECT 1
+                FROM runtime.contract_type_facets ctf
+                JOIN pg_catalog.pg_namespace tn ON tn.nspname = ctf.type_schema
+                JOIN pg_catalog.pg_type t ON t.typnamespace = tn.oid AND t.typname = ctf.type_name
+                WHERE ctf.type_kind = 'enum'::runtime.contract_type_kind
+                  AND t.typtype = 'e'
+                  AND pg_catalog.cardinality(ctf.active_enum_labels::text[]) > 0
+                  AND ctf.active_enum_labels::text[] <@ COALESCE(
+                      (
+                          SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+                          FROM pg_catalog.pg_enum e
+                          WHERE e.enumtypid = t.oid
+                      ),
+                      '{}'::text[]
+                  )
+                  AND pg_catalog.cardinality(COALESCE(
+                      (
+                          SELECT pg_catalog.array_agg(e.enumlabel::text ORDER BY e.enumsortorder)
+                          FROM pg_catalog.pg_enum e
+                          WHERE e.enumtypid = t.oid
+                      ),
+                      '{}'::text[]
+                  )) > pg_catalog.cardinality(ctf.active_enum_labels::text[])
+            )
+        )
         FROM runtime.contract_metadata cm
         INNER JOIN pg_catalog.pg_proc p ON p.oid = cm.proc_oid
     "#;
@@ -783,9 +815,20 @@ async fn verify_upgrade_live_roundtrip_locked(
         snapshot_entity_counts(client, &plan.schema, &plan.shadow_swapped_entities).await?;
 
     let fwd = execute_upgrade_locked(client, plan, false).await?;
-    let forward_proof = verify_live_gates_in_tx(client, &plan.schema, &baseline_counts, &[]).await?;
+    let forward_proof = match verify_live_gates_in_tx(client, &plan.schema, &baseline_counts, &[]).await {
+        Ok(p) => p,
+        Err(gate_err) => {
+            let comp = match execute_rollback_locked(client, plan).await {
+                Ok(_) => "compensating rollback succeeded".to_string(),
+                Err(rb_err) => format!("compensating rollback ALSO failed: {rb_err}"),
+            };
+            return Err(format!("live round-trip post-forward gate check failed ({comp}): {gate_err}"));
+        }
+    };
 
-    let rbk = execute_rollback_locked(client, plan).await?;
+    let rbk = execute_rollback_locked(client, plan)
+        .await
+        .map_err(|e| format!("live round-trip rollback failed (forward upgrade remains committed; manual recovery required): {e}"))?;
     let rollback_proof = verify_live_gates_in_tx(
         client,
         &plan.schema,

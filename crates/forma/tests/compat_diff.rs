@@ -318,3 +318,154 @@ fn view_body_compat_allows_preserved_prefix_and_rejects_removed_or_renamed_colum
             .any(|c| c.code == "view_output_columns_changed")
     );
 }
+
+#[test]
+fn sidecar_contraction_requires_matching_shadow_swap_and_rejects_vertical_extension_or_mismatch() {
+    let base = load_atelier_ir();
+
+    // 1. VerticalExtension contraction -> Breaking
+    let mut from_ve = base.clone();
+    from_ve
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "billing_tag".to_string(),
+            pg_type: "text".to_string(),
+            default: "'std'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    let mut to_ve = base.clone();
+    to_ve
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "billing_tag".to_string(),
+            pg_type: Some("text".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("'std'".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    let r_ve = diff_ir(&from_ve, &to_ve).expect("diff VE contraction");
+    assert!(r_ve.is_breaking());
+    assert!(
+        r_ve.changes
+            .iter()
+            .any(|c| c.code == "vertical_extension_contraction_unsupported")
+    );
+
+    // 2. ShadowSwap contraction with mismatched type -> Breaking
+    let mut from_ss = base.clone();
+    from_ss
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    let mut to_bad = base.clone();
+    to_bad
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "owner_team".to_string(),
+            pg_type: Some("bigint".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("0".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    let r_bad = diff_ir(&from_ss, &to_bad).expect("diff mismatched SS contraction");
+    assert!(r_bad.is_breaking());
+    assert!(
+        r_bad
+            .changes
+            .iter()
+            .any(|c| c.code == "sidecar_contraction_mismatch")
+    );
+
+    // 3. ShadowSwap contraction with exact matching type/default/check -> NonBreaking
+    let mut to_ok = base.clone();
+    to_ok
+        .entities
+        .get_mut("model_project")
+        .unwrap()
+        .columns
+        .push(ColumnDef {
+            name: "owner_team".to_string(),
+            pg_type: Some("text".to_string()),
+            domain: None,
+            enum_ref: None,
+            default: Some("'platform'".to_string()),
+            check: None,
+            generated_virtual: None,
+            nullable: false,
+        });
+    let r_ok = diff_ir(&from_ss, &to_ok).expect("diff matching SS contraction");
+    assert!(!r_ok.is_breaking());
+    assert!(r_ok.changes.iter().any(|c| c.code == "sidecar_contracted"));
+}
+
+#[test]
+fn view_compat_rejects_uncast_column_swaps_and_union_right_branch_type_changes() {
+    use pgaaf_forma::ir::ViewDef;
+
+    // 1. Uncast column swap keeping same alias (`SELECT id AS value` -> `SELECT title AS value`)
+    let mut from = load_atelier_ir();
+    from.views.insert(
+        "v_sample".to_string(),
+        ViewDef {
+            summary: "Sample view".to_string(),
+            sql_body: "SELECT id AS val FROM atelier.model_project".to_string(),
+        },
+    );
+    let mut to_swap = from.clone();
+    to_swap.views.get_mut("v_sample").unwrap().sql_body =
+        "SELECT title AS val FROM atelier.model_project".to_string();
+    let r_swap = diff_ir(&from, &to_swap).expect("diff uncast column swap");
+    assert!(r_swap.is_breaking());
+    assert!(
+        r_swap
+            .changes
+            .iter()
+            .any(|c| c.code == "view_output_columns_changed")
+    );
+
+    // 2. UNION right-branch type change (`SELECT 1::integer AS n UNION SELECT 2::integer` -> `::numeric`)
+    let mut from_u = load_atelier_ir();
+    from_u.views.insert(
+        "v_union".to_string(),
+        ViewDef {
+            summary: "Union view".to_string(),
+            sql_body: "SELECT 1::integer AS n UNION SELECT 2::integer AS n".to_string(),
+        },
+    );
+    let mut to_u = from_u.clone();
+    to_u.views.get_mut("v_union").unwrap().sql_body =
+        "SELECT 1::integer AS n UNION SELECT 2::numeric AS n".to_string();
+    let r_u = diff_ir(&from_u, &to_u).expect("diff union right-branch cast change");
+    assert!(r_u.is_breaking());
+    assert!(
+        r_u.changes
+            .iter()
+            .any(|c| c.code == "view_output_columns_changed")
+    );
+}

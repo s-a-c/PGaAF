@@ -373,10 +373,11 @@ fn emit_expand_existing_entity_sql(
                 .collect();
             for p in &new_l.partitions {
                 if !old_parts.contains(p.suffix.as_str()) {
+                    let part_name = format!("{}_{}", new_l.table_name, p.suffix);
                     writeln!(
                         sql,
-                        "SELECT runtime.ensure_ledger_partition(\n    '{schema}.{}'::regclass,\n    '{schema}',\n    '{}_{}',\n    '{}'::timestamptz,\n    '{}'::timestamptz\n);\n",
-                        new_l.table_name, new_l.table_name, p.suffix, p.from, p.to
+                        "DO $$\nDECLARE\n    v_parent regclass;\n    v_bound text;\n    v_expected text;\nBEGIN\n    IF pg_catalog.to_regclass('{schema}.{part_name}') IS NOT NULL THEN\n        SELECT i.inhparent::regclass, pg_catalog.pg_get_expr(c.relpartbound, c.oid)\n          INTO v_parent, v_bound\n        FROM pg_catalog.pg_class c\n        LEFT JOIN pg_catalog.pg_inherits i ON i.inhrelid = c.oid\n        WHERE c.oid = '{schema}.{part_name}'::regclass;\n        v_expected := pg_catalog.format('FOR VALUES FROM (%L) TO (%L)', '{}'::timestamptz, '{}'::timestamptz);\n        IF v_parent IS DISTINCT FROM '{schema}.{}'::regclass OR v_bound IS DISTINCT FROM v_expected THEN\n            RAISE EXCEPTION 'Conflicting retained ledger partition {schema}.{part_name}: parent=%, bound=%, expected=%', v_parent, v_bound, v_expected;\n        END IF;\n    END IF;\nEND;\n$$;\n\nSELECT runtime.ensure_ledger_partition(\n    '{schema}.{}'::regclass,\n    '{schema}',\n    '{part_name}',\n    '{}'::timestamptz,\n    '{}'::timestamptz\n);\n",
+                        p.from, p.to, new_l.table_name, new_l.table_name, p.from, p.to
                     )
                     .unwrap();
                 }
@@ -926,6 +927,26 @@ pub(crate) fn emit_rebind_vertical_extension_view_sql(
     .unwrap();
 }
 
+pub(crate) fn sql_references_ident(sql: &str, ident: &str) -> bool {
+    if ident.is_empty() {
+        return false;
+    }
+    let bytes = sql.as_bytes();
+    let is_ident_byte = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut start = 0;
+    while let Some(rel) = sql[start..].find(ident) {
+        let pos = start + rel;
+        let end = pos + ident.len();
+        let before_ok = pos == 0 || !is_ident_byte(bytes[pos - 1]);
+        let after_ok = end == bytes.len() || !is_ident_byte(bytes[end]);
+        if before_ok && after_ok {
+            return true;
+        }
+        start = pos + 1;
+    }
+    false
+}
+
 fn emit_converge_cutover_sql(
     from_ir: &FormaIR,
     to_ir: &FormaIR,
@@ -980,13 +1001,13 @@ fn emit_converge_cutover_sql(
     }
     if !rebind_views.is_empty() {
         for (q_name, q) in &from_ir.queries {
-            if rebind_views.iter().any(|(_, _, vn)| q.sql_body.contains(vn.as_str())) {
+            if rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&q.sql_body, vn)) {
                 let arg_types = format_arg_types(&q.params);
                 writeln!(sql, "DROP FUNCTION IF EXISTS {schema}.{q_name}({arg_types});").unwrap();
             }
         }
         for (v_name, v) in &from_ir.views {
-            if rebind_views.iter().any(|(_, _, vn)| v.sql_body.contains(vn.as_str())) {
+            if rebind_views.iter().any(|(_, _, vn)| sql_references_ident(&v.sql_body, vn)) {
                 writeln!(sql, "DROP VIEW IF EXISTS {schema}.{v_name};").unwrap();
             }
         }
@@ -1021,28 +1042,41 @@ fn emit_entity_table_grants(sql: &mut String, schema: &str, table: &str, entity:
     }
 }
 
+fn emit_drop_table_fks_by_catalog(sql: &mut String, fq_table: &str) {
+    writeln!(
+        sql,
+        "DO $$\nDECLARE\n    v_con text;\nBEGIN\n    IF pg_catalog.to_regclass('{fq_table}') IS NOT NULL THEN\n        FOR v_con IN\n            SELECT conname FROM pg_catalog.pg_constraint\n            WHERE conrelid = '{fq_table}'::regclass AND contype = 'f'\n        LOOP\n            EXECUTE pg_catalog.format('ALTER TABLE {fq_table} DROP CONSTRAINT %I', v_con);\n        END LOOP;\n    END IF;\nEND;\n$$;\n"
+    )
+    .unwrap();
+}
+
 pub(crate) fn emit_rebind_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &str, target_entity: &str) {
     if let Some(entity) = ir.entities.get(target_entity) {
-        // 1. Optional extensions of target_entity
+        // 1. Optional extensions of target_entity (resolve existing FK via pg_constraint so >63-byte PG names are always dropped)
         for ext in &entity.extensions {
             let ext_tbl = format!("{schema}.{}", ext.table_name);
-            let fk_name = format!("{}_tenant_id_app_instance_id_id_fkey", ext.table_name);
+            let fk_name = bounded_pg_ident(
+                &format!("{}_tenant_id_app_instance_id_id_fkey", ext.table_name),
+                "fk",
+            );
+            emit_drop_table_fks_by_catalog(sql, &ext_tbl);
             writeln!(
                 sql,
-                "ALTER TABLE {ext_tbl} DROP CONSTRAINT IF EXISTS {fk_name};\nALTER TABLE {ext_tbl} ADD CONSTRAINT {fk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, id)\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, id)\n    ON DELETE RESTRICT;\n"
+                "ALTER TABLE {ext_tbl} ADD CONSTRAINT {fk_name}\n    FOREIGN KEY (tenant_id, app_instance_id, id)\n    REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, id)\n    ON DELETE RESTRICT;\n"
             )
             .unwrap();
         }
         // 2. Sidecars of target_entity (in migration_staging)
         for sc in &entity.sidecars {
             let sc_tbl = format!("migration_staging.{target_entity}__{}", sc.attribute);
-            let fk_name = format!(
-                "{target_entity}__{}_tenant_id_app_instance_id_id_fkey",
-                sc.attribute
+            let fk_name = bounded_pg_ident(
+                &format!("{target_entity}__{}_tenant_id_app_instance_id_id_fkey", sc.attribute),
+                "fk",
             );
+            emit_drop_table_fks_by_catalog(sql, &sc_tbl);
             writeln!(
                 sql,
-                "DO $$\nBEGIN\n    IF pg_catalog.to_regclass('{sc_tbl}') IS NOT NULL THEN\n        ALTER TABLE {sc_tbl} DROP CONSTRAINT IF EXISTS {fk_name};\n        ALTER TABLE {sc_tbl} ADD CONSTRAINT {fk_name}\n            FOREIGN KEY (tenant_id, app_instance_id, id)\n            REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, id)\n            ON DELETE RESTRICT;\n    END IF;\nEND;\n$$;\n"
+                "DO $$\nBEGIN\n    IF pg_catalog.to_regclass('{sc_tbl}') IS NOT NULL THEN\n        ALTER TABLE {sc_tbl} ADD CONSTRAINT {fk_name}\n            FOREIGN KEY (tenant_id, app_instance_id, id)\n            REFERENCES {schema}.{target_entity} (tenant_id, app_instance_id, id)\n            ON DELETE RESTRICT;\n    END IF;\nEND;\n$$;\n"
             )
             .unwrap();
         }
@@ -1102,20 +1136,11 @@ pub(crate) fn emit_drop_incoming_fks(sql: &mut String, ir: &FormaIR, schema: &st
     if let Some(entity) = ir.entities.get(target_entity) {
         for ext in &entity.extensions {
             let ext_tbl = format!("{schema}.{}", ext.table_name);
-            let fk_name = format!("{}_tenant_id_app_instance_id_id_fkey", ext.table_name);
-            writeln!(sql, "ALTER TABLE {ext_tbl} DROP CONSTRAINT IF EXISTS {fk_name};").unwrap();
+            emit_drop_table_fks_by_catalog(sql, &ext_tbl);
         }
         for sc in &entity.sidecars {
             let sc_tbl = format!("migration_staging.{target_entity}__{}", sc.attribute);
-            let fk_name = format!(
-                "{target_entity}__{}_tenant_id_app_instance_id_id_fkey",
-                sc.attribute
-            );
-            writeln!(
-                sql,
-                "DO $$\nBEGIN\n    IF pg_catalog.to_regclass('{sc_tbl}') IS NOT NULL THEN\n        ALTER TABLE {sc_tbl} DROP CONSTRAINT IF EXISTS {fk_name};\n    END IF;\nEND;\n$$;"
-            )
-            .unwrap();
+            emit_drop_table_fks_by_catalog(sql, &sc_tbl);
         }
     }
     for (other_name, other_e) in &ir.entities {

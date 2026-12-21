@@ -9,8 +9,17 @@ use pgaaf_strata::{PgWire, verify_schema_hash};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
 use tokio::process::Command;
 use uuid::Uuid;
+
+struct TempDirGuard(PathBuf);
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 struct M81Env(MultiAppEnv);
 
@@ -28,6 +37,22 @@ impl M81Env {
 
     async fn teardown(self) {
         self.0.teardown().await;
+    }
+}
+
+async fn with_m81_env<F, Fut>(f: F)
+where
+    F: FnOnce(Arc<M81Env>) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let env = Arc::new(M81Env::start().await);
+    let env_for_task = Arc::clone(&env);
+    let outcome = tokio::spawn(async move { f(env_for_task).await }).await;
+    if let Ok(owned) = Arc::try_unwrap(env) {
+        owned.teardown().await;
+    }
+    if let Err(err) = outcome {
+        std::panic::resume_unwind(err.into_panic());
     }
 }
 
@@ -72,6 +97,7 @@ async fn m8_1_forma_compat_diff_and_breaking_gates() {
     let base_models_src = fs::read_to_string(&v1_models).expect("read atelier models");
 
     let tmp_dir = std::env::temp_dir().join(format!("pgaaf-m81-compat-{}", Uuid::now_v7()));
+    let _tmp_guard = TempDirGuard(tmp_dir.clone());
     let expand_dir = tmp_dir.join("expand/models");
     let breaking_dir = tmp_dir.join("breaking/models");
     fs::create_dir_all(&expand_dir).expect("create expand dir");
@@ -161,7 +187,7 @@ async fn m8_1_forma_compat_diff_and_breaking_gates() {
 async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
     ensure_binaries_built().await;
 
-    let env = M81Env::start().await;
+    with_m81_env(|env| async move {
     let http = reqwest::Client::new();
     let base = env.gw.public_base_url.clone();
     let root = workspace_root();
@@ -271,6 +297,7 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
 
     // Also build a dry-run-safe non-Tx-1 sidecar variant (no enum addition) for zero-mutation --dry-run proof
     let tmp_dir = std::env::temp_dir().join(format!("pgaaf-m81-live-{}", Uuid::now_v7()));
+    let _tmp_guard = TempDirGuard(tmp_dir.clone());
     let v2_dir = tmp_dir.join("v2/models");
     let dry_dir = tmp_dir.join("dry/models");
     fs::create_dir_all(&v2_dir).unwrap();
@@ -689,26 +716,27 @@ async fn m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback() {
         .unwrap()
         .get(0);
     assert!(!sidecar_exists, "--contract must drop migration_staging sidecar");
-
-    let _ = fs::remove_dir_all(&tmp_dir);
-    env.teardown().await;
+    })
+    .await;
 }
 
 #[tokio::test]
 async fn m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() {
-    let env = M81Env::start().await;
+    with_m81_env(|env| async move {
     let mig_path =
         workspace_root().join("sql/kernel/migrations/20261221_m8_1_schema_migrations_action.sql");
     let mig_sql = fs::read_to_string(&mig_path).expect("read standalone kernel migration");
 
     // Simulate a pre-M8.1 database: drop action column, drop migration_action enum,
-    // and add pre-M8.1 UNIQUE(package_sha256) constraint.
+    // add pre-M8.1 single-column UNIQUE(package_sha256) AND a composite UNIQUE(schema_name, package_sha256)
+    // to verify the migration drops ONLY the single-column constraint.
     env.admin
         .batch_execute(
             "SET ROLE pgaaf_migration_owner; \
              ALTER TABLE runtime.schema_migrations DROP COLUMN action; \
              DROP TYPE runtime.migration_action; \
              ALTER TABLE runtime.schema_migrations ADD CONSTRAINT schema_migrations_package_sha256_key UNIQUE (package_sha256); \
+             ALTER TABLE runtime.schema_migrations ADD CONSTRAINT schema_migrations_schema_pkg_composite_key UNIQUE (schema_name, package_sha256); \
              RESET ROLE;",
         )
         .await
@@ -723,6 +751,36 @@ async fn m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() 
         .batch_execute(&mig_sql)
         .await
         .expect("second (idempotent) run of standalone kernel migration");
+
+    let composite_preserved: bool = env
+        .admin
+        .query_one(
+            "SELECT EXISTS ( \
+                SELECT 1 FROM pg_catalog.pg_constraint con \
+                JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                WHERE n.nspname = 'runtime' AND c.relname = 'schema_migrations' \
+                  AND con.conname = 'schema_migrations_schema_pkg_composite_key' \
+            )",
+            &[],
+        )
+        .await
+        .expect("check composite constraint preserved")
+        .get(0);
+    assert!(
+        composite_preserved,
+        "standalone kernel migration must preserve composite UNIQUE constraints mentioning package_sha256"
+    );
+
+    // Drop the synthetic composite constraint so we can insert duplicate (schema_name, package_sha256) rows
+    env.admin
+        .batch_execute(
+            "SET ROLE pgaaf_migration_owner; \
+             ALTER TABLE runtime.schema_migrations DROP CONSTRAINT schema_migrations_schema_pkg_composite_key; \
+             RESET ROLE;",
+        )
+        .await
+        .expect("drop synthetic composite constraint");
 
     // Verify duplicate package_sha256 with 'upgrade' and 'rollback' actions now succeed
     let dup_sha = Sha256Digest::from_hex(&"ab".repeat(32)).unwrap();
@@ -739,6 +797,6 @@ async fn m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() 
             .await
             .unwrap_or_else(|e| panic!("insert action={action} after migration failed: {e}"));
     }
-
-    env.teardown().await;
+    })
+    .await;
 }

@@ -7,7 +7,7 @@ use crate::upgrade::{
     collect_entity_base_columns, emit_drop_incoming_fks, emit_prune_removed_contracts,
     emit_rebind_incoming_fks, emit_rebind_vertical_extension_view_sql,
     emit_upsert_contract_metadata_and_facets, fk_constraint_name, group_shadow_swap_sidecars,
-    uq_constraint_name,
+    sql_references_ident, uq_constraint_name,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -54,7 +54,7 @@ pub(crate) fn emit_rollback_v2_routines_views_sql(from_ir: &FormaIR, to_ir: &For
                 .get(*view_name)
                 .map(|fv| fv.sql_body.trim() != to_v.sql_body.trim())
                 .unwrap_or(true)
-                || rebound_ve_views.iter().any(|vn| to_v.sql_body.contains(vn.as_str()))
+                || rebound_ve_views.iter().any(|vn| sql_references_ident(&to_v.sql_body, vn))
         })
         .map(|(n, _)| n.as_str())
         .collect();

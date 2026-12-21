@@ -848,11 +848,17 @@ fn vertical_extension_rebinds_after_shadow_swap_and_contraction_added_sidecars_a
         .expect("drop __rb table");
     assert!(rb_rebind < rb_drop_tbl);
 
-    // Task binding OID transition: old binding must be deleted before updating contract_metadata.proc_oid
+    // Task binding OID transition: old binding must be deleted BEFORE updating contract_metadata.proc_oid
     let routines = &plan.tx2_forward_units[3].sql;
+    let del_pos = routines
+        .find("DELETE FROM runtime.contract_task_bindings\nWHERE command_proc_oid = (SELECT proc_oid FROM runtime.contract_metadata WHERE contract_id = 'atelier.create_project')\n  AND command_proc_oid <> 'atelier.create_project(")
+        .expect("stale task binding DELETE for create_project");
+    let ins_pos = routines
+        .find(") VALUES (\n    'atelier.create_project', 'atelier.create_project(")
+        .expect("contract_metadata upsert for create_project");
     assert!(
-        routines.contains("DELETE FROM runtime.contract_task_bindings\nWHERE command_proc_oid = (SELECT proc_oid FROM runtime.contract_metadata WHERE contract_id = 'atelier.create_project')\n  AND command_proc_oid <> 'atelier.create_project("),
-        "must delete stale task binding before updating command proc_oid:\n{routines}"
+        del_pos < ins_pos,
+        "stale task binding DELETE must precede contract_metadata proc_oid upsert"
     );
 
     // 2. Contraction rollback must NOT drop a previously converged ShadowSwap sidecar column
@@ -891,4 +897,87 @@ fn vertical_extension_rebinds_after_shadow_swap_and_contraction_added_sidecars_a
         !rb_c.contains("DROP COLUMN IF EXISTS owner_team;"),
         "contraction rollback must preserve pre-existing converged sidecar column:\n{rb_c}"
     );
+}
+
+#[test]
+fn catalog_fk_rebind_retained_partition_bounds_and_ident_boundary_view_matching() {
+    use pgaaf_forma::ir::{FormaTypeRef, OptionalExtensionDef, ViewDef};
+
+    let mut from = load_atelier_ir();
+    // Long optional extension table name (>40 chars, would exceed PG 63-byte auto-FK limit)
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .extensions
+        .push(OptionalExtensionDef {
+            table_name: "model_project_latest_revision_history_audit".to_string(),
+            column_name: "note".to_string(),
+            type_ref: FormaTypeRef::Builtin("text".to_string()),
+        });
+    // Pre-existing VerticalExtension sidecar `x` + unrelated view referencing `v_model_project_xy`
+    from.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "x".to_string(),
+            pg_type: "text".to_string(),
+            default: "'a'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::VerticalExtension,
+            live_in_base: false,
+        });
+    from.views.insert(
+        "v_unrelated_xy".to_string(),
+        ViewDef {
+            summary: "Unrelated view referencing v_model_project_xy".to_string(),
+            sql_body: "SELECT id FROM atelier.v_model_project_xy".to_string(),
+        },
+    );
+
+    let mut to = from.clone();
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .sidecars
+        .push(SidecarDef {
+            attribute: "owner_team".to_string(),
+            pg_type: "text".to_string(),
+            default: "'platform'".to_string(),
+            check: None,
+            convergence: SidecarConvergence::ShadowSwap,
+            live_in_base: false,
+        });
+    to.entities
+        .get_mut("model_project")
+        .unwrap()
+        .ledger
+        .as_mut()
+        .unwrap()
+        .partitions
+        .push(PartitionWindowDef {
+            suffix: "2028".to_string(),
+            from: "2028-01-01 00:00:00+00".to_string(),
+            to: "2029-01-01 00:00:00+00".to_string(),
+        });
+
+    let plan = plan_upgrade(&from, &to).expect("plan catalog fk + partition + ident boundary");
+
+    // Retained partition parent & bounds check before ensure_ledger_partition
+    let expand = &plan.tx2_forward_units[0].sql;
+    let check_pos = expand
+        .find("Conflicting retained ledger partition atelier.model_project_fact_2028")
+        .expect("retained partition bounds check");
+    let ensure_pos = expand
+        .find("'model_project_fact_2028'")
+        .expect("ensure_ledger_partition for 2028");
+    assert!(check_pos < ensure_pos);
+
+    // Long optional extension FK dropped via pg_constraint catalog lookup (not guessed name)
+    let cutover = &plan.tx2_forward_units[2].sql;
+    assert!(cutover.contains("WHERE conrelid = 'atelier.model_project_latest_revision_history_audit'::regclass AND contype = 'f'"));
+    // Unrelated view referencing `v_model_project_xy` must NOT be dropped for `v_model_project_x`
+    assert!(!cutover.contains("DROP VIEW IF EXISTS atelier.v_unrelated_xy;"));
+    let rb_routines = &plan.tx2_rollback_units[0].sql;
+    assert!(!rb_routines.contains("DROP VIEW IF EXISTS atelier.v_unrelated_xy;"));
 }

@@ -675,7 +675,10 @@ fn diff_entity_sidecars(
         .iter()
         .map(|s| (s.attribute.as_str(), s))
         .collect();
-    let new_col_names: BTreeSet<&str> = new_columns.iter().map(|c| c.name.as_str()).collect();
+    let new_col_map: BTreeMap<&str, &ColumnDef> = new_columns
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
 
     for (attr, new_s) in &new_map {
         match old_map.get(attr) {
@@ -702,30 +705,55 @@ fn diff_entity_sidecars(
         }
     }
 
-    for attr in old_map.keys() {
-        if !new_map.contains_key(attr) {
-            if new_col_names.contains(attr) {
-                out.push(CompatibilityChange {
-                    code: "sidecar_contracted".to_string(),
-                    category: ChangeCategory::Sidecar,
-                    target: format!("{entity}.{attr}"),
-                    severity: ChangeSeverity::NonBreaking,
-                    rollback: RollbackCompatibility::Safe,
-                    detail: format!(
-                        "contracted sidecar `{entity}__{attr}` after converging into base table"
-                    ),
-                });
-            } else {
-                out.push(CompatibilityChange {
-                    code: "sidecar_removed".to_string(),
-                    category: ChangeCategory::Sidecar,
-                    target: format!("{entity}.{attr}"),
-                    severity: ChangeSeverity::Breaking,
-                    rollback: RollbackCompatibility::DataLossOrBreaking,
-                    detail: format!("removed sidecar `{entity}__{attr}` without base column"),
-                });
-            }
+    for (attr, old_s) in &old_map {
+        if new_map.contains_key(attr) {
+            continue;
         }
+        let Some(new_col) = new_col_map.get(attr) else {
+            out.push(CompatibilityChange {
+                code: "sidecar_removed".to_string(),
+                category: ChangeCategory::Sidecar,
+                target: format!("{entity}.{attr}"),
+                severity: ChangeSeverity::Breaking,
+                rollback: RollbackCompatibility::DataLossOrBreaking,
+                detail: format!("removed sidecar `{entity}__{attr}` without base column"),
+            });
+            continue;
+        };
+        let (code, severity, rollback, detail) = if old_s.convergence != crate::ir::SidecarConvergence::ShadowSwap {
+            (
+                "vertical_extension_contraction_unsupported",
+                ChangeSeverity::Breaking,
+                RollbackCompatibility::DataLossOrBreaking,
+                format!("contracting VerticalExtension sidecar `{entity}__{attr}` into a base column requires explicit data transfer"),
+            )
+        } else if new_col.generated_virtual.is_none()
+            && new_col.resolved_pg_type().ok() == Some(old_s.pg_type.as_str())
+            && new_col.default.as_deref() == Some(old_s.default.as_str())
+            && new_col.check == old_s.check
+        {
+            (
+                "sidecar_contracted",
+                ChangeSeverity::NonBreaking,
+                RollbackCompatibility::Safe,
+                format!("contracted sidecar `{entity}__{attr}` after converging into base table"),
+            )
+        } else {
+            (
+                "sidecar_contraction_mismatch",
+                ChangeSeverity::Breaking,
+                RollbackCompatibility::DataLossOrBreaking,
+                format!("contracted column `{entity}.{attr}` does not match baseline ShadowSwap sidecar type/default/check"),
+            )
+        };
+        out.push(CompatibilityChange {
+            code: code.to_string(),
+            category: ChangeCategory::Sidecar,
+            target: format!("{entity}.{attr}"),
+            severity,
+            rollback,
+            detail,
+        });
     }
 }
 
@@ -949,15 +977,34 @@ fn diff_entity_constraints_and_indexes(
     }
 }
 
-fn extract_cast_type(expr: &Expr) -> Option<String> {
-    match expr {
-        Expr::Cast { data_type, .. } => Some(data_type.to_string().to_ascii_lowercase()),
-        Expr::Nested(inner) => extract_cast_type(inner),
+fn collect_set_expr_branches(
+    set_expr: &SetExpr,
+    out: &mut Vec<Vec<(String, String)>>,
+) -> Option<()> {
+    match set_expr {
+        SetExpr::SetOperation { left, right, .. } => {
+            collect_set_expr_branches(left, out)?;
+            collect_set_expr_branches(right, out)
+        }
+        SetExpr::Select(sel) => {
+            let mut cols = Vec::with_capacity(sel.projection.len());
+            for item in &sel.projection {
+                let (name, expr_str) = match item {
+                    SelectItem::ExprWithAlias { expr, alias } => (alias.value.to_ascii_lowercase(), expr.to_string().to_ascii_lowercase()),
+                    SelectItem::UnnamedExpr(expr @ Expr::Identifier(id)) => (id.value.to_ascii_lowercase(), expr.to_string().to_ascii_lowercase()),
+                    SelectItem::UnnamedExpr(expr @ Expr::CompoundIdentifier(ids)) => (ids.last()?.value.to_ascii_lowercase(), expr.to_string().to_ascii_lowercase()),
+                    _ => return None,
+                };
+                cols.push((name, expr_str));
+            }
+            out.push(cols);
+            Some(())
+        }
         _ => None,
     }
 }
 
-fn extract_view_output_columns(sql_body: &str) -> Option<Vec<(String, Option<String>)>> {
+fn extract_view_branches(sql_body: &str) -> Option<Vec<Vec<(String, String)>>> {
     let stmts = Parser::parse_sql(&PostgreSqlDialect {}, sql_body).ok()?;
     if stmts.len() != 1 {
         return None;
@@ -965,30 +1012,9 @@ fn extract_view_output_columns(sql_body: &str) -> Option<Vec<(String, Option<Str
     let Statement::Query(query) = &stmts[0] else {
         return None;
     };
-    let mut set_expr = query.body.as_ref();
-    while let SetExpr::SetOperation { left, .. } = set_expr {
-        set_expr = left.as_ref();
-    }
-    let SetExpr::Select(sel) = set_expr else {
-        return None;
-    };
-    let mut cols = Vec::with_capacity(sel.projection.len());
-    for item in &sel.projection {
-        match item {
-            SelectItem::ExprWithAlias { expr, alias } => {
-                cols.push((alias.value.to_ascii_lowercase(), extract_cast_type(expr)));
-            }
-            SelectItem::UnnamedExpr(Expr::Identifier(id)) => {
-                cols.push((id.value.to_ascii_lowercase(), None));
-            }
-            SelectItem::UnnamedExpr(Expr::CompoundIdentifier(ids)) => {
-                let last = ids.last()?;
-                cols.push((last.value.to_ascii_lowercase(), None));
-            }
-            _ => return None,
-        }
-    }
-    Some(cols)
+    let mut branches = Vec::new();
+    collect_set_expr_branches(query.body.as_ref(), &mut branches)?;
+    Some(branches)
 }
 
 fn diff_views(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange>) {
@@ -1018,12 +1044,13 @@ fn diff_views(from: &FormaIR, to: &FormaIR, out: &mut Vec<CompatibilityChange>) 
         };
         if old_v.sql_body.trim() != new_v.sql_body.trim() {
             let compatible_shape = match (
-                extract_view_output_columns(&old_v.sql_body),
-                extract_view_output_columns(&new_v.sql_body),
+                extract_view_branches(&old_v.sql_body),
+                extract_view_branches(&new_v.sql_body),
             ) {
-                (Some(old_cols), Some(new_cols)) => {
-                    new_cols.len() >= old_cols.len()
-                        && old_cols.iter().zip(new_cols.iter()).all(|(o, n)| o == n)
+                (Some(old_b), Some(new_b)) if old_b.len() == new_b.len() => {
+                    old_b.iter().zip(new_b.iter()).all(|(ob, nb)| {
+                        nb.len() >= ob.len() && ob.iter().zip(nb.iter()).all(|(o, n)| o == n)
+                    })
                 }
                 _ => false,
             };

@@ -30,7 +30,13 @@ BEGIN
         WHERE n.nspname = 'runtime'
           AND c.relname = 'schema_migrations'
           AND con.contype = 'u'
-          AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '%package_sha256%'
+          AND con.conkey = ARRAY[(
+              SELECT a.attnum
+              FROM pg_catalog.pg_attribute a
+              WHERE a.attrelid = c.oid
+                AND a.attname = 'package_sha256'
+                AND NOT a.attisdropped
+          )]::smallint[]
     LOOP
         EXECUTE pg_catalog.format(
             'ALTER TABLE runtime.schema_migrations DROP CONSTRAINT %I',
