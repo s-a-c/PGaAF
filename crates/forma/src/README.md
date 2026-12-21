@@ -11,9 +11,11 @@ Core library implementation of `pgaaf-forma`, the pure-Rust Forma compiler crate
 - `linter.rs` — `LintViolationKind`, `LintViolation`, `lint_sql`, `lint_check_expr`, `lint_single_statement_with_extensions` — Pure-Rust `sqlparser` AST linter enforcing Axiom A3 3VL bans (`NOT IN`, outer/semi/anti joins except bare-projected declared `OptionalExtensionDef` `LEFT JOIN`s, `CASE` without `ELSE`, explicit `NULL` columns), dynamic `EXECUTE` ban, single-statement/dollar-quote breakout protection, and reverted PG 19 Beta 4 constructs (`GRAPH_TABLE`, `CREATE PROPERTY GRAPH`, `FOR PORTION OF`, `MERGE PARTITIONS`, `SPLIT PARTITION`, `pg_get_*_ddl`, `pg_enable/disable_data_checksums`).
 - `codegen_rust.rs` — `generate_rust_module(ir, package_sha256) -> String` — Emits deterministic Rust `FORMA_IR_SHA256`, `FORMA_SCHEMA_NAME`, `PgEnumLabel` enum ADTs, `PgDomainValue` structured domain newtypes, `<Entity>Slice`, `<Entity>Fact`, and `<Command>Command` structs.
 - `ast_projection.rs` — `AstEntityRow`, `AstColumnRow`, `AstTypeRow`, `AstOperationRow`, `AstProjectionBundle`, `extract_ast_projection(ir) -> AstProjectionBundle` — Extracts flat, zero-null derived AST projection rows from a validated `FormaIR`.
+- `compat.rs` — `COMPAT_REPORT_SCHEMA_VERSION`, `CompatibilityVerdict`, `RollbackCompatibility`, `ChangeSeverity`, `ChangeCategory`, `CompatibilityChange`, `CompatibilityReport`, `diff_ir(from, to)` — Pure-Rust directional schema compatibility diff engine (`ADR-029`, `ADR-032`).
+- `upgrade.rs` — `UpgradeSqlUnit`, `UpgradePlan`, `plan_upgrade(from_ir, to_ir)` — Diff-driven expand/contract upgrade planner emitting Tx 1 enum-only `55P04` units, Tx 2 `ShadowSwap` cutover with full incoming-FK/view/index/constraint/metadata/facet rebinding, optional Contract SQL, and paired Rollback SQL (`ADR-022`, `ADR-033`).
 - `package.rs` — `ManifestSqlUnit`, `ManifestRustUnit`, `FormaManifest`, `FormaPackage` (`compile_from_manifest`, `compile_ir`, `write_outputs`, `check_drift`), `sha256_hex`.
 - Subdirectories:
-  - `bin`: [./bin/README.md](./bin/README.md) — `forma` CLI binary (`build`, `check --drift`, `schema-export`, `lint-sql`).
+  - `bin`: [./bin/README.md](./bin/README.md) — `forma` CLI binary (`build`, `check --drift`, `compat`, `schema-export`, `lint-sql`).
   - `codegen_sql`: [./codegen_sql/README.md](./codegen_sql/README.md) — PostgreSQL 19.0 SQL codegen for types, tables/RLS, routines/metadata, commands, and four-phase sidecar migrations.
 
 ## Invariants

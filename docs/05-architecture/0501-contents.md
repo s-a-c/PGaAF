@@ -6,7 +6,7 @@ tags: [architecture, documentation, contents]
 timestamp: 2026-12-20
 provenance: agent
 status: stable
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -51,4 +51,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 18. [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md) — Unified PG 19 and Rust custom-datatype design covering flat tables, Contract-Seam Composite `runtime.strict_command_receipt_v1`, `OptionalExtensionDef` vs `SidecarDef::VerticalExtension`, minimal `FormaTypeRef` (`Builtin | Domain | Enum`), two-transaction `01_types.sql`, `PgWire<T>`, and `TypeCatalog` `$defs`.
 19. [Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md) — Locked Wave 6 (`M8`, `S-1027`) decisions covering normalized read-only derived `Atelier` SQL AST projections, dual-layer `B3ZL` DAG cycle detection, `b3zl.warp_link` dual `FOREIGN KEY ... PERIOD` (`NO ACTION`) constraints, Core `pg_trgm` plus Gate 5 `pgvector` search, and generic `FormaIR` compiler seams.
 20. [GLOSSARY.md Domain Model and ADR Reconciliation Decisions](0528-glossary-and-adr-reconciliation-decisions.md) — Multi-context `GLOSSARY-MAP.md` topology (`GLOSSARY.md`, `forma/atelier/GLOSSARY.md`, `forma/b3zl/GLOSSARY.md`), term disambiguation, Waves 1–6 glossary parity, and active `05xx`/`03xx` drift reconciliation.
-21. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+21. [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions (ADR-022, ADR-032, ADR-033)](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md) — Locked `M8.1` (`S-1037`) decisions covering diff-driven expand/contract upgrades, pure-Rust `pgaaf_forma::compat` breaking-change gates, append-only `migration_action` rollback ledger, guarded `Atelier` self-upgrades, and dry-run rollback verification reports.
+22. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

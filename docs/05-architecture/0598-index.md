@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-20
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -51,6 +51,7 @@ None
 - **Milestone M3 Wave 1 Implementation Seams (`q1`–`q4`)**: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md#4-locked-decisions)
 - **Milestone M4 Wave 2 Implementation Seams (`q1`–`q5`)**: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md#4-locked-decisions)
 - **Milestone M5 Wave 3 Implementation Seams (`q1`–`q5`)**: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md#4-locked-decisions)
+- **Milestone M8.1 `Atelier` Self-Upgrade and Compatibility Reports (`S-1037`, `ADR-022`, `ADR-032`, `ADR-033`)**: [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)

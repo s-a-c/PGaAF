@@ -997,17 +997,69 @@ END;
 $$;
 
 -- ---------------------------------------------------------------------------
--- 8. Schema migrations ledger (0508 §6.5)
+-- 8. Schema migrations ledger (0508 §6.5, 0529 Q3 / ADR-033 append-only action)
 -- ---------------------------------------------------------------------------
 
+CREATE TYPE runtime.migration_action AS ENUM ('apply', 'upgrade', 'rollback');
+
 CREATE TABLE runtime.schema_migrations (
-    migration_seq  bigint               GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    package_sha256 runtime.sha256_bytes NOT NULL UNIQUE,
-    schema_name    text                 NOT NULL,
-    forma_ir_ver   text                 NOT NULL,
-    applied_by     text                 NOT NULL DEFAULT SYSTEM_USER,
-    applied_at     timestamptz          NOT NULL DEFAULT pg_catalog.clock_timestamp()
+    migration_seq  bigint                   GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    package_sha256 runtime.sha256_bytes     NOT NULL,
+    schema_name    text                     NOT NULL,
+    forma_ir_ver   text                     NOT NULL,
+    action         runtime.migration_action NOT NULL DEFAULT 'apply'::runtime.migration_action,
+    applied_by     text                     NOT NULL DEFAULT SYSTEM_USER,
+    applied_at     timestamptz              NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
+
+CREATE INDEX IF NOT EXISTS idx_schema_migrations_schema_seq
+    ON runtime.schema_migrations (schema_name, migration_seq DESC);
+
+-- Idempotent upgrade path for pre-M8.1 UNIQUE(package_sha256) and missing action column (0529 Q3)
+DO $$
+DECLARE
+    v_conname text;
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_type t
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+        WHERE n.nspname = 'runtime' AND t.typname = 'migration_action'
+    ) THEN
+        CREATE TYPE runtime.migration_action AS ENUM ('apply', 'upgrade', 'rollback');
+    END IF;
+
+    FOR v_conname IN
+        SELECT con.conname
+        FROM pg_catalog.pg_constraint con
+        JOIN pg_catalog.pg_class c ON c.oid = con.conrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'runtime'
+          AND c.relname = 'schema_migrations'
+          AND con.contype = 'u'
+          AND pg_catalog.pg_get_constraintdef(con.oid) LIKE '%package_sha256%'
+    LOOP
+        EXECUTE pg_catalog.format(
+            'ALTER TABLE runtime.schema_migrations DROP CONSTRAINT %I',
+            v_conname
+        );
+    END LOOP;
+
+    IF NOT EXISTS (
+        SELECT 1
+        FROM pg_catalog.pg_attribute a
+        JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'runtime'
+          AND c.relname = 'schema_migrations'
+          AND a.attname = 'action'
+          AND NOT a.attisdropped
+    ) THEN
+        ALTER TABLE runtime.schema_migrations
+            ADD COLUMN action runtime.migration_action NOT NULL DEFAULT 'apply'::runtime.migration_action;
+    END IF;
+END;
+$$;
 
 -- Idempotent upgrade path for pre-Wave-3 char(64) package_sha256 columns (0526 §13.1.3)
 DO $$

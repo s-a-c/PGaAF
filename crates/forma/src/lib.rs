@@ -3,16 +3,23 @@
 pub mod ast_projection;
 pub mod codegen_rust;
 pub mod codegen_sql;
+pub mod compat;
 pub mod ir;
 mod ir_schema;
 mod ir_validate;
 pub mod linter;
 pub mod package;
+pub mod upgrade;
 
 pub use ast_projection::{
     AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow,
     extract_ast_projection,
 };
+pub use compat::{
+    COMPAT_REPORT_SCHEMA_VERSION, ChangeCategory, ChangeSeverity, CompatibilityChange,
+    CompatibilityReport, CompatibilityVerdict, RollbackCompatibility, diff_ir,
+};
+pub use upgrade::{UpgradePlan, UpgradeSqlUnit, plan_upgrade};
 pub use ir::{
     COMPILER_VERSION, CommandKind, DagGuardDef, EnumDef, ExtensionMutationDef,
     ExtensionMutationMode, ForeignKeyDef, FormaError, FormaIR, FormaTypeRef, IndexDef,

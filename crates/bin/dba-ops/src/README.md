@@ -7,7 +7,8 @@ PostgreSQL 19 migration, schema deployment, maintenance, and operator recovery C
 - Binary entrypoint (`main.rs`) subcommands:
   - `(no args)` — Prints readiness banner with `pgaaf_forma::COMPILER_VERSION`.
   - `migrate apply --dsn DSN --package DIR` — Verifies unit SHA-256 checksums against `manifest.json` and applies core SQL units in two transactions.
-  - `migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL)` — Reads an Atelier revision under `SYSTEM_USER` FORCE RLS, compiles and verifies `forma_ir_sha256` in memory, and deploys core SQL units.
+  - `migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE]` — Reads an Atelier revision under `SYSTEM_USER` FORCE RLS, compiles and verifies `forma_ir_sha256` in memory, and deploys core SQL units or executes a diff-driven expand/contract upgrade.
+  - `migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE]` — Executes expand/contract upgrades, append-only rollbacks (`runtime.migration_action`), and forward/rollback verification proofs emitting `RollbackVerificationReport` JSON (`upgrade.rs`).
   - `epoch-sync --dsn DSN` — Bumps `runtime.schema_type_epoch` with current checkpoint timeline/LSN and emits `NOTIFY pgaaf_schema_type_epoch`.
   - `backfill --dsn DSN --script FILE` — Executes a SQL backfill script inside a transaction as `pgaaf_migration_owner`.
   - `repack --dsn DSN --table SCHEMA.TABLE --index IDX` — Runs `REPACK (CONCURRENTLY) <schema>.<table> USING INDEX <index>`.

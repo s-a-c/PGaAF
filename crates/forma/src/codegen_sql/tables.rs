@@ -113,7 +113,7 @@ pub(crate) fn emit_tables_rls_sql(ir: &FormaIR, sha: &str) -> String {
     sql
 }
 
-fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &EntityDef) {
+pub(crate) fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &EntityDef) {
     writeln!(sql, "CREATE TABLE {schema}.{name} (").unwrap();
     writeln!(sql, "    id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,").unwrap();
     writeln!(sql, "    tenant_id uuid NOT NULL,").unwrap();
@@ -256,7 +256,7 @@ fn emit_entity_table(sql: &mut String, schema: &str, name: &str, entity: &Entity
     }
 }
 
-fn emit_optional_extension_table(
+pub(crate) fn emit_optional_extension_table(
     sql: &mut String,
     schema: &str,
     entity_name: &str,
@@ -300,7 +300,7 @@ fn emit_optional_extension_table(
     .unwrap();
 }
 
-fn emit_live_sidecar_table(sql: &mut String, schema: &str, entity_name: &str, sc: &SidecarDef) {
+pub(crate) fn emit_live_sidecar_table(sql: &mut String, schema: &str, entity_name: &str, sc: &SidecarDef) {
     let tbl = format!("migration_staging.{entity_name}__{}", sc.attribute);
     writeln!(sql, "CREATE TABLE {tbl} (").unwrap();
     writeln!(sql, "    tenant_id uuid NOT NULL,").unwrap();
@@ -342,7 +342,7 @@ fn emit_live_sidecar_table(sql: &mut String, schema: &str, entity_name: &str, sc
     .unwrap();
 }
 
-fn emit_ledger_table(
+pub(crate) fn emit_ledger_table(
     sql: &mut String,
     schema: &str,
     entity_name: &str,

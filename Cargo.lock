@@ -4435,6 +4435,7 @@ dependencies = [
  "pgaaf-core-axioms",
  "pgaaf-forma",
  "pgaaf-strata",
+ "serde",
  "serde_json",
  "tokio",
  "uuid",

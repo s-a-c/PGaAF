@@ -210,7 +210,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-fn lint_ir_sql(ir: &FormaIR) -> Result<(), FormaError> {
+pub(crate) fn lint_ir_sql(ir: &FormaIR) -> Result<(), FormaError> {
     let mut all_violations = Vec::new();
     let mut allowed_ext_tables = BTreeSet::new();
     for (domain_name, domain) in &ir.domains {

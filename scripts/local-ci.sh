@@ -238,7 +238,8 @@ run_pg19_lane() {
         wave3_surfaces \
         wave4_consumer_apps \
         wave5_interactive_atelier \
-        wave6_b3zl_and_atelier_ast; do
+        wave6_b3zl_and_atelier_ast \
+        m8_1_self_upgrade_compat; do
         echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
         cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
     done
