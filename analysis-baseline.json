@@ -4,8 +4,8 @@
     {
       "id": "COUP-b489c54c6a81",
       "code": "coupling/concentration",
-      "reason": "Baseline Acceptance: intentional Axiom Core perimeter hub (pgaaf_foundation 62% reach across 21 modules; Leaf Surface Crates depend solely on foundation with zero PG drivers).",
-      "sha256": "48d543c75e135beb4acc5ce034cf97ebed6f90e380235f48f66dcd6dd3f6ef46"
+      "reason": "Baseline Acceptance: intentional Axiom Core perimeter hub (pgaaf_foundation 57% reach across 23 modules; Leaf Surface Crates depend solely on foundation with zero PG drivers).",
+      "sha256": "b52b09c3596326183aea16c0047a35ac6812b2b01ba0b9b08f7e81757416a534"
     }
   ]
 }

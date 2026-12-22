@@ -16,145 +16,170 @@ use std::time::{Duration, Instant};
 #[tokio::main]
 async fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("worker") => run_worker(&args).await,
+        Some("serve") => run_serve().await,
+        _ => run_verify_schema(&args).await,
+    }
+}
 
-    if args.first().map(String::as_str) == Some("worker") {
-        let dsn = env::var("PGAAF_WORKER_DSN")
-            .or_else(|_| env::var("PGAAF_PRIMARY_DSN"))
-            .unwrap_or_default();
-        if dsn.is_empty() {
-            eprintln!("pgaaf-bin-gateway worker requires PGAAF_WORKER_DSN");
+async fn run_worker(args: &[String]) -> ExitCode {
+    let dsn = env::var("PGAAF_WORKER_DSN")
+        .or_else(|_| env::var("PGAAF_PRIMARY_DSN"))
+        .unwrap_or_default();
+    if dsn.is_empty() {
+        eprintln!("pgaaf-bin-gateway worker requires PGAAF_WORKER_DSN");
+        return ExitCode::FAILURE;
+    }
+    let client = match pgaaf_strata::connect_checked(&dsn).await {
+        Ok(c) => c,
+        Err(err) => {
+            eprintln!("worker connect failed: {err}");
             return ExitCode::FAILURE;
         }
-        let client = match pgaaf_strata::connect_checked(&dsn).await {
-            Ok(c) => c,
-            Err(err) => {
-                eprintln!("worker connect failed: {err}");
-                return ExitCode::FAILURE;
+    };
+    let telemetry_sink = Arc::new(TelemetrySink::new());
+    let otlp_tracer = match OtlpTracer::from_env("pgaaf-outbox-worker", Arc::clone(&telemetry_sink))
+    {
+        Ok(t) => t,
+        Err(err) => {
+            eprintln!("worker OTLP init failed: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let once = args.iter().any(|a| a == "--once");
+    loop {
+        if let Some(code) =
+            run_worker_cycle(&client, &telemetry_sink, &otlp_tracer, once).await
+        {
+            return code;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+async fn run_worker_cycle(
+    client: &pgaaf_strata::tokio_postgres::Client,
+    telemetry_sink: &TelemetrySink,
+    otlp_tracer: &OtlpTracer,
+    once: bool,
+) -> Option<ExitCode> {
+    let started = Instant::now();
+    let mut span = otlp_tracer.start_span(
+        "gateway.outbox.dispatch",
+        None,
+        &[("pgaaf.operation", "outbox_dispatch".to_string())],
+    );
+    match OutboxFifoWorker::run_once(client, 32, 30_000).await {
+        Ok(items) => {
+            record_dispatched_lag(telemetry_sink, &items, started.elapsed().as_secs_f64());
+            span.set_attribute("pgaaf.outbox.dispatched", items.len().to_string());
+            drop(span);
+            if !items.is_empty() {
+                println!("pgaaf-outbox-worker dispatched {} intent(s)", items.len());
             }
-        };
-        let telemetry_sink = Arc::new(TelemetrySink::new());
-        let otlp_tracer = match OtlpTracer::from_env("pgaaf-outbox-worker", Arc::clone(&telemetry_sink)) {
-            Ok(t) => t,
-            Err(err) => {
-                eprintln!("worker OTLP init failed: {err}");
-                return ExitCode::FAILURE;
+            if once {
+                otlp_tracer.flush(Duration::from_secs(2)).await;
+                otlp_tracer.shutdown();
+                return Some(ExitCode::SUCCESS);
             }
-        };
-        let once = args.iter().any(|a| a == "--once");
-        loop {
-            let started = Instant::now();
-            let mut span = otlp_tracer.start_span(
-                "gateway.outbox.dispatch",
-                None,
-                &[("pgaaf.operation", "outbox_dispatch".to_string())],
+        }
+        Err(err) => {
+            span.set_status_error("outbox dispatch error");
+            drop(span);
+            eprintln!("worker cycle error: {err}");
+            if once {
+                otlp_tracer.flush(Duration::from_secs(2)).await;
+                otlp_tracer.shutdown();
+                return Some(ExitCode::FAILURE);
+            }
+        }
+    }
+    None
+}
+
+fn record_dispatched_lag(
+    telemetry_sink: &TelemetrySink,
+    items: &[pgaaf_strata::DispatchedIntent],
+    elapsed: f64,
+) {
+    for item in items {
+        if let Some(app_db) = AppDb::from_schema(&item.intent_type)
+            .or_else(|| AppDb::from_schema(&item.aggregate_key))
+        {
+            telemetry_sink.record_outbox_lag_seconds(app_db, OutboxState::InFlight, elapsed);
+        }
+    }
+}
+
+async fn run_serve() -> ExitCode {
+    let bind_addr: SocketAddr = env::var("PGAAF_BIND_ADDR")
+        .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
+        .parse()
+        .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 8080)));
+    let primary_dsns = parse_dsn_list(
+        env::var("PGAAF_PRIMARY_DSNS").ok().as_deref(),
+        env::var("PGAAF_PRIMARY_DSN").ok().as_deref(),
+    );
+    if primary_dsns.is_empty() {
+        eprintln!("pgaaf-bin-gateway serve requires PGAAF_PRIMARY_DSN or PGAAF_PRIMARY_DSNS");
+        return ExitCode::FAILURE;
+    }
+    let standby_dsns = parse_dsn_list(
+        env::var("PGAAF_STANDBY_DSNS").ok().as_deref(),
+        env::var("PGAAF_STANDBY_DSN").ok().as_deref(),
+    );
+    let pool_budget = match PoolBudgetConfig::from_env() {
+        Ok(b) => b,
+        Err(err) => {
+            eprintln!("pgaaf-bin-gateway serve pool config error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let metrics_bind = match parse_metrics_bind(env::var("PGAAF_METRICS_BIND").ok().as_deref()) {
+        Ok(addr) => addr,
+        Err(err) => {
+            eprintln!("pgaaf-bin-gateway serve config error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let primary_dsn = primary_dsns[0].clone();
+    let standby_dsn = standby_dsns.first().cloned();
+    let cfg = GatewayConfig {
+        bind_addr,
+        primary_dsn,
+        primary_dsns,
+        standby_dsn,
+        standby_dsns,
+        jwks_url: env::var("PGAAF_JWKS_URL").unwrap_or_default(),
+        oauth_issuer: env::var("PGAAF_OAUTH_ISSUER").unwrap_or_default(),
+        oauth_audience: env::var("PGAAF_OAUTH_AUDIENCE")
+            .unwrap_or_else(|_| "pgaaf-gateway".to_string()),
+        pool_size: pool_budget.per_node_cap(),
+        max_standby_waiters: pool_budget.standby_waiters_cap(),
+        standby_timeout_ms: pool_budget.wait_for_lsn_timeout_ms,
+        pool_budget: Some(pool_budget),
+        metrics_bind,
+        telemetry_sink: None,
+        otlp_endpoint: None,
+    };
+    match GatewayServer::start(cfg).await {
+        Ok(handle) => {
+            println!(
+                "pgaaf-bin-gateway listening on {} (schema={FORMA_SCHEMA_NAME} ir_sha256={FORMA_IR_SHA256})",
+                handle.addr
             );
-            match OutboxFifoWorker::run_once(&client, 32, 30_000).await {
-                Ok(items) => {
-                    let elapsed = started.elapsed().as_secs_f64();
-                    for item in &items {
-                        if let Some(app_db) = AppDb::from_schema(&item.intent_type)
-                            .or_else(|| AppDb::from_schema(&item.aggregate_key))
-                        {
-                            telemetry_sink.record_outbox_lag_seconds(
-                                app_db,
-                                OutboxState::InFlight,
-                                elapsed,
-                            );
-                        }
-                    }
-                    span.set_attribute("pgaaf.outbox.dispatched", items.len().to_string());
-                    drop(span);
-                    if !items.is_empty() {
-                        println!("pgaaf-outbox-worker dispatched {} intent(s)", items.len());
-                    }
-                    if once {
-                        otlp_tracer.flush(Duration::from_secs(2)).await;
-                        otlp_tracer.shutdown();
-                        return ExitCode::SUCCESS;
-                    }
-                }
-                Err(err) => {
-                    span.set_status_error("outbox dispatch error");
-                    drop(span);
-                    eprintln!("worker cycle error: {err}");
-                    if once {
-                        otlp_tracer.flush(Duration::from_secs(2)).await;
-                        otlp_tracer.shutdown();
-                        return ExitCode::FAILURE;
-                    }
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            std::future::pending::<()>().await;
+            ExitCode::SUCCESS
+        }
+        Err(err) => {
+            eprintln!("pgaaf-bin-gateway serve failed: {err}");
+            ExitCode::FAILURE
         }
     }
+}
 
-    if args.first().map(String::as_str) == Some("serve") {
-        let bind_addr: SocketAddr = env::var("PGAAF_BIND_ADDR")
-            .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
-            .parse()
-            .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 8080)));
-        let primary_dsns = parse_dsn_list(
-            env::var("PGAAF_PRIMARY_DSNS").ok().as_deref(),
-            env::var("PGAAF_PRIMARY_DSN").ok().as_deref(),
-        );
-        if primary_dsns.is_empty() {
-            eprintln!("pgaaf-bin-gateway serve requires PGAAF_PRIMARY_DSN or PGAAF_PRIMARY_DSNS");
-            return ExitCode::FAILURE;
-        }
-        let standby_dsns = parse_dsn_list(
-            env::var("PGAAF_STANDBY_DSNS").ok().as_deref(),
-            env::var("PGAAF_STANDBY_DSN").ok().as_deref(),
-        );
-        let pool_budget = match PoolBudgetConfig::from_env() {
-            Ok(b) => b,
-            Err(err) => {
-                eprintln!("pgaaf-bin-gateway serve pool config error: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let metrics_bind = match parse_metrics_bind(env::var("PGAAF_METRICS_BIND").ok().as_deref()) {
-            Ok(addr) => addr,
-            Err(err) => {
-                eprintln!("pgaaf-bin-gateway serve config error: {err}");
-                return ExitCode::FAILURE;
-            }
-        };
-        let primary_dsn = primary_dsns[0].clone();
-        let standby_dsn = standby_dsns.first().cloned();
-        let cfg = GatewayConfig {
-            bind_addr,
-            primary_dsn,
-            primary_dsns,
-            standby_dsn,
-            standby_dsns,
-            jwks_url: env::var("PGAAF_JWKS_URL").unwrap_or_default(),
-            oauth_issuer: env::var("PGAAF_OAUTH_ISSUER").unwrap_or_default(),
-            oauth_audience: env::var("PGAAF_OAUTH_AUDIENCE")
-                .unwrap_or_else(|_| "pgaaf-gateway".to_string()),
-            pool_size: pool_budget.per_node_cap(),
-            max_standby_waiters: pool_budget.standby_waiters_cap(),
-            standby_timeout_ms: pool_budget.wait_for_lsn_timeout_ms,
-            pool_budget: Some(pool_budget),
-            metrics_bind,
-            telemetry_sink: None,
-            otlp_endpoint: None,
-        };
-        match GatewayServer::start(cfg).await {
-            Ok(handle) => {
-                println!(
-                    "pgaaf-bin-gateway listening on {} (schema={FORMA_SCHEMA_NAME} ir_sha256={FORMA_IR_SHA256})",
-                    handle.addr
-                );
-                std::future::pending::<()>().await;
-                return ExitCode::SUCCESS;
-            }
-            Err(err) => {
-                eprintln!("pgaaf-bin-gateway serve failed: {err}");
-                return ExitCode::FAILURE;
-            }
-        }
-    }
-
+async fn run_verify_schema(args: &[String]) -> ExitCode {
     let verify_dsn = args
         .windows(2)
         .find(|w| w[0] == "--verify-schema")
