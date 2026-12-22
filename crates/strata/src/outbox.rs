@@ -316,12 +316,30 @@ impl PolicyEpochCoordinator {
         ctx: &mut ListenContext,
         ready_tx: &mut Option<oneshot::Sender<Result<(), String>>>,
     ) -> Result<(), String> {
+        const LISTENER_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
         let multi_candidate = ctx.primary_dsns.len() > 1;
         let mut last_err: Option<String> = None;
 
         for idx in ctx.candidate_indices() {
             let dsn = &ctx.primary_dsns[idx];
-            let (client, msg_rx, driver) = match Self::open_listener_connection(dsn).await {
+            let open_res = if multi_candidate {
+                match tokio::time::timeout(
+                    LISTENER_PROBE_TIMEOUT,
+                    Self::open_listener_connection(dsn),
+                )
+                .await
+                {
+                    Ok(res) => res,
+                    Err(_) => Err(format!(
+                        "primary candidate index {idx} connect timed out after {}ms",
+                        LISTENER_PROBE_TIMEOUT.as_millis()
+                    )),
+                }
+            } else {
+                Self::open_listener_connection(dsn).await
+            };
+
+            let (client, msg_rx, driver) = match open_res {
                 Ok(opened) => opened,
                 Err(err) => {
                     last_err = Some(err);
@@ -330,15 +348,16 @@ impl PolicyEpochCoordinator {
             };
 
             if multi_candidate {
-                let in_recovery = client
-                    .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
-                    .await
-                    .map(|r| r.get::<_, bool>(0));
-                if !matches!(in_recovery, Ok(false)) {
+                let in_recovery = tokio::time::timeout(
+                    LISTENER_PROBE_TIMEOUT,
+                    client.query_one("SELECT pg_catalog.pg_is_in_recovery()", &[]),
+                )
+                .await;
+                if !matches!(in_recovery, Ok(Ok(ref row)) if !row.get::<_, bool>(0)) {
+                    driver.abort();
                     drop(client);
-                    let _ = driver.await;
                     last_err = Some(format!(
-                        "primary candidate index {idx} is in recovery or unreachable"
+                        "primary candidate index {idx} is in recovery, unreachable, or timed out"
                     ));
                     continue;
                 }
