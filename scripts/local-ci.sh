@@ -146,8 +146,13 @@ pg19_credentials_match() {
     local pg_pw="${PGAAF_PG_PASSWORD:-pgaaf_test_pw}"
     local has_gateway=""
     if command -v psql >/dev/null 2>&1; then
-        psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
-        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
+        if pg19_uses_managed_compose; then
+            psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+            has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
+        else
+            PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+            has_gateway="$(PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
+        fi
         if [ "$has_gateway" = "1" ]; then
             PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p "$port" -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         fi
