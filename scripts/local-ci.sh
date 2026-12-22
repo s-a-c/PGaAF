@@ -137,9 +137,9 @@ pg19_credentials_match() {
     local has_gateway=""
     if command -v psql >/dev/null 2>&1; then
         psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
-        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway'" 2>/dev/null || true)"
+        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
         if [ "$has_gateway" = "1" ]; then
-            PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p 55432 -U pgaaf_gateway -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+            PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p 55432 -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         fi
         return 0
     fi
@@ -148,10 +148,10 @@ pg19_credentials_match() {
         docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
             psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         has_gateway="$(docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
-            psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway'" 2>/dev/null || true)"
+            psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
         if [ "$has_gateway" = "1" ]; then
             docker exec -e "PGPASSWORD=$PGAAF_GATEWAY_PASSWORD" pgaaf-pg19-primary \
-                psql -h 127.0.0.1 -p 5432 -U pgaaf_gateway -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+                psql -h 127.0.0.1 -p 5432 -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         fi
     fi
     return 0
