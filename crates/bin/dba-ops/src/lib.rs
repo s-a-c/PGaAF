@@ -1130,9 +1130,12 @@ async fn cmd_idempotency_ensure_partitions(args: &[String]) -> Result<String, St
     let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
     let days_ahead = parse_days_ahead(args)?;
 
-    let mgr = partition::PartitionRollover::connect_migration(&dsn)
-        .await
-        .map_err(|e| e.to_string())?;
+    let mgr = partition::PartitionRollover::connect_migration(
+        &dsn,
+        inspect::SessionTimeouts::default(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     let rows = mgr
         .ensure_idempotency_partitions(days_ahead)
         .await

@@ -2,8 +2,8 @@
 
 use pgaaf_bin_dba_ops::inspect::ERR_OPERATOR_ROLE_REQUIRED;
 use pgaaf_bin_dba_ops::partition::{
-    ERR_DETACH_DEFAULT_PARTITION, ERR_DETACH_TRIGGER_MISSING, ERR_MIGRATION_ROLE_REQUIRED,
-    ERR_PARTMAN_SEAM_ABSENT,
+    ERR_DETACH_DEFAULT_PARTITION, ERR_DETACH_PARTITION_NOT_EXPIRED, ERR_DETACH_TRIGGER_MISSING,
+    ERR_MIGRATION_ROLE_REQUIRED, ERR_PARTMAN_SEAM_ABSENT,
 };
 use pgaaf_conformance::harness::{connect, dsn_for_db, dsn_for_role, sql_dir, workspace_root};
 use pgaaf_conformance::{gateway_password, operator_password, primary_dsn, worker_password};
@@ -551,6 +551,27 @@ async fn dba_ops_partition_rollover_status_detach_and_negative_controls_core_pg1
         String::from_utf8_lossy(&detach_no_trig.stderr).contains(ERR_DETACH_TRIGGER_MISSING),
         "expected {ERR_DETACH_TRIGGER_MISSING}, got: {}",
         String::from_utf8_lossy(&detach_no_trig.stderr)
+    );
+
+    // 8b. Negative control: detach rejects active/current (non-expired) partition
+    let detach_active = Command::new(&dba_ops)
+        .args([
+            "partition",
+            "detach",
+            "--dsn",
+            &migration_dsn,
+            "--table",
+            "desk.work_item_fact",
+            "--partition",
+            "work_item_fact_2026",
+        ])
+        .output()
+        .expect("detach active partition");
+    assert!(!detach_active.status.success());
+    assert!(
+        String::from_utf8_lossy(&detach_active.stderr).contains(ERR_DETACH_PARTITION_NOT_EXPIRED),
+        "expected {ERR_DETACH_PARTITION_NOT_EXPIRED}, got: {}",
+        String::from_utf8_lossy(&detach_active.stderr)
     );
 
     // 9. Negative control: detach rejects parent with a DEFAULT partition

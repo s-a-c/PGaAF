@@ -21,6 +21,7 @@ pub const ERR_MIGRATION_ROLE_REQUIRED: &str = "ERR_MIGRATION_ROLE_REQUIRED";
 pub const ERR_PARTMAN_SEAM_ABSENT: &str = "ERR_PARTMAN_SEAM_ABSENT";
 pub const ERR_DETACH_TRIGGER_MISSING: &str = "ERR_DETACH_TRIGGER_MISSING";
 pub const ERR_DETACH_DEFAULT_PARTITION: &str = "ERR_DETACH_DEFAULT_PARTITION";
+pub const ERR_DETACH_PARTITION_NOT_EXPIRED: &str = "ERR_DETACH_PARTITION_NOT_EXPIRED";
 pub const ERR_PARTITION_INVALID_ARGS: &str = "ERR_PARTITION_INVALID_ARGS";
 pub const ERR_PARTITION_CONNECT_FAILED: &str = "ERR_PARTITION_CONNECT_FAILED";
 pub const ERR_PARTITION_QUERY_FAILED: &str = "ERR_PARTITION_QUERY_FAILED";
@@ -32,11 +33,11 @@ dba-ops partition <rollover|detach|status> --dsn DSN [OPTIONS]
   status    Report active, upcoming, and overdue partitions with tgenabled = 'A' leaf trigger coverage as JSON.";
 
 pub const HELP_PARTITION_ROLLOVER: &str = "\
-dba-ops partition rollover --dsn MIGRATION_DSN [--days-ahead N] [--months-ahead N] [--partman-adapter] [--format json|table]
+dba-ops partition rollover --dsn MIGRATION_DSN [--days-ahead N] [--months-ahead N] [--partman-adapter] [--lock-timeout MS] [--statement-timeout MS] [--format json|table]
 Create future idempotency (--days-ahead 14) and Fact Ledger partitions (--months-ahead 2 or next year) as pgaaf_migration_owner.";
 
 pub const HELP_PARTITION_DETACH: &str = "\
-dba-ops partition detach --dsn MIGRATION_DSN --table SCHEMA.TABLE --partition NAME [--finalize] [--format json|table]
+dba-ops partition detach --dsn MIGRATION_DSN --table SCHEMA.TABLE --partition NAME [--finalize] [--lock-timeout MS] [--statement-timeout MS] [--format json|table]
 Detach an expired Fact Ledger partition concurrently outside any transaction block using SET ROLE pgaaf_migration_owner and RESET ROLE. Pass --finalize to finish a PENDING DETACH state.";
 
 pub const HELP_PARTITION_STATUS: &str = "\
@@ -79,6 +80,16 @@ pub fn err_detach_default_partition(parent_fq: &str) -> OperatorError {
     }
 }
 
+pub fn err_detach_partition_not_expired(partition_name: &str, bound_expr: &str) -> OperatorError {
+    OperatorError {
+        code: ERR_DETACH_PARTITION_NOT_EXPIRED,
+        message: format!(
+            "Partition '{partition_name}' is not expired (bound: '{bound_expr}'). Wait until the partition upper bound is in the past, or pass --finalize only for a PENDING DETACH partition."
+        ),
+        exit_code: EXIT_OPERATIONAL_ERROR,
+    }
+}
+
 fn err_invalid_args(message: impl Into<String>) -> OperatorError {
     OperatorError {
         code: ERR_PARTITION_INVALID_ARGS,
@@ -109,6 +120,7 @@ pub struct RolloverOptions {
     pub days_ahead: i32,
     pub months_ahead: i32,
     pub partman_adapter: bool,
+    pub timeouts: SessionTimeouts,
     pub format: OutputFormat,
 }
 
@@ -119,6 +131,7 @@ pub struct DetachOptions {
     pub table: String,
     pub partition: String,
     pub finalize: bool,
+    pub timeouts: SessionTimeouts,
     pub format: OutputFormat,
 }
 
@@ -212,30 +225,76 @@ pub struct PartitionStatusRow {
     pub a3_triggers_always: bool,
 }
 
-/// Shared A3 `tgenabled = 'A'` leaf trigger coverage SELECT columns (`BEFORE UPDATE/DELETE` row
-/// trigger + `BEFORE TRUNCATE` statement trigger) used by both `detach` and `status`.
+/// Shared A3 `tgenabled = 'A'` independent leaf trigger (`tgparentid = 0`) coverage SELECT
+/// columns (`BEFORE UPDATE/DELETE` row trigger + `BEFORE TRUNCATE` statement trigger backed by
+/// PGaAF's `runtime.forbid_ledger_mutation` or `seam_partman.forbid_fact_mutation`) used by both
+/// `detach` and `status`.
 const A3_TRIGGER_SELECT_COLS: &str = "\
     COALESCE(BOOL_OR( \
         NOT t.tgisinternal \
+        AND t.tgparentid = 0 \
         AND t.tgenabled = 'A' \
+        AND ( \
+            (tpn.nspname = 'runtime' AND tp.proname = 'forbid_ledger_mutation') \
+            OR (tpn.nspname = 'seam_partman' AND tp.proname = 'forbid_fact_mutation') \
+        ) \
         AND (t.tgtype & 1) <> 0 \
         AND (t.tgtype & 2) <> 0 \
         AND (t.tgtype & 16) <> 0 \
     ), false) AS has_row_update_always, \
     COALESCE(BOOL_OR( \
         NOT t.tgisinternal \
+        AND t.tgparentid = 0 \
         AND t.tgenabled = 'A' \
+        AND ( \
+            (tpn.nspname = 'runtime' AND tp.proname = 'forbid_ledger_mutation') \
+            OR (tpn.nspname = 'seam_partman' AND tp.proname = 'forbid_fact_mutation') \
+        ) \
         AND (t.tgtype & 1) <> 0 \
         AND (t.tgtype & 2) <> 0 \
         AND (t.tgtype & 8) <> 0 \
     ), false) AS has_row_delete_always, \
     COALESCE(BOOL_OR( \
         NOT t.tgisinternal \
+        AND t.tgparentid = 0 \
         AND t.tgenabled = 'A' \
+        AND ( \
+            (tpn.nspname = 'runtime' AND tp.proname = 'forbid_ledger_mutation') \
+            OR (tpn.nspname = 'seam_partman' AND tp.proname = 'forbid_fact_mutation') \
+        ) \
         AND (t.tgtype & 1) = 0 \
         AND (t.tgtype & 2) <> 0 \
         AND (t.tgtype & 32) <> 0 \
     ), false) AS has_stmt_truncate_always";
+
+/// Returns `true` iff `(schema, func)` is one of the canonical PGaAF A3 immutability guard
+/// trigger functions (`runtime.forbid_ledger_mutation` or `seam_partman.forbid_fact_mutation`).
+pub fn is_supported_a3_immutability_guard(schema: &str, func: &str) -> bool {
+    matches!(
+        (schema, func),
+        ("runtime", "forbid_ledger_mutation") | ("seam_partman", "forbid_fact_mutation")
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartmanMaintenanceMode {
+    /// `partman.run_maintenance` is a function (`prokind = 'f'`): wrap maintenance and
+    /// `seam_partman.enforce_leaf_immutability_triggers()` in one atomic transaction.
+    AtomicFunctionTransaction,
+    /// `partman.run_maintenance` is a procedure (`prokind = 'p'`): procedures manage their own
+    /// transactions, so run `CALL` followed by `enforce_leaf_immutability_triggers()`.
+    ProcedureThenEnforce,
+}
+
+pub fn select_partman_maintenance_mode(prokind: &str) -> Result<PartmanMaintenanceMode, OperatorError> {
+    match prokind {
+        "f" => Ok(PartmanMaintenanceMode::AtomicFunctionTransaction),
+        "p" => Ok(PartmanMaintenanceMode::ProcedureThenEnforce),
+        other => Err(err_query_failed(format!(
+            "Unsupported partman.run_maintenance prokind '{other}'."
+        ))),
+    }
+}
 
 fn parse_format(args: &[String]) -> Result<OutputFormat, OperatorError> {
     parse_format_with(args, err_invalid_args)
@@ -319,12 +378,14 @@ pub fn parse_partition_args(args: &[String]) -> Result<PartitionCommand, Operato
                 None => DEFAULT_MONTHS_AHEAD,
             };
             let partman_adapter = has_flag(rest, "--partman-adapter");
+            let timeouts = parse_timeouts(rest)?;
             let format = parse_format(rest)?;
             Ok(PartitionCommand::Rollover(RolloverOptions {
                 dsn,
                 days_ahead,
                 months_ahead,
                 partman_adapter,
+                timeouts,
                 format,
             }))
         }
@@ -345,6 +406,7 @@ pub fn parse_partition_args(args: &[String]) -> Result<PartitionCommand, Operato
                 )));
             }
             let finalize = has_flag(rest, "--finalize");
+            let timeouts = parse_timeouts(rest)?;
             let format = parse_format(rest)?;
             Ok(PartitionCommand::Detach(DetachOptions {
                 dsn,
@@ -352,6 +414,7 @@ pub fn parse_partition_args(args: &[String]) -> Result<PartitionCommand, Operato
                 table,
                 partition,
                 finalize,
+                timeouts,
                 format,
             }))
         }
@@ -410,19 +473,38 @@ fn extract_quoted_literal(s: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+fn extract_range_bound_literals(expr: &str) -> Option<(&str, &str)> {
+    let trimmed = expr.trim();
+    let after_from = trimmed.strip_prefix("FOR VALUES FROM (")?;
+    let (from_part, to_part) = after_from.split_once(") TO (")?;
+    let from_lit = extract_quoted_literal(from_part)?;
+    let to_lit = extract_quoted_literal(to_part)?;
+    Some((from_lit, to_lit))
+}
+
 /// Parses a PostgreSQL `pg_get_expr(c.relpartbound, c.oid)` expression into a structured bound.
 pub fn parse_partition_bound(expr: &str) -> Option<ParsedPartitionBound> {
     let trimmed = expr.trim();
     if trimmed.eq_ignore_ascii_case("DEFAULT") {
         return Some(ParsedPartitionBound::Default);
     }
-    let after_from = trimmed.strip_prefix("FOR VALUES FROM (")?;
-    let (from_part, to_part) = after_from.split_once(") TO (")?;
-    let from_lit = extract_quoted_literal(from_part)?;
-    let to_lit = extract_quoted_literal(to_part)?;
+    let (from_lit, to_lit) = extract_range_bound_literals(trimmed)?;
     let from = parse_iso_date_prefix(from_lit)?;
     let to = parse_iso_date_prefix(to_lit)?;
     Some(ParsedPartitionBound::Range { from, to })
+}
+
+/// Pure fail-closed check verifying that a leaf partition bound is a parseable RANGE whose upper
+/// bound is on or before `today_utc` before starting `DETACH PARTITION CONCURRENTLY`.
+pub fn ensure_partition_expired_for_detach(
+    partition_name: &str,
+    bound_expr: &str,
+    today_utc: UtcDate,
+) -> Result<(), OperatorError> {
+    match parse_partition_bound(bound_expr) {
+        Some(ParsedPartitionBound::Range { to, .. }) if today_utc >= to => Ok(()),
+        _ => Err(err_detach_partition_not_expired(partition_name, bound_expr)),
+    }
 }
 
 /// Infers yearly vs monthly partition interval from existing leaf partition bounds.
@@ -605,14 +687,19 @@ pub struct PartitionRollover {
 
 impl PartitionRollover {
     /// Connects for mutating partition DDL (`rollover`, `detach`), enforcing pre-connect and
-    /// post-connect mTLS (`ERR_OPERATOR_MTLS_REQUIRED`) on non-loopback DSNs.
+    /// post-connect mTLS (`ERR_OPERATOR_MTLS_REQUIRED`) on non-loopback DSNs and applying bounded
+    /// session `lock_timeout` and `statement_timeout` guards before running DDL.
     /// Role verification (`pgaaf_migration_owner`) happens per operation with guaranteed `RESET ROLE`.
-    pub async fn connect_migration(dsn: &str) -> Result<Self, OperatorError> {
+    pub async fn connect_migration(
+        dsn: &str,
+        timeouts: SessionTimeouts,
+    ) -> Result<Self, OperatorError> {
         validate_operator_dsn_mtls(dsn)?;
         let client = pgaaf_strata::connect_checked(dsn)
             .await
             .map_err(err_connect_failed)?;
         verify_post_connect_mtls(dsn, &client).await?;
+        apply_operator_session_timeouts(&client, timeouts).await?;
         Ok(Self { client })
     }
 
@@ -863,35 +950,79 @@ impl PartitionRollover {
         }
 
         if let Some(prokind) = partman_prokind {
-            if prokind == "p" {
-                self.client
-                    .batch_execute("CALL partman.run_maintenance();")
-                    .await
-                    .map_err(|e| {
-                        err_query_failed(format!("CALL partman.run_maintenance() failed: {e}"))
-                    })?;
-            } else {
-                self.client
-                    .execute("SELECT partman.run_maintenance()", &[])
-                    .await
-                    .map_err(|e| {
-                        err_query_failed(format!("SELECT partman.run_maintenance() failed: {e}"))
-                    })?;
-            }
+            let leaf_count: i32 = match select_partman_maintenance_mode(&prokind)? {
+                PartmanMaintenanceMode::ProcedureThenEnforce => {
+                    self.client
+                        .batch_execute("CALL partman.run_maintenance();")
+                        .await
+                        .map_err(|e| {
+                            err_query_failed(format!("CALL partman.run_maintenance() failed: {e}"))
+                        })?;
 
-            let leaf_count: i32 = self
-                .client
-                .query_one(
-                    "SELECT seam_partman.enforce_leaf_immutability_triggers()",
-                    &[],
-                )
-                .await
-                .map_err(|e| {
-                    err_query_failed(format!(
-                        "seam_partman.enforce_leaf_immutability_triggers() failed: {e}"
-                    ))
-                })?
-                .get(0);
+                    self.client
+                        .query_one(
+                            "SELECT seam_partman.enforce_leaf_immutability_triggers()",
+                            &[],
+                        )
+                        .await
+                        .map_err(|e| {
+                            err_query_failed(format!(
+                                "seam_partman.enforce_leaf_immutability_triggers() failed: {e}"
+                            ))
+                        })?
+                        .get(0)
+                }
+                PartmanMaintenanceMode::AtomicFunctionTransaction => {
+                    self.client.batch_execute("BEGIN;").await.map_err(|e| {
+                        err_query_failed(format!(
+                            "BEGIN for atomic partman maintenance failed: {e}"
+                        ))
+                    })?;
+
+                    let tx_res: Result<i32, OperatorError> = async {
+                        self.client
+                            .execute("SELECT partman.run_maintenance()", &[])
+                            .await
+                            .map_err(|e| {
+                                err_query_failed(format!(
+                                    "SELECT partman.run_maintenance() failed: {e}"
+                                ))
+                            })?;
+
+                        let count: i32 = self
+                            .client
+                            .query_one(
+                                "SELECT seam_partman.enforce_leaf_immutability_triggers()",
+                                &[],
+                            )
+                            .await
+                            .map_err(|e| {
+                                err_query_failed(format!(
+                                    "seam_partman.enforce_leaf_immutability_triggers() failed: {e}"
+                                ))
+                            })?
+                            .get(0);
+                        Ok(count)
+                    }
+                    .await;
+
+                    match tx_res {
+                        Ok(count) => {
+                            if let Err(e) = self.client.batch_execute("COMMIT;").await {
+                                let _ = self.client.batch_execute("ROLLBACK;").await;
+                                return Err(err_query_failed(format!(
+                                    "COMMIT for atomic partman maintenance failed: {e}"
+                                )));
+                            }
+                            count
+                        }
+                        Err(err) => {
+                            let _ = self.client.batch_execute("ROLLBACK;").await;
+                            return Err(err);
+                        }
+                    }
+                }
+            };
 
             results.push(RolloverRow {
                 target: "seam_partman.audit_fact".to_string(),
@@ -917,6 +1048,11 @@ impl PartitionRollover {
 
     async fn detach_inner(&self, opts: &DetachOptions) -> Result<Vec<DetachRow>, OperatorError> {
         let parent_fq = format!("{}.{}", opts.schema, opts.table);
+
+        self.client
+            .batch_execute("SET TIME ZONE 'UTC';")
+            .await
+            .map_err(|e| err_query_failed(format!("set UTC timezone failed: {e}")))?;
 
         // 1. Verify zero DEFAULT partition exists on parent table.
         let has_default: bool = self
@@ -944,21 +1080,26 @@ impl PartitionRollover {
             return Err(err_detach_default_partition(&parent_fq));
         }
 
-        // 2. Verify target leaf partition exists and has A3 ENABLE ALWAYS triggers (tgenabled = 'A')
-        // for BOTH BEFORE UPDATE/DELETE FOR EACH ROW and BEFORE TRUNCATE FOR EACH STATEMENT.
+        // 2. Verify target leaf partition exists, read its partition bound, and verify independent
+        // A3 ENABLE ALWAYS triggers (tgparentid = 0, tgenabled = 'A', canonical PGaAF guard
+        // function) for BOTH BEFORE UPDATE/DELETE FOR EACH ROW and BEFORE TRUNCATE FOR EACH STATEMENT.
         let trig_sql = format!(
-            "SELECT {A3_TRIGGER_SELECT_COLS} \
+            "SELECT \
+                COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid)::text, '') AS bound_expr, \
+                {A3_TRIGGER_SELECT_COLS} \
              FROM pg_catalog.pg_inherits i \
              JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
              JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace \
              JOIN pg_catalog.pg_class p ON p.oid = i.inhparent \
              JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace \
              LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
+             LEFT JOIN pg_catalog.pg_proc tp ON tp.oid = t.tgfoid \
+             LEFT JOIN pg_catalog.pg_namespace tpn ON tpn.oid = tp.pronamespace \
              WHERE pn.nspname = $1 \
                AND p.relname = $2 \
                AND cn.nspname = $1 \
                AND c.relname = $3 \
-             GROUP BY c.oid"
+             GROUP BY c.oid, c.relpartbound"
         );
         let trig_row = self
             .client
@@ -978,15 +1119,43 @@ impl PartitionRollover {
             )));
         };
 
-        let has_row_update_always: bool = row.get(0);
-        let has_row_delete_always: bool = row.get(1);
-        let has_stmt_truncate_always: bool = row.get(2);
+        let bound_expr: String = row.get(0);
+        let has_row_update_always: bool = row.get(1);
+        let has_row_delete_always: bool = row.get(2);
+        let has_stmt_truncate_always: bool = row.get(3);
 
         if !(has_row_update_always && has_row_delete_always && has_stmt_truncate_always) {
             return Err(err_detach_trigger_missing(&opts.partition));
         }
 
-        // 3. Execute non-transactional DETACH PARTITION CONCURRENTLY (or FINALIZE).
+        // 3. Unless --finalize is passed (recovering an already-pending detach), verify the leaf's
+        // upper bound is in the past (clock_timestamp() >= upper_bound); reject active, future,
+        // DEFAULT, or unparseable bounds fail-closed.
+        if !opts.finalize {
+            let Some((_, upper_bound_lit)) = extract_range_bound_literals(&bound_expr) else {
+                return Err(err_detach_partition_not_expired(&opts.partition, &bound_expr));
+            };
+            if !matches!(
+                parse_partition_bound(&bound_expr),
+                Some(ParsedPartitionBound::Range { .. })
+            ) {
+                return Err(err_detach_partition_not_expired(&opts.partition, &bound_expr));
+            }
+            let is_expired: bool = self
+                .client
+                .query_one(
+                    "SELECT pg_catalog.clock_timestamp() >= $1::text::timestamptz",
+                    &[&upper_bound_lit],
+                )
+                .await
+                .map_err(|_| err_detach_partition_not_expired(&opts.partition, &bound_expr))?
+                .get(0);
+            if !is_expired {
+                return Err(err_detach_partition_not_expired(&opts.partition, &bound_expr));
+            }
+        }
+
+        // 4. Execute non-transactional DETACH PARTITION CONCURRENTLY (or FINALIZE).
         let (mode, sql) = if opts.finalize {
             (
                 "finalize",
@@ -1051,6 +1220,8 @@ impl PartitionRollover {
              JOIN pg_catalog.pg_inherits i ON i.inhparent = p.oid \
              JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
              LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
+             LEFT JOIN pg_catalog.pg_proc tp ON tp.oid = t.tgfoid \
+             LEFT JOIN pg_catalog.pg_namespace tpn ON tpn.oid = tp.pronamespace \
              WHERE pn.nspname = ANY($1) \
              GROUP BY pn.nspname, p.relname, c.relname, c.relpartbound, c.oid, i.inhdetachpending \
              ORDER BY pn.nspname ASC, p.relname ASC, c.relname ASC"
@@ -1097,7 +1268,7 @@ pub async fn run_partition_command(args: &[String]) -> Result<InspectOutput, Ope
             exit_code: EXIT_OK,
         }),
         PartitionCommand::Rollover(opts) => {
-            let mgr = PartitionRollover::connect_migration(&opts.dsn).await?;
+            let mgr = PartitionRollover::connect_migration(&opts.dsn, opts.timeouts).await?;
             let rows = mgr.rollover(&opts).await?;
             let stdout = format_rollover_output(&rows, opts.format)?;
             Ok(InspectOutput {
@@ -1106,7 +1277,7 @@ pub async fn run_partition_command(args: &[String]) -> Result<InspectOutput, Ope
             })
         }
         PartitionCommand::Detach(opts) => {
-            let mgr = PartitionRollover::connect_migration(&opts.dsn).await?;
+            let mgr = PartitionRollover::connect_migration(&opts.dsn, opts.timeouts).await?;
             let rows = mgr.detach(&opts).await?;
             let stdout = format_detach_output(&rows, opts.format)?;
             Ok(InspectOutput {
@@ -1127,304 +1298,5 @@ pub async fn run_partition_command(args: &[String]) -> Result<InspectOutput, Ope
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn s(items: &[&str]) -> Vec<String> {
-        items.iter().map(|v| (*v).to_string()).collect()
-    }
-
-    #[test]
-    fn parse_partition_rollover_defaults_overrides_and_bounds() {
-        let default_cmd = parse_partition_args(&s(&[
-            "rollover",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-        ]))
-        .expect("default rollover args");
-
-        assert_eq!(
-            default_cmd,
-            PartitionCommand::Rollover(RolloverOptions {
-                dsn: "postgres://postgres:pw@127.0.0.1:55432/db".to_string(),
-                days_ahead: 14,
-                months_ahead: 2,
-                partman_adapter: false,
-                format: OutputFormat::Json,
-            })
-        );
-
-        let custom_cmd = parse_partition_args(&s(&[
-            "rollover",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--days-ahead",
-            "30",
-            "--months-ahead",
-            "6",
-            "--partman-adapter",
-            "--format",
-            "table",
-        ]))
-        .expect("custom rollover args");
-
-        assert_eq!(
-            custom_cmd,
-            PartitionCommand::Rollover(RolloverOptions {
-                dsn: "postgres://postgres:pw@127.0.0.1:55432/db".to_string(),
-                days_ahead: 30,
-                months_ahead: 6,
-                partman_adapter: true,
-                format: OutputFormat::Table,
-            })
-        );
-
-        let bad_days = parse_partition_args(&s(&[
-            "rollover",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--days-ahead",
-            "400",
-        ]))
-        .expect_err("days-ahead > 365 rejected");
-        assert_eq!(bad_days.code, ERR_PARTITION_INVALID_ARGS);
-
-        let bad_months = parse_partition_args(&s(&[
-            "rollover",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--months-ahead",
-            "-1",
-        ]))
-        .expect_err("negative months-ahead rejected");
-        assert_eq!(bad_months.code, ERR_PARTITION_INVALID_ARGS);
-    }
-
-    #[test]
-    fn parse_partition_detach_and_status_validate_identifiers() {
-        let detach = parse_partition_args(&s(&[
-            "detach",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--table",
-            "desk.work_item_fact",
-            "--partition",
-            "work_item_fact_2025",
-            "--finalize",
-            "--format",
-            "table",
-        ]))
-        .expect("valid detach args");
-
-        assert_eq!(
-            detach,
-            PartitionCommand::Detach(DetachOptions {
-                dsn: "postgres://postgres:pw@127.0.0.1:55432/db".to_string(),
-                schema: "desk".to_string(),
-                table: "work_item_fact".to_string(),
-                partition: "work_item_fact_2025".to_string(),
-                finalize: true,
-                format: OutputFormat::Table,
-            })
-        );
-
-        let bad_table = parse_partition_args(&s(&[
-            "detach",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--table",
-            "desk.work_item_fact; DROP TABLE x",
-            "--partition",
-            "work_item_fact_2025",
-        ]))
-        .expect_err("unsafe table rejected");
-        assert_eq!(bad_table.code, ERR_PARTITION_INVALID_ARGS);
-
-        let bad_part = parse_partition_args(&s(&[
-            "detach",
-            "--dsn",
-            "postgres://postgres:pw@127.0.0.1:55432/db",
-            "--table",
-            "desk.work_item_fact",
-            "--partition",
-            "BadUpper",
-        ]))
-        .expect_err("unsafe partition ident rejected");
-        assert_eq!(bad_part.code, ERR_PARTITION_INVALID_ARGS);
-
-        let status = parse_partition_args(&s(&[
-            "status",
-            "--dsn",
-            "postgres://pgaaf_direct_operator:pw@127.0.0.1:55432/db",
-            "--schema",
-            "desk",
-        ]))
-        .expect("valid status args");
-
-        assert_eq!(
-            status,
-            PartitionCommand::Status(StatusOptions {
-                dsn: "postgres://pgaaf_direct_operator:pw@127.0.0.1:55432/db".to_string(),
-                schema: Some("desk".to_string()),
-                timeouts: SessionTimeouts::default(),
-                format: OutputFormat::Json,
-            })
-        );
-    }
-
-    #[test]
-    fn parse_bounds_infer_intervals_and_plan_upcoming_partitions() {
-        let yearly_bound = parse_partition_bound(
-            "FOR VALUES FROM ('2025-01-01 00:00:00+00') TO ('2026-01-01 00:00:00+00')",
-        )
-        .expect("yearly bound");
-        assert_eq!(
-            yearly_bound,
-            ParsedPartitionBound::Range {
-                from: UtcDate::new(2025, 1, 1),
-                to: UtcDate::new(2026, 1, 1),
-            }
-        );
-        assert_eq!(
-            infer_partition_interval(std::slice::from_ref(&yearly_bound)),
-            PartitionInterval::Yearly
-        );
-
-        let monthly_bound = parse_partition_bound(
-            "FOR VALUES FROM ('2026-11-01 00:00:00+00') TO ('2026-12-01 00:00:00+00')",
-        )
-        .expect("monthly bound");
-        assert_eq!(
-            infer_partition_interval(std::slice::from_ref(&monthly_bound)),
-            PartitionInterval::Monthly
-        );
-
-        assert_eq!(
-            parse_partition_bound("DEFAULT"),
-            Some(ParsedPartitionBound::Default)
-        );
-
-        let today = UtcDate::new(2026, 12, 22);
-        let yearly_plan =
-            plan_ledger_partitions("work_item_fact", today, PartitionInterval::Yearly, 2);
-        assert_eq!(yearly_plan.len(), 2);
-        assert_eq!(yearly_plan[0].leaf_table, "work_item_fact_2026");
-        assert_eq!(yearly_plan[0].from_iso, "2026-01-01 00:00:00+00");
-        assert_eq!(yearly_plan[0].to_iso, "2027-01-01 00:00:00+00");
-        assert_eq!(yearly_plan[1].leaf_table, "work_item_fact_2027");
-        assert_eq!(yearly_plan[1].from_iso, "2027-01-01 00:00:00+00");
-        assert_eq!(yearly_plan[1].to_iso, "2028-01-01 00:00:00+00");
-
-        let monthly_plan =
-            plan_ledger_partitions("audit_fact", today, PartitionInterval::Monthly, 2);
-        assert_eq!(monthly_plan.len(), 3);
-        assert_eq!(monthly_plan[0].leaf_table, "audit_fact_2026_12");
-        assert_eq!(monthly_plan[1].leaf_table, "audit_fact_2027_01");
-        assert_eq!(monthly_plan[2].leaf_table, "audit_fact_2027_02");
-        assert_eq!(monthly_plan[2].from_iso, "2027-02-01 00:00:00+00");
-        assert_eq!(monthly_plan[2].to_iso, "2027-03-01 00:00:00+00");
-
-        assert_eq!(
-            classify_partition_state(Some(&yearly_bound), false, today),
-            "overdue"
-        );
-        assert_eq!(
-            classify_partition_state(
-                Some(&ParsedPartitionBound::Range {
-                    from: UtcDate::new(2026, 1, 1),
-                    to: UtcDate::new(2027, 1, 1),
-                }),
-                false,
-                today,
-            ),
-            "active"
-        );
-        assert_eq!(
-            classify_partition_state(
-                Some(&ParsedPartitionBound::Range {
-                    from: UtcDate::new(2027, 1, 1),
-                    to: UtcDate::new(2028, 1, 1),
-                }),
-                false,
-                today,
-            ),
-            "upcoming"
-        );
-        assert_eq!(
-            classify_partition_state(Some(&yearly_bound), true, today),
-            "pending_detach"
-        );
-    }
-
-    #[test]
-    fn error_codes_messages_and_json_table_formatting_match_spec() {
-        let e_role = err_migration_role_required();
-        assert_eq!(e_role.code, ERR_MIGRATION_ROLE_REQUIRED);
-        assert_eq!(
-            e_role.message,
-            "Partition DDL requires 'pgaaf_migration_owner'. Connect with $MIGRATION_DSN and retry."
-        );
-
-        let e_partman = err_partman_seam_absent();
-        assert_eq!(e_partman.code, ERR_PARTMAN_SEAM_ABSENT);
-        assert_eq!(
-            e_partman.message,
-            "Gate 5 seam_partman is absent from this database. Remove --partman-adapter for Core rollover, or install seam_partman first."
-        );
-
-        let e_trig = err_detach_trigger_missing("work_item_fact_2025");
-        assert_eq!(e_trig.code, ERR_DETACH_TRIGGER_MISSING);
-        assert_eq!(
-            e_trig.message,
-            "Partition 'work_item_fact_2025' lacks required A3 ENABLE ALWAYS triggers (tgenabled='A'). Attach leaf immutability triggers before detaching."
-        );
-
-        let status_rows = vec![PartitionStatusRow {
-            schema: "desk".to_string(),
-            parent_table: "work_item_fact".to_string(),
-            partition: "work_item_fact_2026".to_string(),
-            bound: "FOR VALUES FROM ('2026-01-01 00:00:00+00') TO ('2027-01-01 00:00:00+00')"
-                .to_string(),
-            state: "active".to_string(),
-            detach_pending: false,
-            row_update_delete_always: true,
-            stmt_truncate_always: true,
-            a3_triggers_always: true,
-        }];
-
-        let json_out = format_status_output(&status_rows, OutputFormat::Json).expect("json");
-        let parsed: serde_json::Value = serde_json::from_str(&json_out).expect("valid json");
-        assert_eq!(parsed["command"], "partition status");
-        assert_eq!(parsed["ok"], true);
-        assert_eq!(parsed["rows"][0]["a3_triggers_always"], true);
-
-        let table_out = format_status_output(&status_rows, OutputFormat::Table).expect("table");
-        assert!(table_out.contains("work_item_fact_2026"));
-        assert!(table_out.contains("a3_triggers_always"));
-    }
-
-    #[tokio::test]
-    async fn non_loopback_partition_rollover_and_detach_fail_closed_with_mtls_required() {
-        let non_mtls_dsn = "postgres://pgaaf_migration_owner:pw@db.prod.internal:5432/pgaaf";
-        let partial_tls_dsn =
-            "postgres://pgaaf_migration_owner:pw@db.prod.internal:5432/pgaaf?sslmode=verify-full";
-
-        let rollover_err = run_partition_command(&s(&["rollover", "--dsn", non_mtls_dsn]))
-            .await
-            .expect_err("non-loopback rollover without mTLS must fail closed");
-        assert_eq!(rollover_err.code, crate::inspect::ERR_OPERATOR_MTLS_REQUIRED);
-
-        let detach_err = run_partition_command(&s(&[
-            "detach",
-            "--dsn",
-            partial_tls_dsn,
-            "--table",
-            "desk.work_item_fact",
-            "--partition",
-            "work_item_fact_2025",
-        ]))
-        .await
-        .expect_err("non-loopback detach missing client certs must fail closed");
-        assert_eq!(detach_err.code, crate::inspect::ERR_OPERATOR_MTLS_REQUIRED);
-    }
-}
+#[path = "partition_tests.rs"]
+mod tests;

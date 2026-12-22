@@ -278,22 +278,39 @@ pub fn validate_operator_dsn_mtls(dsn: &str) -> Result<(), OperatorError> {
     validate_operator_dsn_mtls_with_env(dsn, |k| env::var(k).ok())
 }
 
-/// Verifies post-connect `pg_stat_ssl.ssl = true` on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
+/// SQL query verifying post-connect TLS + peer client certificate presence in `pg_stat_ssl`.
+pub const POST_CONNECT_MTLS_SQL: &str = "\
+    SELECT COALESCE(ssl, false) \
+           AND (NULLIF(client_dn, '') IS NOT NULL OR client_serial IS NOT NULL) \
+    FROM pg_catalog.pg_stat_ssl \
+    WHERE pid = pg_catalog.pg_backend_pid()";
+
+/// Pure evaluator for `pg_stat_ssl` mTLS verification (requires active TLS plus a non-empty peer
+/// client certificate DN or serial number).
+pub fn is_post_connect_mtls_verified(
+    ssl: bool,
+    client_dn: Option<&str>,
+    client_serial: Option<&str>,
+) -> bool {
+    let has_dn = client_dn.is_some_and(|s| !s.is_empty());
+    let has_serial = client_serial.is_some_and(|s| !s.is_empty());
+    ssl && (has_dn || has_serial)
+}
+
+/// Verifies post-connect `pg_stat_ssl` TLS + peer client certificate presence on non-loopback
+/// DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
 pub async fn verify_post_connect_mtls(
     dsn: &str,
     client: &tokio_postgres::Client,
 ) -> Result<(), OperatorError> {
     if !is_loopback_dsn(dsn) {
-        let ssl_active: bool = client
-            .query_opt(
-                "SELECT COALESCE(ssl, false) FROM pg_catalog.pg_stat_ssl WHERE pid = pg_catalog.pg_backend_pid()",
-                &[],
-            )
+        let mtls_active: bool = client
+            .query_opt(POST_CONNECT_MTLS_SQL, &[])
             .await
             .map_err(|e| OperatorError::query_failed(format!("verify pg_stat_ssl failed: {e}")))?
             .map(|r| r.get::<_, bool>(0))
             .unwrap_or(false);
-        if !ssl_active {
+        if !mtls_active {
             return Err(OperatorError::mtls_required());
         }
     }
@@ -1339,5 +1356,37 @@ mod tests {
         let table = format_statements_output(&rows, OutputFormat::Table)
             .expect("UTF-8 statement truncation must not panic");
         assert!(table.contains("..."));
+    }
+
+    #[test]
+    fn post_connect_mtls_requires_ssl_and_peer_client_certificate() {
+        assert!(POST_CONNECT_MTLS_SQL.contains("COALESCE(ssl, false)"));
+        assert!(POST_CONNECT_MTLS_SQL.contains("NULLIF(client_dn, '') IS NOT NULL"));
+        assert!(POST_CONNECT_MTLS_SQL.contains("client_serial IS NOT NULL"));
+
+        // Server-only TLS without peer client cert must fail closed.
+        assert!(!is_post_connect_mtls_verified(true, None, None));
+        assert!(!is_post_connect_mtls_verified(true, Some(""), None));
+        assert!(!is_post_connect_mtls_verified(true, Some(""), Some("")));
+
+        // Plaintext connection must fail closed even if fields are populated.
+        assert!(!is_post_connect_mtls_verified(
+            false,
+            Some("CN=pgaaf_direct_operator"),
+            Some("12345")
+        ));
+
+        // Active TLS with peer client DN or serial passes.
+        assert!(is_post_connect_mtls_verified(
+            true,
+            Some("CN=pgaaf_direct_operator"),
+            None
+        ));
+        assert!(is_post_connect_mtls_verified(true, None, Some("12345")));
+        assert!(is_post_connect_mtls_verified(
+            true,
+            Some("CN=pgaaf_direct_operator"),
+            Some("12345")
+        ));
     }
 }
