@@ -527,9 +527,18 @@ impl CausalReadRouter {
     }
 
     /// Sets the active primary candidate index when `idx` is within bounds.
+    ///
+    /// When switching away from the current active primary (for example, when
+    /// gateway startup discovers a promoted candidate after failover), all
+    /// standby slots are quarantined so the background reprober verifies that
+    /// each standby follows the selected primary's timeline before serving
+    /// tokenless reads.
     pub fn set_active_primary_index(&self, idx: usize) {
         if idx < self.primary_slots.len() {
-            self.active_primary_idx.store(idx, Ordering::Release);
+            let prev = self.active_primary_idx.swap(idx, Ordering::AcqRel);
+            if prev != idx {
+                self.standby_ring.quarantine_all();
+            }
         }
     }
 
@@ -1285,5 +1294,46 @@ mod tests {
                 .available_permits(),
             6
         );
+    }
+
+    #[tokio::test]
+    async fn set_active_primary_index_quarantines_standbys_on_candidate_switch() {
+        let epoch = SchemaTypeEpochHandle::new();
+        let sink = Arc::new(TelemetrySink::new());
+        let router = CausalReadRouter::with_config(
+            &[
+                "postgres://u:p@127.0.0.1:5432/app".to_string(),
+                "postgres://u:p@127.0.0.1:5433/app".to_string(),
+            ],
+            &[
+                "postgres://u:p@127.0.0.1:5434/app".to_string(),
+                "postgres://u:p@127.0.0.1:5435/app".to_string(),
+            ],
+            PoolBudgetConfig::default(),
+            epoch,
+            sink,
+        )
+        .expect("router with two primary candidates and two standbys");
+
+        assert_eq!(router.active_primary_index(), 0);
+        assert_eq!(router.standby_ring().quarantined_count(), 0);
+        let initial_gen = router.standby_ring().cutover_generation();
+
+        // Keeping the default primary (0) must not quarantine healthy standbys.
+        router.set_active_primary_index(0);
+        assert_eq!(router.standby_ring().quarantined_count(), 0);
+        assert_eq!(router.standby_ring().cutover_generation(), initial_gen);
+
+        // Out-of-bounds index must be a no-op.
+        router.set_active_primary_index(99);
+        assert_eq!(router.active_primary_index(), 0);
+        assert_eq!(router.standby_ring().quarantined_count(), 0);
+
+        // Selecting a promoted primary candidate must quarantine all standbys
+        // until the reprober verifies they follow the selected primary's timeline.
+        router.set_active_primary_index(1);
+        assert_eq!(router.active_primary_index(), 1);
+        assert_eq!(router.standby_ring().quarantined_count(), 2);
+        assert!(router.standby_ring().cutover_generation() > initial_gen);
     }
 }
