@@ -146,8 +146,8 @@ pg19_credentials_match() {
     local pg_pw="${PGAAF_PG_PASSWORD:-pgaaf_test_pw}"
     local has_gateway=""
     if command -v psql >/dev/null 2>&1; then
-        PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
-        has_gateway="$(PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
+        psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
         if [ "$has_gateway" = "1" ]; then
             PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p "$port" -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         fi
@@ -276,8 +276,8 @@ ensure_pg19_harness() {
     if [ "$FRESH_DOCKER" -eq 1 ]; then
         echo ">>> [pg19] Resetting two-node PG 19 harness volumes (--fresh-docker)"
         docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
-        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
         STARTED_PG19_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait || return $?
         return 0
     fi
 
@@ -297,18 +297,18 @@ ensure_pg19_harness() {
         fi
         echo ">>> [pg19] Existing PG 19 harness failed credential check; resetting volumes via docker compose down -v"
         docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
-        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
         STARTED_PG19_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait || return $?
         return 0
     fi
 
     echo ">>> [pg19] Starting two-node PG 19 harness via Docker Compose"
-    docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
     STARTED_PG19_COMPOSE=1
+    docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait || return $?
     if ! pg19_credentials_match; then
         echo ">>> [pg19] Started PG 19 harness had stale volume credentials; resetting via docker compose down -v"
         docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
-        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait || return $?
     fi
 }
 
@@ -337,14 +337,14 @@ ensure_seams_harness() {
     if [ "$FRESH_DOCKER" -eq 1 ]; then
         echo ">>> [seams] Resetting PG 19 optional seams container volumes (--fresh-docker)"
         docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v >/dev/null 2>&1 || true
-        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
         STARTED_SEAMS_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait || return $?
     elif [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55434; then
         echo ">>> [seams] Reusing healthy PG 19 optional seams container (55434)"
     else
         echo ">>> [seams] Starting PG 19 optional seams container via Docker Compose"
-        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
         STARTED_SEAMS_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait || return $?
     fi
 }
 
