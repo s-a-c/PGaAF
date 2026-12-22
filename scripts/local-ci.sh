@@ -22,6 +22,7 @@ Options:
   --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|chaos).
   --with-seams           Append the opt-in seams lane to the default lanes.
   --manage-docker        Force docker compose up/down for PG 19 lanes even if ports are open.
+  --fresh-docker         Reset PG 19 / seams Docker Compose volumes (down -v) before starting.
   -h, --help             Show this help message.
 EOF
 }
@@ -53,6 +54,7 @@ mkdir -p "$OUT_DIR"
 SELECTED_LANES=()
 WITH_SEAMS=0
 MANAGE_DOCKER=0
+FRESH_DOCKER=0
 STARTED_PG19_COMPOSE=0
 STARTED_SEAMS_COMPOSE=0
 STARTED_CHAOS_COMPOSE=0
@@ -76,6 +78,11 @@ while [ "$#" -gt 0 ]; do
             shift
             ;;
         --manage-docker)
+            MANAGE_DOCKER=1
+            shift
+            ;;
+        --fresh-docker)
+            FRESH_DOCKER=1
             MANAGE_DOCKER=1
             shift
             ;;
@@ -124,6 +131,30 @@ port_open() {
     else
         (exec 3<>"/dev/tcp/$host/$port") >/dev/null 2>&1
     fi
+}
+
+pg19_credentials_match() {
+    local has_gateway=""
+    if command -v psql >/dev/null 2>&1; then
+        psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway'" 2>/dev/null || true)"
+        if [ "$has_gateway" = "1" ]; then
+            PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p 55432 -U pgaaf_gateway -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        fi
+        return 0
+    fi
+
+    if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'pgaaf-pg19-primary'; then
+        docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
+            psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        has_gateway="$(docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
+            psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway'" 2>/dev/null || true)"
+        if [ "$has_gateway" = "1" ]; then
+            docker exec -e "PGPASSWORD=$PGAAF_GATEWAY_PASSWORD" pgaaf-pg19-primary \
+                psql -h 127.0.0.1 -p 5432 -U pgaaf_gateway -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        fi
+    fi
+    return 0
 }
 
 discover_archify_bin() {
@@ -229,12 +260,33 @@ run_gui_slint_lane() {
 }
 
 ensure_pg19_harness() {
-    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55432 && port_open 127.0.0.1 55433; then
-        echo ">>> [pg19] Reusing healthy PG 19 primary (55432) and standby (55433)"
-    else
-        echo ">>> [pg19] Starting two-node PG 19 harness via Docker Compose"
+    if [ "$FRESH_DOCKER" -eq 1 ]; then
+        echo ">>> [pg19] Resetting two-node PG 19 harness volumes (--fresh-docker)"
+        docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
         docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
         STARTED_PG19_COMPOSE=1
+        return 0
+    fi
+
+    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55432 && port_open 127.0.0.1 55433; then
+        if pg19_credentials_match; then
+            echo ">>> [pg19] Reusing healthy PG 19 primary (55432) and standby (55433)"
+            return 0
+        fi
+        echo ">>> [pg19] Existing PG 19 harness failed credential check; resetting volumes via docker compose down -v"
+        docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+        STARTED_PG19_COMPOSE=1
+        return 0
+    fi
+
+    echo ">>> [pg19] Starting two-node PG 19 harness via Docker Compose"
+    docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
+    STARTED_PG19_COMPOSE=1
+    if ! pg19_credentials_match; then
+        echo ">>> [pg19] Started PG 19 harness had stale volume credentials; resetting via docker compose down -v"
+        docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
+        docker compose -f infra/pg19-harness/docker-compose.yml up -d --wait
     fi
 }
 
@@ -260,7 +312,12 @@ run_pg19_lane() {
 }
 
 ensure_seams_harness() {
-    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55434; then
+    if [ "$FRESH_DOCKER" -eq 1 ]; then
+        echo ">>> [seams] Resetting PG 19 optional seams container volumes (--fresh-docker)"
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v >/dev/null 2>&1 || true
+        docker compose -f infra/pg19-harness/docker-compose.seams.yml up -d --wait
+        STARTED_SEAMS_COMPOSE=1
+    elif [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55434; then
         echo ">>> [seams] Reusing healthy PG 19 optional seams container (55434)"
     else
         echo ">>> [seams] Starting PG 19 optional seams container via Docker Compose"

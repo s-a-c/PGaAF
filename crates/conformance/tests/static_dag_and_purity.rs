@@ -16,9 +16,9 @@ use pgaaf_decision_ledgerdesk::{
 use pgaaf_forma::{FormaPackage, LintViolationKind, SchemaArtifact, lint_sql};
 use pgaaf_foundation::{ErrorCatalogEntry, fallback_redacted_error, resolve_sqlstate};
 use pgaaf_strata::{clean_recycling_method, format_application_name};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use uuid::Uuid;
 
@@ -629,4 +629,187 @@ fn uuid_v4_feature_is_banned_in_workspace_manifests() {
         violations.is_empty(),
         "0515 §4.6 violation: workspace crates must not enable uuid/v4 feature, found in: {violations:?}"
     );
+}
+
+fn scan_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    if !dir.exists() {
+        return;
+    }
+    let entries = std::fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
+    for entry in entries {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) == Some("target") {
+                continue;
+            }
+            scan_rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn contains_forbidden_b3zl_term(content: &str) -> Vec<(usize, &'static str)> {
+    const FORBIDDEN_EXACT_SUBSTRINGS: &[&str] = &["b3zl", "lattice_link", "warp_window"];
+    let mut hits = Vec::new();
+    for (idx, line) in content.lines().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        for &term in FORBIDDEN_EXACT_SUBSTRINGS {
+            if lower.contains(term) {
+                hits.push((idx + 1, term));
+            }
+        }
+        // Word/identifier-segment match for "bead" / "beads"
+        for token in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if token == "bead" || token == "beads" {
+                hits.push((idx + 1, "bead"));
+            }
+        }
+    }
+    hits
+}
+
+#[test]
+fn b3zl_vocabulary_isolation_from_core() {
+    let neg = contains_forbidden_b3zl_term("enum AppDb { B3zl }\n// bead ref");
+    assert!(
+        neg.iter().any(|(_, term)| *term == "b3zl")
+            && neg.iter().any(|(_, term)| *term == "bead"),
+        "negative control: forbidden terms must be detected, got {neg:?}"
+    );
+
+    let root = workspace_root();
+    let mut files_to_scan = vec![root.join("GLOSSARY.md")];
+    for rel_dir in [
+        "crates/core-axioms",
+        "crates/forma",
+        "crates/strata",
+        "crates/foundation",
+        "crates/surfaces",
+    ] {
+        scan_rs_files(&root.join(rel_dir), &mut files_to_scan);
+    }
+
+    assert!(
+        files_to_scan.len() > 10,
+        "expected to scan GLOSSARY.md and core/surface .rs files, found only {}",
+        files_to_scan.len()
+    );
+
+    let mut violations = Vec::new();
+    for file in files_to_scan {
+        let content = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
+        for (line_no, term) in contains_forbidden_b3zl_term(&content) {
+            violations.push(format!(
+                "{}:{}: forbidden B3ZL term `{}`",
+                file.strip_prefix(&root).unwrap_or(&file).display(),
+                line_no,
+                term
+            ));
+        }
+    }
+
+    assert!(
+        violations.is_empty(),
+        "B3ZL vocabulary leaked into core GLOSSARY.md or core/surface crates:\n{}",
+        violations.join("\n")
+    );
+}
+
+fn check_multi_bin_default_run(meta: &Value) -> Result<(), String> {
+    let mut violations = Vec::new();
+    for pkg in meta["packages"].as_array().into_iter().flatten() {
+        let pkg_name = pkg["name"].as_str().unwrap_or("<unknown>");
+        let bin_names: Vec<&str> = pkg["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|target| {
+                target["kind"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|k| k.as_str() == Some("bin"))
+            })
+            .filter_map(|target| target["name"].as_str())
+            .collect();
+
+        if bin_names.len() > 1 {
+            let default_run = pkg["default_run"].as_str();
+            let valid = default_run.is_some_and(|name| bin_names.contains(&name));
+            if !valid {
+                violations.push(format!(
+                    "{pkg_name} declares multiple bin targets {bin_names:?} without a valid `default-run` (got {default_run:?})"
+                ));
+            }
+        }
+    }
+
+    if violations.is_empty() {
+        Ok(())
+    } else {
+        Err(violations.join("\n"))
+    }
+}
+
+#[test]
+fn multi_bin_workspace_packages_declare_default_run() {
+    let missing_default = json!({
+        "packages": [{
+            "name": "example-multi-bin",
+            "default_run": null,
+            "targets": [
+                {"name": "alpha", "kind": ["bin"]},
+                {"name": "beta", "kind": ["bin"]}
+            ]
+        }]
+    });
+    assert!(
+        check_multi_bin_default_run(&missing_default).is_err(),
+        "negative control: multi-bin package without default-run must fail"
+    );
+
+    let bogus_default = json!({
+        "packages": [{
+            "name": "example-multi-bin",
+            "default_run": "gamma",
+            "targets": [
+                {"name": "alpha", "kind": ["bin"]},
+                {"name": "beta", "kind": ["bin"]}
+            ]
+        }]
+    });
+    assert!(
+        check_multi_bin_default_run(&bogus_default).is_err(),
+        "negative control: multi-bin package with unknown default-run must fail"
+    );
+
+    let valid_default = json!({
+        "packages": [{
+            "name": "example-multi-bin",
+            "default_run": "alpha",
+            "targets": [
+                {"name": "alpha", "kind": ["bin"]},
+                {"name": "beta", "kind": ["bin"]}
+            ]
+        }]
+    });
+    assert!(check_multi_bin_default_run(&valid_default).is_ok());
+
+    let output = Command::new("cargo")
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .current_dir(workspace_root())
+        .output()
+        .expect("run cargo metadata --no-deps");
+    assert!(
+        output.status.success(),
+        "cargo metadata --no-deps failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let meta: Value = serde_json::from_slice(&output.stdout).expect("parse metadata");
+    check_multi_bin_default_run(&meta)
+        .expect("every multi-bin workspace package must declare a valid default-run");
 }

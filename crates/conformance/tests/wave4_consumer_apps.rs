@@ -9,7 +9,6 @@ use pgaaf_surface_a2ui::{A2UI_VERSION, assert_no_raw_null, surface_id_for_schema
 use pgaaf_surface_mcp::MCP_CORE_TOKEN_CAP;
 use reqwest::header;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -698,87 +697,6 @@ async fn wave4_three_app_coexistence_and_multi_surface_projection() {
 
     sse_handle.abort();
     env.teardown().await;
-}
-
-fn scan_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    if !dir.exists() {
-        return;
-    }
-    let entries = std::fs::read_dir(dir)
-        .unwrap_or_else(|e| panic!("failed to read {}: {e}", dir.display()));
-    for entry in entries {
-        let entry = entry.expect("dir entry");
-        let path = entry.path();
-        if path.is_dir() {
-            if path.file_name().and_then(|n| n.to_str()) == Some("target") {
-                continue;
-            }
-            scan_rs_files(&path, out);
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            out.push(path);
-        }
-    }
-}
-
-fn contains_forbidden_b3zl_term(content: &str) -> Vec<(usize, &'static str)> {
-    const FORBIDDEN_EXACT_SUBSTRINGS: &[&str] = &["b3zl", "lattice_link", "warp_window"];
-    let mut hits = Vec::new();
-    for (idx, line) in content.lines().enumerate() {
-        let lower = line.to_ascii_lowercase();
-        for &term in FORBIDDEN_EXACT_SUBSTRINGS {
-            if lower.contains(term) {
-                hits.push((idx + 1, term));
-            }
-        }
-        // Word/identifier-segment match for "bead" / "beads"
-        for token in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
-            if token == "bead" || token == "beads" {
-                hits.push((idx + 1, "bead"));
-            }
-        }
-    }
-    hits
-}
-
-#[test]
-fn wave4_b3zl_vocabulary_isolation_from_core() {
-    let root = workspace_root();
-    let mut files_to_scan = vec![root.join("GLOSSARY.md")];
-    for rel_dir in [
-        "crates/core-axioms",
-        "crates/forma",
-        "crates/strata",
-        "crates/foundation",
-        "crates/surfaces",
-    ] {
-        scan_rs_files(&root.join(rel_dir), &mut files_to_scan);
-    }
-
-    assert!(
-        files_to_scan.len() > 10,
-        "expected to scan GLOSSARY.md and core/surface .rs files, found only {}",
-        files_to_scan.len()
-    );
-
-    let mut violations = Vec::new();
-    for file in files_to_scan {
-        let content = std::fs::read_to_string(&file)
-            .unwrap_or_else(|e| panic!("failed to read {}: {e}", file.display()));
-        for (line_no, term) in contains_forbidden_b3zl_term(&content) {
-            violations.push(format!(
-                "{}:{}: forbidden B3ZL term `{}`",
-                file.strip_prefix(&root).unwrap_or(&file).display(),
-                line_no,
-                term
-            ));
-        }
-    }
-
-    assert!(
-        violations.is_empty(),
-        "B3ZL vocabulary leaked into core GLOSSARY.md or core/surface crates:\n{}",
-        violations.join("\n")
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
