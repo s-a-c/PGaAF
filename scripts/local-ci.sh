@@ -133,21 +133,31 @@ port_open() {
     fi
 }
 
+pg19_uses_managed_compose() {
+    local port="${PGAAF_PRIMARY_PORT:-55432}"
+    case "$PGAAF_PRIMARY_DSN" in
+        *"@127.0.0.1:${port}/"*|*"@localhost:${port}/"*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 pg19_credentials_match() {
+    local port="${PGAAF_PRIMARY_PORT:-55432}"
+    local pg_pw="${PGAAF_PG_PASSWORD:-pgaaf_test_pw}"
     local has_gateway=""
     if command -v psql >/dev/null 2>&1; then
-        psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1 || return 1
-        has_gateway="$(psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
+        PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+        has_gateway="$(PGPASSWORD="$pg_pw" psql -h 127.0.0.1 -p "$port" -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
         if [ "$has_gateway" = "1" ]; then
-            PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p 55432 -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
+            PGPASSWORD="$PGAAF_GATEWAY_PASSWORD" psql -h 127.0.0.1 -p "$port" -U pgaaf_gateway_role -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         fi
         return 0
     fi
 
     if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'pgaaf-pg19-primary'; then
-        docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
+        docker exec -e "PGPASSWORD=$pg_pw" pgaaf-pg19-primary \
             psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
-        has_gateway="$(docker exec -e "PGPASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}" pgaaf-pg19-primary \
+        has_gateway="$(docker exec -e "PGPASSWORD=$pg_pw" pgaaf-pg19-primary \
             psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname = 'pgaaf_gateway_role'" 2>/dev/null || true)"
         if [ "$has_gateway" = "1" ]; then
             docker exec -e "PGPASSWORD=$PGAAF_GATEWAY_PASSWORD" pgaaf-pg19-primary \
@@ -260,6 +270,9 @@ run_gui_slint_lane() {
 }
 
 ensure_pg19_harness() {
+    local primary_port="${PGAAF_PRIMARY_PORT:-55432}"
+    local standby_port="${PGAAF_STANDBY_PORT:-55433}"
+
     if [ "$FRESH_DOCKER" -eq 1 ]; then
         echo ">>> [pg19] Resetting two-node PG 19 harness volumes (--fresh-docker)"
         docker compose -f infra/pg19-harness/docker-compose.yml down -v >/dev/null 2>&1 || true
@@ -268,9 +281,18 @@ ensure_pg19_harness() {
         return 0
     fi
 
-    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55432 && port_open 127.0.0.1 55433; then
+    if [ "$MANAGE_DOCKER" -eq 0 ] && ! pg19_uses_managed_compose; then
+        echo ">>> [pg19] Using caller-supplied PGAAF_PRIMARY_DSN; skipping local Docker Compose management"
+        if command -v psql >/dev/null 2>&1 && ! psql "$PGAAF_PRIMARY_DSN" -Atc "SELECT 1" >/dev/null 2>&1; then
+            echo "error: caller-supplied PGAAF_PRIMARY_DSN is unreachable or failed authentication" >&2
+            return 1
+        fi
+        return 0
+    fi
+
+    if [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 "$primary_port" && port_open 127.0.0.1 "$standby_port"; then
         if pg19_credentials_match; then
-            echo ">>> [pg19] Reusing healthy PG 19 primary (55432) and standby (55433)"
+            echo ">>> [pg19] Reusing healthy PG 19 primary ($primary_port) and standby ($standby_port)"
             return 0
         fi
         echo ">>> [pg19] Existing PG 19 harness failed credential check; resetting volumes via docker compose down -v"
