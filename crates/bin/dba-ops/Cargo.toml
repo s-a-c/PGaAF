@@ -3,6 +3,15 @@ name = "pgaaf-bin-dba-ops"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "dba-ops"
+
+[[bin]]
+name = "pgaaf-bin-dba-ops"
+path = "src/main.rs"
+
+[[bin]]
+name = "dba-ops"
+path = "src/bin/dba-ops.rs"
 
 [dependencies]
 pgaaf-core-axioms = { path = "../../core-axioms" }

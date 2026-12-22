@@ -229,4 +229,25 @@ mod tests {
             "1:0/1A2B3C40"
         );
     }
+
+    #[test]
+    fn service_unavailable_problem_response_emits_503_and_retry_after_1() {
+        let err = SurfaceError::service_unavailable(
+            "Database connection budget is exhausted. Retry the request after the Retry-After interval.",
+            "cid-503",
+        );
+        assert_eq!(err.problem.status, 503);
+        assert_eq!(err.problem.r#type, "urn:pgaaf:error:service_unavailable");
+        assert_eq!(err.problem.title, "Service Unavailable");
+        assert!(err.problem.retryable);
+        assert_eq!(err.problem.cli_exit_code, 75);
+
+        let resp = problem_response(&err.problem, "http://127.0.0.1:8080");
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+        assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "1");
+    }
 }

@@ -247,13 +247,19 @@ impl TestEnv {
         let gw = GatewayServer::start(GatewayConfig {
             bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
             primary_dsn: gw_primary_dsn,
+            primary_dsns: Vec::new(),
             standby_dsn: Some(gw_standby_dsn),
+            standby_dsns: Vec::new(),
             jwks_url: idp.jwks_url.clone(),
             oauth_issuer: idp.issuer.clone(),
             oauth_audience: "pgaaf-gateway".to_string(),
             pool_size: 8,
             max_standby_waiters: 4,
             standby_timeout_ms: 3_000,
+            pool_budget: None,
+            metrics_bind: None,
+            telemetry_sink: None,
+            otlp_endpoint: None,
         })
         .await
         .expect("start GatewayServer");

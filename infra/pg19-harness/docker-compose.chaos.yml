@@ -1,0 +1,79 @@
+name: pgaaf-pg19-chaos
+
+services:
+  pg19-primary:
+    image: ${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}
+    container_name: pgaaf-chaos-pg19-primary
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGAAF_PG_PASSWORD:-pgaaf_test_pw}
+      POSTGRES_DB: postgres
+      PGAAF_REPL_PASSWORD: ${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}
+    ports:
+      - "${PGAAF_CHAOS_PRIMARY_PORT:-55442}:5432"
+    volumes:
+      - ./init-primary.sh:/docker-entrypoint-initdb.d/01-replication.sh:ro
+      - pg19_chaos_primary_data:/var/lib/postgresql
+    command: ["postgres", "-c", "wal_keep_size=128MB"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  pg19-standby-1:
+    image: ${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}
+    container_name: pgaaf-chaos-pg19-standby-1
+    depends_on:
+      pg19-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGAAF_PG_PASSWORD:-pgaaf_test_pw}
+      PGAAF_REPL_PASSWORD: ${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}
+    ports:
+      - "${PGAAF_CHAOS_STANDBY1_PORT:-55443}:5432"
+    volumes:
+      - ./start-standby.sh:/usr/local/bin/start-standby.sh:ro
+      - pg19_chaos_standby1_data:/var/lib/postgresql
+    entrypoint: ["/bin/bash", "/usr/local/bin/start-standby.sh"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U postgres -d postgres && [ \"$(psql -U postgres -tAc 'SELECT pg_is_in_recovery()')\" = 't' ]",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  pg19-standby-2:
+    image: ${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}
+    container_name: pgaaf-chaos-pg19-standby-2
+    depends_on:
+      pg19-primary:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGAAF_PG_PASSWORD:-pgaaf_test_pw}
+      PGAAF_REPL_PASSWORD: ${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}
+    ports:
+      - "${PGAAF_CHAOS_STANDBY2_PORT:-55444}:5432"
+    volumes:
+      - ./start-standby.sh:/usr/local/bin/start-standby.sh:ro
+      - pg19_chaos_standby2_data:/var/lib/postgresql
+    entrypoint: ["/bin/bash", "/usr/local/bin/start-standby.sh"]
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U postgres -d postgres && [ \"$(psql -U postgres -tAc 'SELECT pg_is_in_recovery()')\" = 't' ]",
+        ]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg19_chaos_primary_data:
+  pg19_chaos_standby1_data:
+  pg19_chaos_standby2_data:

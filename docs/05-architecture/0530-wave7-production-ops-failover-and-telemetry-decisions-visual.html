@@ -1,0 +1,1270 @@
+<!--
+Topic: Wave 7: Production Ops, Failover, and Telemetry Hardening
+Questions reflected (all 6 answered / settled — zero assumed regions):
+- q1 (answered, Option D): Pure-Rust TelemetrySink (Hybrid A+B: atomic Prometheus 0.0.4 on dedicated admin /metrics listener + official opentelemetry / opentelemetry-otlp http-json over reqwest-rustls + 61-byte pgaaf:<traceparent> propagation)
+- q2 (answered, Option A): dba-ops inspect <statements|bloat|integrity> over mTLS as pgaaf_direct_operator (0324 q7 least-privilege wall, JSON-by-default, bounded filters, bt_index_check / pgstattuple_approx defaults)
+- q3 (answered, Option A): 3-node PG 19 Chaos Compose overlay (docker-compose.chaos.yml: pg19-primary + pg19-standby-1 + pg19-standby-2) and isolated --lane chaos CI job with real pg_promote() timeline bump and 503 tests
+- q4 (answered, Option A): Core Partition Rollover Seam via dba-ops partition <rollover|detach|status> (ENABLE ALWAYS leaf triggers + DETACH PARTITION CONCURRENTLY, zero pg_partman dependency) + optional --partman-adapter to Gate 5 Optional Seam seam_partman (P-S-16 / S-1029)
+- q5 (answered, Option A): BoundedManager in crates/strata (global Semaphore C_global=32, per-app cap min(16, C_global/2), cross-pool LRU eviction + 15s Pool::retain sweeper, PGAAF_STANDBY_DSNS ring, 50% standby_wait_sem, 10s pg_notification_queue_usage() poller, token-bucket primary fallback circuit breaker -> HTTP 503 Retry-After: 1)
+- q6 (answered, Option A): Numbered ADR inside docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md (no parallel docs/adr/ tree) and chaos verification across desk, atelier, b3zl on 7 headless surfaces (desktop-slint isolated in gui-slint-lane)
+Assumed regions: None (all 6 questions settled).
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>PGaAF M9 Wave 7 — Production Ops, Failover &amp; Telemetry Architecture</title>
+<style>
+  :root {
+    --base: #1e1e2e;
+    --mantle: #181825;
+    --crust: #11111b;
+    --surface0: #313244;
+    --surface1: #45475a;
+    --surface2: #585b70;
+    --overlay0: #6c7086;
+    --overlay1: #7f849c;
+    --subtext0: #a6adc8;
+    --subtext1: #bac2de;
+    --text: #cdd6f4;
+    --blue: #89b4fa;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --mauve: #cba6f7;
+    --red: #f38ba8;
+    --teal: #94e2d5;
+    --peach: #fab387;
+    --sapphire: #74c7ec;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--base);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.42;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    max-width: 1620px;
+    margin: 0 auto;
+    padding: 18px 22px 28px;
+  }
+
+  /* Header */
+  .topbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 18px;
+    background: var(--mantle);
+    border: 1px solid var(--surface0);
+    border-radius: 12px;
+    margin-bottom: 14px;
+  }
+
+  .title-block h1 {
+    margin: 0 0 4px;
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .settled-pill {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(166, 227, 161, 0.14);
+    color: var(--green);
+    border: 1px solid rgba(166, 227, 161, 0.4);
+  }
+
+  .subtitle {
+    margin: 0;
+    color: var(--subtext0);
+    font-size: 12px;
+  }
+
+  .subtitle code {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--sapphire);
+    background: var(--crust);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+
+  /* Filter Toolbar */
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .filter-btn {
+    appearance: none;
+    background: var(--surface0);
+    color: var(--subtext1);
+    border: 1px solid var(--surface1);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  }
+
+  .filter-btn:hover {
+    background: var(--surface1);
+    color: var(--text);
+  }
+
+  .filter-btn.active {
+    background: rgba(137, 180, 250, 0.18);
+    border-color: var(--blue);
+    color: var(--blue);
+  }
+
+  /* Legend */
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding: 9px 14px;
+    background: var(--mantle);
+    border: 1px solid var(--surface0);
+    border-radius: 10px;
+    margin-bottom: 16px;
+    font-size: 11.5px;
+    color: var(--subtext1);
+  }
+
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .swatch-box {
+    width: 14px;
+    height: 10px;
+    border-radius: 3px;
+    display: inline-block;
+  }
+
+  .swatch-existing {
+    background: var(--surface0);
+    border: 1.5px solid var(--overlay1);
+  }
+
+  .swatch-wave7 {
+    background: rgba(137, 180, 250, 0.18);
+    border: 1.5px solid var(--blue);
+  }
+
+  .swatch-gate5 {
+    background: rgba(203, 166, 247, 0.12);
+    border: 1.5px dashed var(--mauve);
+  }
+
+  .legend-line {
+    width: 22px;
+    height: 0;
+    border-top: 2px solid var(--blue);
+    display: inline-block;
+  }
+
+  .legend-line.dashed {
+    border-top-style: dashed;
+  }
+
+  /* Diagram Stage */
+  .stage-scroll {
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+
+  .stage {
+    position: relative;
+    min-width: 1580px;
+    background: var(--mantle);
+    border: 1px solid var(--surface0);
+    border-radius: 14px;
+    padding: 58px 24px 26px;
+  }
+
+  .grid {
+    position: relative;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 270px 315px 295px 305px;
+    column-gap: 132px;
+    row-gap: 24px;
+    align-items: start;
+  }
+
+  .col {
+    display: flex;
+    flex-direction: column;
+    gap: 44px;
+  }
+
+  .col-header {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--subtext0);
+    padding: 0 4px 4px;
+    border-bottom: 1px solid var(--surface0);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  /* Cards */
+  .card {
+    background: var(--surface0);
+    border: 1.5px solid var(--surface1);
+    border-radius: 10px;
+    padding: 12px 13px;
+    transition: opacity 0.18s ease, transform 0.15s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+    position: relative;
+  }
+
+  .card.existing {
+    border-color: var(--surface2);
+  }
+
+  .card.wave7-blue {
+    border-color: rgba(137, 180, 250, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(137, 180, 250, 0.12);
+  }
+
+  .card.wave7-green {
+    border-color: rgba(166, 227, 161, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(166, 227, 161, 0.12);
+  }
+
+  .card.wave7-yellow {
+    border-color: rgba(249, 226, 175, 0.72);
+    box-shadow: inset 0 0 0 1px rgba(249, 226, 175, 0.12);
+  }
+
+  .card.wave7-red {
+    border-color: rgba(243, 139, 168, 0.78);
+    box-shadow: inset 0 0 0 1px rgba(243, 139, 168, 0.12);
+  }
+
+  .card.wave7-mauve {
+    border-color: rgba(203, 166, 247, 0.75);
+    box-shadow: inset 0 0 0 1px rgba(203, 166, 247, 0.12);
+  }
+
+  .card.isolated-dashed {
+    background: rgba(49, 50, 68, 0.52);
+    border-style: dashed;
+    border-color: var(--overlay0);
+  }
+
+  .card.gate5-dashed {
+    background: rgba(203, 166, 247, 0.08);
+    border: 1.5px dashed var(--mauve);
+  }
+
+  .card.dimmed {
+    opacity: 0.24;
+  }
+
+  .card.highlighted {
+    box-shadow: 0 0 0 2px rgba(137, 180, 250, 0.45), 0 10px 24px rgba(17, 17, 27, 0.55);
+  }
+
+  .card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .card-title {
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--text);
+    line-height: 1.25;
+  }
+
+  .card-path {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--subtext0);
+    margin-bottom: 7px;
+    word-break: break-word;
+  }
+
+  .badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .badge {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 5px;
+    white-space: nowrap;
+  }
+
+  .b-existing {
+    background: var(--crust);
+    color: var(--subtext0);
+    border: 1px solid var(--surface2);
+  }
+
+  .b-q1 { background: rgba(249, 226, 175, 0.16); color: var(--yellow); border: 1px solid rgba(249, 226, 175, 0.45); }
+  .b-q2 { background: rgba(243, 139, 168, 0.16); color: var(--red); border: 1px solid rgba(243, 139, 168, 0.45); }
+  .b-q3 { background: rgba(166, 227, 161, 0.16); color: var(--green); border: 1px solid rgba(166, 227, 161, 0.45); }
+  .b-q4 { background: rgba(203, 166, 247, 0.16); color: var(--mauve); border: 1px solid rgba(203, 166, 247, 0.45); }
+  .b-q5 { background: rgba(137, 180, 250, 0.16); color: var(--blue); border: 1px solid rgba(137, 180, 250, 0.45); }
+  .b-q6 { background: rgba(148, 226, 213, 0.16); color: var(--teal); border: 1px solid rgba(148, 226, 213, 0.45); }
+
+  /* Inner structured blocks */
+  .sub-section {
+    background: var(--crust);
+    border: 1px solid var(--surface1);
+    border-radius: 7px;
+    padding: 7px 9px;
+    margin-top: 7px;
+  }
+
+  .sub-section.accent-blue { border-color: rgba(137, 180, 250, 0.45); }
+  .sub-section.accent-yellow { border-color: rgba(249, 226, 175, 0.45); }
+  .sub-section.accent-green { border-color: rgba(166, 227, 161, 0.45); }
+  .sub-section.accent-red { border-color: rgba(243, 139, 168, 0.45); }
+  .sub-section.accent-mauve { border-color: rgba(203, 166, 247, 0.45); }
+
+  .sub-label {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 700;
+    margin-bottom: 4px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .c-blue { color: var(--blue); }
+  .c-green { color: var(--green); }
+  .c-yellow { color: var(--yellow); }
+  .c-mauve { color: var(--mauve); }
+  .c-red { color: var(--red); }
+  .c-teal { color: var(--teal); }
+  .c-peach { color: var(--peach); }
+
+  ul.items {
+    margin: 0;
+    padding-left: 15px;
+    font-size: 11.5px;
+    color: var(--subtext1);
+  }
+
+  ul.items li {
+    margin: 2px 0;
+  }
+
+  ul.items code, .inline-code {
+    font-family: var(--mono);
+    font-size: 10.8px;
+    color: var(--text);
+    background: rgba(49, 50, 68, 0.8);
+    padding: 0 4px;
+    border-radius: 3px;
+  }
+
+  .chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+
+  .chip {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--surface0);
+    color: var(--text);
+    border: 1px solid var(--surface1);
+  }
+
+  .chip.teal { color: var(--teal); border-color: rgba(148, 226, 213, 0.4); }
+  .chip.blue { color: var(--blue); border-color: rgba(137, 180, 250, 0.4); }
+  .chip.green { color: var(--green); border-color: rgba(166, 227, 161, 0.4); }
+  .chip.yellow { color: var(--yellow); border-color: rgba(249, 226, 175, 0.4); }
+  .chip.red { color: var(--red); border-color: rgba(243, 139, 168, 0.4); }
+  .chip.mauve { color: var(--mauve); border-color: rgba(203, 166, 247, 0.4); }
+
+  /* Bottom Governance Strip */
+  .bottom-strip {
+    position: relative;
+    z-index: 2;
+    margin-top: 76px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+
+  /* SVG Connector Layer */
+  svg.wires {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 3;
+    overflow: visible;
+  }
+
+  .edge-group {
+    transition: opacity 0.18s ease;
+  }
+
+  .edge-group.dimmed {
+    opacity: 0.15;
+  }
+
+  .edge-pill-bg {
+    fill: var(--crust);
+    stroke-width: 1;
+    rx: 5;
+    ry: 5;
+  }
+
+  .edge-pill-text {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+
+  /* Detail Footer Bar */
+  .detail-bar {
+    margin-top: 14px;
+    padding: 11px 16px;
+    background: var(--mantle);
+    border: 1px solid var(--surface0);
+    border-radius: 10px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 12px;
+    color: var(--subtext1);
+  }
+
+  .detail-bar strong {
+    color: var(--text);
+  }
+
+  .term-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .term-pill {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    background: var(--surface0);
+    color: var(--sapphire);
+    border: 1px solid var(--surface1);
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="title-block">
+      <h1>
+        PGaAF M9 Wave 7 — Production Ops, Failover &amp; Telemetry Architecture
+        <span class="settled-pill">6 / 6 Decisions Settled · Zero Open Assumptions</span>
+      </h1>
+      <p class="subtitle">
+        Existing codebase + settled Wave 7 seams across <code>crates/strata</code>, <code>crates/bin/gateway</code>, <code>crates/bin/dba-ops</code>, <code>infra/pg19-harness</code>, and <code>sql/seams/04_pg_partman_a3_seam.sql</code>
+      </p>
+    </div>
+
+    <div class="controls" role="group" aria-label="Filter diagram by settled question">
+      <button class="filter-btn active" data-q="all">All Layers</button>
+      <button class="filter-btn" data-q="q1">Q1 · TelemetrySink</button>
+      <button class="filter-btn" data-q="q2">Q2 · Introspection</button>
+      <button class="filter-btn" data-q="q3">Q3 · 3-Node Chaos</button>
+      <button class="filter-btn" data-q="q4">Q4 · Partition Seam</button>
+      <button class="filter-btn" data-q="q5">Q5 · BoundedManager</button>
+      <button class="filter-btn" data-q="q6">Q6 · 7 Surfaces &amp; ADR</button>
+    </div>
+  </header>
+
+  <div class="legend" aria-label="Diagram Legend">
+    <span class="legend-item"><span class="swatch-box swatch-existing"></span>Existing Code</span>
+    <span class="legend-item"><span class="swatch-box swatch-wave7"></span>Settled Wave 7 Seam</span>
+    <span class="legend-item"><span class="swatch-box swatch-gate5"></span>Gate 5 Optional Seam / Isolated Lane</span>
+    <span class="legend-item"><span class="legend-line" style="border-color:#89b4fa"></span>Primary RW / Bounded Pool</span>
+    <span class="legend-item"><span class="legend-line" style="border-color:#a6e3a1"></span>Standby RO / Causal Token</span>
+    <span class="legend-item"><span class="legend-line" style="border-color:#f9e2af"></span>TelemetrySink Export</span>
+    <span class="legend-item"><span class="legend-line" style="border-color:#f38ba8"></span>mTLS Operator Wall</span>
+    <span class="legend-item"><span class="legend-line dashed" style="border-color:#cba6f7"></span>Optional Gate 5 / Failover</span>
+  </div>
+
+  <div class="stage-scroll">
+    <div class="stage" id="stage">
+      <svg class="wires" id="wires" aria-hidden="true"></svg>
+
+      <div class="grid">
+        <!-- COLUMN 1: SURFACES & OPERATOR CLI -->
+        <div class="col">
+          <div class="col-header">
+            <span>1 · Surfaces &amp; Operator CLI</span>
+            <span>A8 / 0324 q7</span>
+          </div>
+
+          <section class="card wave7-blue" id="node-surfaces" data-qs="q3 q5 q6">
+            <div class="card-head">
+              <div class="card-title">7 Headless Surfaces (A8)</div>
+              <div class="badges">
+                <span class="badge b-existing">EXISTING</span>
+                <span class="badge b-q6">Q6</span>
+              </div>
+            </div>
+            <div class="card-path">crates/surface/* · desk, atelier, b3zl</div>
+            <div class="chip-row">
+              <span class="chip teal">cli</span>
+              <span class="chip teal">http</span>
+              <span class="chip teal">mcp</span>
+              <span class="chip teal">web</span>
+              <span class="chip teal">tui</span>
+              <span class="chip teal">a2ui</span>
+              <span class="chip teal">rex</span>
+            </div>
+            <div class="sub-section accent-blue">
+              <div class="sub-label"><span class="c-blue">Chaos &amp; Read-Your-Writes Scope</span><span>Q3 / Q6</span></div>
+              <ul class="items">
+                <li>Targets apps: <code>desk</code>, <code>atelier</code>, <code>b3zl</code></li>
+                <li>Propagates W3C <code>traceparent</code> &amp; <code>Causal Token</code></li>
+                <li>Receives HTTP <code>503 Retry-After: 1</code> on shedding</li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="card isolated-dashed" id="node-slint" data-qs="q6">
+            <div class="card-head">
+              <div class="card-title">8th GUI Surface: desktop-slint</div>
+              <div class="badges">
+                <span class="badge b-q6">Q6 ISOLATED</span>
+              </div>
+            </div>
+            <div class="card-path">crates/surface/desktop-slint · gui-slint-lane</div>
+            <ul class="items">
+              <li>Explicitly outside <code>a8-headless-ci</code> &amp; <code>--lane chaos</code></li>
+              <li>Built and tested solely in <code>gui-slint-lane</code></li>
+            </ul>
+          </section>
+
+          <section class="card wave7-red" id="node-dba-ops" data-qs="q2 q4">
+            <div class="card-head">
+              <div class="card-title">crates/bin/dba-ops</div>
+              <div class="badges">
+                <span class="badge b-existing">EXISTING</span>
+                <span class="badge b-q2">Q2</span>
+                <span class="badge b-q4">Q4</span>
+              </div>
+            </div>
+            <div class="card-path">crates/bin/dba-ops/src/main.rs</div>
+            <div class="sub-section">
+              <div class="sub-label"><span>Existing Subcommands</span><span>BASELINE</span></div>
+              <div class="chip-row">
+                <span class="chip">migrate</span>
+                <span class="chip">epoch-sync</span>
+                <span class="chip">backfill</span>
+                <span class="chip">repack</span>
+                <span class="chip">outbox</span>
+                <span class="chip">idempotency</span>
+              </div>
+            </div>
+            <div class="sub-section accent-red">
+              <div class="sub-label"><span class="c-red">dba-ops inspect &lt;statements|bloat|integrity&gt;</span><span>Q2</span></div>
+              <ul class="items">
+                <li>Pre-flight: <code>current_user = pgaaf_direct_operator</code> + mTLS</li>
+                <li>JSON-by-default (<code>--format json|table</code>), bounded <code>--limit</code> / <code>--schema</code></li>
+                <li>Safe defaults: <code>pgstattuple_approx</code> (<code>--exact</code> opt-in), <code>bt_index_check</code> (<code>--heapallindexed</code> opt-in)</li>
+              </ul>
+            </div>
+            <div class="sub-section accent-mauve">
+              <div class="sub-label"><span class="c-mauve">dba-ops partition &lt;rollover|detach|status&gt;</span><span>Q4</span></div>
+              <ul class="items">
+                <li>Core seam: idempotency daily + A3 monthly partitions</li>
+                <li>Optional <code>--partman-adapter</code> -&gt; Gate 5 (fail-closed if absent)</li>
+              </ul>
+            </div>
+          </section>
+        </div>
+
+        <!-- COLUMN 2: GATEWAY & BOUNDEDMANAGER -->
+        <div class="col">
+          <div class="col-header">
+            <span>2 · Gateway &amp; Strata Pool</span>
+            <span>crates/bin/gateway · strata</span>
+          </div>
+
+          <section class="card wave7-yellow" id="node-gateway" data-qs="q1 q5 q6">
+            <div class="card-head">
+              <div class="card-title">GatewayServer &amp; OutboxFifoWorker</div>
+              <div class="badges">
+                <span class="badge b-existing">EXISTING</span>
+                <span class="badge b-q1">Q1</span>
+              </div>
+            </div>
+            <div class="card-path">crates/bin/gateway/src/lib.rs · crates/strata/src/lib.rs</div>
+            <ul class="items">
+              <li><code>GatewayConfig</code> + <code>GatewayServer</code> + in-process <code>OutboxFifoWorker</code></li>
+              <li><code>format_application_name(traceparent)</code> -&gt; 61B <code>pgaaf:&lt;traceparent&gt;</code></li>
+              <li>Appends <code>PGAAF_STANDBY_DSNS</code> ring config for multi-standby</li>
+            </ul>
+            <div class="sub-section accent-yellow" id="sub-telemetry-sink">
+              <div class="sub-label"><span class="c-yellow">TelemetrySink (Hybrid A+B)</span><span>Q1</span></div>
+              <ul class="items">
+                <li><strong>Prometheus 0.0.4:</strong> in-process atomic registry (4 bounded 0319 metrics) -&gt; dedicated admin <code>/metrics</code> listener</li>
+                <li><strong>OTLP Traces:</strong> official <code>opentelemetry</code> + <code>opentelemetry-otlp</code> (<code>http-json</code> over <code>reqwest-rustls</code>, zero <code>openssl-sys</code>)</li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="card wave7-blue" id="node-bounded-manager" data-qs="q1 q3 q5">
+            <div class="card-head">
+              <div class="card-title">BoundedManager (crates/strata)</div>
+              <div class="badges">
+                <span class="badge b-existing">EpochAware</span>
+                <span class="badge b-q5">Q5</span>
+              </div>
+            </div>
+            <div class="card-path">crates/strata/src/lib.rs · wraps EpochAwareManager</div>
+            <div class="sub-section">
+              <div class="sub-label"><span>Existing Base Contract</span><span>BASELINE</span></div>
+              <ul class="items">
+                <li><code>EpochAwareManager</code> lazy DDL cache reset + <code>RecyclingMethod::Clean</code></li>
+                <li><code>format_wait_for_lsn()</code> -&gt; <code>WAIT FOR LSN ... NO_THROW</code></li>
+              </ul>
+            </div>
+            <div class="sub-section accent-blue">
+              <div class="sub-label"><span class="c-blue">0319 Pooling &amp; Shedding Contract</span><span>Q5</span></div>
+              <ul class="items">
+                <li>Pod-wide <code>Semaphore</code> (<code>C_global = 32</code>), per-app cap <code>min(16, C_global/2)</code></li>
+                <li>Cross-pool LRU idle eviction + 15s <code>Pool::retain</code> sweeper (<code>idle_ttl=60s</code>, <code>max_lifetime=30m</code>)</li>
+                <li>Multi-standby ring (<code>PGAAF_STANDBY_DSNS</code>) + 50% <code>standby_wait_sem</code></li>
+                <li>10s <code>pg_notification_queue_usage()</code> poller</li>
+                <li>Token-bucket primary fallback circuit breaker -&gt; <code>503 Retry-After: 1</code></li>
+              </ul>
+            </div>
+          </section>
+        </div>
+
+        <!-- COLUMN 3: 3-NODE PG 19 TOPOLOGY -->
+        <div class="col">
+          <div class="col-header">
+            <span>3 · PG 19 3-Node Topology</span>
+            <span>infra/pg19-harness</span>
+          </div>
+
+          <section class="card existing" id="node-pg-primary" data-qs="q1 q2 q3 q4 q5">
+            <div class="card-head">
+              <div class="card-title">pg19-primary (Read/Write)</div>
+              <div class="badges">
+                <span class="badge b-existing">BASE NODE</span>
+                <span class="badge b-q3">Q3</span>
+              </div>
+            </div>
+            <div class="card-path">docker-compose.yml · port 55432</div>
+            <ul class="items">
+              <li>Accepts app RW + <code>OutboxFifoWorker</code> FIFO drains</li>
+              <li>Returns <code>Causal Token</code> <code>(timeline_id, lsn)</code> on commit</li>
+              <li><code>runtime.schema_migrations</code> fail-closed hash check</li>
+            </ul>
+            <div class="sub-section">
+              <div class="sub-label"><span>Core Extensions (01_roles_and_extensions.sql)</span><span>CORE</span></div>
+              <div class="chip-row">
+                <span class="chip">btree_gist</span>
+                <span class="chip">plpgsql_check</span>
+                <span class="chip">pg_stat_statements</span>
+                <span class="chip">pg_trgm</span>
+                <span class="chip">pgstattuple</span>
+                <span class="chip">amcheck</span>
+              </div>
+            </div>
+          </section>
+
+          <section class="card wave7-green" id="node-pg-standby1" data-qs="q3 q5">
+            <div class="card-head">
+              <div class="card-title">pg19-standby-1 (Streaming RO)</div>
+              <div class="badges">
+                <span class="badge b-existing">BASE NODE</span>
+                <span class="badge b-q3">Q3</span>
+              </div>
+            </div>
+            <div class="card-path">docker-compose.yml · port 55433</div>
+            <ul class="items">
+              <li>Enforces <code>Causal Token</code> via PG 19 <code>WAIT FOR LSN ... NO_THROW</code></li>
+              <li><code>EpochAwareManager</code> clears stale type cache on WAL replay</li>
+              <li><strong>Chaos trigger:</strong> <code>pg_promote()</code> bumps <code>timeline_id</code></li>
+            </ul>
+          </section>
+
+          <section class="card wave7-green" id="node-pg-standby2" data-qs="q3 q5">
+            <div class="card-head">
+              <div class="card-title">pg19-standby-2 (Chaos Overlay RO)</div>
+              <div class="badges">
+                <span class="badge b-q3">Q3 OVERLAY</span>
+                <span class="badge b-q5">Q5</span>
+              </div>
+            </div>
+            <div class="card-path">infra/pg19-harness/docker-compose.chaos.yml</div>
+            <ul class="items">
+              <li>Added only in <code>docker-compose.chaos.yml</code> (3-node cluster)</li>
+              <li>Verifies standby-2 repoint &amp; <code>timeline_id</code> fencing after promotion</li>
+              <li>Tests <code>PGAAF_STANDBY_DSNS</code> ring failover &amp; saturation shedding</li>
+            </ul>
+          </section>
+        </div>
+
+        <!-- COLUMN 4: SECURITY WALL, TELEMETRY & GATE 5 -->
+        <div class="col">
+          <div class="col-header">
+            <span>4 · Ops Walls, Observability &amp; Seams</span>
+            <span>Q1 / Q2 / Q4</span>
+          </div>
+
+          <section class="card wave7-yellow" id="node-telemetry-targets" data-qs="q1">
+            <div class="card-head">
+              <div class="card-title">Observability Consumers</div>
+              <div class="badges">
+                <span class="badge b-q1">Q1</span>
+              </div>
+            </div>
+            <div class="card-path">Admin Loopback / Internal Network</div>
+            <div class="sub-section accent-yellow">
+              <div class="sub-label"><span class="c-yellow">Prometheus Scraper</span><span>PULL</span></div>
+              <ul class="items">
+                <li>Scrapes dedicated admin <code>/metrics</code> (text 0.0.4)</li>
+                <li>Asserted directly in <code>--lane chaos</code> tests</li>
+              </ul>
+            </div>
+            <div class="sub-section accent-yellow">
+              <div class="sub-label"><span class="c-yellow">OTLP/HTTP JSON Collector</span><span>PUSH</span></div>
+              <ul class="items">
+                <li>Receives spans with 61B <code>pgaaf:&lt;traceparent&gt;</code> correlation</li>
+                <li>Pure-Rust TLS via <code>reqwest-rustls</code></li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="card wave7-red" id="node-operator-wall" data-qs="q2">
+            <div class="card-head">
+              <div class="card-title">Direct Operator Introspection Wall</div>
+              <div class="badges">
+                <span class="badge b-q2">Q2 · 0324 q7</span>
+              </div>
+            </div>
+            <div class="card-path">sql/kernel/01_roles_and_extensions.sql</div>
+            <ul class="items">
+              <li>Granted solely to <code>pgaaf_direct_operator</code> (<code>NOBYPASSRLS</code>)</li>
+              <li><code>pg_read_all_stats</code> + <code>pg_stat_scan_tables</code></li>
+              <li><code>SELECT</code> on <code>pg_stat_statements[_info]</code>; <code>EXECUTE</code> on <code>amcheck</code></li>
+              <li><strong>Hard isolation:</strong> <code>pgaaf_gateway_role</code> &amp; <code>pgaaf_outbox_worker</code> have <strong>zero</strong> introspection access</li>
+            </ul>
+          </section>
+
+          <section class="card wave7-mauve" id="node-partition-core" data-qs="q4">
+            <div class="card-head">
+              <div class="card-title">Partition Rollover Seam (Core)</div>
+              <div class="badges">
+                <span class="badge b-q4">Q4 CORE</span>
+              </div>
+            </div>
+            <div class="card-path">Core PGaAF · Zero pg_partman Dependency</div>
+            <ul class="items">
+              <li>Pre-creates idempotency daily &amp; A3 Fact Ledger monthly partitions</li>
+              <li>Enforces <code>ENABLE ALWAYS</code> leaf triggers (<code>BEFORE UPDATE OR DELETE</code> + <code>BEFORE TRUNCATE</code>)</li>
+              <li>Retires expired leaves via <code>DETACH PARTITION CONCURRENTLY</code></li>
+            </ul>
+          </section>
+
+          <section class="card gate5-dashed" id="node-gate5-partman" data-qs="q4">
+            <div class="card-head">
+              <div class="card-title">Gate 5 Optional Seam: seam_partman</div>
+              <div class="badges">
+                <span class="badge b-q4">Q4 · P-S-16 / S-1029</span>
+              </div>
+            </div>
+            <div class="card-path">sql/seams/04_pg_partman_a3_seam.sql</div>
+            <ul class="items">
+              <li>Isolated <code>partman</code> + <code>seam_partman</code> schemas</li>
+              <li><code>DROP SCHEMA ... CASCADE</code> leaves A1–A6 untouched</li>
+              <li>Invoked via <code>--partman-adapter</code>: <code>partman.run_maintenance()</code> + <code>enforce_leaf_immutability_triggers()</code></li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
+      <!-- BOTTOM GOVERNANCE & CI STRIP -->
+      <div class="bottom-strip">
+        <section class="card existing" id="node-ci-base" data-qs="q3 q6">
+          <div class="card-head">
+            <div class="card-title">Standard Headless CI (2-Node Base)</div>
+            <div class="badges"><span class="badge b-existing">EXISTING</span><span class="badge b-q3">Q3</span></div>
+          </div>
+          <div class="card-path">a8-headless-ci · infra/pg19-harness/docker-compose.yml</div>
+          <ul class="items">
+            <li>Unchanged 2-node cluster for Tier 1, Tier 2, and Waves 1–6</li>
+            <li>Protects shared suite speed &amp; avoids destructive timeline mutation</li>
+          </ul>
+        </section>
+
+        <section class="card wave7-green" id="node-ci-chaos" data-qs="q3 q5 q6">
+          <div class="card-head">
+            <div class="card-title">Isolated Chaos CI Lane (--lane chaos)</div>
+            <div class="badges"><span class="badge b-q3">Q3</span><span class="badge b-q5">Q5</span><span class="badge b-q6">Q6</span></div>
+          </div>
+          <div class="card-path">docker-compose.chaos.yml · desk, atelier, b3zl (7 headless surfaces)</div>
+          <ul class="items">
+            <li>Falsifies <code>BoundedManager</code> saturation (<code>503 Retry-After: 1</code>) &amp; LRU eviction</li>
+            <li>Drives real <code>pg_promote()</code> timeline bump &amp; standby-2 repoint fencing</li>
+          </ul>
+        </section>
+
+        <section class="card wave7-blue" id="node-adr" data-qs="q6">
+          <div class="card-head">
+            <div class="card-title">ADR Recording Convention</div>
+            <div class="badges"><span class="badge b-q6">Q6</span></div>
+          </div>
+          <div class="card-path">docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md</div>
+          <ul class="items">
+            <li>Numbered ADR entries inside <code>0530-*.md</code> (matches 0528 Q3 &amp; 0529)</li>
+            <li>No parallel <code>docs/adr/</code> directory tree</li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <footer class="detail-bar">
+    <div>
+      <strong>Locked Domain Vocabulary:</strong>
+      <span class="term-strip" style="margin-top:4px">
+        <span class="term-pill">BoundedManager</span>
+        <span class="term-pill">Causal Token</span>
+        <span class="term-pill">Gate 5 Optional Seam</span>
+        <span class="term-pill">Direct Operator Introspection</span>
+        <span class="term-pill">TelemetrySink</span>
+        <span class="term-pill">Partition Rollover Seam</span>
+      </span>
+    </div>
+    <div id="filter-summary">Showing all 6 settled M9 Wave 7 architectural seams and existing baseline modules.</div>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  const EDGES = [
+    {
+      from: 'node-surfaces',
+      to: 'node-gateway',
+      fromSide: 'right',
+      toSide: 'left',
+      fromOffset: -16,
+      toOffset: -28,
+      label: ['W3C traceparent +', 'Causal Token / 503'],
+      color: '#89b4fa',
+      qs: ['q3', 'q5', 'q6']
+    },
+    {
+      from: 'node-gateway',
+      to: 'node-bounded-manager',
+      fromSide: 'bottom',
+      toSide: 'top',
+      fromOffset: 0,
+      toOffset: 0,
+      label: ['acquire() + 61B', 'pgaaf:<traceparent>'],
+      color: '#89b4fa',
+      qs: ['q1', 'q5']
+    },
+    {
+      from: 'node-bounded-manager',
+      to: 'node-pg-primary',
+      fromSide: 'right',
+      toSide: 'left',
+      fromOffset: -42,
+      toOffset: 10,
+      label: ['RW pool + 10s', 'notify queue poll'],
+      color: '#89b4fa',
+      qs: ['q5']
+    },
+    {
+      from: 'node-bounded-manager',
+      to: 'node-pg-standby1',
+      fromSide: 'right',
+      toSide: 'left',
+      fromOffset: 4,
+      toOffset: -6,
+      label: ['RO ring + 50%', 'standby_wait_sem'],
+      color: '#a6e3a1',
+      qs: ['q3', 'q5']
+    },
+    {
+      from: 'node-bounded-manager',
+      to: 'node-pg-standby2',
+      fromSide: 'right',
+      toSide: 'left',
+      fromOffset: 48,
+      toOffset: 0,
+      label: ['PGAAF_STANDBY_DSNS', 'failover ring'],
+      color: '#a6e3a1',
+      dashed: true,
+      qs: ['q3', 'q5']
+    },
+    {
+      from: 'node-pg-primary',
+      to: 'node-pg-standby1',
+      fromSide: 'bottom',
+      toSide: 'top',
+      fromOffset: -48,
+      toOffset: -48,
+      label: ['WAL stream'],
+      color: '#a6e3a1',
+      qs: ['q3']
+    },
+    {
+      from: 'node-pg-standby1',
+      to: 'node-pg-standby2',
+      fromSide: 'bottom',
+      toSide: 'top',
+      fromOffset: 48,
+      toOffset: 48,
+      label: ['pg_promote() tli'],
+      color: '#a6e3a1',
+      dashed: true,
+      qs: ['q3']
+    },
+    {
+      from: 'node-gateway',
+      to: 'node-telemetry-targets',
+      route: 'top-bus',
+      busOffset: 24,
+      label: ['TelemetrySink: admin /metrics (0.0.4) + OTLP http-json (reqwest-rustls)'],
+      color: '#f9e2af',
+      qs: ['q1']
+    },
+    {
+      from: 'node-dba-ops',
+      to: 'node-operator-wall',
+      route: 'bottom-bus',
+      busOffset: 22,
+      gutterOffset: -12,
+      fromOffset: -24,
+      toOffset: 0,
+      label: ['dba-ops inspect · mTLS pgaaf_direct_operator (0324 q7)'],
+      color: '#f38ba8',
+      qs: ['q2']
+    },
+    {
+      from: 'node-dba-ops',
+      to: 'node-partition-core',
+      route: 'bottom-bus',
+      busOffset: 50,
+      gutterOffset: 12,
+      fromOffset: 24,
+      toOffset: 0,
+      label: ['dba-ops partition <rollover|detach|status> · ENABLE ALWAYS'],
+      color: '#cba6f7',
+      qs: ['q4']
+    },
+    {
+      from: 'node-partition-core',
+      to: 'node-gate5-partman',
+      fromSide: 'bottom',
+      toSide: 'top',
+      fromOffset: 0,
+      toOffset: 0,
+      label: ['optional --partman-adapter'],
+      color: '#cba6f7',
+      dashed: true,
+      qs: ['q4']
+    }
+  ];
+
+  const Q_NOTES = {
+    all: 'Showing all 6 settled M9 Wave 7 architectural seams and existing baseline modules.',
+    q1: 'Q1 (Option D): Hybrid TelemetrySink — atomic Prometheus 0.0.4 on admin /metrics + opentelemetry-otlp http-json over reqwest-rustls + 61B pgaaf:<traceparent>.',
+    q2: 'Q2 (Option A): Direct Operator Introspection — dba-ops inspect <statements|bloat|integrity> over mTLS as pgaaf_direct_operator (0324 q7 wall).',
+    q3: 'Q3 (Option A): 3-Node PG 19 Chaos Overlay (docker-compose.chaos.yml) + isolated --lane chaos job with pg_promote() timeline bump.',
+    q4: 'Q4 (Option A): Core Partition Rollover Seam (ENABLE ALWAYS triggers + DETACH CONCURRENTLY) + optional --partman-adapter to Gate 5 seam_partman.',
+    q5: 'Q5 (Option A): BoundedManager (C_global=32, min(16,C/2) cap, LRU + 15s Pool::retain, PGAAF_STANDBY_DSNS, 50% standby_wait_sem, 503 circuit breaker).',
+    q6: 'Q6 (Option A): 7 headless surfaces across desk/atelier/b3zl (desktop-slint in gui-slint-lane) + numbered ADRs in 0530-*.md.'
+  };
+
+  const stage = document.getElementById('stage');
+  const grid = document.querySelector('.grid');
+  const svg = document.getElementById('wires');
+  let activeQ = 'all';
+
+  function anchorPoint(rect, stageRect, side, offset) {
+    const x0 = rect.left - stageRect.left;
+    const y0 = rect.top - stageRect.top;
+    const w = rect.width;
+    const h = rect.height;
+    switch (side) {
+      case 'right': return { x: x0 + w, y: y0 + h / 2 + (offset || 0) };
+      case 'left': return { x: x0, y: y0 + h / 2 + (offset || 0) };
+      case 'top': return { x: x0 + w / 2 + (offset || 0), y: y0 };
+      case 'bottom': return { x: x0 + w / 2 + (offset || 0), y: y0 + h };
+    }
+  }
+
+  function svgEl(tag, attrs, text) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      el.setAttribute(k, String(v));
+    }
+    if (text !== undefined) el.textContent = text;
+    return el;
+  }
+
+  function roundedOrthoPath(pts, r) {
+    if (pts.length < 2) return '';
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const prev = pts[i - 1];
+      const curr = pts[i];
+      const next = pts[i + 1];
+      const v1x = curr.x - prev.x;
+      const v1y = curr.y - prev.y;
+      const v2x = next.x - curr.x;
+      const v2y = next.y - curr.y;
+      const len1 = Math.hypot(v1x, v1y);
+      const len2 = Math.hypot(v2x, v2y);
+      const rad = Math.min(r, len1 / 2, len2 / 2);
+      if (rad <= 0.5) {
+        d += ` L ${curr.x} ${curr.y}`;
+        continue;
+      }
+      const p1x = curr.x - (v1x / len1) * rad;
+      const p1y = curr.y - (v1y / len1) * rad;
+      const p2x = curr.x + (v2x / len2) * rad;
+      const p2y = curr.y + (v2y / len2) * rad;
+      d += ` L ${p1x} ${p1y} Q ${curr.x} ${curr.y} ${p2x} ${p2y}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L ${last.x} ${last.y}`;
+    return d;
+  }
+
+  function drawWires() {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    const sr = stage.getBoundingClientRect();
+    const gr = grid.getBoundingClientRect();
+    const col3El = document.getElementById('node-pg-primary');
+    const col4El = document.getElementById('node-telemetry-targets');
+    const col3Right = col3El.getBoundingClientRect().right - sr.left;
+    const col4Left = col4El.getBoundingClientRect().left - sr.left;
+    const gutter34Mid = (col3Right + col4Left) / 2;
+    const gridBottom = gr.bottom - sr.top;
+
+    svg.setAttribute('viewBox', `0 0 ${sr.width} ${sr.height}`);
+
+    const defs = svgEl('defs');
+    const colors = ['#89b4fa', '#a6e3a1', '#f9e2af', '#f38ba8', '#cba6f7'];
+    for (const c of colors) {
+      const id = 'arr-' + c.slice(1);
+      const marker = svgEl('marker', {
+        id,
+        viewBox: '0 0 10 10',
+        refX: '8.5',
+        refY: '5',
+        markerWidth: '6.5',
+        markerHeight: '6.5',
+        orient: 'auto-start-reverse'
+      });
+      marker.appendChild(svgEl('path', {
+        d: 'M 0 1.5 L 8.5 5 L 0 8.5 z',
+        fill: c
+      }));
+      defs.appendChild(marker);
+    }
+    svg.appendChild(defs);
+
+    for (const edge of EDGES) {
+      const fromEl = document.getElementById(edge.from);
+      const toEl = document.getElementById(edge.to);
+      if (!fromEl || !toEl) continue;
+
+      const fromRect = fromEl.getBoundingClientRect();
+      const toRect = toEl.getBoundingClientRect();
+
+      let d;
+      let lx;
+      let ly;
+
+      if (edge.route === 'top-bus') {
+        const p1 = anchorPoint(fromRect, sr, 'top', 0);
+        const p2 = anchorPoint(toRect, sr, 'top', 0);
+        const busY = edge.busOffset || 24;
+        d = roundedOrthoPath([
+          p1,
+          { x: p1.x, y: busY },
+          { x: p2.x, y: busY },
+          p2
+        ], 10);
+        lx = (p1.x + p2.x) / 2;
+        ly = busY;
+      } else if (edge.route === 'bottom-bus') {
+        const p1 = anchorPoint(fromRect, sr, 'bottom', edge.fromOffset || 0);
+        const p2 = anchorPoint(toRect, sr, 'left', edge.toOffset || 0);
+        const busY = gridBottom + (edge.busOffset || 24);
+        const gx = gutter34Mid + (edge.gutterOffset || 0);
+        d = roundedOrthoPath([
+          p1,
+          { x: p1.x, y: busY },
+          { x: gx, y: busY },
+          { x: gx, y: p2.y },
+          p2
+        ], 10);
+        lx = (p1.x + gx) / 2;
+        ly = busY;
+      } else {
+        const p1 = anchorPoint(fromRect, sr, edge.fromSide, edge.fromOffset);
+        const p2 = anchorPoint(toRect, sr, edge.toSide, edge.toOffset);
+        if (edge.fromSide === 'right' && edge.toSide === 'left') {
+          const mx = (p1.x + p2.x) / 2;
+          d = `M ${p1.x} ${p1.y} C ${mx} ${p1.y}, ${mx} ${p2.y}, ${p2.x} ${p2.y}`;
+          lx = mx;
+          ly = (p1.y + p2.y) / 2;
+        } else {
+          const my = (p1.y + p2.y) / 2;
+          d = roundedOrthoPath([
+            p1,
+            { x: p1.x, y: my },
+            { x: p2.x, y: my },
+            p2
+          ], 8);
+          lx = (p1.x + p2.x) / 2;
+          ly = my;
+        }
+      }
+
+      const isMatch = activeQ === 'all' || edge.qs.includes(activeQ);
+      const g = svgEl('g', {
+        class: 'edge-group' + (isMatch ? '' : ' dimmed')
+      });
+
+      const pathAttrs = {
+        d,
+        fill: 'none',
+        stroke: edge.color,
+        'stroke-width': '1.8',
+        'marker-end': `url(#arr-${edge.color.slice(1)})`
+      };
+      if (edge.dashed) {
+        pathAttrs['stroke-dasharray'] = '5 4';
+      }
+      g.appendChild(svgEl('path', pathAttrs));
+
+      const lines = Array.isArray(edge.label) ? edge.label : [edge.label];
+      const maxLen = Math.max(...lines.map(l => l.length));
+      const pillW = Math.max(76, maxLen * 6.2 + 14);
+      const lineH = 13;
+      const pillH = lines.length * lineH + 6;
+      g.appendChild(svgEl('rect', {
+        x: lx - pillW / 2,
+        y: ly - pillH / 2,
+        width: pillW,
+        height: pillH,
+        class: 'edge-pill-bg',
+        stroke: edge.color,
+        'stroke-opacity': '0.55'
+      }));
+      lines.forEach((line, idx) => {
+        const offsetY = (idx - (lines.length - 1) / 2) * lineH;
+        g.appendChild(svgEl('text', {
+          x: lx,
+          y: ly + offsetY,
+          class: 'edge-pill-text',
+          fill: edge.color
+        }, line));
+      });
+
+      svg.appendChild(g);
+    }
+  }
+
+  function applyFilter(q) {
+    activeQ = q;
+    document.querySelectorAll('.filter-btn').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.q === q);
+    });
+    document.querySelectorAll('.card').forEach(card => {
+      const qs = (card.dataset.qs || '').split(/\s+/).filter(Boolean);
+      const match = q === 'all' || qs.includes(q);
+      card.classList.toggle('dimmed', !match);
+      card.classList.toggle('highlighted', q !== 'all' && match);
+    });
+    document.getElementById('filter-summary').textContent = Q_NOTES[q] || Q_NOTES.all;
+    drawWires();
+  }
+
+  document.querySelectorAll('.filter-btn').forEach(btn => {
+    btn.addEventListener('click', () => applyFilter(btn.dataset.q));
+  });
+
+  if (typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(() => drawWires()).observe(stage);
+  }
+  window.addEventListener('resize', drawWires);
+  requestAnimationFrame(drawWires);
+})();
+</script>
+</body>
+</html>

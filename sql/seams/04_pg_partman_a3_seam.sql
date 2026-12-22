@@ -52,6 +52,22 @@ SELECT partman.create_parent(
     p_premake := 2
 );
 
+-- Ensure initial child partitions created during bootstrap are owned by pgaaf_migration_owner
+-- so non-superuser `dba-ops partition rollover --partman-adapter` can enforce triggers.
+DO $$
+DECLARE
+    v_leaf regclass;
+BEGIN
+    FOR v_leaf IN
+        SELECT inhrelid::regclass
+        FROM pg_catalog.pg_inherits
+        WHERE inhparent = 'seam_partman.audit_fact'::regclass
+    LOOP
+        EXECUTE pg_catalog.format('ALTER TABLE %s OWNER TO pgaaf_migration_owner', v_leaf);
+    END LOOP;
+END
+$$;
+
 -- Helper to attach A3 ENABLE ALWAYS triggers on all existing and future leaf partitions
 CREATE OR REPLACE FUNCTION seam_partman.enforce_leaf_immutability_triggers()
 RETURNS integer

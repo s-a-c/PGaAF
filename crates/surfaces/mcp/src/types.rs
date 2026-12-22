@@ -258,7 +258,7 @@ pub(crate) fn tool_error_result(id: Value, session_id: Option<&str>, err: &Surfa
             }),
         ),
         session_id: session_id.map(str::to_string),
-        http_status: 200,
+        http_status: if err.problem.status == 503 { 503 } else { 200 },
     }
 }
 
