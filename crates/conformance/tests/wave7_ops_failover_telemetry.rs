@@ -909,6 +909,7 @@ async fn wave7_chaos_3node_7surface_503_failover_fencing_and_dba_ops() {
         ),
     ];
 
+    let mut last_post_failover_token = None;
     for (app, cmd_contract, payload, qry_contract) in &failover_ops {
         let cmd_resp = http
             .post(format!("{base}/v3/commands/{cmd_contract}"))
@@ -937,6 +938,7 @@ async fn wave7_chaos_3node_7surface_503_failover_fencing_and_dba_ops() {
             parsed.timeline_id >= 2,
             "post-failover commit token must have timeline >= 2, got {commit_header}"
         );
+        last_post_failover_token = Some(parsed);
 
         // Causal read with new timeline token exercises standby ring & triggers quarantine
         let qry_resp = http
@@ -958,9 +960,43 @@ async fn wave7_chaos_3node_7surface_503_failover_fencing_and_dba_ops() {
         1,
         "CausalReadRouter must cut over to primary_slots[1] (promoted pg19-standby-1)"
     );
-    assert!(
-        gw.router.standby_ring().quarantined_count() >= 1,
-        "standby ring must quarantine divergent standby-2 (and promoted standby-1)"
+    assert_eq!(
+        gw.router.standby_ring().quarantined_count(),
+        2,
+        "standby ring must proactively quarantine all standbys on primary cutover"
+    );
+
+    // Also verify a fresh pod connecting to (promoted standby-1, stale standby-2)
+    // detects tli_mismatch on standby-2, quarantines it, routes to primary, and records the metric.
+    let promoted_gw_dsn = dsn_for_role(
+        &chaos_standby1_dsn(),
+        "pgaaf_gateway_role",
+        &gateway_password(),
+        &db_name,
+    );
+    let stale_standby2_gw_dsn = dsn_for_role(
+        &chaos_standby2_dsn(),
+        "pgaaf_gateway_role",
+        &gateway_password(),
+        &db_name,
+    );
+    let post_cutover_router = pgaaf_strata::CausalReadRouter::with_config(
+        std::slice::from_ref(&promoted_gw_dsn),
+        std::slice::from_ref(&stale_standby2_gw_dsn),
+        PoolBudgetConfig::default(),
+        pgaaf_strata::SchemaTypeEpochHandle::new(),
+        Arc::clone(&gw.telemetry_sink),
+    )
+    .expect("build post-cutover router");
+    let (_, route) = post_cutover_router
+        .acquire_read_connection_checked(last_post_failover_token)
+        .await
+        .expect("post-cutover causal read must fall back safely to promoted primary");
+    assert_eq!(route, "primary_failover_fallback");
+    assert_eq!(
+        post_cutover_router.standby_ring().quarantined_count(),
+        1,
+        "stale standby-2 on old timeline 1 must be quarantined on tli_mismatch"
     );
 
     let failover_metrics = http
