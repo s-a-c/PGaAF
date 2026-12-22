@@ -15,11 +15,11 @@ The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants (`A1`–`
 _Avoid_: CORE profile, v2 baseline
 
 **Composition Binary**:
-A runnable workspace binary that wires runtime libraries (and, for surface hosts, **Leaf Surface Crates**) into a deployable server, CLI, desktop host, or operator tool.
+A runnable workspace binary wiring runtime libraries (and **Leaf Surface Crates**) into a deployable server, CLI, desktop host, or operator tool.
 _Avoid_: monolith, surface driver
 
 **DomainModule**:
-A pluggable **Gateway** module that encapsulates a compiled **Leaf Consumer App**'s pinned **FormaIR** digest, pure decision dispatch, and PostgreSQL 19 routine bindings.
+A pluggable **Gateway** module encapsulating a **Leaf Consumer App**'s pinned **FormaIR** digest, pure decision dispatch, and PostgreSQL 19 routine bindings.
 _Avoid_: hardcoded service handler, fat controller
 
 **Gateway**:
@@ -43,17 +43,21 @@ The five-step mechanical gate requiring derivation, falsifiable necessity/imposs
 _Avoid_: soft guideline, optional rule, four-step gate
 
 **Strata**:
-The sole runtime PostgreSQL 19 driver layer in the workspace, owning pooled primary and standby connections, **Causal Token** routing, **Principal Policy Epoch** coordination, wire codecs, and **Event Outbox** execution.
+The sole runtime PostgreSQL 19 driver layer in the workspace. It owns pooled primary and standby connections, **Causal Token** routing, **Principal Policy Epoch** coordination, wire codecs, and **Event Outbox** execution.
 _Avoid_: ORM, ad-hoc SQL client
 
 ### Execution, Tenancy & State
+
+**BoundedManager**:
+The pod-wide physical-connection pool manager in **Strata** backed by a global semaphore with on-demand cross-pool LRU idle eviction and periodic idle TTL sweeping.
+_Avoid_: unbounded pool, per-request connection
 
 **Causal Token**:
 The `(timeline_id, lsn)` watermark returned after a write and sent on subsequent reads to enforce monotonic Read-Your-Writes across **Surfaces** and streaming standbys.
 _Avoid_: bare LSN, read timestamp
 
 **Command Idempotency Receipt**:
-The stored commit outcome partitioned across a 7-day UTC window and keyed by tenant, application instance, aggregate, idempotency key, and bucket day, with a stored request hash verifying that key reuse carries an identical payload (`P0010`) and returning a strict **Contract-Seam Composite**.
+The stored commit outcome partitioned across a 7-day UTC window and keyed by tenant, application instance, aggregate, idempotency key, and bucket day. Its stored request hash verifies identical payload reuse (`P0010`) and returns a strict **Contract-Seam Composite**.
 _Avoid_: dedup cache, retry token
 
 **DecisionSlice**:
@@ -61,11 +65,15 @@ The minimal typed read-only snapshot inspected by a pure decision function durin
 _Avoid_: full aggregate dump, ORM entity
 
 **Dual-Path Session Trust**:
-The PostgreSQL 19 session-identity model that resolves tenant, application instance, principal, and roles from either trusted pooled **Gateway** transaction settings or direct authenticated `SYSTEM_USER` connections under `FORCE RLS`.
+The PostgreSQL 19 session-identity model resolving tenant, application instance, principal, and roles from trusted pooled **Gateway** transaction settings or direct `SYSTEM_USER` connections under `FORCE RLS`.
 _Avoid_: RLS bypass role, ambient superuser
 
+**Direct Operator Introspection**:
+Least-privilege PostgreSQL 19 telemetry and integrity inspection executed solely by `pgaaf_direct_operator` through `dba-ops` over mTLS, keeping gateway and worker roles at zero introspection access.
+_Avoid_: gateway telemetry query, superuser diagnostic
+
 **Event Outbox**:
-The transactional post-commit delivery log that persists **OutboxIntents** atomically with domain state and delivers them under strict-FIFO or relaxed **Outbox Leases** with dead-letter recovery.
+The transactional post-commit delivery log persisting **OutboxIntents** atomically with domain state. Workers deliver entries under strict-FIFO or relaxed **Outbox Leases** with dead-letter recovery.
 _Avoid_: async fire-and-forget queue, inline webhook
 
 **Fact Ledger**:
@@ -93,17 +101,17 @@ The typed optimistic concurrency token pairing an aggregate key with its expecte
 _Avoid_: client version guess, optimistic lock hint
 
 **Principal Policy Epoch**:
-A monotonic counter scoped per tenant, application instance, and principal that increments on role revocation and notifies **Gateway** stream coordinators to evict stale sessions.
+A monotonic counter scoped per tenant, application instance, and principal. It increments on role revocation and notifies **Gateway** stream coordinators to evict stale sessions.
 _Avoid_: session TTL, cache invalidation timer
 
 ### Type System, Temporal & Forma Compiler
 
 **Contract-Seam Composite**:
-A PostgreSQL composite type (wrapped in a strict non-null domain such as `strict_command_receipt_v1`) used exclusively at SQL, PL/pgSQL, and **Strata** wire routine boundaries and never stored as a physical table column.
+A PostgreSQL composite type (wrapped in a strict non-null domain such as `strict_command_receipt_v1`) used strictly at SQL, PL/pgSQL, and **Strata** routine boundaries. Tables never store it as a column.
 _Avoid_: stored composite column, entity struct column
 
 **Contract Realization View**:
-The read-only invoker-scoped catalog view joining contract metadata to live PostgreSQL routine OIDs, type facets, and enum labels so orphaned metadata or drifted constraints fail visibly.
+The read-only invoker-scoped catalog view joining contract metadata to live PostgreSQL routine OIDs, type facets, and enum labels. Orphaned metadata or drifted constraints fail visibly.
 _Avoid_: cached manifest table, static schema registry
 
 **DAG Guard**:
@@ -115,7 +123,7 @@ Canonical typed intermediate representation parsed from declarative model source
 _Avoid_: schema blob, raw AST
 
 **FormaPackage**:
-A content-addressed deterministic bundle compiled from **FormaIR**, containing a `sha256` manifest, ordered native PostgreSQL 19 SQL units (including a pre-commit enum-only unit), and generated Rust enum ADTs, validated domain newtypes, slice/command/fact structs, and digest constants.
+A content-addressed deterministic bundle compiled from **FormaIR** containing a `sha256` manifest and ordered PostgreSQL 19 SQL units (including a pre-commit enum-only unit). It also includes generated Rust enum ADTs, validated domain newtypes, slice/command/fact structs, and digest constants.
 _Avoid_: migration folder, SQL dump
 
 **FormaTypeRef**:
@@ -127,11 +135,11 @@ A declarative **FormaIR** mutation primitive (`create_entity`, `update_entity`, 
 _Avoid_: custom SQL template, domain-specific codegen branch
 
 **Null-Impossible Domain**:
-A domain attribute that forbids `NULL` at both type and column level so optional absence is modeled explicitly through **Optional Extension Tables** rather than nullable columns.
+A domain attribute forbidding `NULL` at type and column level. Optional absence is modeled explicitly through **Optional Extension Tables** rather than nullable columns.
 _Avoid_: nullable core column
 
 **Read-Only Projection**:
-A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth, with direct write privileges revoked from runtime and operator roles.
+A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth. Direct write privileges stay revoked from runtime and operator roles.
 _Avoid_: mutable cache table, secondary source of truth, Derived Surface Projection
 
 **Schema Type Epoch**:
@@ -147,13 +155,13 @@ The pure-Rust SQL AST verifier in `Forma` that rejects three-valued-logic traps 
 _Avoid_: regex SQL checker, runtime SQL error
 
 **TypeCatalog**:
-The driver-free catalog in the shared foundation layer that projects scoped PostgreSQL type metadata and facets from the **Surface Discovery Envelope** into deduplicated JSON Schema `$defs`, enum labels, and typed argument coercion.
+The driver-free catalog in the shared foundation layer projecting scoped PostgreSQL type metadata from the **Surface Discovery Envelope**. It emits deduplicated JSON Schema `$defs`, enum labels, and typed argument coercion.
 _Avoid_: per-surface type parser, hardcoded schema map
 
 ### Discovery & Surfaces
 
 **CoalescedEventStream**:
-A bounded, policy-epoch-aware event stream adapter that coalesces bursty real-time notifications within a short window for interactive **Surfaces** without starving revocation signals.
+A bounded, policy-epoch-aware event stream adapter coalescing bursty real-time notifications within a short window for interactive **Surfaces** without starving revocation signals.
 _Avoid_: unbounded broadcast channel, raw LISTEN socket
 
 **Core MCP Tier**:
@@ -161,7 +169,7 @@ The default subset of authorized operations exposed by MCP tool discovery within
 _Avoid_: full tool dump, unbounded MCP catalog
 
 **Derived Surface Projection**:
-A surface concept (`Resource` from a keyed query, or `Task` from a command paired with an event via a 1:1 companion binding table) projected declaratively in the **Surface Discovery Envelope**.
+A surface concept (`Resource` from a keyed query, or `Task` from a command and event) projected in the **Surface Discovery Envelope**.
 _Avoid_: fifth primitive, ad-hoc JSONB hint, Read-Only Projection
 
 **Error Catalog**:
@@ -169,7 +177,7 @@ The pruned v3 mapping of PostgreSQL `SQLSTATE` codes to deterministic CLI exit c
 _Avoid_: exception table, v2 error enum
 
 **Forma Preview Seam**:
-The driver-free backend capability boundary that compiles and runs the **Three-Valued Logic Linter** on an **Atelier** revision in memory before registration while keeping **Leaf Surface Crates** free of compiler and database dependencies.
+The driver-free backend boundary that compiles and runs the **Three-Valued Logic Linter** on an **Atelier** revision in memory. **Leaf Surface Crates** keep zero compiler or database dependencies.
 _Avoid_: browser compiler, direct forma dep
 
 **Leaf Surface Crate**:
@@ -189,27 +197,35 @@ Any of the eight presentation adapters (`CLI`, `HTTP`, `MCP`, `Web`, `TUI`, `Des
 _Avoid_: bespoke frontend, hardcoded endpoint
 
 **Surface Discovery Envelope**:
-The versioned JSON contract (`3.3`) returned by PostgreSQL live discovery containing the active **Principal Policy Epoch**, authorized operations and parameter specs, scoped type metadata for **TypeCatalog**, **Derived Surface Projections**, and **Error Catalog** mappings.
+The versioned JSON contract (`3.3`) returned by PostgreSQL live discovery. It carries the active **Principal Policy Epoch**, authorized operations, **TypeCatalog** metadata, **Derived Surface Projections**, and **Error Catalog** mappings.
 _Avoid_: OpenAPI dump, unversioned metadata blob
 
 ### Deployment, Seams & Migrations
 
 **Atelier Deployment Pull**:
-The operator workflow that reads a verified **Atelier** revision (by pinned revision or active release channel) over an RLS-enforced connection, verifies its **FormaIR** digest in memory, and applies its **FormaPackage** DDL under a dedicated migration role.
+The operator workflow reading a verified **Atelier** revision over an RLS-enforced connection. It verifies the **FormaIR** digest in memory and applies **FormaPackage** DDL under a migration role.
 _Avoid_: auto-DDL daemon, RLS bypass migration
 
 **Gate 5 Optional Seam**:
-An opt-in PostgreSQL extension and isolated `seam_*` schema verified under the **Rejection Gate** so removing the seam with `DROP ... CASCADE` leaves the **Axiom Core** and all core consumer schemas intact.
+An opt-in PostgreSQL extension and isolated `seam_*` schema verified under the **Rejection Gate**. Removing it with `DROP ... CASCADE` leaves the **Axiom Core** and core consumer schemas intact.
 _Avoid_: core contrib extension, Optional Extension Table, Sidecar Migration Table
 
 **Optional Extension Table**:
-A permanent 1:1 primary-keyed table in an owning domain schema holding an optional `NOT NULL` attribute (`DELETE`-to-clear) instead of a nullable column or empty-string sentinel.
+A permanent 1:1 primary-keyed table in an owning domain schema holding an optional `NOT NULL` attribute (`DELETE`-to-clear) instead of a nullable column.
 _Avoid_: nullable attribute column, empty-string sentinel, Sidecar Migration Table, Gate 5 Optional Seam
+
+**Partition Rollover Seam**:
+The Core `dba-ops` interface creating idempotency and **Fact Ledger** partitions with `ENABLE ALWAYS` triggers. It detaches expired partitions concurrently with zero `pg_partman` dependency.
+_Avoid_: pg_partman hard dependency, manual DROP TABLE rotation
 
 **Sidecar Migration Table**:
 A temporary 1:1 primary-keyed `NOT NULL` staging table in `migration_staging` used to backfill mandatory attributes without introducing nullable domain columns.
 _Avoid_: nullable staging column, Optional Extension Table, Gate 5 Optional Seam
 
+**TelemetrySink**:
+The pure-Rust observability seam in **Strata** recording bounded-cardinality Prometheus metrics on an admin `/metrics` listener and exporting W3C OTLP/HTTP JSON spans over rustls.
+_Avoid_: telemetry sidecar, unbounded metric registry
+
 **Two-Transaction Type Upgrade**:
-The session-locked migration split that commits enum-only DDL in Transaction 1 before applying domains, tables, routines, and type facets in Transaction 2 to prevent PostgreSQL `55P04` unsafe-enum-usage errors and bump the **Schema Type Epoch**.
+The session-locked migration split committing enum-only DDL in Transaction 1 before applying domains, tables, routines, and facets in Transaction 2. It prevents PostgreSQL `55P04` errors and bumps **Schema Type Epoch**.
 _Avoid_: single-transaction enum migration, ALTER TYPE IF NOT EXISTS hack

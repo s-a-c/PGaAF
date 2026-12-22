@@ -1,188 +1,96 @@
-Status: resolved
-Resolution Summary: 17 applied/resolved via ratified `q1`–`q14` (`build/egm_artefacts/2026-12-21_DRIFT_RESOLUTION_DECISIONS.md`), 0 contested, 0 escalated remaining, 1 declined (`Issue 18` per `q15` — closed Implementation Seam Records preserved as historical snapshots).
-
 # Goldfish Annotated Review Report
 
-**Target:** `build/egm_artefacts/2026-12-21_DRIFT_REPORT.md` (`full file` — 35 drifted documents across `docs/05-architecture/`, `crates/**/README.md`, and `sql/**/README.md`)
+**Status:** resolved
+**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md` (`full file`, lines 1–275)
 
 ## Prioritized Findings & AI Suggestions
 
-### [Issue 1] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 131-131](docs/05-architecture/0515-alignment-and-reconciliation-decisions.md#L131-L131) (§4.6 Entity Key Strategy) & [Lines 14-14](crates/surfaces/cli/Cargo.toml#L14-L14)
-*   **Discrepancy Description:** `0515` §4.6 bans `uuid/v4` workspace-wide (`v7` only in gateway/tests), whereas `crates/surfaces/cli/Cargo.toml:14` still enables `uuid = { version = "1", features = ["v4"] }`.
-*   **Rationale:** Code violates a ratified workspace-wide dependency policy; resolving requires deciding whether to change code or relax the spec.
-*   ***AI Suggestion:*** ESCALATE (`E-1`)
-*   ***Justification:*** Whether `pgaaf-surface-cli` should drop `uuid/v4` (switching to `v7` or removing the feature) or whether `0515` §4.6 should carve out client-side ephemeral keys/nonces is an architectural decision outside the report.
+### [Issue 1] [`egm-design` / `egm-zoom-out` / `egm-codebase-details` / `egm-implementation-readiness`] - Severity: Blocker
+*   **Affected Scope:** [Lines 42–255](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L42-L255) (`§1`, Diagram, `§4.4`, `§10.1`, `§10.4`)
+*   **Discrepancy Description:** `0530` assigns `dba-ops partition rollover|detach` to `pgaaf_direct_operator` (`$OPERATOR_DSN`), contradicting `A2`, `01_roles_and_extensions.sql`, `04_pg_partman_a3_seam.sql`, and PostgreSQL 19 `DETACH PARTITION CONCURRENTLY` ownership/non-transactional semantics.
+*   **Rationale:** `pgaaf_direct_operator` is read-only introspection (`0324 q7`); `pgaaf_migration_owner` owns partition DDL and `partman.*`, and `DETACH PARTITION CONCURRENTLY` cannot run in a transaction block or `SECURITY DEFINER` wrapper.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Valid codebase and PG 19 bug. Separating `$OPERATOR_DSN` (`pgaaf_direct_operator` for `inspect` and read-only `partition status`) from `$MIGRATION_DSN` (`pgaaf_migration_owner` for `partition rollover|detach`, non-transactional for `detach`) preserves `A2` and `0324 q7` cleanly.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`crates/surfaces/cli/Cargo.toml:14` vs `docs/05-architecture/0515-alignment-and-reconciliation-decisions.md:131`)
-    *   Change: None until user chooses code fix vs spec amendment.
+    *   Location: `§1`, Mermaid diagram, `§4.4`, `§10.1`, `§10.2`, `§10.4`
+    *   Change: Split role binding explicitly: `inspect` + `partition status` use `pgaaf_direct_operator` (`$OPERATOR_DSN`); `partition rollover|detach` use `pgaaf_migration_owner` (`$MIGRATION_DSN`, non-transactional for `detach`).
 
-### [Issue 2] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 80-80](docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md#L80-L80) (§4.2, §6.1 line 234) & [Lines 384-461](crates/bin/gateway/src/backend.rs#L384-L461)
-*   **Discrepancy Description:** `0504` §4.2 and §6.1 require automatic gateway re-gather/re-decide retries on `SQLSTATE P0009` (max 3 attempts, `10ms`–`100ms` full jitter); `crates/bin/gateway/src/backend.rs:384-461` (`execute_command`) implements no `P0009` retry loop and returns `409 Conflict` immediately.
-*   **Rationale:** Runtime behavior diverges from the normative Gather-Decide-Commit retry contract.
-*   ***AI Suggestion:*** ESCALATE (`E-2`)
-*   ***Justification:*** Choosing between implementing a 3-attempt jittered `P0009` retry loop in `gateway` now versus amending `0504` to return `409 Conflict` immediately (or deferring to `M9`) requires human sign-off.
+### [Issue 2] [`egm-codebase-details` / `egm-design` / `egm-implementation-readiness`] - Severity: Blocker
+*   **Affected Scope:** [Lines 140–255](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L140-L255) (`§4.4`, `§10.1`, `§10.4`)
+*   **Discrepancy Description:** `§10.1` cites non-existent plural `runtime.ensure_idempotency_partitions(days_ahead)`, omits `runtime.ensure_ledger_partition` exact parameters and `0514` §5 `FOR EACH ROW` + `FOR EACH STATEMENT` trigger predicate, omits `PENDING DETACH` `FINALIZE` / no-`DEFAULT`-partition guards, and uses monthly `work_item_fact_2026_09` instead of yearly `work_item_fact_2025`.
+*   **Rationale:** Verified directly in `sql/kernel/02_runtime_schema.sql:840,942` and `sql/kernel/03_ledgerdesk_reference.sql:134-154`.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Every detail verified against live SQL files in `<worktree>`.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`crates/bin/gateway/src/backend.rs:384-461` vs `docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md:80,234`)
-    *   Change: None until user decides.
+    *   Location: `§4.4`, `§10.1`, `§10.2`, `§10.4`
+    *   Change: Cite singular `runtime.ensure_idempotency_partition(p_day date)` loop, exact `runtime.ensure_ledger_partition(...)` signature, `tgenabled = 'A'` (`BEFORE UPDATE OR DELETE FOR EACH ROW` + `BEFORE TRUNCATE FOR EACH STATEMENT`), no-`DEFAULT` check + `--finalize` for `PENDING DETACH`, yearly `desk.work_item_fact_2025` example, and backward-compatible `idempotency ensure-partitions` alias.
 
-### [Issue 3] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 383-383](docs/05-architecture/0526-pg19-custom-datatypes-architecture-design.md#L383-L383) (§10) & [Lines 286-298](crates/surfaces/mcp/src/lib.rs#L286-L298)
-*   **Discrepancy Description:** `0526` §10 states exceeding `MCP_CORE_TOKEN_CAP = 4_000` fails at runtime with `P0013` / HTTP `429`; `crates/surfaces/mcp/src/lib.rs:286-298` returns JSON-RPC `-32603` with HTTP `500`.
-*   **Rationale:** Wire status code and error mapping differ between spec and live MCP server.
-*   ***AI Suggestion:*** ESCALATE (`E-3`)
-*   ***Justification:*** Changing HTTP status `500` → `429` + `P0013` in `crates/surfaces/mcp/src/lib.rs` affects live wire contracts and tests, whereas updating `0526` §10 preserves current code. Needs operator call.
+### [Issue 3] [`egm-design` / `egm-zoom-out` / `egm-inventive-catalyst` / `egm-implementation-readiness` / `egm-style`] - Severity: Blocker
+*   **Affected Scope:** [Lines 151–215](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L151-L215) (`§3`, `§4.5`, `§6`, `§7`, `§10.1`)
+*   **Discrepancy Description:** `crates/strata/src/lib.rs` already implements `CausalReadRouter` (with `50%` `standby_wait_sem`), `EpochAwareManager`, and `PolicyEpochCoordinator`. `§10.1` contradicts `§7` by calling eviction `"lock-free"`, omits `Weak<Pool>` + single-flight eviction, leaves `C_global` scope ambiguous for a single-DB gateway, and omits numeric budgets (`acquire_timeout`, `WAIT FOR LSN TIMEOUT`, token-bucket capacity/refill).
+*   **Rationale:** Reusing `CausalReadRouter`, `EpochAwareManager`, and `PolicyEpochCoordinator` eliminates duplicate routers and prevents `Pool -> Manager -> Registry -> Pool` leaks and eviction storms.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Verified in `crates/strata/src/lib.rs:686-819`. Evolving the existing types is simpler and strictly deeper.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`crates/surfaces/mcp/src/lib.rs:286-298` vs `docs/05-architecture/0526-pg19-custom-datatypes-architecture-design.md:383`)
-    *   Change: None until user decides.
+    *   Location: `§3`, `§4.5`, `§6`, `§7`, `§10.1`
+    *   Change: Compose `BoundedManager` around `EpochAwareManager` and evolve `CausalReadRouter`; move `10s` `pg_notification_queue_usage()` poller into `PolicyEpochCoordinator`; scope `C_global = 32` across actual pools (`primary` floor `>= 8` + `standby[0..N]`); specify `Weak<Pool>` + single-flight `tokio::sync::Notify` eviction; lock `acquire_timeout = 500ms`, `WAIT FOR LSN TIMEOUT = 250ms`, `standby_wait_sem = 50%` of each standby pool, and token-bucket `capacity = 8, refill = 4/s` (all env-overridable for chaos tests).
 
-### [Issue 4] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 290-290](docs/05-architecture/0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#L290-L290) (§6.5) & [Lines 55-56](crates/bin/cli/src/main.rs#L55-L56)
-*   **Discrepancy Description:** `0511` §6.5 states CLI defaults to `--format table` on interactive TTYs and `--format json` on non-TTYs; `crates/bin/cli/src/main.rs:55-56` unconditionally defaults `--output`/`--format` to `CliFormat::Json` with no TTY detection.
-*   **Rationale:** Default CLI UX differs from the Wave 1 surface contract.
-*   ***AI Suggestion:*** ESCALATE (`E-4`)
-*   ***Justification:*** Deciding between adding `std::io::IsTerminal` TTY detection in `pgaaf` CLI versus locking `json` as the unconditional default in `0511` §6.5 is a UX/compatibility choice for the user.
+### [Issue 4] [`egm-design` / `egm-inventive-catalyst` / `egm-implementation-readiness`] - Severity: Blocker
+*   **Affected Scope:** [Lines 132–275](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L132-L275) (`§4.3`, `§4.5`, `§10.1`, `§10.4`)
+*   **Discrepancy Description:** 3-node chaos failover leaves split-brain fencing (`pg19-primary` stop before `pg_promote()`), primary endpoint cutover, active standby ring quarantine/reprobe, `docker-compose.chaos.yml` ports/healthchecks, in-process OTLP mock receiver, and 7-surface `503` assertion contract unspecified.
+*   **Rationale:** Session 2 implementer would have to invent primary failover cutover and chaos harness topology.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Locking split-brain stop, ordered `PGAAF_PRIMARY_DSNS` read-write probe, active ring slot quarantine on `tli_mismatch`/`not in recovery`, Compose ports (`55442`/`55443`/`55444`), in-process `axum` OTLP test receiver, and the 7-surface assertion table makes Session 2 unambiguous.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`crates/bin/cli/src/main.rs:55-56` vs `docs/05-architecture/0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md:290`)
-    *   Change: None until user decides.
+    *   Location: `§4.3`, `§4.5`, `§10.1`, `§10.4`
+    *   Change: Add primary stop-before-promote rule, `PGAAF_PRIMARY_DSNS` cutover + standby slot quarantine/reprobe, Compose chaos port/healthcheck spec, in-process `axum` OTLP receiver, and 7-surface `503 Retry-After: 1` assertion table.
 
-### [Issue 5] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 414-414](docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md#L414-L414) (§8 Operational Alerting)
-*   **Discrepancy Description:** `0504` §8 references emitting `pgaaf_outbox_lag_seconds{state="dlq"}` alerts, which is not implemented anywhere under `crates/`.
-*   **Rationale:** Telemetry metric documented in the normative outbox spec has no runtime emitter.
-*   ***AI Suggestion:*** ESCALATE (`E-5`)
-*   ***Justification:*** Telemetry hardening is scoped to `M9` (`S-1028`); user should confirm whether to annotate `0504` §8 as deferred to `M9` or implement the metric now.
+### [Issue 5] [`egm-zoom-out` / `egm-design` / `egm-inventive-catalyst` / `egm-implementation-readiness` / `egm-codebase-details`] - Severity: Blocker
+*   **Affected Scope:** [Lines 73–221](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L73-L221) (`§4.1`, `§10.1`)
+*   **Discrepancy Description:** Placing `axum` `/metrics` and unconditional `opentelemetry-otlp` (`reqwest-rustls`) inside `crates/strata` bloats `pgaaf-bin-dba-ops`; `§10.1` omits the full `Create`/`Modify` file list, `[[bin]] name = "dba-ops"`, exact `0319` §5.1 metric schemas/buckets, `PGAAF_METRICS_BIND` default (`127.0.0.1:9090` / disabled when unset), and `BatchSpanProcessor` fail-open drop-on-full bounds.
+*   **Rationale:** `crates/strata/Cargo.toml` has zero `axum`/`reqwest` deps today, and `crates/bin/dba-ops` depends on `pgaaf-strata`.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Keeping atomic Prometheus metrics + `render_prometheus()` in `crates/strata`, feature-gating `telemetry-otlp` (`BatchSpanProcessor` `max_queue_size = 2048`, `export_timeout = 5s`, drop-on-full counter), and hosting the `axum` admin `/metrics` listener (`127.0.0.1`) in `crates/bin/gateway` preserves Option D (`ADR-059`) with zero `dba-ops` bloat.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md:414` vs `crates/strata`)
-    *   Change: None until user decides.
+    *   Location: `§4.1`, `§10.1`
+    *   Change: Move `axum` `/metrics` listener to `crates/bin/gateway`, feature-gate `telemetry-otlp` in `crates/strata`, add complete `Create`/`Modify` wiring table (including `[[bin]] name = "dba-ops"`), and inline the exact 4-metric table (names, types, closed label enums including `pool_role`, and histogram buckets).
 
-### [Issue 6] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 161-161](docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#L161-L161) (§4.5) & [Lines 69-258](crates/forma/src/codegen_sql/sidecars.rs#L69-L258) / [Lines 118-989](crates/forma/src/upgrade.rs#L118-L989)
-*   **Discrepancy Description:** `0529` §4.5 specifies upgrading `ShadowSwap` in `crates/forma/src/codegen_sql/sidecars.rs` (+ `05_rollback.sql`), whereas M8.1 left `sidecars.rs` and `routines.rs` (`DO NOTHING`) unchanged and implemented full `ShadowSwap` rebinding, `contract_metadata` upsert/prune, and rollback SQL (`01_rollback_routines_views.sql`, `02_rollback_cutover_tables.sql`, `03_rollback_restore_from_contracts.sql`) exclusively in `crates/forma/src/upgrade.rs`.
-*   **Rationale:** Implementation placed the upgrade-time `ShadowSwap` rebind and rollback logic in `upgrade.rs` (keeping `sidecars.rs` static so `LedgerDesk` `FORMA_IR_SHA256` stayed unchanged).
-*   ***AI Suggestion:*** ESCALATE (`E-6`)
-*   ***Justification:*** Keeping `sidecars.rs` static preserves `LedgerDesk` `FORMA_IR_SHA256` parity (`ba71a469...`), while porting rebinds into `sidecars.rs` would change `04_migrations/*.sql` artifacts. User must confirm whether to align `0529` §4.5 to `crates/forma/src/upgrade.rs` or also modify `sidecars.rs`.
+### [Issue 6] [`egm-design` / `egm-inventive-catalyst` / `egm-implementation-readiness`] - Severity: Major
+*   **Affected Scope:** [Lines 122–238](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L122-L238) (`§4.2`, `§10.1`–`§10.3`)
+*   **Discrepancy Description:** `dba-ops inspect` pre-flight check (`current_user` only) is bypassable via `SET ROLE`, lacks default `lock_timeout`/`statement_timeout` guards, omits SQLSTATE `55000` (`pg_stat_statements` not preloaded) error handling, and omits JSON output schemas / exit codes / flag defaults.
+*   **Rationale:** Hardening pre-flight to `current_user AND session_user` + `pg_stat_ssl` and defining JSON fields/defaults prevents `A2` bypass and Session 2 guesswork.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Straightforward, surgical addition to `§4.2` and `§10.1`–`§10.3`.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md:161` vs `crates/forma/src/codegen_sql/sidecars.rs`)
-    *   Change: None until user decides.
+    *   Location: `§4.2`, `§10.1`, `§10.2`, `§10.3`
+    *   Change: Require `current_user = 'pgaaf_direct_operator' AND session_user = 'pgaaf_direct_operator'`, default `lock_timeout = '5s'` and `statement_timeout = '30s'`, add `ERR_PG_STAT_STATEMENTS_UNLOADED` (`55000`), and list JSON fields, flag defaults, and exit codes (`0` ok, `1` error, `2` integrity corruption).
 
-### [Issue 7] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 61-61](docs/05-architecture/0515-alignment-and-reconciliation-decisions.md#L61-L61) (§4.1) & [Lines 124-124](docs/05-architecture/0520-drift-reconciliation-decisions.md#L124-L124) (§5)
-*   **Discrepancy Description:** `0515` §4.1 and `0520` §5 lock EGM README retention to 16 files and deleting shallow stub READMEs; the repository currently contains 58 project `README.md` files (excluding `.unlazy/`) covering every crate and `src/` subdirectory, and `.egmignore:1-3` excludes only `build/`, `docs/`, and `forma/dist/`.
-*   **Rationale:** `/egm-bootstrap` expanded README coverage across the full crate/SQL tree without a written amendment to `0515` §4.1 or `0520` §5.
-*   ***AI Suggestion:*** ESCALATE (`E-7`)
-*   ***Justification:*** The move from 16 to 58 READMEs is an unwritten session convention outside the architecture docs. User must confirm whether full-tree README coverage is the new standard (amend `0515`/`0520`) or whether shallow READMEs should be pruned.
+### [Issue 7] [`egm-comprehension` / `egm-style` / `egm-codebase-details`] - Severity: Major
+*   **Affected Scope:** [Lines 1–275](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L1-L275)
+*   **Discrepancy Description:** Bare 4-digit doc IDs (`0319`, `0324`, `0514`, `0528`) lack markdown links; `A3` Fact Ledger, Gate 5, and `pgaaf_migration_owner` need brief inline definitions; `"prove"` → `"verify"`, `"never block writers"` → `"do not block concurrent DML writers"`, and runbook histogram check `pgaaf_pool_wait_ms{outcome="timeout"} returns to zero` is inaccurate for cumulative histograms.
+*   **Rationale:** Fixes self-containment and technical accuracy in operator runbooks.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Improves both human readability and Strict STE100 runbook accuracy.
 *   ***Proposed Edit:***
-    *   Location: Pending operator choice (`docs/05-architecture/0515-alignment-and-reconciliation-decisions.md:61`, `docs/05-architecture/0520-drift-reconciliation-decisions.md:124`)
-    *   Change: None until user decides.
+    *   Location: `§1`, `§2`, `§4`, `§7`, `§10.4`
+    *   Change: Add relative links to `0319`, `0324`, `0502`, `0514`, `0528`, `GLOSSARY.md`; add concise `Terms` definitions; calibrate `"verify"`, `"concurrent DML writers"`, and `pgaaf_pool_wait_ms_count{outcome="timeout"}` across two consecutive scrape intervals.
 
-### [Issue 8] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 41-172](docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#L41-L172) (§1, §4.1–§4.5)
-*   **Discrepancy Description:** `0529` §1 names the new column `migration_action` (actual column in `sql/kernel/02_runtime_schema.sql:1010` is `action` typed `runtime.migration_action`); §4.4 cites unimplemented `--from-package`; §4.5 omits permanently blocked `"desk"` (`crates/bin/dba-ops/src/main.rs:164-169`); §4.1–§4.5 omit implemented CLI surfaces (`--allow-upgrade`, `migrate upgrade`, `--contract`, `--allow-tx1-dry-run`, `--report-out`).
-*   **Rationale:** Active M8.1 specification should accurately match the shipped M8.1 schema and CLI flags.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** All four discrepancies are factual mismatches against shipped M8.1 code (`02_runtime_schema.sql:1003-1010`, `crates/bin/dba-ops/src/main.rs:34,52,152-169,867-971`). Edits must stay compliant with `ste-lint.py --disable synonym-rotation` (0 violations).
+### [Issue 8] [`egm-structural` / `egm-comprehension` / `egm-style`] - Severity: Major
+*   **Affected Scope:** [Lines 30–35, 207](docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md#L30-L35)
+*   **Discrepancy Description:** TOC links `[10. Detailed Implementation Plan](#detailed-implementation-plan)` while line 207 is `## Detailed Implementation Plan` (omitting `10.`) and TOC omits `10.1`–`10.5`.
+*   **Rationale:** `/egm-review` Step 3 scans for `## Detailed Implementation Plan` verbatim, so keeping the H2 text `## Detailed Implementation Plan` is intentional for tool compatibility, while updating the TOC label to `[Detailed Implementation Plan](#detailed-implementation-plan)` (and adding `10.1`–`10.5`) removes the numbering mismatch cleanly!
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Keeps `/egm-review` semantic split detection working while fixing TOC/heading symmetry.
 *   ***Proposed Edit:***
-    *   Location: `docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md` (§1 line 41, §4.1 line 105, §4.3 line 133, §4.4 line 147, §4.5 line 161)
-    *   Change: Clarify `action` column (`runtime.migration_action` enum); remove `(or --from-package)`; add `desk` to permanently blocked schemas; document `--allow-upgrade`, `migrate upgrade`, `--contract`, `--allow-tx1-dry-run`, and `--report-out`.
+    *   Location: TOC lines 30–34 and `§11. Navigation`
+    *   Change: Add `10.1`–`10.5` under TOC `[10. Detailed Implementation Plan]` and align heading to `## 10. Detailed Implementation Plan` (with `#10-detailed-implementation-plan`), OR drop numeric prefix on TOC entry — prefer `## 10. Detailed Implementation Plan` so `1`–`11` sequence is unbroken.
 
-### [Issue 9] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 6-110](docs/05-architecture/0598-index.md#L6-L110) (Frontmatter, §2 Topic Index, §3 Glossary)
-*   **Discrepancy Description:** `0598-index.md` has stale `timestamp: 2026-12-20`; omits `0521-post-m5-backlog-wave-decisions.md` from `§2 Topic Index`; retains old label `Contract Metadata and Derived Projections` on line 39 (`0528` §4.4 renamed to `Derived Surface Projections`); has broken GFM anchor `#64-dual-path-istrustedpooledsession-contract` on line 63; links `Read-Only Projection` (line 103) to `0527#2-terms` instead of `0528#2-terms`; and omits glossary terms from `0527` (`Derived AST Projection`, `Gate 5 Optional Seam`, `Temporal Link`) and `0529` (`Compatibility Report`, `Expand/Contract Upgrade Plan`, `Rollback Verification Report`).
-*   **Rationale:** The central architecture semantic index and glossary has broken links and missing M6/M8/M8.1 entries.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** All six items are verifiable index/link defects directly fixable in `0598-index.md`.
+### [Issue 9] [`egm-structural` / `egm-style`] - Severity: Nit
+*   **Affected Scope:** Throughout `0530`
+*   **Discrepancy Description:** Decision ID casing (`q1`–`q6` vs `Q1`–`Q5`), `"cold"` vs `"expired"` partitions, `"best on every axis"` where ties exist, and filler modifiers (`lean`, `real`, `cleanly`, `exact`).
+*   **Rationale:** Minor consistency polish.
+*   ***AI Suggestion:*** `PROPOSE FIX`
+*   ***Justification:*** Worth applying alongside the Blockers/Majors in one clean pass.
 *   ***Proposed Edit:***
-    *   Location: `docs/05-architecture/0598-index.md` (lines 6, 39, 54, 63, 72–110)
-    *   Change: Set `timestamp: 2026-12-21`; add `0521` Topic Index entry; rename line 39 to `Contract Metadata and Derived Surface Projections`; fix line 63 anchor to `#64-dual-path-is_trusted_pooled_session-contract`; point `Read-Only Projection` to `0528-glossary-and-adr-reconciliation-decisions.md#2-terms`; insert alphabetical glossary entries for `Compatibility Report`, `Derived AST Projection`, `Expand/Contract Upgrade Plan`, `Gate 5 Optional Seam`, `Rollback Verification Report`, and `Temporal Link`.
-
-### [Issue 10] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 11-11](crates/README.md#L11-L11), [Lines 8-8](crates/bin/README.md#L8-L8), [Lines 4-7](crates/bin/dba-ops/README.md#L4-L7), [Lines 4-31](crates/bin/dba-ops/src/README.md#L4-L31)
-*   **Discrepancy Description:** `crates/README.md` omits `pgaaf-forma`'s `compat` and `upgrade` modules; `crates/bin/README.md` and `crates/bin/dba-ops/README.md` omit `upgrade.rs` and `migrate upgrade|rollback|verify-upgrade`; `crates/bin/dba-ops/src/README.md` omits `upgrade.rs` from Overview and its public API from Interface, states unconditional rejection of `"atelier"` and hash mismatches despite `--allow-self-upgrade`/`--allow-upgrade`, and omits `--report-out FILE` disk writes from Side Effects.
-*   **Rationale:** M8.1 added `upgrade.rs` and new CLI commands/flags whose READMEs were only partially updated.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** All four READMEs describe live code in this branch and have direct, unambiguous updates.
-*   ***Proposed Edit:***
-    *   Location: `crates/README.md:11`, `crates/bin/README.md:8`, `crates/bin/dba-ops/README.md:4,7`, `crates/bin/dba-ops/src/README.md:4,17,26,31`
-    *   Change: Add `compat`/`upgrade` to `crates/README.md`; add expand/contract upgrade, rollback, and verification to `crates/bin/README.md` and `crates/bin/dba-ops/README.md` (listing `main.rs`, `upgrade.rs`); in `crates/bin/dba-ops/src/README.md`, document `upgrade.rs` public API (`ROLLBACK_REPORT_SCHEMA_VERSION`, `EntityRowParity`, `PhaseProof`, `RollbackVerificationReport`, `UpgradeOutcome`, `RollbackOutcome`, `verify_live_gates`, `execute_upgrade`, `execute_rollback`, `execute_verify_upgrade`), note `--allow-self-upgrade`/`--allow-upgrade` overrides in Invariants, and document `--report-out FILE` writes in Side Effects.
-
-### [Issue 11] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 7-7](crates/forma/README.md#L7-L7), [Lines 7-8](crates/forma/src/README.md#L7-L8), [Lines 4-20](crates/forma/src/bin/README.md#L4-L20), [Lines 12-14](crates/forma/src/codegen_sql/README.md#L12-L14)
-*   **Discrepancy Description:** `crates/forma/README.md:7` and `crates/forma/src/README.md:7` omit `compat` and `upgrade` (`ir.rs` line 8 also omits `CheckConstraintDef`); `crates/forma/src/bin/README.md` still states four subcommands and omits `forma compat` and `--out <report.json>`; `crates/forma/src/codegen_sql/README.md` omits `pub(crate)` visibility of `helpers`/`routines`/`tables` and their `pub(crate)` emitter functions used by `crate::upgrade`.
-*   **Rationale:** M8.1 added `compat`, `upgrade`, `forma compat`, and `pub(crate)` SQL emitters without updating all four `forma` READMEs.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Directly verified against `crates/forma/src/lib.rs:6,12,18-22`, `ir.rs:356`, `bin/forma.rs:13-30,89-134`, and `codegen_sql/{mod,tables,routines}.rs`.
-*   ***Proposed Edit:***
-    *   Location: `crates/forma/README.md:7`, `crates/forma/src/README.md:7-8`, `crates/forma/src/bin/README.md:4,7-11,20`, `crates/forma/src/codegen_sql/README.md:12-14`
-    *   Change: Add `compat`, `upgrade`, and `CheckConstraintDef` to `forma` READMEs; update `forma/src/bin/README.md` to five subcommands including `compat --from ... --to ... [--json] [--out <report.json>] [--fail-on-breaking]` and its `--out` file write; document `pub(crate)` submodules/emitters in `codegen_sql/README.md`.
-
-### [Issue 12] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 20-27](sql/kernel/README.md#L20-L27)
-*   **Discrepancy Description:** `sql/kernel/README.md:20` omits `runtime.migration_action` (`'apply'`, `'upgrade'`, `'rollback'`, added at `sql/kernel/02_runtime_schema.sql:1003`); line 27 still claims `package_sha256 runtime.sha256_bytes UNIQUE`, whereas `02_runtime_schema.sql:1005-1061` dropped `UNIQUE`, added `action runtime.migration_action NOT NULL DEFAULT 'apply'`, and added `idx_schema_migrations_schema_seq`.
-*   **Rationale:** Kernel DDL README contradicts the live M8.1 `runtime.schema_migrations` schema.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Directly verified against `sql/kernel/02_runtime_schema.sql:1003-1061`.
-*   ***Proposed Edit:***
-    *   Location: `sql/kernel/README.md` (lines 20 and 27)
-    *   Change: Add `runtime.migration_action` to line 20; update line 27 to document non-unique `package_sha256 runtime.sha256_bytes`, `action runtime.migration_action NOT NULL DEFAULT 'apply'`, `idx_schema_migrations_schema_seq`, and the idempotent upgrade block.
-
-### [Issue 13] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 15-15](crates/bin/gateway/src/registry/README.md#L15-L15), [Lines 7-7](crates/conformance/README.md#L7-L7), [Lines 7-7](crates/surfaces/rex/README.md#L7-L7)
-*   **Discrepancy Description:** `crates/bin/gateway/src/registry/README.md:15` claims `LinkBeads::decide` rejects duplicates before calling `b3zl.link_beads(...)`, whereas `crates/bin/gateway/src/registry/b3zl.rs:228-237` bypasses `Err(B3zlError::DuplicateLink { .. })` to let PostgreSQL `b3zl.link_beads(...)` handle duplicate/idempotent replay; `crates/conformance/README.md:7` omits `tests/` (11 integration suites); `crates/surfaces/rex/README.md:7` omits `tests/` (`hygiene_child_env.rs`).
-*   **Rationale:** READMEs omit `tests/` boundaries or misstate runtime duplicate-link handling.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Verified directly in `crates/bin/gateway/src/registry/b3zl.rs:228-237`, `crates/conformance/tests/`, and `crates/surfaces/rex/tests/hygiene_child_env.rs`.
-*   ***Proposed Edit:***
-    *   Location: `crates/bin/gateway/src/registry/README.md:15`, `crates/conformance/README.md:7`, `crates/surfaces/rex/README.md:7`
-    *   Change: Update `registry/README.md:15` to state `LinkBeads::decide` validates self-links and DAG acyclicity while deferring `DuplicateLink` handling to PostgreSQL `b3zl.link_beads(...)`; add `tests/` bullets to `conformance/README.md` (listing all 11 suites) and `rex/README.md` (`hygiene_child_env.rs`).
-
-### [Issue 14] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 40-40](docs/05-architecture/0501-contents.md#L40-L40), [Lines 152-342](docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md#L152-L342), [Lines 258-361](docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md#L258-L361), [Lines 209-536](docs/05-architecture/0507-contract-metadata-discover-surface-and-error-catalog.md#L209-L536), [Lines 145-350](docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#L145-L350), [Lines 65-289](docs/05-architecture/0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#L65-L289), [Lines 89-103](docs/05-architecture/0513-wave2-hypermedia-web-ui-and-ratatui-tui.md#L89-L103), [Lines 4-132](docs/05-architecture/0514-two-tier-pg19-harness-and-axiom-falsification-ci.md#L4-L132)
-*   **Discrepancy Description:** Normative Baseline specifications (`0501`, `0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) lag behind ratified `0521`–`0529` changes: 17→19 crates (`atelier`/`b3zl`), `BGW --> FM` Mermaid edge, `deny.toml` vs `cargo metadata` A7 split, 6 PG 19 extensions, `command_idempotency`/`outbox`/`principal_bindings`/`contract_metadata`/`contract_task_bindings`/`v_contract_realization`/`error_catalog`/`schema_migrations` typed domains & `migration_action`, `discover_surface` `3.3` + `types` + `arg_specs`, `01_types.sql` (`pre_commit_tx`), `forma compat`/`schema-export`/`lint-sql`, `EdDSA`-only JWT, implemented MCP Tasks & CLI OAuth/dynamic subcommands, `LedgerDesk` 4 commands + `work_item_assignment` + `work_item__category`, Web `event: app` & `#atelier-preview-form`, `tier1_axioms` renamed/added tests, and 4 CI jobs + `scripts/local-ci.sh`.
-*   **Rationale:** Per ratified convention `0520` §4.5 (`Q5`), Normative Baselines (`0501`–`0514`) are kept synchronized with later ratified decisions so readers have one accurate normative spec per subject.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Every update is already ratified in `0521`–`0529` and verified in live code; non-escalated items can be back-ported directly into `0501`–`0514` (leaving `E-2`, `E-4`, `E-5` untouched until resolved).
-*   ***Proposed Edit:***
-    *   Location: `docs/05-architecture/{0501,0502,0504,0507,0508,0511,0513,0514}-*.md` at the exact sections listed in `2026-12-21_DRIFT_REPORT.md`
-    *   Change: Back-port all ratified `0521`–`0529` workspace, DDL, `discover_surface` `3.3`, `FormaIR`/`FormaPackage`, Wave 1–2 surface, and CI/harness updates into `0501`–`0514`.
-
-### [Issue 15] [`egm-drift-report`] - Severity: Major
-*   **Affected Scope:** [Lines 40-128](docs/05-architecture/0518-m4-wave2-implementation-decisions.md#L40-L128), [Lines 111-111](docs/05-architecture/0519-m5-wave3-implementation-decisions.md#L111-L111), [Lines 45-111](docs/05-architecture/0521-post-m5-backlog-wave-decisions.md#L45-L111), [Lines 31-89](docs/05-architecture/0524-archify-findings-resolution-design.md#L31-L89), [Lines 191-529](docs/05-architecture/0526-pg19-custom-datatypes-architecture-design.md#L191-L529), [Lines 190-190](docs/05-architecture/0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#L190-L190)
-*   **Discrepancy Description:** Factual symbol/config/command inaccuracies in implementation specs: `0518` names `CoalescedEventStream` (actual: `coalesce_event_stream` function in `crates/foundation/src/lib.rs:815`) and `codegen_sql.rs` (split into `codegen_sql/`); `0519` says `DesktopClient` uses `reqwest` directly (actual: wraps `pgaaf_foundation::GatewayHttpClient`); `0521` names `McpTask` in `mcp/src/lib.rs` (actual: `McpTaskStatus`/`McpTaskRecord` and `McpSession` in `mcp/src/types.rs`); `0524` describes `archify.config.json` entry-file rules and multi-entry `analysis-baseline.json` (actual: `"ignore": ["coupling/internal-leak"]` and 1 baseline entry `COUP-b489c54c6a81`); `0526` omits `runtime.migration_action` in §7.1, states `FormaTypeRef` replaces split `ColumnDef` fields (actual: `ColumnDef::resolved_type_ref()`), calls `schema_type_epoch` update autocommit (actual: `BEGIN`/`COMMIT`), and cites `npx archify check` instead of `node <archify.mjs> code-analysis check ...`; `0527` §7 cites `derived_projections` instead of `projection_writers`.
-*   **Rationale:** Incorrect Rust symbol names, config keys, and CLI invocations mislead readers and future agents.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Every item is a factual inaccuracy against live code/config (excluding `E-3` in `0526` §10, which is escalated separately).
-*   ***Proposed Edit:***
-    *   Location: `0518` (§1, §2, §4.2, §4.3, §6), `0519` (§4.5), `0521` (§2, §4.3, §6), `0524` (§Q1, §Routine choices Q3), `0526` (§7.1, §7.4, §13.1.2, §13.2), `0527` (§7)
-    *   Change: Correct each symbol name, module path, config key, and CLI command to match live code.
-
-### [Issue 16] [`egm-drift-report`] - Severity: Nit
-*   **Affected Scope:** [Lines 128-132](docs/05-architecture/0521-post-m5-backlog-wave-decisions.md#L128-L132), [Lines 152-156](docs/05-architecture/0522-wave4-atelier-b3zl-design-decisions.md#L152-L156), [Lines 210-214](docs/05-architecture/0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#L210-L214), [Lines 9-121](docs/05-architecture/0524-archify-findings-resolution-design.md#L9-L121), [Lines 203-207](docs/05-architecture/0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#L203-L207), [Lines 134-136](docs/05-architecture/0528-glossary-and-adr-reconciliation-decisions.md#L134-L136)
-*   **Discrepancy Description:** Missing `Next:` navigation links in `0521` (→ `0522`), `0522` (→ `0523`), `0523` (→ `0524`), `0527` (→ `0528`), and missing `Navigation` sections (plus `docs/0501`, `docs/0598` in `0524` frontmatter `related:`) in `0524` and `0528`.
-*   **Rationale:** Breaks sequential browsing across the `docs/05-architecture/` chain.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Cheap, zero-risk doc hygiene matching `0520` §4.5 and `0529` §10.
-*   ***Proposed Edit:***
-    *   Location: Navigation footers of `0521`, `0522`, `0523`, `0524`, `0527`, `0528` (and `0524` frontmatter line 9)
-    *   Change: Add missing `Next:` links and standard `## Navigation` blocks (`Up`/`Previous`/`Next`/`Index`), plus `docs/0501, docs/0598` in `0524` `related:`.
-
-### [Issue 17] [`egm-drift-report`] - Severity: Nit
-*   **Affected Scope:** [Lines 177-184](docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#L177-L184) (§6 Verified Facts)
-*   **Discrepancy Description:** `0529` §6 retains pre-implementation baseline line numbers and deferral statements for `crates/bin/dba-ops/src/main.rs:151-157,205-207,223-228` and `sql/kernel/02_runtime_schema.sql:1003-1010` (`UNIQUE`).
-*   **Rationale:** Clarifying that §6 records the pre-M8.1 baseline (or updating with post-M8.1 pointers) prevents confusion on future drift checks.
-*   ***AI Suggestion:*** PROPOSE FIX
-*   ***Justification:*** Adding a concise lead-in sentence (`Pre-M8.1 baseline facts verified on 2026-12-21 before implementation:`) preserves audit history while signaling why those lines changed in M8.1.
-*   ***Proposed Edit:***
-    *   Location: `docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md:177-184`
-    *   Change: Prefix §6 with `Pre-M8.1 baseline facts verified on 2026-12-21 before M8.1 implementation:` (keep `ste-lint.py --disable synonym-rotation` at 0 violations).
-
-### [Issue 18] [`egm-drift-report`] - Severity: Nit
-*   **Affected Scope:** Closed Implementation Seam Records ([0515](docs/05-architecture/0515-alignment-and-reconciliation-decisions.md#L117-L164), [0516](docs/05-architecture/0516-m2-forma-implementation-decisions.md#L51-L100), [0517](docs/05-architecture/0517-m3-wave1-implementation-decisions.md#L92-L99), [0518](docs/05-architecture/0518-m4-wave2-implementation-decisions.md#L69-L69), [0519](docs/05-architecture/0519-m5-wave3-implementation-decisions.md#L40-L119), [0520](docs/05-architecture/0520-drift-reconciliation-decisions.md#L129-L144), [0522](docs/05-architecture/0522-wave4-atelier-b3zl-design-decisions.md#L99-L146), [0523](docs/05-architecture/0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#L153-L204), [0527](docs/05-architecture/0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#L179-L195))
-*   **Discrepancy Description:** Point-in-time historical snapshots in closed milestone Implementation Seam Records (`17-crate` counts, `discover_surface` `3.1`/`3.2`, pre-milestone `§6 Verified Facts`, milestone-scoped `§8 Deferred` lists, `LedgerDesk` pre-0526 SHA-256, `0515` §4.5 `accepts_envelope` helper note, `0517` `MODE 'standby_replay'`, `0522`/`0523` pre-M8/M8.1 CLI & schema scopes) were intentionally superseded by later ratified records (`0516`–`0529`).
-*   **Rationale:** Per `0520` §2 Terms, an **Implementation Seam Record** captures point-in-time milestone decisions; rewriting closed milestone `§6 Verified Facts` or `§8 Deferred` sections would erase the historical record of what was decided on that date.
-*   ***AI Suggestion:*** DECLINE
-*   ***Justification:*** All superseded behaviors are already ratified in later records (`0516`–`0529`) and synchronized into the Normative Baselines (`Issue 14`) and `0598-index.md` (`Issue 9`). Keeping closed milestone snapshots intact preserves decision provenance.
-*   ***Proposed Edit:***
-    *   Location: N/A (declined — preserve historical milestone records)
-    *   Change: None.
+    *   Location: Throughout `0530`
+    *   Change: Standardize `q1`–`q6` (or `Q1`–`Q6`), standardize `"expired"` partitions, calibrate `"scores good on every axis"`, and trim filler modifiers.
