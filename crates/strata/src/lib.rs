@@ -824,11 +824,31 @@ impl CausalReadRouter {
         &self.epoch_handle
     }
 
+    async fn check_is_in_recovery(
+        client: &StrataObject,
+        deadline: Duration,
+    ) -> Result<bool, String> {
+        match tokio::time::timeout(
+            deadline,
+            client.query_one("SELECT pg_catalog.pg_is_in_recovery()", &[]),
+        )
+        .await
+        {
+            Ok(Ok(row)) => Ok(row.get::<_, bool>(0)),
+            Ok(Err(pg_err)) => Err(format!("recovery check failed: {pg_err}")),
+            Err(_) => Err(format!(
+                "recovery check timed out after {}ms",
+                deadline.as_millis()
+            )),
+        }
+    }
+
     async fn probe_and_switch_primary(
         &self,
         skip_idx: usize,
         fallback_err: RouterError,
-    ) -> Result<StrataObject, RouterError> {
+    ) -> Result<(usize, StrataObject), RouterError> {
+        let probe_timeout = self.coordinator.budget().acquire_timeout();
         for (idx, slot) in self.primary_slots.iter().enumerate() {
             if idx == skip_idx {
                 continue;
@@ -840,23 +860,20 @@ impl CausalReadRouter {
             else {
                 continue;
             };
-            let in_recovery = candidate
-                .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
-                .await
-                .map(|r| r.get::<_, bool>(0));
-            if matches!(in_recovery, Ok(false)) {
+            if matches!(
+                Self::check_is_in_recovery(&candidate, probe_timeout).await,
+                Ok(false)
+            ) {
                 self.active_primary_idx.store(idx, Ordering::Release);
-                return Ok(candidate);
+                return Ok((idx, candidate));
             }
         }
         Err(fallback_err)
     }
 
-    /// Acquires a primary connection with pod-wide budgeting and ordered failover cutover
-    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails, hangs, or is demoted
-    /// while global permits remain available.
-    pub async fn primary_checked(&self) -> Result<StrataObject, RouterError> {
+    async fn primary_checked_with_index(&self) -> Result<(usize, StrataObject), RouterError> {
         let active_idx = self.active_primary_index();
+        let probe_timeout = self.coordinator.budget().acquire_timeout();
         match self
             .coordinator
             .get_checked(&self.primary_slots[active_idx].pool, PoolRole::Primary)
@@ -864,14 +881,10 @@ impl CausalReadRouter {
         {
             Ok(conn) => {
                 if self.primary_slots.len() <= 1 {
-                    return Ok(conn);
+                    return Ok((active_idx, conn));
                 }
-                match conn
-                    .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
-                    .await
-                    .map(|r| r.get::<_, bool>(0))
-                {
-                    Ok(false) => Ok(conn),
+                match Self::check_is_in_recovery(&conn, probe_timeout).await {
+                    Ok(false) => Ok((active_idx, conn)),
                     Ok(true) => {
                         drop(conn);
                         let demoted_err = RouterError::Backend(format!(
@@ -879,10 +892,10 @@ impl CausalReadRouter {
                         ));
                         self.probe_and_switch_primary(active_idx, demoted_err).await
                     }
-                    Err(pg_err) => {
+                    Err(reason) => {
                         drop(conn);
                         let probe_err = RouterError::Backend(format!(
-                            "active primary recovery check failed: {pg_err}"
+                            "active primary candidate index {active_idx} {reason}"
                         ));
                         self.probe_and_switch_primary(active_idx, probe_err).await
                     }
@@ -899,6 +912,15 @@ impl CausalReadRouter {
                 self.probe_and_switch_primary(active_idx, first_err).await
             }
         }
+    }
+
+    /// Acquires a primary connection with pod-wide budgeting and ordered failover cutover
+    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails, hangs, or is demoted
+    /// while global permits remain available.
+    pub async fn primary_checked(&self) -> Result<StrataObject, RouterError> {
+        self.primary_checked_with_index()
+            .await
+            .map(|(_, conn)| conn)
     }
 
     pub async fn primary(&self) -> Result<StrataObject, String> {
@@ -919,21 +941,20 @@ impl CausalReadRouter {
         )
             -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
     {
-        let mut client = self
-            .primary_checked()
+        let (acquired_idx, mut client) = self
+            .primary_checked_with_index()
             .await
             .map_err(|e| TypeCacheCallError::Other(map_router_err(e)))?;
         match execute_with_type_cache_retry_on(&mut client, safety, &mut op).await {
             Err(TypeCacheCallError::Pg(pg_err))
                 if should_failover_on_read_only_error(&pg_err, self.primary_slots.len()) =>
             {
-                let current_idx = self.active_primary_index();
                 drop(client);
                 let demoted_err = RouterError::Backend(format!(
-                    "active primary candidate index {current_idx} returned read_only_sql_transaction (25006): {pg_err}"
+                    "primary candidate index {acquired_idx} returned read_only_sql_transaction (25006): {pg_err}"
                 ));
-                let mut promoted = self
-                    .probe_and_switch_primary(current_idx, demoted_err)
+                let (_, mut promoted) = self
+                    .probe_and_switch_primary(acquired_idx, demoted_err)
                     .await
                     .map_err(|e| TypeCacheCallError::Other(map_router_err(e)))?;
                 execute_with_type_cache_retry_on(&mut promoted, safety, &mut op).await
