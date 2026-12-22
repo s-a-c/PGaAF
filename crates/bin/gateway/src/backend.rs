@@ -11,7 +11,8 @@ use pgaaf_foundation::{
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
-    CausalReadRouter, PolicyEpochCoordinator, RetrySafety, TypeCacheCallError,
+    AppDb, CausalReadRouter, OtlpTracer, OutboxState, PolicyEpochCoordinator, PoolRole,
+    PoolWaitOutcome, RetrySafety, TelemetrySink, TypeCacheCallError, WaitForLsnOutcome,
     current_commit_token, current_observed_token, execute_with_type_cache_retry,
     execute_with_type_cache_retry_on, format_application_name,
 };
@@ -19,7 +20,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`
@@ -31,6 +32,8 @@ pub struct PgGatewayBackend {
     issuer_url: String,
     event_tx: broadcast::Sender<EventNotification>,
     eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+    telemetry_sink: Arc<TelemetrySink>,
+    otlp_tracer: OtlpTracer,
 }
 
 impl PgGatewayBackend {
@@ -53,6 +56,25 @@ impl PgGatewayBackend {
         coordinator: PolicyEpochCoordinator,
         issuer_url: impl Into<String>,
         registry: Arc<DomainRegistry>,
+    ) -> Result<Self, String> {
+        Self::new_with_telemetry(
+            router,
+            coordinator,
+            issuer_url,
+            registry,
+            Arc::new(TelemetrySink::new()),
+            OtlpTracer::noop(),
+        )
+        .await
+    }
+
+    pub async fn new_with_telemetry(
+        router: CausalReadRouter,
+        coordinator: PolicyEpochCoordinator,
+        issuer_url: impl Into<String>,
+        registry: Arc<DomainRegistry>,
+        telemetry_sink: Arc<TelemetrySink>,
+        otlp_tracer: OtlpTracer,
     ) -> Result<Self, String> {
         let client = router.primary().await?;
         let rows = client
@@ -152,6 +174,8 @@ impl PgGatewayBackend {
             issuer_url: issuer_url.into(),
             event_tx,
             eviction_tx,
+            telemetry_sink,
+            otlp_tracer,
         })
     }
 
@@ -163,11 +187,15 @@ impl PgGatewayBackend {
     async fn set_pooled_ctx(
         tx: &tokio_postgres::Transaction<'_>,
         auth: &AuthContext,
+        traceparent_override: Option<&str>,
         correlation_id: &str,
     ) -> Result<(), tokio_postgres::Error> {
         let roles_csv = auth.roles.join(",");
-        let app_name =
-            format_application_name(auth.traceparent.as_deref().unwrap_or(correlation_id));
+        let app_name = format_application_name(
+            traceparent_override
+                .or(auth.traceparent.as_deref())
+                .unwrap_or(correlation_id),
+        );
         tx.execute(
             "SELECT set_config('app.tenant_id', $1, true), \
                     set_config('app.instance_id', $2, true), \
@@ -357,7 +385,7 @@ impl SurfaceBackend for PgGatewayBackend {
                         .start()
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
-                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                    Self::set_pooled_ctx(&tx, &auth_owned, None, &cid)
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
                     let row = tx
@@ -387,7 +415,18 @@ impl SurfaceBackend for PgGatewayBackend {
         req: CommandRequest,
     ) -> Result<CommandResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
+        let mut span = self.otlp_tracer.start_span(
+            "gateway.command",
+            auth.traceparent.as_deref(),
+            &[
+                ("pgaaf.contract", req.contract_id.clone()),
+                ("pgaaf.operation", "command".to_string()),
+            ],
+        );
+        let active_traceparent = span.traceparent().map(str::to_string);
+
         let Some(module) = self.registry.find_command(&req.contract_id).cloned() else {
+            span.set_status_error("unknown command contract");
             return Err(SurfaceError::not_found(
                 format!("Unknown command contract '{}'", req.contract_id),
                 &cid,
@@ -395,6 +434,7 @@ impl SurfaceBackend for PgGatewayBackend {
         };
 
         if let Err(err) = validate_jsonb_payload(&req.payload) {
+            span.set_status_error("invalid jsonb payload");
             let mut problem = resolve_sqlstate(&self.error_catalog, "P0013", &cid);
             problem.detail = err.to_string();
             return Err(SurfaceError::from_problem(problem));
@@ -403,8 +443,9 @@ impl SurfaceBackend for PgGatewayBackend {
         let decision_ctx = Self::build_decision_ctx(auth, &req.idempotency_key, &req.payload);
         let auth_owned = auth.clone();
         let error_catalog = Arc::clone(&self.error_catalog);
+        let started = Instant::now();
 
-        let (receipt, causal_token) = execute_with_type_cache_retry(
+        let result = execute_with_type_cache_retry(
             self.router.primary_pool(),
             RetrySafety::ReadOnlyOrIdempotent,
             |_| SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid)),
@@ -415,12 +456,13 @@ impl SurfaceBackend for PgGatewayBackend {
                 let req = req.clone();
                 let decision_ctx = decision_ctx.clone();
                 let error_catalog = Arc::clone(&error_catalog);
+                let active_traceparent = active_traceparent.clone();
                 Box::pin(async move {
                     let tx = client
                         .transaction()
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
-                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                    Self::set_pooled_ctx(&tx, &auth_owned, active_traceparent.as_deref(), &cid)
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
 
@@ -444,13 +486,36 @@ impl SurfaceBackend for PgGatewayBackend {
                 })
             },
         )
-        .await
-        .map_err(|e| self.unwrap_call_err(e, &cid))?;
+        .await;
+
+        let elapsed = started.elapsed();
+        let (receipt, causal_token) = match result {
+            Ok(ok) => {
+                self.telemetry_sink.record_pool_wait_ms(
+                    PoolRole::Primary,
+                    PoolWaitOutcome::Acquired,
+                    elapsed.as_secs_f64() * 1000.0,
+                );
+                ok
+            }
+            Err(err) => {
+                span.set_status_error("command execution failed");
+                return Err(self.unwrap_call_err(err, &cid));
+            }
+        };
 
         let replayed = receipt
             .get("replayed")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+
+        if !replayed && let Some(app_db) = AppDb::from_schema(&req.contract_id) {
+            self.telemetry_sink.record_outbox_lag_seconds(
+                app_db,
+                OutboxState::Pending,
+                elapsed.as_secs_f64(),
+            );
+        }
 
         Ok(CommandResponse {
             payload: receipt,
@@ -466,20 +531,73 @@ impl SurfaceBackend for PgGatewayBackend {
         req: QueryRequest,
     ) -> Result<QueryResponse, SurfaceError> {
         let cid = Uuid::now_v7().to_string();
+        let mut span = self.otlp_tracer.start_span(
+            "gateway.query",
+            auth.traceparent.as_deref(),
+            &[
+                ("pgaaf.contract", req.contract_id.clone()),
+                ("pgaaf.operation", "query".to_string()),
+            ],
+        );
+        let active_traceparent = span.traceparent().map(str::to_string);
+
         let Some(module) = self.registry.find_query(&req.contract_id).cloned() else {
+            span.set_status_error("unknown query contract");
             return Err(SurfaceError::not_found(
                 format!("Unknown query contract '{}'", req.contract_id),
                 &cid,
             ));
         };
 
-        let (mut client, read_route) = self
+        let acquire_started = Instant::now();
+        let (mut client, read_route) = match self
             .router
             .acquire_read_connection(req.causal_token)
             .await
-            .map_err(|_| {
-                SurfaceError::from_problem(resolve_sqlstate(&self.error_catalog, "XX000", &cid))
-            })?;
+        {
+            Ok(pair) => pair,
+            Err(_) => {
+                self.telemetry_sink.record_pool_wait_ms(
+                    PoolRole::Standby,
+                    PoolWaitOutcome::Timeout,
+                    acquire_started.elapsed().as_secs_f64() * 1000.0,
+                );
+                span.set_status_error("read connection acquisition failed");
+                return Err(SurfaceError::from_problem(resolve_sqlstate(
+                    &self.error_catalog,
+                    "XX000",
+                    &cid,
+                )));
+            }
+        };
+        let pool_role = if read_route.starts_with("standby") {
+            PoolRole::Standby
+        } else {
+            PoolRole::Primary
+        };
+        self.telemetry_sink.record_pool_wait_ms(
+            pool_role,
+            PoolWaitOutcome::Acquired,
+            acquire_started.elapsed().as_secs_f64() * 1000.0,
+        );
+        if req.causal_token.is_some() {
+            let outcome = match read_route.as_str() {
+                "standby_wait_for_lsn" => Some((WaitForLsnOutcome::Success, PoolRole::Standby)),
+                "primary_timeout_fallback" => Some((WaitForLsnOutcome::Timeout, PoolRole::Standby)),
+                "primary_failover_fallback" => {
+                    Some((WaitForLsnOutcome::TliMismatch, PoolRole::Standby))
+                }
+                "primary_breaker_fallback" => {
+                    Some((WaitForLsnOutcome::SlotExhausted, PoolRole::Standby))
+                }
+                "primary_only" => Some((WaitForLsnOutcome::Success, PoolRole::Primary)),
+                _ => None,
+            };
+            if let Some((lsn_outcome, lsn_role)) = outcome {
+                self.telemetry_sink.record_wait_for_lsn(lsn_outcome, lsn_role);
+            }
+        }
+        span.set_attribute("pgaaf.read_route", read_route.clone());
 
         let auth_owned = auth.clone();
         let error_catalog = Arc::clone(&self.error_catalog);
@@ -492,6 +610,7 @@ impl SurfaceBackend for PgGatewayBackend {
                 let auth_owned = auth_owned.clone();
                 let req = req.clone();
                 let error_catalog = Arc::clone(&error_catalog);
+                let active_traceparent = active_traceparent.clone();
                 Box::pin(async move {
                     let tx = client
                         .build_transaction()
@@ -499,7 +618,7 @@ impl SurfaceBackend for PgGatewayBackend {
                         .start()
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
-                    Self::set_pooled_ctx(&tx, &auth_owned, &cid)
+                    Self::set_pooled_ctx(&tx, &auth_owned, active_traceparent.as_deref(), &cid)
                         .await
                         .map_err(TypeCacheCallError::Pg)?;
 
@@ -516,7 +635,10 @@ impl SurfaceBackend for PgGatewayBackend {
             },
         )
         .await
-        .map_err(|e| self.unwrap_call_err(e, &cid))?;
+        .map_err(|e| {
+            span.set_status_error("query execution failed");
+            self.unwrap_call_err(e, &cid)
+        })?;
 
         let observed = current_observed_token(&client).await.ok();
 
@@ -544,7 +666,7 @@ impl SurfaceBackend for PgGatewayBackend {
                 .start()
                 .await
                 .map_err(|e| self.map_pg_err(&e, &cid))?;
-            Self::set_pooled_ctx(&tx, auth, &cid)
+            Self::set_pooled_ctx(&tx, auth, None, &cid)
                 .await
                 .map_err(|e| self.map_pg_err(&e, &cid))?;
             let rows = tx
@@ -602,7 +724,7 @@ impl SurfaceBackend for PgGatewayBackend {
             .start()
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, &cid)
+        Self::set_pooled_ctx(&tx, auth, None, &cid)
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
         Self::verify_contract_roles(&tx, auth, canonical_id, "event", &cid)
@@ -642,7 +764,7 @@ impl SurfaceBackend for PgGatewayBackend {
             .start()
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, &cid)
+        Self::set_pooled_ctx(&tx, auth, None, &cid)
             .await
             .map_err(|e| self.map_pg_err(&e, &cid))?;
 

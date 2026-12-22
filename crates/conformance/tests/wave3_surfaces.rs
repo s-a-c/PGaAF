@@ -254,6 +254,9 @@ impl TestEnv {
             pool_size: 8,
             max_standby_waiters: 4,
             standby_timeout_ms: 3_000,
+            metrics_bind: None,
+            telemetry_sink: None,
+            otlp_endpoint: None,
         })
         .await
         .expect("start GatewayServer");
