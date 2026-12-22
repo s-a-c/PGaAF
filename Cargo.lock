@@ -4575,6 +4575,7 @@ dependencies = [
  "futures-util",
  "jsonschema",
  "luaparse-rs",
+ "pgaaf-bin-dba-ops",
  "pgaaf-bin-gateway",
  "pgaaf-core-axioms",
  "pgaaf-decision-atelier",

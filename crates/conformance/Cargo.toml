@@ -24,6 +24,7 @@ uuid = { version = "1", features = ["v7", "serde"] }
 [dev-dependencies]
 jsonschema = { version = "0.29", default-features = false }
 luaparse-rs = { version = "0.1", default-features = false, features = ["std", "lua54"] }
+pgaaf-bin-dba-ops = { path = "../bin/dba-ops" }
 pgaaf-forma = { path = "../forma" }
 pgaaf-foundation = { path = "../foundation" }
 pgaaf-surface-a2ui = { path = "../surfaces/a2ui" }
