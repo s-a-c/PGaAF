@@ -1,6 +1,6 @@
 use crate::{
-    SchemaTypeEpochHandle, TelemetrySink, build_rustls_connector, check_dsn_tls, dsn_requires_tls,
-    normalize_pg_dsn_for_rustls,
+    OutboxState, SchemaTypeEpochHandle, TelemetrySink, build_rustls_connector, check_dsn_tls,
+    dsn_requires_tls, normalize_pg_dsn_for_rustls,
 };
 use futures_util::future::poll_fn;
 use pgaaf_core_axioms::PgLsn;
@@ -8,8 +8,9 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{RwLock, broadcast};
-use tokio_postgres::{AsyncMessage, Client, NoTls};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::{RwLock, broadcast, mpsc, oneshot};
+use tokio_postgres::{AsyncMessage, Client, Connection, NoTls};
 use uuid::Uuid;
 
 /// Domain `LISTEN/NOTIFY` message delivered by `PolicyEpochCoordinator`.
@@ -41,6 +42,69 @@ const LISTEN_SETUP_SQL: &str = "SET SESSION idle_in_transaction_session_timeout 
 /// Default interval for `PolicyEpochCoordinator` `pg_notification_queue_usage()` polling (`ADR-063`).
 pub const DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL: Duration = Duration::from_secs(10);
 
+struct ListenContext {
+    primary_dsns: Vec<String>,
+    active_idx: usize,
+    epochs: Arc<RwLock<HashMap<Uuid, i64>>>,
+    schema_type_epoch: SchemaTypeEpochHandle,
+    eviction_tx: broadcast::Sender<(Uuid, i64)>,
+    domain_tx: broadcast::Sender<DomainNotifyMessage>,
+    outbox_tx: broadcast::Sender<String>,
+    telemetry: Arc<TelemetrySink>,
+    poll_interval: Duration,
+}
+
+impl ListenContext {
+    fn is_abandoned(&self) -> bool {
+        Arc::strong_count(&self.epochs) <= 1
+            && self.eviction_tx.receiver_count() == 0
+            && self.domain_tx.receiver_count() == 0
+            && self.outbox_tx.receiver_count() == 0
+    }
+
+    fn candidate_indices(&self) -> Vec<usize> {
+        candidate_probe_order(self.primary_dsns.len(), self.active_idx)
+    }
+}
+
+fn candidate_probe_order(len: usize, active_idx: usize) -> Vec<usize> {
+    if len == 0 {
+        return Vec::new();
+    }
+    let start = active_idx % len;
+    (0..len).map(|offset| (start + offset) % len).collect()
+}
+
+fn spawn_notify_driver<S, T>(
+    mut conn: Connection<S, T>,
+) -> (
+    mpsc::UnboundedReceiver<(String, String)>,
+    tokio::task::JoinHandle<()>,
+)
+where
+    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    T: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let (msg_tx, msg_rx) = mpsc::unbounded_channel::<(String, String)>();
+    let driver = tokio::spawn(async move {
+        loop {
+            match poll_fn(|cx| conn.poll_message(cx)).await {
+                Some(Ok(AsyncMessage::Notification(n))) => {
+                    if msg_tx
+                        .send((n.channel().to_string(), n.payload().to_string()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+                Some(Ok(_)) => {}
+                _ => break,
+            }
+        }
+    });
+    (msg_rx, driver)
+}
+
 impl PolicyEpochCoordinator {
     pub async fn start(
         listen_dsn: &str,
@@ -63,43 +127,56 @@ impl PolicyEpochCoordinator {
         telemetry_sink: Arc<TelemetrySink>,
         queue_poll_interval: Duration,
     ) -> Result<Self, String> {
-        check_dsn_tls(listen_dsn)?;
+        Self::start_with_candidates(
+            &[listen_dsn.to_string()],
+            schema_type_epoch,
+            telemetry_sink,
+            queue_poll_interval,
+        )
+        .await
+    }
+
+    /// Starts `PolicyEpochCoordinator` over ordered primary candidate DSNs (`PGAAF_PRIMARY_DSNS`).
+    /// On disconnect or primary demotion, reconnect probes candidates for `pg_is_in_recovery() = false`
+    /// and re-establishes `LISTEN` + `pg_notification_queue_usage()` polling on the promoted primary.
+    pub async fn start_with_candidates(
+        primary_dsns: &[String],
+        schema_type_epoch: SchemaTypeEpochHandle,
+        telemetry_sink: Arc<TelemetrySink>,
+        queue_poll_interval: Duration,
+    ) -> Result<Self, String> {
+        if primary_dsns.is_empty() {
+            return Err("PolicyEpochCoordinator requires at least one primary DSN".to_string());
+        }
+        for dsn in primary_dsns {
+            check_dsn_tls(dsn)?;
+        }
 
         let epochs = Arc::new(RwLock::new(HashMap::new()));
         let (eviction_tx, _) = broadcast::channel(256);
         let (domain_tx, _) = broadcast::channel(256);
         let (outbox_tx, _) = broadcast::channel(64);
 
-        let dsn_owned = listen_dsn.to_string();
-        let epochs_bg = epochs.clone();
-        let schema_epoch_bg = schema_type_epoch.clone();
-        let eviction_bg = eviction_tx.clone();
-        let domain_bg = domain_tx.clone();
-        let outbox_bg = outbox_tx.clone();
-        let telemetry_bg = telemetry_sink.clone();
-        let poll_interval = queue_poll_interval.max(Duration::from_millis(50));
+        let mut ctx = ListenContext {
+            primary_dsns: primary_dsns.to_vec(),
+            active_idx: 0,
+            epochs: epochs.clone(),
+            schema_type_epoch: schema_type_epoch.clone(),
+            eviction_tx: eviction_tx.clone(),
+            domain_tx: domain_tx.clone(),
+            outbox_tx: outbox_tx.clone(),
+            telemetry: telemetry_sink,
+            poll_interval: queue_poll_interval.max(Duration::from_millis(50)),
+        };
 
         // Establish the initial listener connection synchronously so startup fails fast on bad DSN.
-        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
+        let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
         tokio::spawn(async move {
             let mut ready_tx = Some(ready_tx);
             let mut backoff_secs: u64 = 1;
 
             loop {
-                let conn_result = Self::connect_and_listen(
-                    &dsn_owned,
-                    &epochs_bg,
-                    &schema_epoch_bg,
-                    &eviction_bg,
-                    &domain_bg,
-                    &outbox_bg,
-                    &telemetry_bg,
-                    poll_interval,
-                    &mut ready_tx,
-                )
-                .await;
-
-                match conn_result {
+                match Self::connect_and_listen(&mut ctx, &mut ready_tx).await {
                     Ok(()) => {
                         // Connection ran cleanly then closed; reset backoff before reconnecting.
                         backoff_secs = 1;
@@ -113,11 +190,7 @@ impl PolicyEpochCoordinator {
                 }
 
                 // Stop reconnecting if all coordinator clones and subscribers have been dropped.
-                if Arc::strong_count(&epochs_bg) <= 1
-                    && eviction_bg.receiver_count() == 0
-                    && domain_bg.receiver_count() == 0
-                    && outbox_bg.receiver_count() == 0
-                {
+                if ctx.is_abandoned() {
                     return;
                 }
 
@@ -139,53 +212,78 @@ impl PolicyEpochCoordinator {
         })
     }
 
-    async fn poll_notify_queue_usage(client: &Client, telemetry: &TelemetrySink) {
-        if let Ok(row) = client
+    async fn poll_notify_queue_usage(
+        client: &Client,
+        telemetry: &TelemetrySink,
+    ) -> Option<bool> {
+        let row = client
             .query_one(
-                "SELECT pg_catalog.pg_notification_queue_usage()::float8",
+                "SELECT pg_catalog.pg_notification_queue_usage()::float8, \
+                        pg_catalog.pg_is_in_recovery()",
                 &[],
             )
             .await
-        {
-            let ratio: f64 = row.get(0);
-            telemetry.set_notify_queue_usage_ratio(ratio);
-            if ratio >= 0.50 {
-                eprintln!(
-                    "CRITICAL: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.50); telemetry-only alert"
-                );
-            } else if ratio >= 0.25 {
-                eprintln!(
-                    "WARN: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.25); telemetry-only alert"
-                );
-            }
+            .ok()?;
+        let ratio: f64 = row.get(0);
+        let in_recovery: bool = row.get(1);
+        telemetry.set_notify_queue_usage_ratio(ratio);
+        if ratio >= 0.50 {
+            eprintln!(
+                "CRITICAL: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.50); telemetry-only alert"
+            );
+        } else if ratio >= 0.25 {
+            eprintln!(
+                "WARN: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.25); telemetry-only alert"
+            );
+        }
+        Some(in_recovery)
+    }
+
+    async fn open_listener_connection(
+        dsn: &str,
+    ) -> Result<
+        (
+            Client,
+            mpsc::UnboundedReceiver<(String, String)>,
+            tokio::task::JoinHandle<()>,
+        ),
+        String,
+    > {
+        if dsn_requires_tls(dsn) {
+            let tls = build_rustls_connector(dsn)?;
+            let normalized = normalize_pg_dsn_for_rustls(dsn);
+            let (client, conn) = tokio_postgres::connect(&normalized, tls)
+                .await
+                .map_err(|e| format!("TLS listener connect failed: {e}"))?;
+            let (msg_rx, driver) = spawn_notify_driver(conn);
+            Ok((client, msg_rx, driver))
+        } else {
+            let (client, conn) = tokio_postgres::connect(dsn, NoTls)
+                .await
+                .map_err(|e| format!("listener connect failed: {e}"))?;
+            let (msg_rx, driver) = spawn_notify_driver(conn);
+            Ok((client, msg_rx, driver))
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn run_listen_loop(
         client: Client,
-        mut msg_rx: tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+        mut msg_rx: mpsc::UnboundedReceiver<(String, String)>,
         driver: tokio::task::JoinHandle<()>,
-        epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
-        schema_type_epoch: &SchemaTypeEpochHandle,
-        eviction_tx: &broadcast::Sender<(Uuid, i64)>,
-        domain_tx: &broadcast::Sender<DomainNotifyMessage>,
-        outbox_tx: &broadcast::Sender<String>,
-        telemetry: &TelemetrySink,
-        poll_interval: Duration,
-        ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+        ctx: &ListenContext,
+        ready_tx: &mut Option<oneshot::Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         client
             .batch_execute(LISTEN_SETUP_SQL)
             .await
             .map_err(|e| format!("LISTEN setup failed: {e}"))?;
-        let _ = schema_type_epoch.hydrate_from_client(&client).await;
-        Self::poll_notify_queue_usage(&client, telemetry).await;
+        let _ = ctx.schema_type_epoch.hydrate_from_client(&client).await;
+        let _ = Self::poll_notify_queue_usage(&client, &ctx.telemetry).await;
         if let Some(tx) = ready_tx.take() {
             let _ = tx.send(Ok(()));
         }
 
-        let mut ticker = tokio::time::interval(poll_interval);
+        let mut ticker = tokio::time::interval(ctx.poll_interval);
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         ticker.tick().await;
 
@@ -195,26 +293,17 @@ impl PolicyEpochCoordinator {
                     let Some((ch, payload)) = msg else {
                         break;
                     };
-                    Self::dispatch_notification(
-                        &ch,
-                        &payload,
-                        epochs,
-                        schema_type_epoch,
-                        eviction_tx,
-                        domain_tx,
-                        outbox_tx,
-                    )
-                    .await;
+                    Self::dispatch_notification(&ch, &payload, ctx).await;
                 }
                 _ = ticker.tick() => {
-                    if Arc::strong_count(epochs) <= 1
-                        && eviction_tx.receiver_count() == 0
-                        && domain_tx.receiver_count() == 0
-                        && outbox_tx.receiver_count() == 0
-                    {
+                    if ctx.is_abandoned() {
                         break;
                     }
-                    Self::poll_notify_queue_usage(&client, telemetry).await;
+                    let in_recovery = Self::poll_notify_queue_usage(&client, &ctx.telemetry).await;
+                    if ctx.primary_dsns.len() > 1 && in_recovery == Some(true) {
+                        // Active primary demoted to standby; break to probe promoted primary.
+                        break;
+                    }
                 }
             }
         }
@@ -223,102 +312,46 @@ impl PolicyEpochCoordinator {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn connect_and_listen(
-        listen_dsn: &str,
-        epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
-        schema_type_epoch: &SchemaTypeEpochHandle,
-        eviction_tx: &broadcast::Sender<(Uuid, i64)>,
-        domain_tx: &broadcast::Sender<DomainNotifyMessage>,
-        outbox_tx: &broadcast::Sender<String>,
-        telemetry: &TelemetrySink,
-        poll_interval: Duration,
-        ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+        ctx: &mut ListenContext,
+        ready_tx: &mut Option<oneshot::Sender<Result<(), String>>>,
     ) -> Result<(), String> {
-        if dsn_requires_tls(listen_dsn) {
-            let tls = build_rustls_connector(listen_dsn)?;
-            let normalized = normalize_pg_dsn_for_rustls(listen_dsn);
-            let (client, mut conn) = tokio_postgres::connect(&normalized, tls)
-                .await
-                .map_err(|e| format!("TLS listener connect failed: {e}"))?;
-            let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
-            let driver = tokio::spawn(async move {
-                loop {
-                    match poll_fn(|cx| conn.poll_message(cx)).await {
-                        Some(Ok(AsyncMessage::Notification(n))) => {
-                            if msg_tx
-                                .send((n.channel().to_string(), n.payload().to_string()))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
+        let multi_candidate = ctx.primary_dsns.len() > 1;
+        let mut last_err: Option<String> = None;
+
+        for idx in ctx.candidate_indices() {
+            let dsn = &ctx.primary_dsns[idx];
+            let (client, msg_rx, driver) = match Self::open_listener_connection(dsn).await {
+                Ok(opened) => opened,
+                Err(err) => {
+                    last_err = Some(err);
+                    continue;
                 }
-            });
-            Self::run_listen_loop(
-                client,
-                msg_rx,
-                driver,
-                epochs,
-                schema_type_epoch,
-                eviction_tx,
-                domain_tx,
-                outbox_tx,
-                telemetry,
-                poll_interval,
-                ready_tx,
-            )
-            .await
-        } else {
-            let (client, mut conn) = tokio_postgres::connect(listen_dsn, NoTls)
-                .await
-                .map_err(|e| format!("listener connect failed: {e}"))?;
-            let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
-            let driver = tokio::spawn(async move {
-                loop {
-                    match poll_fn(|cx| conn.poll_message(cx)).await {
-                        Some(Ok(AsyncMessage::Notification(n))) => {
-                            if msg_tx
-                                .send((n.channel().to_string(), n.payload().to_string()))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                        Some(Ok(_)) => {}
-                        _ => break,
-                    }
+            };
+
+            if multi_candidate {
+                let in_recovery = client
+                    .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+                    .await
+                    .map(|r| r.get::<_, bool>(0));
+                if !matches!(in_recovery, Ok(false)) {
+                    drop(client);
+                    let _ = driver.await;
+                    last_err = Some(format!(
+                        "primary candidate index {idx} is in recovery or unreachable"
+                    ));
+                    continue;
                 }
-            });
-            Self::run_listen_loop(
-                client,
-                msg_rx,
-                driver,
-                epochs,
-                schema_type_epoch,
-                eviction_tx,
-                domain_tx,
-                outbox_tx,
-                telemetry,
-                poll_interval,
-                ready_tx,
-            )
-            .await
+            }
+
+            ctx.active_idx = idx;
+            return Self::run_listen_loop(client, msg_rx, driver, ctx, ready_tx).await;
         }
+
+        Err(last_err.unwrap_or_else(|| "no writable primary candidate available".to_string()))
     }
 
-    async fn dispatch_notification(
-        channel: &str,
-        raw: &str,
-        epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
-        schema_type_epoch: &SchemaTypeEpochHandle,
-        eviction_tx: &broadcast::Sender<(Uuid, i64)>,
-        domain_tx: &broadcast::Sender<DomainNotifyMessage>,
-        outbox_tx: &broadcast::Sender<String>,
-    ) {
+    async fn dispatch_notification(channel: &str, raw: &str, ctx: &ListenContext) {
         if channel == "pgaaf_policy_epoch" {
             if let Ok(val) = serde_json::from_str::<Value>(raw)
                 && let (Some(pid_str), Some(epoch)) = (
@@ -327,8 +360,8 @@ impl PolicyEpochCoordinator {
                 )
                 && let Ok(pid) = Uuid::parse_str(pid_str)
             {
-                epochs.write().await.insert(pid, epoch);
-                let _ = eviction_tx.send((pid, epoch));
+                ctx.epochs.write().await.insert(pid, epoch);
+                let _ = ctx.eviction_tx.send((pid, epoch));
             }
         } else if channel == "pgaaf_schema_type_epoch" {
             if let Ok(val) = serde_json::from_str::<Value>(raw)
@@ -339,14 +372,14 @@ impl PolicyEpochCoordinator {
                 )
                 && let Ok(ddl_lsn) = PgLsn::parse(lsn_str)
             {
-                schema_type_epoch.advance(epoch, ddl_tli as i32, ddl_lsn);
+                ctx.schema_type_epoch.advance(epoch, ddl_tli as i32, ddl_lsn);
             }
         } else if channel == "pgaaf_outbox_ready" {
-            let _ = outbox_tx.send(raw.to_string());
+            let _ = ctx.outbox_tx.send(raw.to_string());
         } else {
             let payload = serde_json::from_str::<Value>(raw)
                 .unwrap_or_else(|_| Value::String(raw.to_string()));
-            let _ = domain_tx.send(DomainNotifyMessage {
+            let _ = ctx.domain_tx.send(DomainNotifyMessage {
                 channel: channel.to_string(),
                 payload,
             });
@@ -383,6 +416,17 @@ pub struct DispatchedIntent {
     pub aggregate_key: String,
     pub intent_type: String,
     pub payload_json: Value,
+    /// Enqueue-to-dispatch age in seconds (`clock_timestamp() - created_at`) when readable.
+    pub enqueue_lag_secs: Option<f64>,
+}
+
+fn parse_outbox_state(status: &str) -> Option<OutboxState> {
+    match status {
+        "pending" => Some(OutboxState::Pending),
+        "in_flight" => Some(OutboxState::InFlight),
+        "dead_letter" => Some(OutboxState::Dlq),
+        _ => None,
+    }
 }
 
 impl OutboxFifoWorker {
@@ -409,6 +453,20 @@ impl OutboxFifoWorker {
             let intent_type: String = row.get(3);
             let payload_json: Value = row.get(4);
 
+            // Best-effort real enqueue age (`clock_timestamp() - created_at`); falls back to None
+            // when the least-privilege worker role cannot SELECT `runtime.outbox` directly.
+            let enqueue_lag_secs = worker_client
+                .query_opt(
+                    "SELECT GREATEST(0.0, EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - created_at))::double precision) \
+                     FROM runtime.outbox \
+                     WHERE outbox_seq = $1",
+                    &[&outbox_seq],
+                )
+                .await
+                .ok()
+                .flatten()
+                .map(|r| r.get::<_, f64>(0));
+
             let acked: bool = worker_client
                 .query_one(
                     "SELECT runtime.outbox_ack($1, $2)",
@@ -424,9 +482,134 @@ impl OutboxFifoWorker {
                     aggregate_key,
                     intent_type,
                     payload_json,
+                    enqueue_lag_secs,
                 });
             }
         }
         Ok(dispatched)
+    }
+
+    /// Samples `runtime.outbox` rows in `pending`, `in_flight`, and `dead_letter` states and
+    /// records their real enqueue lag (`clock_timestamp() - created_at`) into `telemetry`.
+    pub async fn sample_lag_metrics(
+        client: &Client,
+        telemetry: &TelemetrySink,
+    ) -> Result<usize, String> {
+        let rows = client
+            .query(
+                "SELECT \
+                    status::text, \
+                    intent_type, \
+                    aggregate_key, \
+                    GREATEST(0.0, EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - created_at))::double precision) \
+                 FROM runtime.outbox \
+                 WHERE status IN ('pending', 'in_flight', 'dead_letter') \
+                 ORDER BY outbox_seq ASC \
+                 LIMIT 256",
+                &[],
+            )
+            .await
+            .map_err(|e| format!("sample outbox lag metrics failed: {e}"))?;
+
+        let mut recorded = 0usize;
+        for row in rows {
+            let status: String = row.get(0);
+            let intent_type: String = row.get(1);
+            let aggregate_key: String = row.get(2);
+            let lag_secs: f64 = row.get(3);
+            if let Some(state) = parse_outbox_state(&status) {
+                Self::record_lag_sample(telemetry, &intent_type, &aggregate_key, state, lag_secs);
+                recorded += 1;
+            }
+        }
+        Ok(recorded)
+    }
+
+    /// Records a single outbox lag sample (including `OutboxState::Dlq`) into `telemetry`,
+    /// preferring a whitelisted `app_db` label from `intent_type` before `aggregate_key`.
+    pub fn record_lag_sample(
+        telemetry: &TelemetrySink,
+        intent_type: &str,
+        aggregate_key: &str,
+        state: OutboxState,
+        lag_secs: f64,
+    ) {
+        let app_db = if telemetry.is_allowed_app_db(intent_type) {
+            intent_type
+        } else {
+            aggregate_key
+        };
+        telemetry.record_outbox_lag(app_db, state, lag_secs);
+    }
+
+    /// Records a dead-letter (`dlq`) outbox lag sample into `telemetry`.
+    pub fn record_dlq(
+        telemetry: &TelemetrySink,
+        intent_type: &str,
+        aggregate_key: &str,
+        lag_secs: f64,
+    ) {
+        Self::record_lag_sample(telemetry, intent_type, aggregate_key, OutboxState::Dlq, lag_secs);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candidate_probe_order_wraps_from_active_index() {
+        assert!(candidate_probe_order(0, 0).is_empty());
+        assert_eq!(candidate_probe_order(1, 0), vec![0]);
+        assert_eq!(candidate_probe_order(3, 0), vec![0, 1, 2]);
+        assert_eq!(candidate_probe_order(3, 1), vec![1, 2, 0]);
+        assert_eq!(candidate_probe_order(3, 2), vec![2, 0, 1]);
+    }
+
+    #[tokio::test]
+    async fn start_with_candidates_rejects_empty_and_non_tls_remote_dsns() {
+        let epoch = SchemaTypeEpochHandle::new();
+        let sink = Arc::new(TelemetrySink::new());
+
+        assert!(
+            PolicyEpochCoordinator::start_with_candidates(
+                &[],
+                epoch.clone(),
+                Arc::clone(&sink),
+                DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL,
+            )
+            .await
+            .is_err()
+        );
+
+        let err = PolicyEpochCoordinator::start_with_candidates(
+            &[
+                "postgres://u:p@127.0.0.1:5432/db".to_string(),
+                "postgres://u:p@db.prod.internal:5432/db".to_string(),
+            ],
+            epoch,
+            sink,
+            DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL,
+        )
+        .await
+        .err()
+        .expect("non-loopback candidate without verify-full must fail closed");
+        assert!(err.contains("sslmode=verify-full"));
+    }
+
+    #[test]
+    fn outbox_state_mapping_and_dlq_lag_recording_emit_prometheus_series() {
+        assert_eq!(parse_outbox_state("pending"), Some(OutboxState::Pending));
+        assert_eq!(parse_outbox_state("in_flight"), Some(OutboxState::InFlight));
+        assert_eq!(parse_outbox_state("dead_letter"), Some(OutboxState::Dlq));
+        assert_eq!(parse_outbox_state("delivered"), None);
+
+        let sink = TelemetrySink::with_allowed_app_dbs(["desk"]);
+        OutboxFifoWorker::record_lag_sample(&sink, "desk", "agg-1", OutboxState::InFlight, 1.25);
+        OutboxFifoWorker::record_dlq(&sink, "desk", "agg-2", 12.5);
+
+        let prom = sink.render_prometheus();
+        assert!(prom.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"in_flight\"} 1"));
+        assert!(prom.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"dlq\"} 1"));
     }
 }

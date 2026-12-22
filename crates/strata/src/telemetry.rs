@@ -523,42 +523,28 @@ pub mod otlp {
                         ctrl = control_rx.recv() => {
                             match ctrl {
                                 Some(ControlMsg::Flush(ack)) => {
-                                    while batch.len() < max_batch {
-                                        match span_rx.try_recv() {
-                                            Ok(span) => batch.push(span),
-                                            Err(_) => break,
-                                        }
-                                    }
-                                    flush_batch(&exporter, &mut batch, export_timeout, &sink_bg).await;
-                                    // Drain any remaining queued spans on explicit flush.
-                                    loop {
-                                        while batch.len() < max_batch {
-                                            match span_rx.try_recv() {
-                                                Ok(span) => batch.push(span),
-                                                Err(_) => break,
-                                            }
-                                        }
-                                        if batch.is_empty() {
-                                            break;
-                                        }
-                                        flush_batch(&exporter, &mut batch, export_timeout, &sink_bg).await;
-                                    }
+                                    drain_and_flush_all(
+                                        &exporter,
+                                        &mut span_rx,
+                                        &mut batch,
+                                        max_batch,
+                                        export_timeout,
+                                        &sink_bg,
+                                    )
+                                    .await;
                                     let _ = ack.send(());
                                 }
                                 Some(ControlMsg::Shutdown(ack)) => {
                                     span_rx.close();
-                                    loop {
-                                        while batch.len() < max_batch {
-                                            match span_rx.try_recv() {
-                                                Ok(span) => batch.push(span),
-                                                Err(_) => break,
-                                            }
-                                        }
-                                        if batch.is_empty() {
-                                            break;
-                                        }
-                                        flush_batch(&exporter, &mut batch, export_timeout, &sink_bg).await;
-                                    }
+                                    drain_and_flush_all(
+                                        &exporter,
+                                        &mut span_rx,
+                                        &mut batch,
+                                        max_batch,
+                                        export_timeout,
+                                        &sink_bg,
+                                    )
+                                    .await;
                                     let _ = exporter.shutdown();
                                     let _ = ack.send(());
                                     break;
@@ -602,6 +588,28 @@ pub mod otlp {
                 sink,
             };
             (processor, control_tx)
+        }
+    }
+
+    async fn drain_and_flush_all<E: SpanExporter>(
+        exporter: &E,
+        span_rx: &mut mpsc::Receiver<SpanData>,
+        batch: &mut Vec<SpanData>,
+        max_batch: usize,
+        export_timeout: Duration,
+        sink: &TelemetrySink,
+    ) {
+        loop {
+            while batch.len() < max_batch {
+                match span_rx.try_recv() {
+                    Ok(span) => batch.push(span),
+                    Err(_) => break,
+                }
+            }
+            if batch.is_empty() {
+                break;
+            }
+            flush_batch(exporter, batch, export_timeout, sink).await;
         }
     }
 

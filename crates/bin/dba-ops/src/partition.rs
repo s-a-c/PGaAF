@@ -1,12 +1,12 @@
 #![forbid(unsafe_code)]
 
 use crate::inspect::{
-    DEFAULT_APP_SCHEMAS, DIRECT_OPERATOR_ROLE, DEFAULT_LOCK_TIMEOUT_MS,
-    DEFAULT_STATEMENT_TIMEOUT_MS, EXIT_OK, EXIT_OPERATIONAL_ERROR, InspectOutput, OperatorError,
-    OutputFormat, SessionTimeouts, apply_operator_session_timeouts, format_json_envelope,
-    render_ascii_table, validate_operator_dsn_mtls, verify_direct_operator_preflight,
+    DEFAULT_APP_SCHEMAS, DIRECT_OPERATOR_ROLE, EXIT_OK, EXIT_OPERATIONAL_ERROR, InspectOutput,
+    OperatorError, OutputFormat, SessionTimeouts, apply_operator_session_timeouts,
+    format_json_envelope, parse_format_with, parse_timeouts_with, render_ascii_table,
+    validate_operator_dsn_mtls, verify_direct_operator_preflight, verify_post_connect_mtls,
 };
-use crate::is_safe_ident;
+use crate::{flag_value, has_flag, is_safe_ident};
 use pgaaf_strata::tokio_postgres;
 use serde::Serialize;
 
@@ -212,65 +212,37 @@ pub struct PartitionStatusRow {
     pub a3_triggers_always: bool,
 }
 
-fn flag_value(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == flag)
-        .map(|w| w[1].clone())
-}
-
-fn has_flag(args: &[String], flag: &str) -> bool {
-    args.iter().any(|a| a == flag)
-}
+/// Shared A3 `tgenabled = 'A'` leaf trigger coverage SELECT columns (`BEFORE UPDATE/DELETE` row
+/// trigger + `BEFORE TRUNCATE` statement trigger) used by both `detach` and `status`.
+const A3_TRIGGER_SELECT_COLS: &str = "\
+    COALESCE(BOOL_OR( \
+        NOT t.tgisinternal \
+        AND t.tgenabled = 'A' \
+        AND (t.tgtype & 1) <> 0 \
+        AND (t.tgtype & 2) <> 0 \
+        AND (t.tgtype & 16) <> 0 \
+    ), false) AS has_row_update_always, \
+    COALESCE(BOOL_OR( \
+        NOT t.tgisinternal \
+        AND t.tgenabled = 'A' \
+        AND (t.tgtype & 1) <> 0 \
+        AND (t.tgtype & 2) <> 0 \
+        AND (t.tgtype & 8) <> 0 \
+    ), false) AS has_row_delete_always, \
+    COALESCE(BOOL_OR( \
+        NOT t.tgisinternal \
+        AND t.tgenabled = 'A' \
+        AND (t.tgtype & 1) = 0 \
+        AND (t.tgtype & 2) <> 0 \
+        AND (t.tgtype & 32) <> 0 \
+    ), false) AS has_stmt_truncate_always";
 
 fn parse_format(args: &[String]) -> Result<OutputFormat, OperatorError> {
-    match flag_value(args, "--format").as_deref() {
-        None | Some("json") => Ok(OutputFormat::Json),
-        Some("table") => Ok(OutputFormat::Table),
-        Some(other) => Err(err_invalid_args(format!(
-            "Invalid --format value '{other}'. Use 'json' or 'table'."
-        ))),
-    }
+    parse_format_with(args, err_invalid_args)
 }
 
 fn parse_timeouts(args: &[String]) -> Result<SessionTimeouts, OperatorError> {
-    let lock_timeout_ms = match flag_value(args, "--lock-timeout") {
-        Some(raw) => {
-            let ms: u64 = raw.parse().map_err(|_| {
-                err_invalid_args(format!(
-                    "Invalid --lock-timeout value '{raw}'. Use a positive integer in milliseconds."
-                ))
-            })?;
-            if ms == 0 || ms > 300_000 {
-                return Err(err_invalid_args(format!(
-                    "--lock-timeout must be between 1 and 300000 ms, got {ms}."
-                )));
-            }
-            ms
-        }
-        None => DEFAULT_LOCK_TIMEOUT_MS,
-    };
-
-    let statement_timeout_ms = match flag_value(args, "--statement-timeout") {
-        Some(raw) => {
-            let ms: u64 = raw.parse().map_err(|_| {
-                err_invalid_args(format!(
-                    "Invalid --statement-timeout value '{raw}'. Use a positive integer in milliseconds."
-                ))
-            })?;
-            if ms == 0 || ms > 600_000 {
-                return Err(err_invalid_args(format!(
-                    "--statement-timeout must be between 1 and 600000 ms, got {ms}."
-                )));
-            }
-            ms
-        }
-        None => DEFAULT_STATEMENT_TIMEOUT_MS,
-    };
-
-    Ok(SessionTimeouts {
-        lock_timeout_ms,
-        statement_timeout_ms,
-    })
+    parse_timeouts_with(args, err_invalid_args)
 }
 
 pub fn parse_days_ahead_value(raw: &str) -> Result<i32, OperatorError> {
@@ -632,12 +604,15 @@ pub struct PartitionRollover {
 }
 
 impl PartitionRollover {
-    /// Connects for mutating partition DDL (`rollover`, `detach`).
+    /// Connects for mutating partition DDL (`rollover`, `detach`), enforcing pre-connect and
+    /// post-connect mTLS (`ERR_OPERATOR_MTLS_REQUIRED`) on non-loopback DSNs.
     /// Role verification (`pgaaf_migration_owner`) happens per operation with guaranteed `RESET ROLE`.
     pub async fn connect_migration(dsn: &str) -> Result<Self, OperatorError> {
+        validate_operator_dsn_mtls(dsn)?;
         let client = pgaaf_strata::connect_checked(dsn)
             .await
             .map_err(err_connect_failed)?;
+        verify_post_connect_mtls(dsn, &client).await?;
         Ok(Self { client })
     }
 
@@ -971,44 +946,23 @@ impl PartitionRollover {
 
         // 2. Verify target leaf partition exists and has A3 ENABLE ALWAYS triggers (tgenabled = 'A')
         // for BOTH BEFORE UPDATE/DELETE FOR EACH ROW and BEFORE TRUNCATE FOR EACH STATEMENT.
+        let trig_sql = format!(
+            "SELECT {A3_TRIGGER_SELECT_COLS} \
+             FROM pg_catalog.pg_inherits i \
+             JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
+             JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace \
+             JOIN pg_catalog.pg_class p ON p.oid = i.inhparent \
+             JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace \
+             LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
+             WHERE pn.nspname = $1 \
+               AND p.relname = $2 \
+               AND cn.nspname = $1 \
+               AND c.relname = $3 \
+             GROUP BY c.oid"
+        );
         let trig_row = self
             .client
-            .query_opt(
-                "SELECT \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) <> 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 16) <> 0 \
-                    ), false) AS has_row_update_always, \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) <> 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 8) <> 0 \
-                    ), false) AS has_row_delete_always, \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) = 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 32) <> 0 \
-                    ), false) AS has_stmt_truncate_always \
-                 FROM pg_catalog.pg_inherits i \
-                 JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
-                 JOIN pg_catalog.pg_namespace cn ON cn.oid = c.relnamespace \
-                 JOIN pg_catalog.pg_class p ON p.oid = i.inhparent \
-                 JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace \
-                 LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
-                 WHERE pn.nspname = $1 \
-                   AND p.relname = $2 \
-                   AND cn.nspname = $1 \
-                   AND c.relname = $3 \
-                 GROUP BY c.oid",
-                &[&opts.schema, &opts.table, &opts.partition],
-            )
+            .query_opt(&trig_sql, &[&opts.schema, &opts.table, &opts.partition])
             .await
             .map_err(|e| {
                 err_query_failed(format!(
@@ -1083,47 +1037,27 @@ impl PartitionRollover {
                 .collect(),
         };
 
+        let status_sql = format!(
+            "SELECT \
+                pn.nspname::text AS schema_name, \
+                p.relname::text AS parent_table, \
+                c.relname::text AS partition_name, \
+                COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid)::text, '') AS bound_expr, \
+                i.inhdetachpending AS detach_pending, \
+                {A3_TRIGGER_SELECT_COLS} \
+             FROM pg_catalog.pg_partitioned_table pt \
+             JOIN pg_catalog.pg_class p ON p.oid = pt.partrelid \
+             JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace \
+             JOIN pg_catalog.pg_inherits i ON i.inhparent = p.oid \
+             JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
+             LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
+             WHERE pn.nspname = ANY($1) \
+             GROUP BY pn.nspname, p.relname, c.relname, c.relpartbound, c.oid, i.inhdetachpending \
+             ORDER BY pn.nspname ASC, p.relname ASC, c.relname ASC"
+        );
         let rows = self
             .client
-            .query(
-                "SELECT \
-                    pn.nspname::text AS schema_name, \
-                    p.relname::text AS parent_table, \
-                    c.relname::text AS partition_name, \
-                    COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid)::text, '') AS bound_expr, \
-                    i.inhdetachpending AS detach_pending, \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) <> 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 16) <> 0 \
-                    ), false) AS has_row_update_always, \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) <> 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 8) <> 0 \
-                    ), false) AS has_row_delete_always, \
-                    COALESCE(BOOL_OR( \
-                        NOT t.tgisinternal \
-                        AND t.tgenabled = 'A' \
-                        AND (t.tgtype & 1) = 0 \
-                        AND (t.tgtype & 2) <> 0 \
-                        AND (t.tgtype & 32) <> 0 \
-                    ), false) AS has_stmt_truncate_always \
-                 FROM pg_catalog.pg_partitioned_table pt \
-                 JOIN pg_catalog.pg_class p ON p.oid = pt.partrelid \
-                 JOIN pg_catalog.pg_namespace pn ON pn.oid = p.relnamespace \
-                 JOIN pg_catalog.pg_inherits i ON i.inhparent = p.oid \
-                 JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid \
-                 LEFT JOIN pg_catalog.pg_trigger t ON t.tgrelid = c.oid \
-                 WHERE pn.nspname = ANY($1) \
-                 GROUP BY pn.nspname, p.relname, c.relname, c.relpartbound, c.oid, i.inhdetachpending \
-                 ORDER BY pn.nspname ASC, p.relname ASC, c.relname ASC",
-                &[&schemas],
-            )
+            .query(&status_sql, &[&schemas])
             .await
             .map_err(|e| err_query_failed(format!("query partition status failed: {e}")))?;
 
@@ -1467,5 +1401,30 @@ mod tests {
         let table_out = format_status_output(&status_rows, OutputFormat::Table).expect("table");
         assert!(table_out.contains("work_item_fact_2026"));
         assert!(table_out.contains("a3_triggers_always"));
+    }
+
+    #[tokio::test]
+    async fn non_loopback_partition_rollover_and_detach_fail_closed_with_mtls_required() {
+        let non_mtls_dsn = "postgres://pgaaf_migration_owner:pw@db.prod.internal:5432/pgaaf";
+        let partial_tls_dsn =
+            "postgres://pgaaf_migration_owner:pw@db.prod.internal:5432/pgaaf?sslmode=verify-full";
+
+        let rollover_err = run_partition_command(&s(&["rollover", "--dsn", non_mtls_dsn]))
+            .await
+            .expect_err("non-loopback rollover without mTLS must fail closed");
+        assert_eq!(rollover_err.code, crate::inspect::ERR_OPERATOR_MTLS_REQUIRED);
+
+        let detach_err = run_partition_command(&s(&[
+            "detach",
+            "--dsn",
+            partial_tls_dsn,
+            "--table",
+            "desk.work_item_fact",
+            "--partition",
+            "work_item_fact_2025",
+        ]))
+        .await
+        .expect_err("non-loopback detach missing client certs must fail closed");
+        assert_eq!(detach_err.code, crate::inspect::ERR_OPERATOR_MTLS_REQUIRED);
     }
 }

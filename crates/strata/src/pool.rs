@@ -6,7 +6,7 @@ use crate::telemetry::{PoolRole, PoolWaitOutcome, TelemetrySink};
 use deadpool::managed::{self, Metrics, PoolError, RecycleError, RecycleResult};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -155,34 +155,34 @@ impl PoolBudgetConfig {
     /// Parses `PoolBudgetConfig` overrides from a custom lookup closure (testable seam).
     pub fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let mut cfg = Self::default();
-        if let Some(v) = parse_opt_usize(&get, "PGAAF_POOL_GLOBAL_MAX")? {
+        if let Some(v) = parse_opt::<usize>(&get, "PGAAF_POOL_GLOBAL_MAX")? {
             if v == 0 {
                 return Err("PGAAF_POOL_GLOBAL_MAX must be >= 1".to_string());
             }
             cfg.global_max = v;
         }
-        if let Some(v) = parse_opt_u64(&get, "PGAAF_POOL_ACQUIRE_TIMEOUT_MS")? {
+        if let Some(v) = parse_opt::<u64>(&get, "PGAAF_POOL_ACQUIRE_TIMEOUT_MS")? {
             if v == 0 {
                 return Err("PGAAF_POOL_ACQUIRE_TIMEOUT_MS must be >= 1".to_string());
             }
             cfg.acquire_timeout_ms = v;
         }
-        if let Some(v) = parse_opt_u64(&get, "PGAAF_POOL_IDLE_TTL_SECS")? {
+        if let Some(v) = parse_opt::<u64>(&get, "PGAAF_POOL_IDLE_TTL_SECS")? {
             cfg.idle_ttl_secs = v;
         }
-        if let Some(v) = parse_opt_u64(&get, "PGAAF_POOL_MAX_LIFETIME_SECS")? {
+        if let Some(v) = parse_opt::<u64>(&get, "PGAAF_POOL_MAX_LIFETIME_SECS")? {
             cfg.max_lifetime_secs = v;
         }
-        if let Some(v) = parse_opt_u32(&get, "PGAAF_WAIT_FOR_LSN_TIMEOUT_MS")? {
+        if let Some(v) = parse_opt::<u32>(&get, "PGAAF_WAIT_FOR_LSN_TIMEOUT_MS")? {
             if v == 0 {
                 return Err("PGAAF_WAIT_FOR_LSN_TIMEOUT_MS must be >= 1".to_string());
             }
             cfg.wait_for_lsn_timeout_ms = v;
         }
-        if let Some(v) = parse_opt_u32(&get, "PGAAF_FALLBACK_BURST")? {
+        if let Some(v) = parse_opt::<u32>(&get, "PGAAF_FALLBACK_BURST")? {
             cfg.fallback_burst = v;
         }
-        if let Some(v) = parse_opt_f64(&get, "PGAAF_FALLBACK_REFILL_PER_SEC")? {
+        if let Some(v) = parse_opt::<f64>(&get, "PGAAF_FALLBACK_REFILL_PER_SEC")? {
             if !v.is_finite() || v < 0.0 {
                 return Err("PGAAF_FALLBACK_REFILL_PER_SEC must be a finite number >= 0".to_string());
             }
@@ -271,10 +271,14 @@ pub fn parse_dsn_list(multi: Option<&str>, single: Option<&str>) -> Vec<String> 
         .unwrap_or_default()
 }
 
-fn parse_opt_usize(
+fn parse_opt<T>(
     get: &impl Fn(&str) -> Option<String>,
     key: &str,
-) -> Result<Option<usize>, String> {
+) -> Result<Option<T>, String>
+where
+    T: std::str::FromStr,
+    T::Err: fmt::Display,
+{
     let Some(raw) = get(key) else {
         return Ok(None);
     };
@@ -283,49 +287,7 @@ fn parse_opt_usize(
         return Ok(None);
     }
     trimmed
-        .parse::<usize>()
-        .map(Some)
-        .map_err(|e| format!("invalid {key} '{trimmed}': {e}"))
-}
-
-fn parse_opt_u64(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<Option<u64>, String> {
-    let Some(raw) = get(key) else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    trimmed
-        .parse::<u64>()
-        .map(Some)
-        .map_err(|e| format!("invalid {key} '{trimmed}': {e}"))
-}
-
-fn parse_opt_u32(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<Option<u32>, String> {
-    let Some(raw) = get(key) else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    trimmed
-        .parse::<u32>()
-        .map(Some)
-        .map_err(|e| format!("invalid {key} '{trimmed}': {e}"))
-}
-
-fn parse_opt_f64(get: &impl Fn(&str) -> Option<String>, key: &str) -> Result<Option<f64>, String> {
-    let Some(raw) = get(key) else {
-        return Ok(None);
-    };
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(None);
-    }
-    trimmed
-        .parse::<f64>()
+        .parse::<T>()
         .map(Some)
         .map_err(|e| format!("invalid {key} '{trimmed}': {e}"))
 }
@@ -471,11 +433,15 @@ struct RegisteredPool<M: managed::Manager + Send + Sync + 'static> {
     pool: Weak<managed::Pool<BoundedManager<M>>>,
 }
 
+const EVICT_FLAG_ANY: u8 = 1;
+const EVICT_FLAG_STANDBY: u8 = 2;
+
 struct CoordinatorShared<M: managed::Manager + Send + Sync + 'static> {
     budget: PoolBudgetConfig,
     global_sem: Arc<Semaphore>,
     standby_cap_sem: Arc<Semaphore>,
     evict_notify: Arc<Notify>,
+    evict_flags: Arc<AtomicU8>,
     registry: Arc<StdMutex<Vec<RegisteredPool<M>>>>,
     telemetry: Arc<TelemetrySink>,
     next_conn_id: AtomicU64,
@@ -484,7 +450,7 @@ struct CoordinatorShared<M: managed::Manager + Send + Sync + 'static> {
 
 impl<M: managed::Manager + Send + Sync + 'static> Drop for CoordinatorShared<M> {
     fn drop(&mut self) {
-        let _ = self.shutdown_tx.send(true);
+        self.shutdown_tx.send_replace(true);
         self.evict_notify.notify_waiters();
     }
 }
@@ -508,6 +474,7 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
         let global_sem = Arc::new(Semaphore::new(budget.global_max.max(1)));
         let standby_cap_sem = Arc::new(Semaphore::new(budget.standby_global_cap()));
         let evict_notify = Arc::new(Notify::new());
+        let evict_flags = Arc::new(AtomicU8::new(0));
         let registry = Arc::new(StdMutex::new(Vec::new()));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -516,6 +483,7 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
             global_sem: Arc::clone(&global_sem),
             standby_cap_sem: Arc::clone(&standby_cap_sem),
             evict_notify: Arc::clone(&evict_notify),
+            evict_flags: Arc::clone(&evict_flags),
             registry: Arc::clone(&registry),
             telemetry,
             next_conn_id: AtomicU64::new(1),
@@ -527,6 +495,7 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
             Self::spawn_evictor(
                 Arc::clone(&registry),
                 Arc::clone(&evict_notify),
+                Arc::clone(&evict_flags),
                 shutdown_rx.clone(),
             );
             Self::spawn_sweeper(
@@ -636,7 +605,7 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
     /// Triggers one synchronous LRU idle eviction pass across all registered pools.
     /// Returns `true` if an idle connection was evicted.
     pub fn evict_one_lru_idle(&self) -> bool {
-        evict_one_lru_idle_from_registry(&self.shared.registry)
+        evict_one_lru_idle_from_registry(&self.shared.registry, None)
     }
 
     /// Runs one TTL/lifetime sweep pass across all registered pools.
@@ -651,6 +620,7 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
     fn spawn_evictor(
         registry: Arc<StdMutex<Vec<RegisteredPool<M>>>>,
         evict_notify: Arc<Notify>,
+        evict_flags: Arc<AtomicU8>,
         mut shutdown_rx: watch::Receiver<bool>,
     ) {
         tokio::spawn(async move {
@@ -666,7 +636,17 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
                         if *shutdown_rx.borrow() {
                             break;
                         }
-                        let _ = evict_one_lru_idle_from_registry(&registry);
+                        let flags = evict_flags.swap(0, Ordering::AcqRel);
+                        let mut evicted = false;
+                        if (flags & EVICT_FLAG_STANDBY) != 0 {
+                            evicted = evict_one_lru_idle_from_registry(
+                                &registry,
+                                Some(PoolRole::Standby),
+                            );
+                        }
+                        if !evicted && (flags == 0 || (flags & EVICT_FLAG_ANY) != 0) {
+                            let _ = evict_one_lru_idle_from_registry(&registry, None);
+                        }
                     }
                 }
             }
@@ -717,26 +697,36 @@ fn snapshot_live_pools<M: managed::Manager + Send + Sync + 'static>(
         .collect()
 }
 
-/// Evicts the single oldest idle connection across all registered pools (preferring standby
-/// pools on ties) without ever holding the registry lock during `Pool::retain`.
+/// Evicts the single longest-idle connection across registered pools (ordered by deadpool's
+/// `metrics.last_used()` idle duration, preferring standby pools on ties) without ever holding
+/// the registry lock during `Pool::retain`. When `role_filter` is `Some(role)`, only pools
+/// matching that role are considered.
 fn evict_one_lru_idle_from_registry<M: managed::Manager + Send + Sync + 'static>(
     registry: &StdMutex<Vec<RegisteredPool<M>>>,
+    role_filter: Option<PoolRole>,
 ) -> bool {
     let pools = snapshot_live_pools(registry);
-    let mut best: Option<(usize, u8, Instant, u64)> = None;
+    let mut best: Option<(usize, u8, Duration, u64)> = None;
 
     for (idx, (role, pool)) in pools.iter().enumerate() {
+        if let Some(required) = role_filter
+            && *role != required
+        {
+            continue;
+        }
         let role_rank: u8 = match role {
             PoolRole::Standby => 0,
             PoolRole::Primary => 1,
         };
-        pool.retain(|client, _metrics| {
-            let candidate = (idx, role_rank, client.last_used_at, client.conn_id);
+        pool.retain(|client, metrics| {
+            let idle = metrics.last_used();
+            let candidate = (idx, role_rank, idle, client.conn_id);
             let replace = match best {
                 None => true,
-                Some((_, best_rank, best_used, _)) => {
-                    client.last_used_at < best_used
-                        || (client.last_used_at == best_used && role_rank < best_rank)
+                Some((_, best_rank, best_idle, best_id)) => {
+                    idle > best_idle
+                        || (idle == best_idle && role_rank < best_rank)
+                        || (idle == best_idle && role_rank == best_rank && client.conn_id < best_id)
                 }
             };
             if replace {
@@ -773,9 +763,7 @@ fn sweep_registry_once<M: managed::Manager + Send + Sync + 'static>(
     for (_, pool) in pools {
         pool.retain(|client, metrics| {
             let age = now.saturating_duration_since(client.created_at);
-            let idle_by_metrics = metrics.last_used();
-            let idle_by_client = now.saturating_duration_since(client.last_used_at);
-            let idle = idle_by_metrics.max(idle_by_client);
+            let idle = metrics.last_used();
             age < max_lifetime && idle < idle_ttl
         });
     }
@@ -817,6 +805,9 @@ where
                 Ok(p) => Some(p),
                 Err(_) => {
                     evicted_retry = true;
+                    self.shared
+                        .evict_flags
+                        .fetch_or(EVICT_FLAG_STANDBY, Ordering::Release);
                     self.shared.evict_notify.notify_one();
                     match tokio::time::timeout_at(
                         deadline,
@@ -838,6 +829,9 @@ where
             Ok(p) => p,
             Err(_) => {
                 evicted_retry = true;
+                self.shared
+                    .evict_flags
+                    .fetch_or(EVICT_FLAG_ANY, Ordering::Release);
                 self.shared.evict_notify.notify_one();
                 match tokio::time::timeout_at(
                     deadline,
@@ -872,9 +866,7 @@ where
     ) -> RecycleResult<Self::Error> {
         let now = Instant::now();
         let age = now.saturating_duration_since(obj.created_at);
-        let idle = metrics
-            .last_used()
-            .max(now.saturating_duration_since(obj.last_used_at));
+        let idle = metrics.last_used();
         if age >= self.shared.budget.max_lifetime() || idle >= self.shared.budget.idle_ttl() {
             return Err(RecycleError::message(
                 "connection exceeded idle_ttl or max_lifetime",
@@ -1246,5 +1238,101 @@ mod tests {
         let (idx, slot) = ring.next_healthy().unwrap();
         assert_eq!(idx, 0);
         assert_eq!(slot.last_known_tli(), 2);
+    }
+
+    #[tokio::test]
+    async fn standby_cap_contention_evicts_idle_standby_even_when_older_primary_exists() {
+        let budget = PoolBudgetConfig {
+            global_max: 4,
+            primary_floor: 2,
+            acquire_timeout_ms: 300,
+            idle_ttl_secs: 60,
+            max_lifetime_secs: 1800,
+            sweeper_interval_secs: 60,
+            ..PoolBudgetConfig::default()
+        };
+        let sink = Arc::new(TelemetrySink::new());
+        let coord = BoundedPoolCoordinator::new(budget, sink);
+
+        let primary = coord
+            .build_pool(FakeManager::default(), PoolRole::Primary, 2)
+            .unwrap();
+        let standby1 = coord
+            .build_pool(FakeManager::default(), PoolRole::Standby, 2)
+            .unwrap();
+        let standby2 = coord
+            .build_pool(FakeManager::default(), PoolRole::Standby, 2)
+            .unwrap();
+
+        // Create and return an idle primary connection FIRST so it is strictly older idle.
+        let p1 = coord.get_checked(&primary, PoolRole::Primary).await.unwrap();
+        drop(p1);
+        tokio::time::sleep(Duration::from_millis(25)).await;
+
+        // Exhaust standby_cap_sem (2 permits) on standby1, then return s1 so it sits idle.
+        let s1 = coord.get_checked(&standby1, PoolRole::Standby).await.unwrap();
+        let s2 = coord.get_checked(&standby1, PoolRole::Standby).await.unwrap();
+        assert_eq!(coord.standby_available_permits(), 0);
+        drop(s1);
+        assert_eq!(standby1.status().available, 1);
+
+        // standby2 contends on standby_cap_sem: evictor MUST evict standby1's idle connection
+        // (freeing a standby_cap_sem permit) rather than the older idle primary connection!
+        let s3 = coord
+            .get_checked(&standby2, PoolRole::Standby)
+            .await
+            .expect("standby-cap contention must evict idle standby");
+
+        assert_eq!(primary.status().size, 1, "older idle primary must not be evicted");
+        assert_eq!(standby1.status().size, 1, "idle standby1 connection must be evicted");
+        assert_eq!(standby2.status().size, 1);
+
+        drop(s2);
+        drop(s3);
+    }
+
+    #[tokio::test]
+    async fn lru_eviction_orders_by_metrics_last_used_and_enforces_max_lifetime() {
+        let budget = PoolBudgetConfig {
+            global_max: 2,
+            primary_floor: 1,
+            acquire_timeout_ms: 200,
+            idle_ttl_secs: 60,
+            max_lifetime_secs: 1,
+            sweeper_interval_secs: 60,
+            ..PoolBudgetConfig::default()
+        };
+        let sink = Arc::new(TelemetrySink::new());
+        let coord = BoundedPoolCoordinator::new(budget, sink);
+        let mgr = FakeManager::default();
+        let created = Arc::clone(&mgr.created);
+        let pool = coord.build_pool(mgr, PoolRole::Primary, 2).unwrap();
+
+        let c1 = coord.get_checked(&pool, PoolRole::Primary).await.unwrap();
+        let c1_id = c1.0;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        let c2 = coord.get_checked(&pool, PoolRole::Primary).await.unwrap();
+        let c2_id = c2.0;
+        drop(c1);
+        drop(c2);
+
+        // c1 has larger metrics.last_used() than c2, so LRU eviction must evict c1 and keep c2.
+        assert!(coord.evict_one_lru_idle());
+        assert_eq!(pool.status().size, 1);
+        let remaining = coord.get_checked(&pool, PoolRole::Primary).await.unwrap();
+        assert_eq!(remaining.0, c2_id, "newer connection must survive LRU eviction");
+        assert_ne!(remaining.0, c1_id);
+        drop(remaining);
+
+        // Once created_at exceeds max_lifetime_secs (1s), recycle must replace the connection.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let before = created.load(Ordering::Relaxed);
+        let refreshed = coord.get_checked(&pool, PoolRole::Primary).await.unwrap();
+        assert_eq!(
+            created.load(Ordering::Relaxed),
+            before + 1,
+            "connection exceeding max_lifetime must be replaced on recycle"
+        );
+        drop(refreshed);
     }
 }

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+use crate::{flag_value, has_flag};
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::tokio_postgres::error::SqlState;
 use serde::Serialize;
@@ -8,7 +9,9 @@ use std::fmt;
 
 pub const DIRECT_OPERATOR_ROLE: &str = "pgaaf_direct_operator";
 pub const DEFAULT_LOCK_TIMEOUT_MS: u64 = 5_000;
+pub const MAX_LOCK_TIMEOUT_MS: u64 = 300_000;
 pub const DEFAULT_STATEMENT_TIMEOUT_MS: u64 = 30_000;
+pub const MAX_STATEMENT_TIMEOUT_MS: u64 = 3_600_000;
 pub const DEFAULT_APP_SCHEMAS: &[&str] = &["desk", "atelier", "b3zl"];
 
 pub const EXIT_OK: u8 = 0;
@@ -216,35 +219,7 @@ struct JsonEnvelope<'a, T: Serialize> {
 }
 
 pub fn is_loopback_dsn(dsn: &str) -> bool {
-    if let Some(rest) = dsn
-        .strip_prefix("postgres://")
-        .or_else(|| dsn.strip_prefix("postgresql://"))
-    {
-        let authority = rest.split(['/', '?']).next().unwrap_or("");
-        let host_port = authority
-            .rsplit_once('@')
-            .map(|(_, hp)| hp)
-            .unwrap_or(authority);
-        let host = if host_port.starts_with('[') {
-            host_port
-                .split(']')
-                .next()
-                .map(|h| h.trim_start_matches('['))
-                .unwrap_or("")
-        } else {
-            host_port.split(':').next().unwrap_or("")
-        };
-        return matches!(host, "127.0.0.1" | "localhost" | "::1");
-    }
-
-    // Keyword/value libpq-style DSN fallback (`host=127.0.0.1 ...`).
-    for token in dsn.split_whitespace() {
-        if let Some(host) = token.strip_prefix("host=") {
-            let trimmed = host.trim_matches('\'').trim_matches('"');
-            return matches!(trimmed, "127.0.0.1" | "localhost" | "::1");
-        }
-    }
-    false
+    pgaaf_strata::is_loopback_dsn(dsn)
 }
 
 fn dsn_param<'a>(dsn: &'a str, key: &str) -> Option<&'a str> {
@@ -303,19 +278,11 @@ pub fn validate_operator_dsn_mtls(dsn: &str) -> Result<(), OperatorError> {
     validate_operator_dsn_mtls_with_env(dsn, |k| env::var(k).ok())
 }
 
-/// Reusable pre-flight guard for `pgaaf_direct_operator` commands (`inspect` and `partition status`).
-///
-/// Enforces:
-/// 1. Pre-connect mTLS parameters on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
-/// 2. Post-connect `pg_stat_ssl.ssl = true` on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
-/// 3. Exact `current_user = 'pgaaf_direct_operator' AND session_user = 'pgaaf_direct_operator'`
-///    to block `SET ROLE` spoofing (`ERR_OPERATOR_ROLE_REQUIRED`).
-pub async fn verify_direct_operator_preflight(
+/// Verifies post-connect `pg_stat_ssl.ssl = true` on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
+pub async fn verify_post_connect_mtls(
     dsn: &str,
     client: &tokio_postgres::Client,
 ) -> Result<(), OperatorError> {
-    validate_operator_dsn_mtls(dsn)?;
-
     if !is_loopback_dsn(dsn) {
         let ssl_active: bool = client
             .query_opt(
@@ -330,6 +297,22 @@ pub async fn verify_direct_operator_preflight(
             return Err(OperatorError::mtls_required());
         }
     }
+    Ok(())
+}
+
+/// Reusable pre-flight guard for `pgaaf_direct_operator` commands (`inspect` and `partition status`).
+///
+/// Enforces:
+/// 1. Pre-connect mTLS parameters on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
+/// 2. Post-connect `pg_stat_ssl.ssl = true` on non-loopback DSNs (`ERR_OPERATOR_MTLS_REQUIRED`).
+/// 3. Exact `current_user = 'pgaaf_direct_operator' AND session_user = 'pgaaf_direct_operator'`
+///    to block `SET ROLE` spoofing (`ERR_OPERATOR_ROLE_REQUIRED`).
+pub async fn verify_direct_operator_preflight(
+    dsn: &str,
+    client: &tokio_postgres::Client,
+) -> Result<(), OperatorError> {
+    validate_operator_dsn_mtls(dsn)?;
+    verify_post_connect_mtls(dsn, client).await?;
 
     let role_row = client
         .query_one("SELECT current_user::text, session_user::text", &[])
@@ -360,37 +343,33 @@ pub async fn apply_operator_session_timeouts(
         .map_err(|e| OperatorError::query_failed(format!("set session timeouts failed: {e}")))
 }
 
-fn flag_value(args: &[String], flag: &str) -> Option<String> {
-    args.windows(2)
-        .find(|w| w[0] == flag)
-        .map(|w| w[1].clone())
-}
-
-fn has_flag(args: &[String], flag: &str) -> bool {
-    args.iter().any(|a| a == flag)
-}
-
-fn parse_format(args: &[String]) -> Result<OutputFormat, OperatorError> {
+pub(crate) fn parse_format_with(
+    args: &[String],
+    invalid_args: impl Fn(String) -> OperatorError,
+) -> Result<OutputFormat, OperatorError> {
     match flag_value(args, "--format").as_deref() {
         None | Some("json") => Ok(OutputFormat::Json),
         Some("table") => Ok(OutputFormat::Table),
-        Some(other) => Err(OperatorError::invalid_args(format!(
+        Some(other) => Err(invalid_args(format!(
             "Invalid --format value '{other}'. Use 'json' or 'table'."
         ))),
     }
 }
 
-fn parse_timeouts(args: &[String]) -> Result<SessionTimeouts, OperatorError> {
+pub(crate) fn parse_timeouts_with(
+    args: &[String],
+    invalid_args: impl Fn(String) -> OperatorError,
+) -> Result<SessionTimeouts, OperatorError> {
     let lock_timeout_ms = match flag_value(args, "--lock-timeout") {
         Some(raw) => {
             let ms: u64 = raw.parse().map_err(|_| {
-                OperatorError::invalid_args(format!(
+                invalid_args(format!(
                     "Invalid --lock-timeout value '{raw}'. Specify a positive integer in milliseconds."
                 ))
             })?;
-            if ms == 0 || ms > 300_000 {
-                return Err(OperatorError::invalid_args(format!(
-                    "--lock-timeout must be between 1 and 300000 ms, got {ms}."
+            if ms == 0 || ms > MAX_LOCK_TIMEOUT_MS {
+                return Err(invalid_args(format!(
+                    "--lock-timeout must be between 1 and {MAX_LOCK_TIMEOUT_MS} ms, got {ms}."
                 )));
             }
             ms
@@ -401,13 +380,13 @@ fn parse_timeouts(args: &[String]) -> Result<SessionTimeouts, OperatorError> {
     let statement_timeout_ms = match flag_value(args, "--statement-timeout") {
         Some(raw) => {
             let ms: u64 = raw.parse().map_err(|_| {
-                OperatorError::invalid_args(format!(
+                invalid_args(format!(
                     "Invalid --statement-timeout value '{raw}'. Specify a positive integer in milliseconds."
                 ))
             })?;
-            if ms == 0 || ms > 3_600_000 {
-                return Err(OperatorError::invalid_args(format!(
-                    "--statement-timeout must be between 1 and 3600000 ms, got {ms}."
+            if ms == 0 || ms > MAX_STATEMENT_TIMEOUT_MS {
+                return Err(invalid_args(format!(
+                    "--statement-timeout must be between 1 and {MAX_STATEMENT_TIMEOUT_MS} ms, got {ms}."
                 )));
             }
             ms
@@ -419,6 +398,14 @@ fn parse_timeouts(args: &[String]) -> Result<SessionTimeouts, OperatorError> {
         lock_timeout_ms,
         statement_timeout_ms,
     })
+}
+
+fn parse_format(args: &[String]) -> Result<OutputFormat, OperatorError> {
+    parse_format_with(args, OperatorError::invalid_args)
+}
+
+fn parse_timeouts(args: &[String]) -> Result<SessionTimeouts, OperatorError> {
+    parse_timeouts_with(args, OperatorError::invalid_args)
 }
 
 fn parse_schema(args: &[String]) -> Result<Option<String>, OperatorError> {
@@ -631,8 +618,8 @@ pub fn format_statements_output(
                 .iter()
                 .map(|r| {
                     let single_line = r.query.split_whitespace().collect::<Vec<_>>().join(" ");
-                    let truncated = if single_line.len() > 80 {
-                        format!("{}...", &single_line[..77])
+                    let truncated = if single_line.chars().count() > 80 {
+                        format!("{}...", single_line.chars().take(77).collect::<String>())
                     } else {
                         single_line
                     };
@@ -1305,5 +1292,52 @@ mod tests {
             pgss_err.message,
             "Extension pg_stat_statements is not preloaded in shared_preload_libraries (SQLSTATE 55000). Preload it and restart PostgreSQL."
         );
+    }
+
+    #[test]
+    fn multi_host_dsn_treated_as_non_loopback_when_any_host_is_remote() {
+        let no_env = |_: &str| None;
+
+        assert!(!is_loopback_dsn(
+            "postgres://u:p@127.0.0.1:5432,db.prod.internal:5432/db"
+        ));
+        assert!(!is_loopback_dsn("host=127.0.0.1,db.prod.internal dbname=db"));
+        assert!(is_loopback_dsn(
+            "postgres://u:p@127.0.0.1:5432,localhost:5433,[::1]:5434/db"
+        ));
+        assert!(is_loopback_dsn("host=127.0.0.1,localhost dbname=db"));
+
+        let uri_err = validate_operator_dsn_mtls_with_env(
+            "postgres://u:p@127.0.0.1:5432,db.prod.internal:5432/db",
+            no_env,
+        )
+        .expect_err("multi-host URI with remote host must require mTLS");
+        assert_eq!(uri_err.code, ERR_OPERATOR_MTLS_REQUIRED);
+
+        let kv_err = validate_operator_dsn_mtls_with_env(
+            "host=127.0.0.1,db.prod.internal dbname=db",
+            no_env,
+        )
+        .expect_err("multi-host key-value DSN with remote host must require mTLS");
+        assert_eq!(kv_err.code, ERR_OPERATOR_MTLS_REQUIRED);
+    }
+
+    #[test]
+    fn statements_table_truncation_handles_multibyte_utf8_across_byte_77() {
+        // 75 ASCII bytes + multi-byte UTF-8 characters crossing byte 77 and exceeding 80 chars.
+        let query = format!("SELECT '{}'", "a".repeat(68) + &"é€🚀".repeat(6));
+        let rows = vec![StatementRow {
+            queryid: 99,
+            calls: 1,
+            total_exec_time_ms: 1.0,
+            mean_exec_time_ms: 1.0,
+            rows: 1,
+            shared_blks_hit: 1,
+            shared_blks_read: 0,
+            query,
+        }];
+        let table = format_statements_output(&rows, OutputFormat::Table)
+            .expect("UTF-8 statement truncation must not panic");
+        assert!(table.contains("..."));
     }
 }

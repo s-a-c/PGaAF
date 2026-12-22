@@ -225,8 +225,8 @@ impl GatewayServer {
             epoch_handle.clone(),
             Arc::clone(&telemetry_sink),
         )?;
-        let coordinator = PolicyEpochCoordinator::start_with_telemetry(
-            &primary_bootstrap_dsn,
+        let coordinator = PolicyEpochCoordinator::start_with_candidates(
+            &primary_dsns,
             epoch_handle,
             Arc::clone(&telemetry_sink),
             DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL,

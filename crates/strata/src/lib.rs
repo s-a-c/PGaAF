@@ -3,6 +3,7 @@
 pub mod outbox;
 pub mod pool;
 pub mod telemetry;
+pub mod tls;
 pub mod wire;
 
 pub use deadpool_postgres;
@@ -23,16 +24,15 @@ pub use telemetry::{
     MAX_ALLOWED_APP_DBS, OUTBOX_LAG_SECONDS_BUCKETS, OutboxState, POOL_WAIT_MS_BUCKETS,
     PROMETHEUS_CONTENT_TYPE, PoolRole, PoolWaitOutcome, TelemetrySink, WaitForLsnOutcome,
 };
+pub use tls::{
+    build_pool, build_rustls_connector, check_dsn_tls, connect_checked, dsn_requires_tls,
+    is_loopback_dsn,
+};
 pub use wire::{PgDomainWire, PgEnumWire, PgWire};
 
 use deadpool::managed::{self, Metrics, RecycleError, RecycleResult};
-use deadpool_postgres::{
-    ClientWrapper, Manager, ManagerConfig, Pool, PoolConfig, RecyclingMethod,
-};
+use deadpool_postgres::{ClientWrapper, Manager, ManagerConfig, PoolConfig, RecyclingMethod};
 use pgaaf_core_axioms::{CausalToken, PgLsn, ReadRoute};
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-use rustls::{ClientConfig, RootCertStore};
 use std::fmt;
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
@@ -40,9 +40,9 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
+use tls::normalize_pg_dsn_for_rustls;
 use tokio::sync::watch;
 use tokio_postgres::{Client, Config as PgConfig, NoTls, SimpleQueryMessage};
-use tokio_postgres_rustls::MakeRustlsConnect;
 
 /// Returns a `deadpool-postgres` recycling policy that always resets session state (`RESET ALL`).
 pub fn clean_recycling_method() -> RecyclingMethod {
@@ -121,189 +121,6 @@ impl fmt::Display for SchemaHashError {
 }
 
 impl std::error::Error for SchemaHashError {}
-
-fn is_loopback_dsn(dsn: &str) -> bool {
-    dsn.contains("@127.0.0.1:") || dsn.contains("@localhost:") || dsn.contains("@[::1]:")
-}
-
-/// Returns `true` when the DSN requires TLS (any non-loopback host or explicit `sslmode=verify-full`/`require`).
-pub fn dsn_requires_tls(dsn: &str) -> bool {
-    !is_loopback_dsn(dsn)
-        || dsn.contains("sslmode=verify-full")
-        || dsn.contains("sslmode=require")
-        || dsn.contains("sslmode=verify-ca")
-}
-
-fn dsn_query_param<'a>(dsn: &'a str, key: &str) -> Option<&'a str> {
-    let query = dsn.split_once('?')?.1;
-    for pair in query.split('&') {
-        if let Some((k, v)) = pair.split_once('=')
-            && k == key
-            && !v.is_empty()
-        {
-            return Some(v);
-        }
-    }
-    None
-}
-
-fn normalize_pg_dsn_for_rustls(dsn: &str) -> String {
-    let Some((base, query)) = dsn.split_once('?') else {
-        return dsn.to_string();
-    };
-    let params: Vec<String> = query
-        .split('&')
-        .filter_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
-            match k {
-                "sslrootcert" | "sslcert" | "sslkey" => None,
-                "sslmode" if v == "verify-full" || v == "verify-ca" => {
-                    Some("sslmode=require".to_string())
-                }
-                _ => Some(pair.to_string()),
-            }
-        })
-        .collect();
-    if params.is_empty() {
-        base.to_string()
-    } else {
-        format!("{base}?{}", params.join("&"))
-    }
-}
-
-/// Builds a pure-Rust `MakeRustlsConnect` configured for `sslmode=verify-full` and optional mTLS
-/// client certificates (`sslrootcert`/`PGSSLROOTCERT`, `sslcert`/`PGSSLCERT`, `sslkey`/`PGSSLKEY`).
-#[allow(deprecated)]
-pub fn build_rustls_connector(dsn: &str) -> Result<MakeRustlsConnect, String> {
-    let mut roots = RootCertStore::empty();
-    let root_cert_path = dsn_query_param(dsn, "sslrootcert")
-        .map(str::to_string)
-        .or_else(|| std::env::var("PGSSLROOTCERT").ok().filter(|s| !s.is_empty()));
-
-    if let Some(path) = root_cert_path {
-        let iter = CertificateDer::pem_file_iter(&path)
-            .map_err(|e| format!("failed to read sslrootcert `{path}`: {e}"))?;
-        let mut added = 0usize;
-        for cert in iter {
-            let cert = cert.map_err(|e| format!("invalid PEM cert in `{path}`: {e}"))?;
-            roots
-                .add(cert)
-                .map_err(|e| format!("failed to add root cert from `{path}`: {e}"))?;
-            added += 1;
-        }
-        if added == 0 {
-            return Err(format!("sslrootcert `{path}` contained zero certificates"));
-        }
-    } else {
-        let native = rustls_native_certs::load_native_certs();
-        for cert in native.certs {
-            let _ = roots.add(cert);
-        }
-        if roots.is_empty() {
-            return Err(
-                "no root CA certificates found; supply sslrootcert=<path> or PGSSLROOTCERT"
-                    .to_string(),
-            );
-        }
-    }
-
-    let builder = ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .map_err(|e| format!("failed to configure rustls protocol versions: {e}"))?
-    .with_root_certificates(roots);
-
-    let client_cert_path = dsn_query_param(dsn, "sslcert")
-        .map(str::to_string)
-        .or_else(|| std::env::var("PGSSLCERT").ok().filter(|s| !s.is_empty()));
-    let client_key_path = dsn_query_param(dsn, "sslkey")
-        .map(str::to_string)
-        .or_else(|| std::env::var("PGSSLKEY").ok().filter(|s| !s.is_empty()));
-
-    let config = match (client_cert_path, client_key_path) {
-        (Some(cert_path), Some(key_path)) => {
-            let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(&cert_path)
-                .map_err(|e| format!("failed to read sslcert `{cert_path}`: {e}"))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|e| format!("invalid PEM client cert `{cert_path}`: {e}"))?;
-            let key = PrivateKeyDer::from_pem_file(&key_path)
-                .map_err(|e| format!("failed to read sslkey `{key_path}`: {e}"))?;
-            builder
-                .with_client_auth_cert(certs, key)
-                .map_err(|e| format!("failed to configure mTLS client auth: {e}"))?
-        }
-        (Some(_), None) | (None, Some(_)) => {
-            return Err(
-                "mTLS requires both sslcert/PGSSLCERT and sslkey/PGSSLKEY to be set".to_string(),
-            );
-        }
-        (None, None) => builder.with_no_client_auth(),
-    };
-
-    Ok(MakeRustlsConnect::new(config))
-}
-
-/// Enforces `sslmode=verify-full` on all non-loopback PostgreSQL DSNs (`0502` §4.2).
-pub fn check_dsn_tls(dsn: &str) -> Result<(), String> {
-    if !is_loopback_dsn(dsn) && !dsn.contains("sslmode=verify-full") {
-        return Err(
-            "non-loopback PostgreSQL DSN must enforce sslmode=verify-full (A2 / 0502 §4.2)"
-                .to_string(),
-        );
-    }
-    Ok(())
-}
-
-/// Connects to PostgreSQL 19 through `crates/strata`, using pure-Rust `rustls` (`sslmode=verify-full`
-/// and optional mTLS) on non-loopback or TLS-enabled DSNs while permitting `NoTls` only on local
-/// loopback (`127.0.0.1` / `localhost`) harnesses (`0502` §4.2, `0520` §4.1).
-pub async fn connect_checked(dsn: &str) -> Result<Client, String> {
-    check_dsn_tls(dsn)?;
-    if dsn_requires_tls(dsn) {
-        let tls = build_rustls_connector(dsn)?;
-        let normalized = normalize_pg_dsn_for_rustls(dsn);
-        let (client, connection) = tokio_postgres::connect(&normalized, tls)
-            .await
-            .map_err(|e| format!("TLS connect failed: {e}"))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        Ok(client)
-    } else {
-        let (client, connection) = tokio_postgres::connect(dsn, NoTls)
-            .await
-            .map_err(|e| format!("connect failed: {e}"))?;
-        tokio::spawn(async move {
-            let _ = connection.await;
-        });
-        Ok(client)
-    }
-}
-
-/// Builds a `deadpool-postgres` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS
-/// on non-loopback or TLS-enabled DSNs (`0520` §4.1).
-pub fn build_pool(dsn: &str, max_size: usize) -> Result<Pool, String> {
-    check_dsn_tls(dsn)?;
-    if dsn_requires_tls(dsn) {
-        let tls = build_rustls_connector(dsn)?;
-        let normalized = normalize_pg_dsn_for_rustls(dsn);
-        let pg_cfg =
-            PgConfig::from_str(&normalized).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
-        let mgr = Manager::from_config(pg_cfg, tls, clean_manager_config());
-        Pool::builder(mgr)
-            .max_size(max_size)
-            .build()
-            .map_err(|e| format!("failed to build TLS PostgreSQL pool: {e}"))
-    } else {
-        let pg_cfg = PgConfig::from_str(dsn).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
-        let mgr = Manager::from_config(pg_cfg, NoTls, clean_manager_config());
-        Pool::builder(mgr)
-            .max_size(max_size)
-            .build()
-            .map_err(|e| format!("failed to build PostgreSQL pool: {e}"))
-    }
-}
 
 /// Gateway startup hash handshake (`0508` §4.2): fails closed if `runtime.schema_migrations`
 /// does not match the compiled `FORMA_IR_SHA256` embedded in the Rust decision crate.
@@ -720,7 +537,7 @@ struct ReprobeShutdownGuard {
 
 impl Drop for ReprobeShutdownGuard {
     fn drop(&mut self) {
-        let _ = self.shutdown_tx.send(true);
+        self.shutdown_tx.send_replace(true);
     }
 }
 
@@ -977,7 +794,8 @@ impl CausalReadRouter {
     }
 
     /// Acquires a primary connection with pod-wide budgeting and ordered failover cutover
-    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails.
+    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails or hangs while
+    /// global permits remain available.
     pub async fn primary_checked(&self) -> Result<StrataObject, RouterError> {
         let active_idx = self.active_primary_index();
         match self
@@ -986,9 +804,12 @@ impl CausalReadRouter {
             .await
         {
             Ok(conn) => Ok(conn),
-            Err(err) if err.is_pool_saturated() => Err(err),
             Err(first_err) => {
-                if self.primary_slots.len() <= 1 {
+                if !should_probe_primary_failover(
+                    &first_err,
+                    self.primary_slots.len(),
+                    self.coordinator.global_available_permits(),
+                ) {
                     return Err(first_err);
                 }
                 // Probe ordered primary failover candidates for `pg_is_in_recovery() = false`.
@@ -1339,6 +1160,20 @@ impl CausalReadRouter {
     }
 }
 
+fn should_probe_primary_failover(
+    err: &RouterError,
+    primary_slot_count: usize,
+    global_available_permits: usize,
+) -> bool {
+    if primary_slot_count <= 1 {
+        return false;
+    }
+    if err.is_pool_saturated() {
+        return global_available_permits > 0;
+    }
+    true
+}
+
 enum StandbyAcquireOutcome {
     Standby(StrataObject),
     PrimaryFallback(StrataObject, String),
@@ -1378,43 +1213,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn non_loopback_dsn_requires_verify_full_and_builds_rustls_connector() {
-        assert!(
-            check_dsn_tls("postgres://u:p@db.internal:5432/app").is_err(),
-            "non-loopback DSN without sslmode=verify-full must fail closed"
-        );
-        assert!(
-            check_dsn_tls("postgres://u:p@db.internal:5432/app?sslmode=verify-full").is_ok()
-        );
-        assert!(dsn_requires_tls(
-            "postgres://u:p@db.internal:5432/app?sslmode=verify-full"
-        ));
-        assert!(!dsn_requires_tls("postgres://u:p@127.0.0.1:55432/postgres"));
-        assert!(dsn_requires_tls(
-            "postgres://u:p@127.0.0.1:55432/postgres?sslmode=verify-full"
-        ));
+    fn hung_primary_probes_failover_only_when_global_permits_remain() {
+        let sat = RouterError::pool_saturated();
+        let backend = RouterError::Backend("connection refused".to_string());
 
-        // Building a pool against a non-loopback verify-full DSN uses rustls without connecting.
-        assert!(
-            build_pool(
-                "postgres://u:p@db.internal:5432/app?sslmode=verify-full",
-                4
-            )
-            .is_ok()
-        );
-        // Missing sslrootcert path fails closed cleanly.
-        assert!(
-            build_rustls_connector(
-                "postgres://u:p@db.internal:5432/app?sslmode=verify-full&sslrootcert=/nonexistent/ca.pem"
-            )
-            .is_err()
-        );
-        // Incomplete mTLS pair fails closed cleanly.
-        assert!(
-            build_rustls_connector(
-                "postgres://u:p@db.internal:5432/app?sslmode=verify-full&sslcert=/tmp/client.pem"
-            )
-            .is_err()
-        );
+        assert!(!should_probe_primary_failover(&sat, 1, 8));
+        assert!(!should_probe_primary_failover(&sat, 2, 0));
+        assert!(should_probe_primary_failover(&sat, 2, 1));
+        assert!(should_probe_primary_failover(&backend, 2, 0));
+        assert!(!should_probe_primary_failover(&backend, 1, 4));
     }
 }

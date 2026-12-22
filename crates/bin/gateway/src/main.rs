@@ -74,6 +74,7 @@ async fn run_worker_cycle(
         None,
         &[("pgaaf.operation", "outbox_dispatch".to_string())],
     );
+    let _ = OutboxFifoWorker::sample_lag_metrics(client, telemetry_sink).await;
     match OutboxFifoWorker::run_once(client, 32, 30_000).await {
         Ok(items) => {
             record_dispatched_lag(telemetry_sink, &items, started.elapsed().as_secs_f64());
@@ -108,11 +109,14 @@ fn record_dispatched_lag(
     elapsed: f64,
 ) {
     for item in items {
-        if telemetry_sink.is_allowed_app_db(&item.intent_type) {
-            telemetry_sink.record_outbox_lag(&item.intent_type, OutboxState::InFlight, elapsed);
-        } else {
-            telemetry_sink.record_outbox_lag(&item.aggregate_key, OutboxState::InFlight, elapsed);
-        }
+        let lag_secs = item.enqueue_lag_secs.unwrap_or(elapsed);
+        OutboxFifoWorker::record_lag_sample(
+            telemetry_sink,
+            &item.intent_type,
+            &item.aggregate_key,
+            OutboxState::InFlight,
+            lag_secs,
+        );
     }
 }
 
