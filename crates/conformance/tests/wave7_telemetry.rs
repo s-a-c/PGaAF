@@ -344,7 +344,22 @@ async fn wave7_live_metrics_scrape_otlp_span_capture_and_pg_application_name() {
     assert_eq!(observed_stat_activity, expected_app_name);
     tx.commit().await.expect("commit tx");
 
-    // 5b. Verify least-privilege pgaaf_outbox_worker obtains real enqueue age via runtime.outbox_lag_snapshot.
+    // 5b. Verify least-privilege pgaaf_gateway_role cannot call runtime.outbox_claimed_ages,
+    //     while pgaaf_outbox_worker obtains real enqueue age via runtime.outbox_claimed_ages.
+    let gw_client = gw
+        .router
+        .primary_checked()
+        .await
+        .expect("acquire gateway primary connection");
+    let gw_claimed_res = gw_client
+        .query("SELECT seq, lag_seconds FROM runtime.outbox_claimed_ages($1)", &[&vec![1_i64]])
+        .await;
+    assert!(
+        gw_claimed_res.is_err(),
+        "pgaaf_gateway_role must NOT have EXECUTE on runtime.outbox_claimed_ages (A2)"
+    );
+    drop(gw_client);
+
     let worker_dsn =
         dsn_for_role(&primary_dsn(), "pgaaf_outbox_worker", &worker_password(), &db_name);
     let worker_client = connect(&worker_dsn).await;
@@ -360,7 +375,7 @@ async fn wave7_live_metrics_scrape_otlp_span_capture_and_pg_application_name() {
         dispatched
             .iter()
             .any(|item| item.enqueue_lag_secs.is_some()),
-        "expected dispatched outbox intent to include real enqueue_lag_secs from runtime.outbox_lag_snapshot"
+        "expected dispatched outbox intent to include real enqueue_lag_secs from runtime.outbox_claimed_ages"
     );
     drop(worker_client);
 

@@ -1,6 +1,7 @@
+use crate::tls::normalize_pg_dsn_for_rustls;
 use crate::{
     OutboxState, SchemaTypeEpochHandle, TelemetrySink, build_rustls_connector, check_dsn_tls,
-    dsn_requires_tls, normalize_pg_dsn_for_rustls,
+    dsn_requires_tls,
 };
 use futures_util::future::poll_fn;
 use pgaaf_core_axioms::PgLsn;
@@ -273,12 +274,18 @@ impl PolicyEpochCoordinator {
         ctx: &ListenContext,
         ready_tx: &mut Option<oneshot::Sender<Result<(), String>>>,
     ) -> Result<(), String> {
-        client
-            .batch_execute(LISTEN_SETUP_SQL)
-            .await
-            .map_err(|e| format!("LISTEN setup failed: {e}"))?;
-        let _ = ctx.schema_type_epoch.hydrate_from_client(&client).await;
-        let _ = Self::poll_notify_queue_usage(&client, &ctx.telemetry).await;
+        const NOTIFY_POLL_TIMEOUT: Duration = Duration::from_secs(2);
+
+        let _ = tokio::time::timeout(
+            NOTIFY_POLL_TIMEOUT,
+            ctx.schema_type_epoch.hydrate_from_client(&client),
+        )
+        .await;
+        let _ = tokio::time::timeout(
+            NOTIFY_POLL_TIMEOUT,
+            Self::poll_notify_queue_usage(&client, &ctx.telemetry),
+        )
+        .await;
         if let Some(tx) = ready_tx.take() {
             let _ = tx.send(Ok(()));
         }
@@ -299,10 +306,23 @@ impl PolicyEpochCoordinator {
                     if ctx.is_abandoned() {
                         break;
                     }
-                    let in_recovery = Self::poll_notify_queue_usage(&client, &ctx.telemetry).await;
-                    if ctx.primary_dsns.len() > 1 && in_recovery == Some(true) {
-                        // Active primary demoted to standby; break to probe promoted primary.
-                        break;
+                    match tokio::time::timeout(
+                        NOTIFY_POLL_TIMEOUT,
+                        Self::poll_notify_queue_usage(&client, &ctx.telemetry),
+                    )
+                    .await
+                    {
+                        Ok(Some(in_recovery)) => {
+                            if ctx.primary_dsns.len() > 1 && in_recovery {
+                                // Active primary demoted to standby; break to probe promoted primary.
+                                break;
+                            }
+                        }
+                        Ok(None) | Err(_) => {
+                            // Telemetry poll failed or stalled; reconnect so LISTEN revocation
+                            // dispatch is never suspended indefinitely.
+                            break;
+                        }
                     }
                 }
             }
@@ -318,56 +338,76 @@ impl PolicyEpochCoordinator {
     ) -> Result<(), String> {
         const LISTENER_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
         let multi_candidate = ctx.primary_dsns.len() > 1;
-        let mut last_err: Option<String> = None;
+        let order = ctx.candidate_indices();
+        let dsns = ctx.primary_dsns.clone();
 
-        for idx in ctx.candidate_indices() {
-            let dsn = &ctx.primary_dsns[idx];
-            let open_res = if multi_candidate {
-                match tokio::time::timeout(
-                    LISTENER_PROBE_TIMEOUT,
-                    Self::open_listener_connection(dsn),
-                )
-                .await
-                {
-                    Ok(res) => res,
-                    Err(_) => Err(format!(
-                        "primary candidate index {idx} connect timed out after {}ms",
-                        LISTENER_PROBE_TIMEOUT.as_millis()
-                    )),
+        let (idx, (client, msg_rx, driver)) =
+            select_listener_candidate(&order, |idx| {
+                let dsn = dsns[idx].clone();
+                async move {
+                    let open_res = if multi_candidate {
+                        match tokio::time::timeout(
+                            LISTENER_PROBE_TIMEOUT,
+                            Self::open_listener_connection(&dsn),
+                        )
+                        .await
+                        {
+                            Ok(res) => res,
+                            Err(_) => Err(format!(
+                                "primary candidate index {idx} connect timed out after {}ms",
+                                LISTENER_PROBE_TIMEOUT.as_millis()
+                            )),
+                        }
+                    } else {
+                        Self::open_listener_connection(&dsn).await
+                    };
+
+                    let (client, msg_rx, driver) = open_res?;
+
+                    if multi_candidate {
+                        let in_recovery = tokio::time::timeout(
+                            LISTENER_PROBE_TIMEOUT,
+                            client.query_one("SELECT pg_catalog.pg_is_in_recovery()", &[]),
+                        )
+                        .await;
+                        if !matches!(in_recovery, Ok(Ok(ref row)) if !row.get::<_, bool>(0)) {
+                            driver.abort();
+                            drop(client);
+                            return Err(format!(
+                                "primary candidate index {idx} is in recovery, unreachable, or timed out"
+                            ));
+                        }
+                    }
+
+                    match tokio::time::timeout(
+                        LISTENER_PROBE_TIMEOUT,
+                        client.batch_execute(LISTEN_SETUP_SQL),
+                    )
+                    .await
+                    {
+                        Ok(Ok(())) => Ok((client, msg_rx, driver)),
+                        Ok(Err(e)) => {
+                            driver.abort();
+                            drop(client);
+                            Err(format!(
+                                "primary candidate index {idx} LISTEN setup failed: {e}"
+                            ))
+                        }
+                        Err(_) => {
+                            driver.abort();
+                            drop(client);
+                            Err(format!(
+                                "primary candidate index {idx} LISTEN setup timed out after {}ms",
+                                LISTENER_PROBE_TIMEOUT.as_millis()
+                            ))
+                        }
+                    }
                 }
-            } else {
-                Self::open_listener_connection(dsn).await
-            };
+            })
+            .await?;
 
-            let (client, msg_rx, driver) = match open_res {
-                Ok(opened) => opened,
-                Err(err) => {
-                    last_err = Some(err);
-                    continue;
-                }
-            };
-
-            if multi_candidate {
-                let in_recovery = tokio::time::timeout(
-                    LISTENER_PROBE_TIMEOUT,
-                    client.query_one("SELECT pg_catalog.pg_is_in_recovery()", &[]),
-                )
-                .await;
-                if !matches!(in_recovery, Ok(Ok(ref row)) if !row.get::<_, bool>(0)) {
-                    driver.abort();
-                    drop(client);
-                    last_err = Some(format!(
-                        "primary candidate index {idx} is in recovery, unreachable, or timed out"
-                    ));
-                    continue;
-                }
-            }
-
-            ctx.active_idx = idx;
-            return Self::run_listen_loop(client, msg_rx, driver, ctx, ready_tx).await;
-        }
-
-        Err(last_err.unwrap_or_else(|| "no writable primary candidate available".to_string()))
+        ctx.active_idx = idx;
+        Self::run_listen_loop(client, msg_rx, driver, ctx, ready_tx).await
     }
 
     async fn dispatch_notification(channel: &str, raw: &str, ctx: &ListenContext) {
@@ -426,6 +466,24 @@ impl PolicyEpochCoordinator {
     }
 }
 
+async fn select_listener_candidate<T, F, Fut>(
+    order: &[usize],
+    mut try_candidate: F,
+) -> Result<(usize, T), String>
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    let mut last_err: Option<String> = None;
+    for &idx in order {
+        match try_candidate(idx).await {
+            Ok(val) => return Ok((idx, val)),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "no writable primary candidate available".to_string()))
+}
+
 /// Outbox FIFO dispatcher running under the `pgaaf_outbox_worker` least-privilege role (`0517` q4).
 pub struct OutboxFifoWorker;
 
@@ -456,10 +514,6 @@ fn is_undefined_function_error(err: &tokio_postgres::Error) -> bool {
     is_undefined_function_sqlstate(err.as_db_error().map(|db| db.code().code()))
 }
 
-fn outbox_snapshot_limit(batch_size: i32) -> i32 {
-    batch_size.max(200)
-}
-
 impl OutboxFifoWorker {
     /// Claims up to `batch_size` strict-FIFO/relaxed outbox rows and acks each with its lease token.
     pub async fn run_once(
@@ -479,22 +533,22 @@ impl OutboxFifoWorker {
         let lag_by_seq = if rows.is_empty() {
             HashMap::new()
         } else {
-            let snapshot_limit = outbox_snapshot_limit(batch_size);
+            let claimed_seqs: Vec<i64> = rows.iter().map(|r| r.get::<_, i64>(0)).collect();
+            let seq_slice: &[i64] = &claimed_seqs;
             match worker_client
                 .query(
-                    "SELECT seq, status, aggregate_key, lag_seconds \
-                     FROM runtime.outbox_lag_snapshot($1)",
-                    &[&snapshot_limit],
+                    "SELECT seq, lag_seconds FROM runtime.outbox_claimed_ages($1)",
+                    &[&seq_slice],
                 )
                 .await
             {
                 Ok(lag_rows) => lag_rows
                     .into_iter()
-                    .map(|r| (r.get::<_, i64>(0), r.get::<_, f64>(3)))
+                    .map(|r| (r.get::<_, i64>(0), r.get::<_, f64>(1)))
                     .collect::<HashMap<i64, f64>>(),
                 Err(err) if is_undefined_function_error(&err) => HashMap::new(),
                 Err(err) => {
-                    eprintln!("outbox_lag_snapshot failed during run_once: {err}");
+                    eprintln!("outbox_claimed_ages failed during run_once: {err}");
                     HashMap::new()
                 }
             }
@@ -541,7 +595,7 @@ impl OutboxFifoWorker {
         let effective_limit = limit.max(1);
         let rows = match client
             .query(
-                "SELECT seq, status, aggregate_key, lag_seconds \
+                "SELECT status, app_db, lag_seconds \
                  FROM runtime.outbox_lag_snapshot($1)",
                 &[&effective_limit],
             )
@@ -554,11 +608,11 @@ impl OutboxFifoWorker {
 
         let mut recorded = 0usize;
         for row in rows {
-            let status: String = row.get(1);
-            let aggregate_key: String = row.get(2);
-            let lag_secs: f64 = row.get(3);
+            let status: String = row.get(0);
+            let app_db: String = row.get(1);
+            let lag_secs: f64 = row.get(2);
             if let Some(state) = parse_outbox_state(&status) {
-                Self::record_lag_sample(telemetry, "", &aggregate_key, state, lag_secs);
+                Self::record_lag_sample(telemetry, "", &app_db, state, lag_secs);
                 recorded += 1;
             }
         }
@@ -660,11 +714,33 @@ mod tests {
         assert!(!is_undefined_function_sqlstate(None));
     }
 
-    #[test]
-    fn outbox_snapshot_limit_covers_small_and_large_batches() {
-        assert_eq!(outbox_snapshot_limit(1), 200);
-        assert_eq!(outbox_snapshot_limit(32), 200);
-        assert_eq!(outbox_snapshot_limit(200), 200);
-        assert_eq!(outbox_snapshot_limit(500), 500);
+    #[tokio::test]
+    async fn listener_candidate_selection_falls_through_on_setup_failure() {
+        let order = candidate_probe_order(3, 0);
+        let mut attempted = Vec::new();
+        let (selected_idx, label) = select_listener_candidate(&order, |idx| {
+            attempted.push(idx);
+            async move {
+                match idx {
+                    0 => Err("primary candidate index 0 LISTEN setup failed: read-only".to_string()),
+                    1 => Ok("candidate-1-ready"),
+                    _ => unreachable!("should stop once candidate 1 completes LISTEN setup"),
+                }
+            }
+        })
+        .await
+        .expect("should fall through to candidate 1 after candidate 0 setup failure");
+
+        assert_eq!(selected_idx, 1);
+        assert_eq!(label, "candidate-1-ready");
+        assert_eq!(attempted, vec![0, 1]);
+
+        // When all candidates fail setup, returns the last error.
+        let err = select_listener_candidate::<(), _, _>(&order, |idx| async move {
+            Err(format!("candidate {idx} LISTEN setup failed"))
+        })
+        .await
+        .expect_err("all failing candidates must return error");
+        assert_eq!(err, "candidate 2 LISTEN setup failed");
     }
 }

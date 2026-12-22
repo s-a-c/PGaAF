@@ -458,6 +458,7 @@ pub mod otlp {
     #[derive(Debug, Clone)]
     pub struct OtlpTraceConfig {
         pub endpoint: String,
+        pub exact_traces_endpoint: bool,
         pub service_name: String,
         pub max_queue_size: usize,
         pub max_export_batch_size: usize,
@@ -469,12 +470,18 @@ pub mod otlp {
         pub fn new(endpoint: impl Into<String>, service_name: impl Into<String>) -> Self {
             Self {
                 endpoint: endpoint.into(),
+                exact_traces_endpoint: false,
                 service_name: service_name.into(),
                 max_queue_size: DEFAULT_OTLP_MAX_QUEUE_SIZE,
                 max_export_batch_size: DEFAULT_OTLP_MAX_EXPORT_BATCH_SIZE,
                 export_timeout: DEFAULT_OTLP_EXPORT_TIMEOUT,
                 scheduled_delay: DEFAULT_OTLP_SCHEDULE_DELAY,
             }
+        }
+
+        pub fn with_exact_traces_endpoint(mut self, exact: bool) -> Self {
+            self.exact_traces_endpoint = exact;
+            self
         }
     }
 
@@ -711,13 +718,29 @@ pub mod otlp {
         )
     }
 
-    fn normalize_traces_endpoint(raw: &str) -> String {
+    fn normalize_base_traces_endpoint(raw: &str) -> String {
         let trimmed = raw.trim().trim_end_matches('/');
         if trimmed.ends_with("/v1/traces") {
             trimmed.to_string()
         } else {
             format!("{trimmed}/v1/traces")
         }
+    }
+
+    /// Resolves the final OTLP/HTTP traces URL from signal-specific and base env vars.
+    /// Signal-specific `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is preserved verbatim without
+    /// appending `/v1/traces`; base `OTEL_EXPORTER_OTLP_ENDPOINT` gets `/v1/traces`.
+    pub(crate) fn resolve_otlp_traces_endpoint(
+        traces_endpoint: Option<&str>,
+        base_endpoint: Option<&str>,
+    ) -> Option<(String, bool)> {
+        if let Some(ep) = traces_endpoint.map(str::trim).filter(|s| !s.is_empty()) {
+            return Some((ep.to_string(), true));
+        }
+        base_endpoint
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|ep| (normalize_base_traces_endpoint(ep), false))
     }
 
     #[derive(Clone)]
@@ -756,24 +779,31 @@ pub mod otlp {
 
         /// Builds an `OtlpTracer` from `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` or
         /// `OTEL_EXPORTER_OTLP_ENDPOINT` (no-op when unset).
+        ///
+        /// Preserves `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` verbatim; appends `/v1/traces` only
+        /// for base `OTEL_EXPORTER_OTLP_ENDPOINT`.
         pub fn from_env(
             service_name: impl Into<String>,
             sink: Arc<TelemetrySink>,
         ) -> Result<Self, String> {
-            let endpoint = std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
-                .ok()
-                .filter(|s| !s.trim().is_empty())
-                .or_else(|| {
-                    std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT")
-                        .ok()
-                        .filter(|s| !s.trim().is_empty())
-                });
-            Self::from_endpoint(endpoint.as_deref(), service_name, sink)
+            let traces_ep = std::env::var("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT").ok();
+            let base_ep = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok();
+            match resolve_otlp_traces_endpoint(traces_ep.as_deref(), base_ep.as_deref()) {
+                Some((ep, exact)) => Self::new(
+                    OtlpTraceConfig::new(ep, service_name).with_exact_traces_endpoint(exact),
+                    sink,
+                ),
+                None => Ok(Self::noop()),
+            }
         }
 
         /// Builds an enabled `OtlpTracer` exporting OTLP/HTTP JSON over `reqwest-rustls`.
         pub fn new(cfg: OtlpTraceConfig, sink: Arc<TelemetrySink>) -> Result<Self, String> {
-            let endpoint = normalize_traces_endpoint(&cfg.endpoint);
+            let endpoint = if cfg.exact_traces_endpoint {
+                cfg.endpoint.trim().to_string()
+            } else {
+                normalize_base_traces_endpoint(&cfg.endpoint)
+            };
             let exporter = OtlpSpanExporter::builder()
                 .with_http()
                 .with_protocol(Protocol::HttpJson)
@@ -863,14 +893,19 @@ pub mod otlp {
             }
         }
 
-        /// Asynchronously flushes all queued spans (bounded by `timeout`).
+        /// Asynchronously flushes all queued spans (bounded by a single shared `timeout` deadline).
         pub async fn flush(&self, timeout: Duration) {
             let Some(enabled) = &self.inner else {
                 return;
             };
+            let deadline = tokio::time::Instant::now() + timeout;
             let (tx, rx) = oneshot::channel();
-            if enabled.control_tx.send(ControlMsg::Flush(tx)).await.is_ok() {
-                let _ = tokio::time::timeout(timeout, rx).await;
+            if matches!(
+                tokio::time::timeout_at(deadline, enabled.control_tx.send(ControlMsg::Flush(tx)))
+                    .await,
+                Ok(Ok(()))
+            ) {
+                let _ = tokio::time::timeout_at(deadline, rx).await;
             }
         }
 
@@ -1086,6 +1121,61 @@ mod tests {
             );
 
             // Unblock exporter and shut down cleanly.
+            gate.notify_waiters();
+            tracer.shutdown();
+        }
+
+        #[test]
+        fn otlp_signal_endpoint_preserved_verbatim_and_base_endpoint_appends_v1_traces() {
+            use crate::telemetry::otlp::resolve_otlp_traces_endpoint;
+
+            assert_eq!(
+                resolve_otlp_traces_endpoint(
+                    Some("http://127.0.0.1:4318/ingest/traces"),
+                    Some("http://127.0.0.1:4318")
+                ),
+                Some(("http://127.0.0.1:4318/ingest/traces".to_string(), true))
+            );
+            assert_eq!(
+                resolve_otlp_traces_endpoint(None, Some("http://127.0.0.1:4318")),
+                Some(("http://127.0.0.1:4318/v1/traces".to_string(), false))
+            );
+            assert_eq!(
+                resolve_otlp_traces_endpoint(Some("  "), Some("http://127.0.0.1:4318/")),
+                Some(("http://127.0.0.1:4318/v1/traces".to_string(), false))
+            );
+            assert_eq!(resolve_otlp_traces_endpoint(None, None), None);
+        }
+
+        #[tokio::test]
+        async fn otlp_flush_respects_shared_deadline_when_exporter_blocks() {
+            let sink = Arc::new(TelemetrySink::new());
+            let gate = Arc::new(Notify::new());
+            let exported = Arc::new(Mutex::new(Vec::new()));
+            let exporter = BlockingMockExporter {
+                gate: Arc::clone(&gate),
+                exported,
+            };
+
+            let mut cfg = OtlpTraceConfig::new("http://127.0.0.1:4318", "pgaaf-test");
+            cfg.max_queue_size = 4;
+            cfg.max_export_batch_size = 1;
+            cfg.scheduled_delay = Duration::from_secs(60);
+            cfg.export_timeout = Duration::from_secs(5);
+
+            let tracer = OtlpTracer::with_exporter(exporter, cfg, sink);
+            let span = tracer.start_span("gateway.query", None, &[]);
+            drop(span);
+            tokio::task::yield_now().await;
+
+            let started = tokio::time::Instant::now();
+            tracer.flush(Duration::from_millis(80)).await;
+            let elapsed = started.elapsed();
+            assert!(
+                elapsed < Duration::from_millis(400),
+                "flush exceeded bounded deadline: {elapsed:?}"
+            );
+
             gate.notify_waiters();
             tracer.shutdown();
         }

@@ -291,10 +291,11 @@ impl GatewayServer {
             ))
         });
         let epoch_handle = SchemaTypeEpochHandle::new();
-        let router = CausalReadRouter::with_config(
+        let router = CausalReadRouter::with_config_and_max_waiters(
             &primary_dsns,
             &standby_dsns,
             pool_budget,
+            Some(cfg.max_standby_waiters),
             epoch_handle.clone(),
             Arc::clone(&telemetry_sink),
         )?;
@@ -460,8 +461,11 @@ impl GatewayServer {
     }
 }
 
-async fn select_writable_primary_candidate<T, F, Fut>(
+const STARTUP_PRIMARY_CANDIDATE_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn select_writable_primary_candidate_with_timeout<T, F, Fut>(
     candidates: &[String],
+    candidate_timeout: Duration,
     mut probe_fn: F,
 ) -> Result<(usize, T), String>
 where
@@ -473,9 +477,15 @@ where
     }
     let mut last_err: Option<String> = None;
     for (idx, dsn) in candidates.iter().enumerate() {
-        match probe_fn(idx, dsn.clone()).await {
-            Ok(val) => return Ok((idx, val)),
-            Err(err) => last_err = Some(err),
+        match tokio::time::timeout(candidate_timeout, probe_fn(idx, dsn.clone())).await {
+            Ok(Ok(val)) => return Ok((idx, val)),
+            Ok(Err(err)) => last_err = Some(err),
+            Err(_) => {
+                last_err = Some(format!(
+                    "primary candidate index {idx} connect/recovery probe timed out after {}ms",
+                    candidate_timeout.as_millis()
+                ));
+            }
         }
     }
     Err(last_err.unwrap_or_else(|| "no writable primary candidate available".to_string()))
@@ -484,18 +494,22 @@ where
 async fn connect_writable_primary(
     candidates: &[String],
 ) -> Result<(usize, pgaaf_strata::tokio_postgres::Client), String> {
-    select_writable_primary_candidate(candidates, |idx, dsn| async move {
-        let client = connect_checked(&dsn).await?;
-        let in_recovery: bool = client
-            .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
-            .await
-            .map_err(|e| format!("primary candidate index {idx} recovery check failed: {e}"))?
-            .get(0);
-        if in_recovery {
-            return Err(format!("primary candidate index {idx} is in recovery"));
-        }
-        Ok(client)
-    })
+    select_writable_primary_candidate_with_timeout(
+        candidates,
+        STARTUP_PRIMARY_CANDIDATE_TIMEOUT,
+        |idx, dsn| async move {
+            let client = connect_checked(&dsn).await?;
+            let in_recovery: bool = client
+                .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+                .await
+                .map_err(|e| format!("primary candidate index {idx} recovery check failed: {e}"))?
+                .get(0);
+            if in_recovery {
+                return Err(format!("primary candidate index {idx} is in recovery"));
+            }
+            Ok(client)
+        },
+    )
     .await
 }
 
@@ -707,35 +721,48 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn select_writable_primary_candidate_skips_unreachable_and_recovery_nodes() {
+    async fn select_writable_primary_candidate_skips_unreachable_recovery_and_hanging_nodes() {
         let candidates = vec![
             "postgres://p0/db".to_string(),
             "postgres://p1/db".to_string(),
             "postgres://p2/db".to_string(),
         ];
-        let (idx, selected) = select_writable_primary_candidate(&candidates, |i, dsn| async move {
-            match i {
-                0 => Err("connection refused".to_string()),
-                1 => Err("primary candidate index 1 is in recovery".to_string()),
-                _ => Ok(dsn),
-            }
-        })
+        let (idx, selected) = select_writable_primary_candidate_with_timeout(
+            &candidates,
+            Duration::from_millis(50),
+            |i, dsn| async move {
+                match i {
+                    0 => {
+                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        Ok(dsn)
+                    }
+                    1 => Err("primary candidate index 1 is in recovery".to_string()),
+                    _ => Ok(dsn),
+                }
+            },
+        )
         .await
-        .expect("should select third writable candidate");
+        .expect("should time out hanging candidate 0 and select writable candidate 2");
         assert_eq!(idx, 2);
         assert_eq!(selected, "postgres://p2/db");
 
-        let err = select_writable_primary_candidate::<String, _, _>(&candidates, |i, _| async move {
-            Err(format!("candidate {i} unavailable"))
-        })
+        let err = select_writable_primary_candidate_with_timeout::<String, _, _>(
+            &candidates,
+            Duration::from_millis(50),
+            |i, _| async move { Err(format!("candidate {i} unavailable")) },
+        )
         .await
         .expect_err("all candidates failing must return last error");
         assert_eq!(err, "candidate 2 unavailable");
 
         assert!(
-            select_writable_primary_candidate::<(), _, _>(&[], |_, _| async { Ok(()) })
-                .await
-                .is_err()
+            select_writable_primary_candidate_with_timeout::<(), _, _>(
+                &[],
+                Duration::from_millis(50),
+                |_, _| async { Ok(()) }
+            )
+            .await
+            .is_err()
         );
     }
 }

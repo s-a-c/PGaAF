@@ -3,131 +3,237 @@ use deadpool_postgres::{Manager, Pool};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ClientConfig, RootCertStore};
+use std::net::IpAddr;
 use std::str::FromStr;
 use std::sync::Arc;
+use tokio_postgres::config::Host;
 use tokio_postgres::{Client, Config as PgConfig, NoTls};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 fn is_loopback_host(host: &str) -> bool {
-    matches!(host, "127.0.0.1" | "localhost" | "::1")
+    if matches!(host, "127.0.0.1" | "localhost" | "::1") {
+        return true;
+    }
+    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
-fn parse_uri_host_entry(entry: &str) -> Option<&str> {
-    let trimmed = entry.trim();
-    if trimmed.is_empty() {
+fn is_uri_dsn(dsn: &str) -> bool {
+    dsn.starts_with("postgres://") || dsn.starts_with("postgresql://")
+}
+
+fn skip_ascii_ws(bytes: &[u8], mut i: usize) -> usize {
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+fn read_escaped_char(dsn: &str, i: usize) -> Option<(char, usize)> {
+    let ch = dsn[i..].chars().next()?;
+    if ch != '\\' {
+        return Some((ch, i + ch.len_utf8()));
+    }
+    let next = i + 1;
+    let esc = dsn[next..].chars().next()?;
+    Some((esc, next + esc.len_utf8()))
+}
+
+fn read_kv_quoted(dsn: &str, mut i: usize) -> Option<(String, usize)> {
+    let mut value = String::new();
+    while i < dsn.len() {
+        if dsn.as_bytes()[i] == b'\'' {
+            return Some((value, i + 1));
+        }
+        let (ch, next) = read_escaped_char(dsn, i)?;
+        value.push(ch);
+        i = next;
+    }
+    None
+}
+
+fn read_kv_unquoted(dsn: &str, mut i: usize) -> Option<(String, usize)> {
+    let bytes = dsn.as_bytes();
+    let mut value = String::new();
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        let (ch, next) = read_escaped_char(dsn, i)?;
+        value.push(ch);
+        i = next;
+    }
+    Some((value, i))
+}
+
+fn parse_kv_pair(dsn: &str, start: usize) -> Option<((String, String, String), usize)> {
+    let bytes = dsn.as_bytes();
+    let mut i = start;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() && bytes[i] != b'=' {
+        i += 1;
+    }
+    if i == start {
         return None;
     }
-    if let Some(rest) = trimmed.strip_prefix('[') {
-        let (host, after) = rest.split_once(']')?;
-        if after.is_empty() || after.starts_with(':') {
-            return Some(host);
-        }
+    let key = dsn[start..i].to_string();
+    i = skip_ascii_ws(bytes, i);
+    if i >= bytes.len() || bytes[i] != b'=' {
         return None;
     }
-    Some(trimmed.split(':').next().unwrap_or(""))
+    i = skip_ascii_ws(bytes, i + 1);
+    let (value, end) = if i < bytes.len() && bytes[i] == b'\'' {
+        read_kv_quoted(dsn, i + 1)?
+    } else {
+        read_kv_unquoted(dsn, i)?
+    };
+    Some(((key, value, dsn[start..end].to_string()), end))
 }
 
-fn all_hosts_loopback<'a>(mut hosts: impl Iterator<Item = Option<&'a str>>) -> bool {
-    let mut saw_any = false;
-    for host in &mut hosts {
-        saw_any = true;
-        let Some(h) = host else {
-            return false;
-        };
-        if !is_loopback_host(h) {
-            return false;
+/// Parses a libpq keyword=value DSN respecting single-quoted values and `\\` / `\'` escapes.
+/// Returns `None` on malformed syntax (missing `=` or unterminated single quote).
+fn parse_kv_dsn(dsn: &str) -> Option<Vec<(String, String, String)>> {
+    let bytes = dsn.as_bytes();
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        i = skip_ascii_ws(bytes, i);
+        if i >= bytes.len() {
+            break;
+        }
+        let (pair, next) = parse_kv_pair(dsn, i)?;
+        out.push(pair);
+        i = next;
+    }
+    Some(out)
+}
+
+fn dsn_param(dsn: &str, key: &str) -> Option<String> {
+    if is_uri_dsn(dsn) {
+        let query = dsn.split_once('?')?.1;
+        let mut found = None;
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=')
+                && k == key
+                && !v.is_empty()
+            {
+                found = Some(v.to_string());
+            }
+        }
+        return found;
+    }
+
+    let pairs = parse_kv_dsn(dsn)?;
+    let mut found = None;
+    for (k, v, _) in pairs {
+        if k == key && !v.is_empty() {
+            found = Some(v);
         }
     }
-    saw_any
+    found
 }
 
-/// Returns `true` only when every host in a URI or key-value libpq DSN is a loopback address
-/// (`127.0.0.1`, `localhost`, or `::1`). Multi-host DSNs (`host1,host2`) require every host
-/// to be loopback.
+/// Returns `true` only when every host and hostaddr in a parsed URI or keyword-value libpq DSN
+/// is a loopback address (`127.0.0.1`, `localhost`, `::1`, or any loopback IP). Empty,
+/// unparseable, remote, or mixed DSNs return `false`.
 pub fn is_loopback_dsn(dsn: &str) -> bool {
-    if let Some(rest) = dsn
-        .strip_prefix("postgres://")
-        .or_else(|| dsn.strip_prefix("postgresql://"))
-    {
+    let trimmed = dsn.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if is_uri_dsn(trimmed) {
+        // Reject trailing/empty host slots in multi-host URI authority (e.g. `127.0.0.1:5432,`).
+        let rest = trimmed
+            .strip_prefix("postgres://")
+            .or_else(|| trimmed.strip_prefix("postgresql://"))
+            .unwrap_or("");
         let authority = rest.split(['/', '?']).next().unwrap_or("");
         let hosts_part = authority
             .rsplit_once('@')
             .map(|(_, hp)| hp)
             .unwrap_or(authority);
-        let query_host = dsn_query_param(dsn, "host");
-
-        if hosts_part.is_empty() {
-            return query_host.is_some_and(|raw| {
-                all_hosts_loopback(raw.split(',').map(parse_uri_host_entry))
-            });
-        }
-        if !all_hosts_loopback(hosts_part.split(',').map(parse_uri_host_entry)) {
+        if !hosts_part.is_empty() && hosts_part.split(',').any(|h| h.trim().is_empty()) {
             return false;
         }
-        if let Some(raw) = query_host
-            && !all_hosts_loopback(raw.split(',').map(parse_uri_host_entry))
-        {
-            return false;
-        }
-        return true;
+    } else if parse_kv_dsn(trimmed).is_none() {
+        return false;
     }
 
-    // Keyword/value libpq-style DSN fallback (`host=127.0.0.1,localhost ...`).
-    for token in dsn.split_whitespace() {
-        if let Some(host) = token.strip_prefix("host=") {
-            let trimmed = host.trim_matches('\'').trim_matches('"');
-            return all_hosts_loopback(trimmed.split(',').map(|entry| {
-                let h = entry.trim().trim_start_matches('[').trim_end_matches(']');
-                (!h.is_empty()).then_some(h)
-            }));
+    let normalized = normalize_pg_dsn_for_rustls(trimmed);
+    let Ok(cfg) = PgConfig::from_str(&normalized) else {
+        return false;
+    };
+
+    let hosts = cfg.get_hosts();
+    let hostaddrs = cfg.get_hostaddrs();
+    if hosts.is_empty() && hostaddrs.is_empty() {
+        return false;
+    }
+
+    for host in hosts {
+        match host {
+            Host::Tcp(name) => {
+                if !is_loopback_host(name) {
+                    return false;
+                }
+            }
+            #[cfg(unix)]
+            Host::Unix(_) => return false,
         }
     }
-    false
+
+    for addr in hostaddrs {
+        if !addr.is_loopback() {
+            return false;
+        }
+    }
+
+    true
 }
 
-/// Returns `true` when the DSN requires TLS (any non-loopback host or explicit `sslmode=verify-full`/`require`).
+/// Returns `true` when the DSN requires TLS (any non-loopback host or explicit `sslmode=verify-full`/`require`/`verify-ca`).
 pub fn dsn_requires_tls(dsn: &str) -> bool {
     !is_loopback_dsn(dsn)
-        || dsn.contains("sslmode=verify-full")
-        || dsn.contains("sslmode=require")
-        || dsn.contains("sslmode=verify-ca")
-}
-
-fn dsn_query_param<'a>(dsn: &'a str, key: &str) -> Option<&'a str> {
-    let query = dsn.split_once('?')?.1;
-    for pair in query.split('&') {
-        if let Some((k, v)) = pair.split_once('=')
-            && k == key
-            && !v.is_empty()
-        {
-            return Some(v);
-        }
-    }
-    None
+        || matches!(
+            dsn_param(dsn, "sslmode").as_deref(),
+            Some("verify-full" | "require" | "verify-ca")
+        )
 }
 
 pub(crate) fn normalize_pg_dsn_for_rustls(dsn: &str) -> String {
-    let Some((base, query)) = dsn.split_once('?') else {
+    if is_uri_dsn(dsn) {
+        let Some((base, query)) = dsn.split_once('?') else {
+            return dsn.to_string();
+        };
+        let params: Vec<String> = query
+            .split('&')
+            .filter_map(|pair| {
+                let (k, v) = pair.split_once('=')?;
+                match k {
+                    "sslrootcert" | "sslcert" | "sslkey" => None,
+                    "sslmode" if v == "verify-full" || v == "verify-ca" => {
+                        Some("sslmode=require".to_string())
+                    }
+                    _ => Some(pair.to_string()),
+                }
+            })
+            .collect();
+        return if params.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}?{}", params.join("&"))
+        };
+    }
+
+    let Some(pairs) = parse_kv_dsn(dsn) else {
         return dsn.to_string();
     };
-    let params: Vec<String> = query
-        .split('&')
-        .filter_map(|pair| {
-            let (k, v) = pair.split_once('=')?;
-            match k {
-                "sslrootcert" | "sslcert" | "sslkey" => None,
-                "sslmode" if v == "verify-full" || v == "verify-ca" => {
-                    Some("sslmode=require".to_string())
-                }
-                _ => Some(pair.to_string()),
+    let normalized: Vec<String> = pairs
+        .into_iter()
+        .filter_map(|(k, v, raw)| match k.as_str() {
+            "sslrootcert" | "sslcert" | "sslkey" => None,
+            "sslmode" if v == "verify-full" || v == "verify-ca" => {
+                Some("sslmode=require".to_string())
             }
+            _ => Some(raw),
         })
         .collect();
-    if params.is_empty() {
-        base.to_string()
-    } else {
-        format!("{base}?{}", params.join("&"))
-    }
+    normalized.join(" ")
 }
 
 /// Builds a pure-Rust `MakeRustlsConnect` configured for `sslmode=verify-full` and optional mTLS
@@ -135,8 +241,7 @@ pub(crate) fn normalize_pg_dsn_for_rustls(dsn: &str) -> String {
 #[allow(deprecated)]
 pub fn build_rustls_connector(dsn: &str) -> Result<MakeRustlsConnect, String> {
     let mut roots = RootCertStore::empty();
-    let root_cert_path = dsn_query_param(dsn, "sslrootcert")
-        .map(str::to_string)
+    let root_cert_path = dsn_param(dsn, "sslrootcert")
         .or_else(|| std::env::var("PGSSLROOTCERT").ok().filter(|s| !s.is_empty()));
 
     if let Some(path) = root_cert_path {
@@ -173,11 +278,9 @@ pub fn build_rustls_connector(dsn: &str) -> Result<MakeRustlsConnect, String> {
     .map_err(|e| format!("failed to configure rustls protocol versions: {e}"))?
     .with_root_certificates(roots);
 
-    let client_cert_path = dsn_query_param(dsn, "sslcert")
-        .map(str::to_string)
+    let client_cert_path = dsn_param(dsn, "sslcert")
         .or_else(|| std::env::var("PGSSLCERT").ok().filter(|s| !s.is_empty()));
-    let client_key_path = dsn_query_param(dsn, "sslkey")
-        .map(str::to_string)
+    let client_key_path = dsn_param(dsn, "sslkey")
         .or_else(|| std::env::var("PGSSLKEY").ok().filter(|s| !s.is_empty()));
 
     let config = match (client_cert_path, client_key_path) {
@@ -205,7 +308,7 @@ pub fn build_rustls_connector(dsn: &str) -> Result<MakeRustlsConnect, String> {
 
 /// Enforces `sslmode=verify-full` on all non-loopback PostgreSQL DSNs (`0502` §4.2).
 pub fn check_dsn_tls(dsn: &str) -> Result<(), String> {
-    if !is_loopback_dsn(dsn) && !dsn.contains("sslmode=verify-full") {
+    if !is_loopback_dsn(dsn) && dsn_param(dsn, "sslmode").as_deref() != Some("verify-full") {
         return Err(
             "non-loopback PostgreSQL DSN must enforce sslmode=verify-full (A2 / 0502 §4.2)"
                 .to_string(),
@@ -338,5 +441,61 @@ mod tests {
             check_dsn_tls("host=127.0.0.1,db.prod.internal dbname=app").is_err(),
             "key-value multi-host DSN containing a non-loopback host must require verify-full"
         );
+    }
+
+    #[test]
+    fn quote_aware_loopback_and_kv_mtls_normalization() {
+        // hostaddr with remote IP must be rejected as non-loopback even if host=localhost is present.
+        assert!(!is_loopback_dsn("hostaddr=10.0.0.5 dbname=app"));
+        assert!(!is_loopback_dsn(
+            "host=localhost hostaddr=10.0.0.5 dbname=app"
+        ));
+        assert!(is_loopback_dsn("hostaddr=127.0.0.1 dbname=app"));
+
+        // Repeated host= keys: every host entry must be loopback.
+        assert!(!is_loopback_dsn(
+            "host=127.0.0.1 host=db.internal dbname=app"
+        ));
+        assert!(is_loopback_dsn("host=127.0.0.1 host=localhost dbname=app"));
+
+        // Quoted password containing `host=localhost` or `sslmode=verify-full` must not spoof host/sslmode.
+        assert!(!is_loopback_dsn(
+            "host=db.internal password='x host=localhost y' dbname=app"
+        ));
+        assert!(
+            check_dsn_tls(
+                "host=db.internal password='x sslmode=verify-full y' dbname=app"
+            )
+            .is_err(),
+            "quoted password containing sslmode=verify-full must not bypass TLS enforcement"
+        );
+
+        // Empty or unparseable DSNs fail closed as non-loopback.
+        assert!(!is_loopback_dsn(""));
+        assert!(!is_loopback_dsn("dbname=app"));
+        assert!(!is_loopback_dsn("host='unterminated dbname=app"));
+
+        // Keyword-value mTLS DSN normalization extracts and strips sslcert/sslkey/sslrootcert
+        // and maps sslmode=verify-full -> sslmode=require while preserving quoted values.
+        let kv_mtls = "host=db.internal dbname=app sslmode=verify-full sslrootcert='/path/with spaces/ca.pem' sslcert='/etc/certs/client.pem' sslkey='/etc/certs/client.key'";
+        assert!(check_dsn_tls(kv_mtls).is_ok());
+        assert!(dsn_requires_tls(kv_mtls));
+        assert_eq!(
+            dsn_param(kv_mtls, "sslrootcert").as_deref(),
+            Some("/path/with spaces/ca.pem")
+        );
+        assert_eq!(
+            dsn_param(kv_mtls, "sslcert").as_deref(),
+            Some("/etc/certs/client.pem")
+        );
+        assert_eq!(
+            dsn_param(kv_mtls, "sslkey").as_deref(),
+            Some("/etc/certs/client.key")
+        );
+        let normalized = normalize_pg_dsn_for_rustls(kv_mtls);
+        assert_eq!(normalized, "host=db.internal dbname=app sslmode=require");
+        assert!(PgConfig::from_str(&normalized).is_ok());
+        // Missing sslrootcert in kv DSN fails closed in build_rustls_connector.
+        assert!(build_rustls_connector(kv_mtls).is_err());
     }
 }

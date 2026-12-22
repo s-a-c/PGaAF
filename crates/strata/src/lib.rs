@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod epoch;
 pub mod outbox;
 pub mod pool;
 pub mod telemetry;
@@ -8,6 +9,12 @@ pub mod wire;
 
 pub use deadpool_postgres;
 pub use deadpool_postgres::tokio_postgres;
+pub use epoch::{
+    EpochAwareClient, EpochAwareManager, RetrySafety, SchemaTypeEpoch, SchemaTypeEpochHandle,
+    StrataObject, StrataPool, TypeCacheCallError, build_epoch_pool,
+    execute_with_type_cache_retry, execute_with_type_cache_retry_on,
+    is_retryable_type_cache_error,
+};
 pub use outbox::*;
 pub use pool::{
     BoundedClient, BoundedManager, BoundedPoolCoordinator, BoundedPoolError,
@@ -30,19 +37,17 @@ pub use tls::{
 };
 pub use wire::{PgDomainWire, PgEnumWire, PgWire};
 
-use deadpool::managed::{self, Metrics, RecycleError, RecycleResult};
-use deadpool_postgres::{ClientWrapper, Manager, ManagerConfig, PoolConfig, RecyclingMethod};
+use deadpool::managed;
+use deadpool_postgres::{ManagerConfig, PoolConfig, RecyclingMethod};
+use epoch::build_epoch_manager;
 use pgaaf_core_axioms::{CausalToken, PgLsn, ReadRoute};
 use std::fmt;
 use std::future::Future;
-use std::ops::{Deref, DerefMut};
-use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
-use tls::normalize_pg_dsn_for_rustls;
 use tokio::sync::watch;
-use tokio_postgres::{Client, Config as PgConfig, NoTls, SimpleQueryMessage};
+use tokio_postgres::{Client, SimpleQueryMessage};
 
 /// Returns a `deadpool-postgres` recycling policy that always resets session state (`RESET ALL`).
 pub fn clean_recycling_method() -> RecyclingMethod {
@@ -202,267 +207,6 @@ pub async fn current_observed_token(client: &Client) -> Result<CausalToken, Stri
     })
 }
 
-/// Durable post-commit schema type epoch state (`runtime.schema_type_epoch`, `0526` §7.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SchemaTypeEpoch {
-    pub epoch: i64,
-    pub ddl_timeline_id: i32,
-    pub ddl_lsn: PgLsn,
-}
-
-impl Default for SchemaTypeEpoch {
-    fn default() -> Self {
-        Self {
-            epoch: 1,
-            ddl_timeline_id: 1,
-            ddl_lsn: PgLsn::parse("0/0").expect("valid zero LSN"),
-        }
-    }
-}
-
-/// Shared handle coordinating `runtime.schema_type_epoch` across `PolicyEpochCoordinator` and pools.
-#[derive(Debug, Clone, Default)]
-pub struct SchemaTypeEpochHandle {
-    inner: Arc<StdRwLock<SchemaTypeEpoch>>,
-}
-
-impl SchemaTypeEpochHandle {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn snapshot(&self) -> SchemaTypeEpoch {
-        *self.inner.read().unwrap_or_else(|e| e.into_inner())
-    }
-
-    /// Monotonically advances the cached schema type epoch when `epoch > current.epoch`.
-    pub fn advance(&self, epoch: i64, ddl_timeline_id: i32, ddl_lsn: PgLsn) {
-        let mut guard = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        if epoch > guard.epoch {
-            guard.epoch = epoch;
-            guard.ddl_timeline_id = ddl_timeline_id;
-            guard.ddl_lsn = ddl_lsn;
-        }
-    }
-
-    /// Hydrates `(epoch, ddl_timeline_id, ddl_lsn)` from `runtime.schema_type_epoch`.
-    pub async fn hydrate_from_client(&self, client: &Client) -> Result<SchemaTypeEpoch, String> {
-        let row = client
-            .query_opt(
-                "SELECT epoch, ddl_timeline_id, ddl_lsn::text \
-                 FROM runtime.schema_type_epoch \
-                 WHERE id = 1",
-                &[],
-            )
-            .await
-            .map_err(|e| format!("failed to query runtime.schema_type_epoch: {e}"))?;
-
-        if let Some(row) = row {
-            let epoch: i64 = row.get(0);
-            let ddl_timeline_id: i32 = row.get(1);
-            let lsn_raw: String = row.get(2);
-            let ddl_lsn = PgLsn::parse(&lsn_raw)
-                .map_err(|e| format!("invalid ddl_lsn `{lsn_raw}`: {e}"))?;
-            self.advance(epoch, ddl_timeline_id, ddl_lsn);
-        }
-        Ok(self.snapshot())
-    }
-}
-
-/// Pooled PostgreSQL client wrapper tracking the last observed `runtime.schema_type_epoch`.
-#[derive(Debug)]
-pub struct EpochAwareClient {
-    inner: ClientWrapper,
-    local_epoch: i64,
-}
-
-impl EpochAwareClient {
-    /// Clears both `tokio_postgres`'s OID/type cache and `deadpool_postgres`'s statement cache.
-    pub fn clear_caches(&self) {
-        self.inner.clear_type_cache();
-        self.inner.statement_cache.clear();
-    }
-
-    pub fn local_epoch(&self) -> i64 {
-        self.local_epoch
-    }
-}
-
-impl Deref for EpochAwareClient {
-    type Target = ClientWrapper;
-
-    fn deref(&self) -> &Self::Target {
-        &self.inner
-    }
-}
-
-impl DerefMut for EpochAwareClient {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.inner
-    }
-}
-
-/// Custom `deadpool::managed::Manager` wrapping `deadpool_postgres::Manager` with lazy
-/// per-connection type/statement cache invalidation and standby WAL-lag gating (`0526` §7.5).
-#[derive(Debug)]
-pub struct EpochAwareManager {
-    inner: Manager,
-    epoch_handle: SchemaTypeEpochHandle,
-    is_standby: bool,
-}
-
-impl EpochAwareManager {
-    pub fn new(inner: Manager, epoch_handle: SchemaTypeEpochHandle, is_standby: bool) -> Self {
-        Self {
-            inner,
-            epoch_handle,
-            is_standby,
-        }
-    }
-
-    async fn standby_can_clear_and_advance(
-        client: &Client,
-        target: SchemaTypeEpoch,
-    ) -> Result<(bool, bool), tokio_postgres::Error> {
-        let row = client
-            .query_one(
-                "SELECT pg_catalog.pg_is_in_recovery(), \
-                        (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
-                        pg_catalog.pg_last_wal_replay_lsn()::text",
-                &[],
-            )
-            .await?;
-        let in_recovery: bool = row.get(0);
-        let current_tli: i32 = row.get(1);
-        let replay_raw: Option<String> = row.get(2);
-
-        if !in_recovery {
-            return Ok((true, true));
-        }
-        if current_tli != target.ddl_timeline_id {
-            // Timeline mismatch: force clear caches, do not poison on stale timeline.
-            return Ok((true, true));
-        }
-        let caught_up = replay_raw
-            .as_deref()
-            .and_then(|s| PgLsn::parse(s).ok())
-            .is_some_and(|lsn| lsn >= target.ddl_lsn);
-        Ok((caught_up, caught_up))
-    }
-}
-
-impl managed::Manager for EpochAwareManager {
-    type Type = EpochAwareClient;
-    type Error = tokio_postgres::Error;
-
-    async fn create(&self) -> Result<EpochAwareClient, tokio_postgres::Error> {
-        let inner = self.inner.create().await?;
-        let target = self.epoch_handle.snapshot();
-        let local_epoch = if !self.is_standby {
-            target.epoch
-        } else {
-            match Self::standby_can_clear_and_advance(&inner, target).await {
-                Ok((_, true)) => target.epoch,
-                _ => 0,
-            }
-        };
-        Ok(EpochAwareClient { inner, local_epoch })
-    }
-
-    async fn recycle(
-        &self,
-        obj: &mut EpochAwareClient,
-        metrics: &Metrics,
-    ) -> RecycleResult<tokio_postgres::Error> {
-        self.inner.recycle(&mut obj.inner, metrics).await?;
-        let target = self.epoch_handle.snapshot();
-        if obj.local_epoch < target.epoch {
-            if !self.is_standby {
-                obj.clear_caches();
-                obj.local_epoch = target.epoch;
-            } else {
-                match Self::standby_can_clear_and_advance(&obj.inner, target).await {
-                    Ok((should_clear, should_advance)) => {
-                        if should_clear {
-                            obj.clear_caches();
-                        }
-                        if should_advance {
-                            obj.local_epoch = target.epoch;
-                        }
-                    }
-                    Err(e) => return Err(RecycleError::Backend(e)),
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn detach(&self, obj: &mut EpochAwareClient) {
-        self.inner.detach(&mut obj.inner);
-    }
-}
-
-pub type StrataPool = managed::Pool<BoundedManager<EpochAwareManager>>;
-pub type StrataObject = managed::Object<BoundedManager<EpochAwareManager>>;
-
-fn build_epoch_manager(
-    dsn: &str,
-    epoch_handle: SchemaTypeEpochHandle,
-    is_standby: bool,
-) -> Result<EpochAwareManager, String> {
-    check_dsn_tls(dsn)?;
-    let inner_mgr = if dsn_requires_tls(dsn) {
-        let tls = build_rustls_connector(dsn)?;
-        let normalized = normalize_pg_dsn_for_rustls(dsn);
-        let pg_cfg =
-            PgConfig::from_str(&normalized).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
-        Manager::from_config(pg_cfg, tls, clean_manager_config())
-    } else {
-        let pg_cfg = PgConfig::from_str(dsn).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
-        Manager::from_config(pg_cfg, NoTls, clean_manager_config())
-    };
-    Ok(EpochAwareManager::new(inner_mgr, epoch_handle, is_standby))
-}
-
-/// Builds a bounded, epoch-aware `deadpool` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS.
-pub fn build_epoch_pool(
-    dsn: &str,
-    max_size: usize,
-    epoch_handle: SchemaTypeEpochHandle,
-    is_standby: bool,
-) -> Result<StrataPool, String> {
-    let mgr = build_epoch_manager(dsn, epoch_handle, is_standby)?;
-    let budget = PoolBudgetConfig {
-        global_max: max_size.max(1),
-        primary_floor: if is_standby { 0 } else { max_size.max(1) },
-        ..PoolBudgetConfig::default()
-    };
-    let coord = BoundedPoolCoordinator::new(budget, Arc::new(TelemetrySink::new()));
-    let role = if is_standby {
-        PoolRole::Standby
-    } else {
-        PoolRole::Primary
-    };
-    let arc_pool = coord.build_pool(mgr, role, max_size.max(1))?;
-    Ok(Arc::try_unwrap(arc_pool).unwrap_or_else(|a| (*a).clone()))
-}
-
-/// Retry policy for `execute_with_type_cache_retry` (`0526` §7.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetrySafety {
-    /// Retry only on pre-execution cached-plan invalidation (`SQLSTATE 0A000`).
-    PreExecutionOnly,
-    /// Retry on both `SQLSTATE 0A000` and client-side OID/enum/composite decode mismatches.
-    ReadOnlyOrIdempotent,
-}
-
-/// Error wrapper separating raw PostgreSQL driver/decode errors from domain/surface errors.
-#[derive(Debug)]
-pub enum TypeCacheCallError<E> {
-    Pg(tokio_postgres::Error),
-    Other(E),
-}
-
 /// Returns `true` when `err` is PostgreSQL SQLSTATE `25006` (`read_only_sql_transaction`),
 /// indicating the active primary was demoted to a read-only standby in flight.
 pub fn is_read_only_sql_error(err: &tokio_postgres::Error) -> bool {
@@ -487,72 +231,9 @@ fn should_failover_on_read_only_error(
     )
 }
 
-/// Returns `true` when `err` indicates a stale type/plan cache error eligible for a single retry.
-pub fn is_retryable_type_cache_error(err: &tokio_postgres::Error, safety: RetrySafety) -> bool {
-    if let Some(db_err) = err.as_db_error() {
-        return db_err.code().code() == "0A000"
-            && db_err
-                .message()
-                .contains("cached plan must not change result type");
-    }
-    if safety == RetrySafety::ReadOnlyOrIdempotent {
-        let msg = err.to_string();
-        return msg.contains("error deserializing column")
-            || msg.contains("cannot convert between the Rust type")
-            || msg.contains("UnknownEnumLabel")
-            || msg.contains("CommandReceiptV1")
-            || msg.contains("wrong type");
-    }
-    false
-}
-
-/// Executes `op` against a pooled connection from `pool`, clearing type/statement caches and
-/// issuing `DEALLOCATE ALL` before retrying once on stale `0A000` cached-plan errors (or
-/// client-side OID/enum/composite decode mismatches under [`RetrySafety::ReadOnlyOrIdempotent`]).
-pub async fn execute_with_type_cache_retry<T, E, F>(
-    pool: &StrataPool,
-    safety: RetrySafety,
-    map_pool_err: impl Fn(String) -> E,
-    mut op: F,
-) -> Result<T, TypeCacheCallError<E>>
-where
-    F: for<'a> FnMut(
-        &'a mut StrataObject,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
-{
-    let mut client = pool
-        .get()
-        .await
-        .map_err(|e| TypeCacheCallError::Other(map_pool_err(format!("pool error: {e}"))))?;
-    execute_with_type_cache_retry_on(&mut client, safety, &mut op).await
-}
-
-/// Executes `op` against an already-acquired pooled connection (`client`), clearing type/statement
-/// caches and issuing `DEALLOCATE ALL` before retrying once on stale type-cache errors (`0526` §7.5).
-pub async fn execute_with_type_cache_retry_on<T, E, F>(
-    client: &mut StrataObject,
-    safety: RetrySafety,
-    mut op: F,
-) -> Result<T, TypeCacheCallError<E>>
-where
-    F: for<'a> FnMut(
-        &'a mut StrataObject,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
-{
-    match op(client).await {
-        Ok(val) => Ok(val),
-        Err(TypeCacheCallError::Pg(pg_err)) if is_retryable_type_cache_error(&pg_err, safety) => {
-            client.clear_caches();
-            let _ = client.simple_query("DEALLOCATE ALL").await;
-            op(client).await
-        }
-        Err(other) => Err(other),
-    }
-}
-
 struct PrimarySlot {
     dsn: String,
-    pool: Arc<StrataPool>,
+    pool: StrataPool,
 }
 
 struct ReprobeShutdownGuard {
@@ -604,7 +285,7 @@ impl CausalReadRouter {
         };
         let primary_dsns = vec![primary_dsn.to_string()];
         let standby_dsns = standby_dsn.map(|s| vec![s.to_string()]).unwrap_or_default();
-        Self::with_config_and_waiters(
+        Self::with_config_and_max_waiters(
             &primary_dsns,
             &standby_dsns,
             budget,
@@ -623,7 +304,7 @@ impl CausalReadRouter {
         epoch_handle: SchemaTypeEpochHandle,
         telemetry_sink: Arc<TelemetrySink>,
     ) -> Result<Self, String> {
-        Self::with_config_and_waiters(
+        Self::with_config_and_max_waiters(
             primary_dsns,
             standby_dsns,
             budget,
@@ -633,11 +314,13 @@ impl CausalReadRouter {
         )
     }
 
-    fn with_config_and_waiters(
+    /// Full ADR-063 constructor with an optional explicit `max_standby_waiters` bound, clamped to
+    /// the `(standby_cap / 2).max(1)` ADR-063 ceiling.
+    pub fn with_config_and_max_waiters(
         primary_dsns: &[String],
         standby_dsns: &[String],
         budget: PoolBudgetConfig,
-        explicit_waiters: Option<usize>,
+        max_standby_waiters: Option<usize>,
         epoch_handle: SchemaTypeEpochHandle,
         telemetry_sink: Arc<TelemetrySink>,
     ) -> Result<Self, String> {
@@ -649,9 +332,9 @@ impl CausalReadRouter {
             BoundedPoolCoordinator::new(budget.clone(), Arc::clone(&telemetry_sink));
         let primary_cap = budget.primary_pool_cap();
         let standby_cap = budget.per_node_cap();
-        let waiters_cap = match explicit_waiters {
-            Some(w) => w.min((standby_cap / 2).max(1)).max(1),
-            None => budget.standby_waiters_cap(),
+        let waiters_cap = match max_standby_waiters {
+            Some(w) if w > 0 => w.min((standby_cap / 2).max(1)).max(1),
+            _ => budget.standby_waiters_cap(),
         };
 
         let mut primary_slots = Vec::with_capacity(primary_dsns.len());
@@ -709,6 +392,8 @@ impl CausalReadRouter {
         interval: Duration,
         mut shutdown_rx: watch::Receiver<bool>,
     ) {
+        const REPROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
         tokio::spawn(async move {
             let mut ticker = tokio::time::interval(interval);
             ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -728,30 +413,46 @@ impl CausalReadRouter {
                         if standby_ring.quarantined_count() == 0 {
                             continue;
                         }
-                        let primary_tli = Self::probe_primary_timeline(
-                            &primary_slots,
-                            active_primary_idx.load(Ordering::Acquire),
-                        )
-                        .await;
+                        let primary_tli = tokio::select! {
+                            biased;
+                            changed = shutdown_rx.changed() => {
+                                if changed.is_err() || *shutdown_rx.borrow() {
+                                    break;
+                                }
+                                None
+                            }
+                            tli = Self::probe_primary_timeline(
+                                &primary_slots,
+                                active_primary_idx.load(Ordering::Acquire),
+                                REPROBE_TIMEOUT,
+                            ) => tli,
+                        };
+                        if primary_tli.is_none() {
+                            // Fail closed: never release a quarantined standby when primary timeline is unknown.
+                            continue;
+                        }
                         for slot in standby_ring.slots() {
                             if !slot.is_quarantined() {
                                 continue;
                             }
-                            if let Ok(client) = connect_checked(&slot.dsn).await
-                                && let Ok(row) = client
-                                    .query_one(
-                                        "SELECT pg_catalog.pg_is_in_recovery(), \
-                                                (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint())",
-                                        &[],
-                                    )
-                                    .await
-                            {
-                                let in_recovery: bool = row.get(0);
-                                let standby_tli = row.get::<_, i32>(1) as u32;
-                                let tli_ok = primary_tli.is_none_or(|ptli| standby_tli >= ptli);
-                                if in_recovery && tli_ok {
-                                    slot.mark_healthy(standby_tli);
+                            let probe_res = tokio::select! {
+                                biased;
+                                changed = shutdown_rx.changed() => {
+                                    if changed.is_err() || *shutdown_rx.borrow() {
+                                        return;
+                                    }
+                                    None
                                 }
+                                res = Self::probe_standby_state(&slot.dsn, REPROBE_TIMEOUT) => res,
+                            };
+                            if let Some((in_recovery, standby_tli)) = probe_res
+                                && should_release_quarantined_standby(
+                                    in_recovery,
+                                    standby_tli,
+                                    primary_tli,
+                                )
+                            {
+                                slot.mark_healthy(standby_tli);
                             }
                         }
                     }
@@ -763,17 +464,41 @@ impl CausalReadRouter {
     async fn probe_primary_timeline(
         primary_slots: &[PrimarySlot],
         active_idx: usize,
+        timeout: Duration,
     ) -> Option<u32> {
         let slot = primary_slots.get(active_idx)?;
-        let client = connect_checked(&slot.dsn).await.ok()?;
-        let row = client
-            .query_one(
-                "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
-                &[],
-            )
-            .await
-            .ok()?;
-        Some(row.get::<_, i32>(0) as u32)
+        tokio::time::timeout(timeout, async {
+            let client = connect_checked(&slot.dsn).await.ok()?;
+            let row = client
+                .query_one(
+                    "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
+                    &[],
+                )
+                .await
+                .ok()?;
+            Some(row.get::<_, i32>(0) as u32)
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn probe_standby_state(dsn: &str, timeout: Duration) -> Option<(bool, u32)> {
+        tokio::time::timeout(timeout, async {
+            let client = connect_checked(dsn).await.ok()?;
+            let row = client
+                .query_one(
+                    "SELECT pg_catalog.pg_is_in_recovery(), \
+                            (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint())",
+                    &[],
+                )
+                .await
+                .ok()?;
+            Some((row.get::<_, bool>(0), row.get::<_, i32>(1) as u32))
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     pub fn coordinator(&self) -> &BoundedPoolCoordinator<EpochAwareManager> {
@@ -814,10 +539,7 @@ impl CausalReadRouter {
     }
 
     pub fn standby_pool(&self) -> Option<&StrataPool> {
-        self.standby_ring
-            .slots()
-            .first()
-            .map(|slot| slot.pool.as_ref())
+        self.standby_ring.slots().first().map(|slot| &slot.pool)
     }
 
     pub fn epoch_handle(&self) -> &SchemaTypeEpochHandle {
@@ -827,16 +549,18 @@ impl CausalReadRouter {
     async fn check_is_in_recovery(
         client: &StrataObject,
         deadline: Duration,
-    ) -> Result<bool, String> {
+    ) -> RecoveryCheckResult {
         match tokio::time::timeout(
             deadline,
             client.query_one("SELECT pg_catalog.pg_is_in_recovery()", &[]),
         )
         .await
         {
-            Ok(Ok(row)) => Ok(row.get::<_, bool>(0)),
-            Ok(Err(pg_err)) => Err(format!("recovery check failed: {pg_err}")),
-            Err(_) => Err(format!(
+            Ok(Ok(row)) => RecoveryCheckResult::Ok(row.get::<_, bool>(0)),
+            Ok(Err(pg_err)) => {
+                RecoveryCheckResult::QueryFailed(format!("recovery check failed: {pg_err}"))
+            }
+            Err(_) => RecoveryCheckResult::TimedOut(format!(
                 "recovery check timed out after {}ms",
                 deadline.as_millis()
             )),
@@ -860,12 +584,18 @@ impl CausalReadRouter {
             else {
                 continue;
             };
-            if matches!(
-                Self::check_is_in_recovery(&candidate, probe_timeout).await,
-                Ok(false)
-            ) {
-                self.active_primary_idx.store(idx, Ordering::Release);
-                return Ok((idx, candidate));
+            match Self::check_is_in_recovery(&candidate, probe_timeout).await {
+                RecoveryCheckResult::Ok(false) => {
+                    self.active_primary_idx.store(idx, Ordering::Release);
+                    self.standby_ring.quarantine_all();
+                    return Ok((idx, candidate));
+                }
+                RecoveryCheckResult::TimedOut(_) => {
+                    let _ = managed::Object::take(candidate);
+                }
+                RecoveryCheckResult::Ok(true) | RecoveryCheckResult::QueryFailed(_) => {
+                    drop(candidate);
+                }
             }
         }
         Err(fallback_err)
@@ -884,15 +614,22 @@ impl CausalReadRouter {
                     return Ok((active_idx, conn));
                 }
                 match Self::check_is_in_recovery(&conn, probe_timeout).await {
-                    Ok(false) => Ok((active_idx, conn)),
-                    Ok(true) => {
+                    RecoveryCheckResult::Ok(false) => Ok((active_idx, conn)),
+                    RecoveryCheckResult::Ok(true) => {
                         drop(conn);
                         let demoted_err = RouterError::Backend(format!(
                             "active primary candidate index {active_idx} is in recovery"
                         ));
                         self.probe_and_switch_primary(active_idx, demoted_err).await
                     }
-                    Err(reason) => {
+                    RecoveryCheckResult::TimedOut(reason) => {
+                        let _ = managed::Object::take(conn);
+                        let probe_err = RouterError::Backend(format!(
+                            "active primary candidate index {active_idx} {reason}"
+                        ));
+                        self.probe_and_switch_primary(active_idx, probe_err).await
+                    }
+                    RecoveryCheckResult::QueryFailed(reason) => {
                         drop(conn);
                         let probe_err = RouterError::Backend(format!(
                             "active primary candidate index {active_idx} {reason}"
@@ -969,22 +706,46 @@ impl CausalReadRouter {
         standby_tli: u32,
         route_label: &str,
     ) -> Result<(StrataObject, String), RouterError> {
+        self.primary_with_timeline_fence_inner(token, standby_tli, None, route_label)
+            .await
+    }
+
+    async fn primary_with_timeline_fence_inner(
+        &self,
+        token: CausalToken,
+        standby_tli: u32,
+        tli_mismatch_slot: Option<usize>,
+        route_label: &str,
+    ) -> Result<(StrataObject, String), RouterError> {
         let primary = self.primary_checked().await?;
-        if let Ok(row) = primary
-            .query_one(
+        let deadline = self.coordinator.budget().acquire_timeout();
+        let primary_tli = match tokio::time::timeout(
+            deadline,
+            primary.query_one(
                 "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
                 &[],
-            )
-            .await
+            ),
+        )
+        .await
         {
-            let primary_tli = row.get::<_, i32>(0) as u32;
-            if token.timeline_id > primary_tli {
+            Ok(Ok(row)) => Some(row.get::<_, i32>(0) as u32),
+            Ok(Err(_)) => None,
+            Err(_) => {
+                let _ = managed::Object::take(primary);
                 return Err(RouterError::standby_timeline_fenced(
                     standby_tli,
                     token.timeline_id,
                 ));
             }
+        };
+
+        if let Some(slot_idx) = tli_mismatch_slot
+            && should_quarantine_on_tli_mismatch(standby_tli, primary_tli)
+        {
+            self.standby_ring.quarantine_slot(slot_idx);
         }
+
+        check_causal_timeline_fence(token.timeline_id, standby_tli, primary_tli)?;
         Ok((primary, route_label.to_string()))
     }
 
@@ -1024,11 +785,15 @@ impl CausalReadRouter {
         &self,
         after: Option<CausalToken>,
     ) -> Result<(StrataObject, String), RouterError> {
-        let conn = self.primary_checked().await?;
-        if after.is_some() {
+        if let Some(token) = after {
+            let res = self
+                .primary_with_timeline_fence(token, 0, "primary_only")
+                .await?;
             self.telemetry_sink
                 .record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Primary);
+            return Ok(res);
         }
+        let conn = self.primary_checked().await?;
         Ok((conn, "primary_only".to_string()))
     }
 
@@ -1036,23 +801,12 @@ impl CausalReadRouter {
         &self,
         after: Option<CausalToken>,
     ) -> Result<(StrataObject, String), RouterError> {
-        let conn = self.primary_checked().await?;
-        if let Some(token) = after
-            && let Ok(row) = conn
-                .query_one(
-                    "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
-                    &[],
-                )
-                .await
-        {
-            let primary_tli = row.get::<_, i32>(0) as u32;
-            if token.timeline_id > primary_tli {
-                return Err(RouterError::standby_timeline_fenced(
-                    primary_tli,
-                    token.timeline_id,
-                ));
-            }
+        if let Some(token) = after {
+            return self
+                .primary_with_timeline_fence(token, 0, "primary_all_standbys_quarantined")
+                .await;
         }
+        let conn = self.primary_checked().await?;
         Ok((conn, "primary_all_standbys_quarantined".to_string()))
     }
 
@@ -1061,7 +815,7 @@ impl CausalReadRouter {
         slot_idx: usize,
         slot: &StandbySlot<EpochAwareManager>,
     ) -> Result<(StrataObject, String), RouterError> {
-        match self.acquire_standby_slot_for_read(slot_idx, slot).await? {
+        match self.acquire_standby_slot_for_read(slot_idx, slot, None).await? {
             StandbyAcquireOutcome::Standby(conn) => Ok((conn, "standby_default".to_string())),
             StandbyAcquireOutcome::PrimaryFallback(conn, label) => Ok((conn, label)),
         }
@@ -1071,6 +825,7 @@ impl CausalReadRouter {
         &self,
         slot_idx: usize,
         slot: &StandbySlot<EpochAwareManager>,
+        after: Option<CausalToken>,
     ) -> Result<StandbyAcquireOutcome, RouterError> {
         match self
             .coordinator
@@ -1079,25 +834,42 @@ impl CausalReadRouter {
         {
             Ok(conn) => Ok(StandbyAcquireOutcome::Standby(conn)),
             Err(err) if err.is_pool_saturated() => {
-                let (conn, label) = self.fallback_read_to_primary("primary_breaker_fallback").await?;
+                let (conn, label) = self
+                    .fallback_read_to_primary(after, 0, "primary_breaker_fallback")
+                    .await?;
                 Ok(StandbyAcquireOutcome::PrimaryFallback(conn, label))
             }
             Err(_) => {
                 self.standby_ring.quarantine_slot(slot_idx);
-                Ok(StandbyAcquireOutcome::PrimaryFallback(
-                    self.primary_checked().await?,
-                    "primary_standby_unavailable".to_string(),
-                ))
+                let (conn, label) = match after {
+                    Some(token) => {
+                        self.primary_with_timeline_fence(token, 0, "primary_standby_unavailable")
+                            .await?
+                    }
+                    None => (
+                        self.primary_checked().await?,
+                        "primary_standby_unavailable".to_string(),
+                    ),
+                };
+                Ok(StandbyAcquireOutcome::PrimaryFallback(conn, label))
             }
         }
     }
 
     async fn fallback_read_to_primary(
         &self,
+        after: Option<CausalToken>,
+        standby_tli: u32,
         route_label: &str,
     ) -> Result<(StrataObject, String), RouterError> {
         self.consume_fallback_or_503()?;
-        Ok((self.primary_checked().await?, route_label.to_string()))
+        match after {
+            Some(token) => {
+                self.primary_with_timeline_fence(token, standby_tli, route_label)
+                    .await
+            }
+            None => Ok((self.primary_checked().await?, route_label.to_string())),
+        }
     }
 
     async fn handle_not_in_recovery(
@@ -1127,11 +899,14 @@ impl CausalReadRouter {
             self.telemetry_sink
                 .record_wait_for_lsn(WaitForLsnOutcome::SlotExhausted, PoolRole::Standby);
             return self
-                .fallback_read_to_primary("primary_breaker_fallback")
+                .fallback_read_to_primary(Some(token), 0, "primary_breaker_fallback")
                 .await;
         };
 
-        let standby = match self.acquire_standby_slot_for_read(slot_idx, slot).await {
+        let standby = match self
+            .acquire_standby_slot_for_read(slot_idx, slot, Some(token))
+            .await
+        {
             Ok(StandbyAcquireOutcome::Standby(c)) => c,
             Ok(StandbyAcquireOutcome::PrimaryFallback(conn, label)) => {
                 drop(permit);
@@ -1143,21 +918,34 @@ impl CausalReadRouter {
             }
         };
 
-        let Ok(state_row) = standby
-            .query_one(
+        let state_deadline = self.coordinator.budget().acquire_timeout();
+        let state_row = match tokio::time::timeout(
+            state_deadline,
+            standby.query_one(
                 "SELECT pg_catalog.pg_is_in_recovery(), \
                         (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint())",
                 &[],
-            )
-            .await
-        else {
-            drop(standby);
-            drop(permit);
-            self.standby_ring.quarantine_slot(slot_idx);
-            return Ok((
-                self.primary_checked().await?,
-                "primary_failover_fallback".to_string(),
-            ));
+            ),
+        )
+        .await
+        {
+            Ok(Ok(row)) => row,
+            Ok(Err(_)) => {
+                drop(standby);
+                drop(permit);
+                self.standby_ring.quarantine_slot(slot_idx);
+                return self
+                    .primary_with_timeline_fence(token, 0, "primary_failover_fallback")
+                    .await;
+            }
+            Err(_) => {
+                let _ = managed::Object::take(standby);
+                drop(permit);
+                self.standby_ring.quarantine_slot(slot_idx);
+                return self
+                    .fallback_read_to_primary(Some(token), 0, "primary_failover_fallback")
+                    .await;
+            }
         };
 
         let in_recovery = state_row.get::<_, bool>(0);
@@ -1174,11 +962,15 @@ impl CausalReadRouter {
             ReadRoute::PrimaryFailoverFallback => {
                 drop(standby);
                 drop(permit);
-                self.standby_ring.quarantine_slot(slot_idx);
                 self.telemetry_sink
                     .record_wait_for_lsn(WaitForLsnOutcome::TliMismatch, PoolRole::Standby);
-                self.primary_with_timeline_fence(token, standby_tli, "primary_failover_fallback")
-                    .await
+                self.primary_with_timeline_fence_inner(
+                    token,
+                    standby_tli,
+                    Some(slot_idx),
+                    "primary_failover_fallback",
+                )
+                .await
             }
             ReadRoute::StandbyWaitForLsn => {
                 self.wait_for_lsn_on_standby(slot_idx, standby, permit, token, standby_tli)
@@ -1195,15 +987,14 @@ impl CausalReadRouter {
         token: CausalToken,
         standby_tli: u32,
     ) -> Result<(StrataObject, String), RouterError> {
-        let wait_sql = format_wait_for_lsn(
-            token.lsn,
-            self.coordinator.budget().wait_for_lsn_timeout_ms,
-        );
-        let wait_res = standby.simple_query(&wait_sql).await;
+        let wait_timeout_ms = self.coordinator.budget().wait_for_lsn_timeout_ms;
+        let wait_sql = format_wait_for_lsn(token.lsn, wait_timeout_ms);
+        let client_deadline = Duration::from_millis(u64::from(wait_timeout_ms) + 500);
+        let wait_res = tokio::time::timeout(client_deadline, standby.simple_query(&wait_sql)).await;
         drop(permit);
 
         match wait_res {
-            Ok(msgs) => match classify_wait_for_lsn_messages(msgs) {
+            Ok(Ok(msgs)) => match classify_wait_for_lsn_messages(msgs) {
                 WaitForLsnDecision::Success => {
                     self.telemetry_sink
                         .record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Standby);
@@ -1218,14 +1009,29 @@ impl CausalReadRouter {
                     drop(standby);
                     self.telemetry_sink
                         .record_wait_for_lsn(WaitForLsnOutcome::Timeout, PoolRole::Standby);
-                    self.fallback_read_to_primary("primary_timeout_fallback")
-                        .await
+                    self.fallback_read_to_primary(
+                        Some(token),
+                        standby_tli,
+                        "primary_timeout_fallback",
+                    )
+                    .await
                 }
             },
-            Err(pg_err) => {
+            Ok(Err(pg_err)) => {
                 drop(standby);
                 self.handle_standby_wait_failure(slot_idx, token, standby_tli, &pg_err)
                     .await
+            }
+            Err(_) => {
+                let _ = managed::Object::take(standby);
+                self.telemetry_sink
+                    .record_wait_for_lsn(WaitForLsnOutcome::Timeout, PoolRole::Standby);
+                self.fallback_read_to_primary(
+                    Some(token),
+                    standby_tli,
+                    "primary_timeout_fallback",
+                )
+                .await
             }
         }
     }
@@ -1244,7 +1050,7 @@ impl CausalReadRouter {
         } else {
             self.telemetry_sink
                 .record_wait_for_lsn(WaitForLsnOutcome::Timeout, PoolRole::Standby);
-            self.fallback_read_to_primary("primary_timeout_fallback")
+            self.fallback_read_to_primary(Some(token), standby_tli, "primary_timeout_fallback")
                 .await
         }
     }
@@ -1258,6 +1064,39 @@ impl CausalReadRouter {
             .await
             .map_err(Into::into)
     }
+}
+
+enum RecoveryCheckResult {
+    Ok(bool),
+    QueryFailed(String),
+    TimedOut(String),
+}
+
+fn should_release_quarantined_standby(
+    in_recovery: bool,
+    standby_tli: u32,
+    primary_tli: Option<u32>,
+) -> bool {
+    in_recovery && primary_tli.is_some_and(|p_tli| standby_tli == p_tli)
+}
+
+fn should_quarantine_on_tli_mismatch(standby_tli: u32, primary_tli: Option<u32>) -> bool {
+    primary_tli.is_some_and(|p_tli| standby_tli != p_tli)
+}
+
+fn check_causal_timeline_fence(
+    token_tli: u32,
+    standby_tli: u32,
+    primary_tli: Option<u32>,
+) -> Result<u32, RouterError> {
+    let Some(p_tli) = primary_tli else {
+        return Err(RouterError::standby_timeline_fenced(standby_tli, token_tli));
+    };
+    if token_tli > p_tli {
+        let reported_tli = if standby_tli == 0 { p_tli } else { standby_tli };
+        return Err(RouterError::standby_timeline_fenced(reported_tli, token_tli));
+    }
+    Ok(p_tli)
 }
 
 fn should_probe_primary_failover(
@@ -1334,5 +1173,112 @@ mod tests {
         assert!(should_failover_on_read_only_sqlstate(Some("25006"), 2));
         assert!(!should_failover_on_read_only_sqlstate(Some("42501"), 2));
         assert!(!should_failover_on_read_only_sqlstate(None, 2));
+    }
+
+    #[test]
+    fn quarantine_reprober_fails_closed_when_primary_timeline_unknown_or_mismatched() {
+        assert!(!should_release_quarantined_standby(true, 2, None));
+        assert!(!should_release_quarantined_standby(true, 1, Some(2)));
+        assert!(!should_release_quarantined_standby(true, 3, Some(2)));
+        assert!(!should_release_quarantined_standby(false, 2, Some(2)));
+        assert!(should_release_quarantined_standby(true, 2, Some(2)));
+    }
+
+    #[test]
+    fn causal_timeline_fence_and_bogus_token_quarantine_guard_fail_closed() {
+        // Failed primary timeline query must fail closed.
+        assert!(matches!(
+            check_causal_timeline_fence(1, 1, None),
+            Err(RouterError::StandbyTimelineFenced { .. })
+        ));
+        // Future client token (999) against primary tli 2 must fail closed.
+        assert!(matches!(
+            check_causal_timeline_fence(999, 2, Some(2)),
+            Err(RouterError::StandbyTimelineFenced {
+                standby_tli: 2,
+                client_tli: 999
+            })
+        ));
+        // Primary-only fallback reports primary_tli when standby_tli == 0.
+        assert!(matches!(
+            check_causal_timeline_fence(999, 0, Some(2)),
+            Err(RouterError::StandbyTimelineFenced {
+                standby_tli: 2,
+                client_tli: 999
+            })
+        ));
+        assert_eq!(check_causal_timeline_fence(2, 2, Some(2)), Ok(2));
+
+        // Healthy standby on primary timeline (2 == 2) must NOT be quarantined by bogus future token.
+        assert!(!should_quarantine_on_tli_mismatch(2, Some(2)));
+        // Unknown primary timeline must NOT quarantine standby.
+        assert!(!should_quarantine_on_tli_mismatch(2, None));
+        // Genuinely stale standby (1 != 2) MUST be quarantined immediately.
+        assert!(should_quarantine_on_tli_mismatch(1, Some(2)));
+    }
+
+    #[tokio::test]
+    async fn build_epoch_pool_keeps_sweeper_registration_alive_until_dropped() {
+        let epoch = SchemaTypeEpochHandle::new();
+        let (pool, coord) = epoch::build_epoch_pool_with_coordinator(
+            "postgres://u:p@127.0.0.1:5432/app",
+            1,
+            epoch,
+            true,
+        )
+        .expect("build standalone standby epoch pool");
+        assert_eq!(coord.registered_pool_count(), 1);
+        assert_eq!(coord.budget().effective_primary_floor(), 0);
+        assert_eq!(coord.budget().standby_global_cap(), 1);
+
+        let cloned = Arc::clone(&pool);
+        drop(pool);
+        assert_eq!(coord.registered_pool_count(), 1);
+
+        drop(cloned);
+        assert_eq!(coord.registered_pool_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn router_honors_explicit_max_standby_waiters_up_to_half_standby_cap() {
+        let epoch = SchemaTypeEpochHandle::new();
+        let sink = Arc::new(TelemetrySink::new());
+        let budget = PoolBudgetConfig {
+            global_max: 24,
+            primary_floor: 8,
+            ..PoolBudgetConfig::default()
+        };
+        // per_node_cap = 12, ceiling = (12 / 2).max(1) = 6.
+        let r_capped_down = CausalReadRouter::with_config_and_max_waiters(
+            &["postgres://u:p@127.0.0.1:5432/app".to_string()],
+            &["postgres://u:p@127.0.0.1:5433/app".to_string()],
+            budget.clone(),
+            Some(2),
+            epoch.clone(),
+            Arc::clone(&sink),
+        )
+        .expect("router with explicit 2 waiters");
+        assert_eq!(
+            r_capped_down.standby_ring().slots()[0]
+                .wait_sem
+                .available_permits(),
+            2
+        );
+
+        let r_capped_at_half = CausalReadRouter::with_config_and_max_waiters(
+            &["postgres://u:p@127.0.0.1:5432/app".to_string()],
+            &["postgres://u:p@127.0.0.1:5433/app".to_string()],
+            budget,
+            Some(100),
+            epoch,
+            sink,
+        )
+        .expect("router with explicit 100 waiters clamped to 6");
+        assert_eq!(
+            r_capped_at_half.standby_ring().slots()[0]
+                .wait_sem
+                .available_permits(),
+            6
+        );
     }
 }
