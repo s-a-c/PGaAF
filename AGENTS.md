@@ -7,5 +7,5 @@ Context pointers for `PGaAF` v3 (Rust 2024 19-crate workspace — 18 headless `d
 - **Architecture index:** [docs/05-architecture/0501-contents.md](docs/05-architecture/0501-contents.md) and [GLOSSARY.md](GLOSSARY.md).
 - **Review standards:** [CODING_STANDARDS.md](CODING_STANDARDS.md) — read during `/code-review`.
 - **CI & license guardrails:** [.github/workflows/ci.yml](.github/workflows/ci.yml), [scripts/local-ci.sh](scripts/local-ci.sh) (run `./scripts/local-ci.sh --lane static --lane archify` before pushing, or enable `.githooks/pre-push` via `git config core.hooksPath .githooks`), and [deny.toml](deny.toml).
-- **Bare-repo worktree layout:** `main` lives in `PGaAF/main`; run `git pull --ff-only origin main` there and omit `--delete-branch` when running `gh pr merge` from sibling worktrees.
-- **Local PG 19 harness:** Homebrew `postgresql@19` on `127.0.0.1:5432` for Tier 1; Docker Compose in `infra/pg19-harness/` for two-node Tier 2.
+- **Bare-repo worktree layout:** `main` lives in `PGaAF/main`. Run `git pull --ff-only origin main` there, and omit `--delete-branch` when running `gh pr merge` from sibling worktrees.
+- **Local PG 19 harness:** Use Homebrew `postgresql@19` on `127.0.0.1:5432` for Tier 1. Use Docker Compose in `infra/pg19-harness/` for Tier 2 (`--lane pg19`), 3-node failover (`docker-compose.chaos.yml`, `--lane chaos`), and optional seams (`docker-compose.seams.yml`, `--lane seams`).
