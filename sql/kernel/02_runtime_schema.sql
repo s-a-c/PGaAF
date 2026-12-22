@@ -1102,7 +1102,7 @@ $$;
 REVOKE ALL ON FUNCTION runtime.outbox_operator_replay(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_operator_skip(bigint) FROM PUBLIC;
 
--- Read-only outbox enqueue-age snapshot for least-privilege outbox worker and direct operator telemetry
+-- Read-only outbox enqueue-age snapshot for least-privilege gateway, outbox worker, and direct operator telemetry
 CREATE OR REPLACE FUNCTION runtime.outbox_lag_snapshot(
     p_limit integer DEFAULT 200
 )
@@ -1135,7 +1135,7 @@ $$;
 
 REVOKE ALL ON FUNCTION runtime.outbox_lag_snapshot(integer) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION runtime.outbox_lag_snapshot(integer)
-    TO pgaaf_outbox_worker, pgaaf_direct_operator;
+    TO pgaaf_gateway_role, pgaaf_outbox_worker, pgaaf_direct_operator;
 
 RESET ROLE;
 

@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_bin_gateway::{DomainRegistry, GatewayConfig, GatewayServer, parse_metrics_bind};
+use pgaaf_bin_gateway::{
+    DomainRegistry, GatewayConfig, GatewayServer, parse_metrics_bind, start_metrics_listener,
+};
 use pgaaf_decision_ledgerdesk::CreateWorkItem;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
 use pgaaf_strata::{
@@ -23,6 +25,13 @@ async fn main() -> ExitCode {
 }
 
 async fn run_worker(args: &[String]) -> ExitCode {
+    let metrics_bind = match parse_metrics_bind(env::var("PGAAF_METRICS_BIND").ok().as_deref()) {
+        Ok(addr) => addr,
+        Err(err) => {
+            eprintln!("pgaaf-bin-gateway worker config error: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let dsn = env::var("PGAAF_WORKER_DSN")
         .or_else(|_| env::var("PGAAF_PRIMARY_DSN"))
         .unwrap_or_default();
@@ -51,11 +60,26 @@ async fn run_worker(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let metrics_handle = if let Some(bind_addr) = metrics_bind {
+        match start_metrics_listener(bind_addr, Arc::clone(&telemetry_sink)).await {
+            Ok(handle) => Some(handle),
+            Err(err) => {
+                eprintln!("worker metrics listener failed: {err}");
+                otlp_tracer.shutdown();
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
     let once = args.iter().any(|a| a == "--once");
     loop {
         if let Some(code) =
             run_worker_cycle(&client, &telemetry_sink, &otlp_tracer, once).await
         {
+            if let Some(handle) = metrics_handle {
+                handle.shutdown_and_wait().await;
+            }
             return code;
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -73,7 +97,7 @@ async fn run_worker_cycle(
         None,
         &[("pgaaf.operation", "outbox_dispatch".to_string())],
     );
-    let _ = OutboxFifoWorker::sample_lag_metrics(client, telemetry_sink).await;
+    let _ = OutboxFifoWorker::sample_lag_metrics(client, telemetry_sink, 200).await;
     match OutboxFifoWorker::run_once(client, 32, 30_000).await {
         Ok(items) => {
             record_dispatched_lag(telemetry_sink, &items);
@@ -266,5 +290,41 @@ mod tests {
             prom.contains("pgaaf_outbox_lag_seconds_sum{app_db=\"desk\",state=\"in_flight\"} 2.5\n"),
             "expected lag sum 2.5, got:\n{prom}"
         );
+    }
+
+    #[tokio::test]
+    async fn worker_metrics_listener_serves_outbox_lag_and_shuts_down_cleanly() {
+        let sink = Arc::new(TelemetrySink::with_allowed_app_dbs(["desk"]));
+        let items = vec![DispatchedIntent {
+            outbox_seq: 7,
+            aggregate_key: "desk.work_item:abc".to_string(),
+            intent_type: "ledgerdesk.work_item.created".to_string(),
+            payload_json: json!({}),
+            enqueue_lag_secs: Some(1.75),
+        }];
+        record_dispatched_lag(&sink, &items);
+
+        let handle = start_metrics_listener(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::clone(&sink))
+            .await
+            .expect("bind worker metrics listener");
+        let addr = handle.addr;
+
+        let resp = reqwest::Client::new()
+            .get(format!("http://{addr}/metrics"))
+            .send()
+            .await
+            .expect("GET worker /metrics");
+        assert_eq!(resp.status(), reqwest::StatusCode::OK);
+        let body = resp.text().await.expect("worker metrics body");
+        assert!(
+            body.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"in_flight\"} 1\n"),
+            "expected worker in_flight lag count, got:\n{body}"
+        );
+        assert!(
+            body.contains("pgaaf_outbox_lag_seconds_sum{app_db=\"desk\",state=\"in_flight\"} 1.75\n"),
+            "expected worker in_flight lag sum, got:\n{body}"
+        );
+
+        handle.shutdown_and_wait().await;
     }
 }

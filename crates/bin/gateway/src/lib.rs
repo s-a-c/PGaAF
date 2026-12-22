@@ -18,9 +18,9 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, OtlpTracer, PROMETHEUS_CONTENT_TYPE,
-    PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError, SchemaTypeEpochHandle,
-    TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
+    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, OtlpTracer, OutboxFifoWorker,
+    PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError,
+    SchemaTypeEpochHandle, TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
@@ -31,8 +31,9 @@ use pgaaf_surface_web::{WebSurfaceState, build_web_router};
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, watch};
 
 /// Default loopback bind address for admin `/metrics` when `PGAAF_METRICS_BIND=default`.
 pub const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1:9090";
@@ -62,6 +63,65 @@ pub fn build_metrics_router(telemetry_sink: Arc<TelemetrySink>) -> Router {
     Router::new()
         .route("/metrics", get(handle_admin_metrics))
         .with_state(telemetry_sink)
+}
+
+/// Handle to a running admin Prometheus `/metrics` listener (`ADR-059`).
+pub struct MetricsListenerHandle {
+    pub addr: SocketAddr,
+    shutdown_tx: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl MetricsListenerHandle {
+    pub fn shutdown(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+
+    pub async fn shutdown_and_wait(mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            let _ = task.await;
+        }
+    }
+}
+
+impl Drop for MetricsListenerHandle {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// Starts the dedicated admin Prometheus `/metrics` listener (`ADR-059`) for gateway or worker mode.
+pub async fn start_metrics_listener(
+    bind_addr: SocketAddr,
+    telemetry_sink: Arc<TelemetrySink>,
+) -> Result<MetricsListenerHandle, String> {
+    let listener = TcpListener::bind(bind_addr)
+        .await
+        .map_err(|e| format!("failed to bind admin metrics listener on {bind_addr}: {e}"))?;
+    let addr = listener
+        .local_addr()
+        .map_err(|e| format!("failed to inspect metrics local addr: {e}"))?;
+    let app = build_metrics_router(telemetry_sink);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app)
+            .with_graceful_shutdown(async move {
+                let _ = shutdown_rx.await;
+            })
+            .await;
+    });
+    Ok(MetricsListenerHandle {
+        addr,
+        shutdown_tx: Some(shutdown_tx),
+        task: Some(task),
+    })
 }
 
 async fn handle_admin_metrics(State(sink): State<Arc<TelemetrySink>>) -> Response {
@@ -142,16 +202,29 @@ pub struct GatewayHandle {
     pub telemetry_sink: Arc<TelemetrySink>,
     pub otlp_tracer: OtlpTracer,
     shutdown_tx: Option<oneshot::Sender<()>>,
-    metrics_shutdown_tx: Option<oneshot::Sender<()>>,
+    metrics_handle: Option<MetricsListenerHandle>,
+    outbox_sampler_shutdown_tx: watch::Sender<bool>,
 }
 
 impl GatewayHandle {
+    /// Immediately samples real queued outbox ages from `runtime.outbox_lag_snapshot(200)`
+    /// into `self.telemetry_sink`.
+    pub async fn sample_outbox_lag_now(&self) -> Result<usize, String> {
+        let client = self
+            .router
+            .primary_checked()
+            .await
+            .map_err(|e| format!("outbox lag sample primary acquire failed: {e}"))?;
+        OutboxFifoWorker::sample_lag_metrics(&client, &self.telemetry_sink, 200).await
+    }
+
     pub fn shutdown(mut self) {
+        let _ = self.outbox_sampler_shutdown_tx.send_replace(true);
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
-        if let Some(tx) = self.metrics_shutdown_tx.take() {
-            let _ = tx.send(());
+        if let Some(handle) = self.metrics_handle.take() {
+            handle.shutdown();
         }
         self.otlp_tracer.shutdown();
     }
@@ -331,26 +404,46 @@ impl GatewayServer {
                 .await;
         });
 
-        let (metrics_addr, metrics_shutdown_tx) = if let Some(bind) = cfg.metrics_bind {
-            let metrics_listener = TcpListener::bind(bind)
-                .await
-                .map_err(|e| format!("failed to bind admin metrics listener on {bind}: {e}"))?;
-            let bound_addr = metrics_listener
-                .local_addr()
-                .map_err(|e| format!("failed to inspect metrics local addr: {e}"))?;
-            let metrics_app = build_metrics_router(Arc::clone(&telemetry_sink));
-            let (mtx, mrx) = oneshot::channel::<()>();
-            tokio::spawn(async move {
-                let _ = axum::serve(metrics_listener, metrics_app)
-                    .with_graceful_shutdown(async move {
-                        let _ = mrx.await;
-                    })
-                    .await;
-            });
-            (Some(bound_addr), Some(mtx))
+        let (metrics_addr, metrics_handle) = if let Some(bind) = cfg.metrics_bind {
+            let handle = start_metrics_listener(bind, Arc::clone(&telemetry_sink)).await?;
+            let bound_addr = handle.addr;
+            (Some(bound_addr), Some(handle))
         } else {
             (None, None)
         };
+
+        let (outbox_sampler_shutdown_tx, mut outbox_sampler_shutdown_rx) = watch::channel(false);
+        {
+            let sampler_router = router.clone();
+            let sampler_sink = Arc::clone(&telemetry_sink);
+            tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_secs(10));
+                ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tokio::select! {
+                        biased;
+                        changed = outbox_sampler_shutdown_rx.changed() => {
+                            if changed.is_err() || *outbox_sampler_shutdown_rx.borrow() {
+                                break;
+                            }
+                        }
+                        _ = ticker.tick() => {
+                            if *outbox_sampler_shutdown_rx.borrow() {
+                                break;
+                            }
+                            if let Ok(client) = sampler_router.primary_checked().await {
+                                let _ = OutboxFifoWorker::sample_lag_metrics(
+                                    &client,
+                                    &sampler_sink,
+                                    200,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+            });
+        }
 
         Ok(GatewayHandle {
             addr,
@@ -361,7 +454,8 @@ impl GatewayServer {
             telemetry_sink,
             otlp_tracer,
             shutdown_tx: Some(shutdown_tx),
-            metrics_shutdown_tx,
+            metrics_handle,
+            outbox_sampler_shutdown_tx,
         })
     }
 }
@@ -544,19 +638,10 @@ mod tests {
         sink.record_outbox_lag("desk", OutboxState::Pending, 0.25);
         sink.inc_otel_spans_dropped(2);
 
-        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+        let handle = start_metrics_listener(SocketAddr::from(([127, 0, 0, 1], 0)), Arc::clone(&sink))
             .await
-            .expect("bind admin metrics listener");
-        let addr = listener.local_addr().expect("metrics addr");
-        let (tx, rx) = oneshot::channel::<()>();
-        let app = build_metrics_router(Arc::clone(&sink));
-        let server_task = tokio::spawn(async move {
-            let _ = axum::serve(listener, app)
-                .with_graceful_shutdown(async move {
-                    let _ = rx.await;
-                })
-                .await;
-        });
+            .expect("start admin metrics listener");
+        let addr = handle.addr;
 
         let resp = reqwest::Client::new()
             .get(format!("http://{addr}/metrics"))
@@ -577,8 +662,7 @@ mod tests {
         assert!(body.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"pending\"} 1\n"));
         assert!(body.contains("pgaaf_otel_spans_dropped_total 2\n"));
 
-        let _ = tx.send(());
-        server_task.await.expect("graceful shutdown");
+        handle.shutdown_and_wait().await;
     }
 
     #[test]

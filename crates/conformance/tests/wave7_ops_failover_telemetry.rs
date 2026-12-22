@@ -484,6 +484,16 @@ async fn wave7_chaos_3node_7surface_503_failover_fencing_and_dba_ops() {
         "expected gateway.query OTLP span for traceId {baseline_trace_id}, got: {spans:?}"
     );
 
+    // Sample real queued outbox ages via runtime.outbox_lag_snapshot before scraping /metrics
+    let baseline_sampled = gw
+        .sample_outbox_lag_now()
+        .await
+        .expect("sample baseline outbox lag");
+    assert!(
+        baseline_sampled >= 3,
+        "expected >= 3 pending outbox rows sampled, got {baseline_sampled}"
+    );
+
     // Verify Prometheus 0.0.4 scrape on baseline
     let baseline_metrics_resp = http
         .get(format!("http://{metrics_addr}/metrics"))

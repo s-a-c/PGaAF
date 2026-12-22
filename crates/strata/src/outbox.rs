@@ -437,6 +437,10 @@ fn is_undefined_function_error(err: &tokio_postgres::Error) -> bool {
     is_undefined_function_sqlstate(err.as_db_error().map(|db| db.code().code()))
 }
 
+fn outbox_snapshot_limit(batch_size: i32) -> i32 {
+    batch_size.max(200)
+}
+
 impl OutboxFifoWorker {
     /// Claims up to `batch_size` strict-FIFO/relaxed outbox rows and acks each with its lease token.
     pub async fn run_once(
@@ -456,7 +460,7 @@ impl OutboxFifoWorker {
         let lag_by_seq = if rows.is_empty() {
             HashMap::new()
         } else {
-            let snapshot_limit = batch_size.max(200);
+            let snapshot_limit = outbox_snapshot_limit(batch_size);
             match worker_client
                 .query(
                     "SELECT seq, status, aggregate_key, lag_seconds \
@@ -513,12 +517,14 @@ impl OutboxFifoWorker {
     pub async fn sample_lag_metrics(
         client: &Client,
         telemetry: &TelemetrySink,
+        limit: i32,
     ) -> Result<usize, String> {
+        let effective_limit = limit.max(1);
         let rows = match client
             .query(
                 "SELECT seq, status, aggregate_key, lag_seconds \
                  FROM runtime.outbox_lag_snapshot($1)",
-                &[&256_i32],
+                &[&effective_limit],
             )
             .await
         {
@@ -633,5 +639,13 @@ mod tests {
         assert!(is_undefined_function_sqlstate(Some("42883")));
         assert!(!is_undefined_function_sqlstate(Some("42501")));
         assert!(!is_undefined_function_sqlstate(None));
+    }
+
+    #[test]
+    fn outbox_snapshot_limit_covers_small_and_large_batches() {
+        assert_eq!(outbox_snapshot_limit(1), 200);
+        assert_eq!(outbox_snapshot_limit(32), 200);
+        assert_eq!(outbox_snapshot_limit(200), 200);
+        assert_eq!(outbox_snapshot_limit(500), 500);
     }
 }

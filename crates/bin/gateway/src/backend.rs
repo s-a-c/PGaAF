@@ -11,7 +11,7 @@ use pgaaf_foundation::{
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
-    CausalReadRouter, OtlpTracer, OutboxState, PolicyEpochCoordinator, RetrySafety, RouterError,
+    CausalReadRouter, OtlpTracer, PolicyEpochCoordinator, RetrySafety, RouterError,
     TelemetrySink, TypeCacheCallError, current_commit_token, current_observed_token,
     execute_with_type_cache_retry_on, format_application_name,
 };
@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 /// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`
@@ -68,6 +68,10 @@ impl PgGatewayBackend {
             OtlpTracer::noop(),
         )
         .await
+    }
+
+    pub fn telemetry_sink(&self) -> &Arc<TelemetrySink> {
+        &self.telemetry_sink
     }
 
     pub async fn load_error_catalog(
@@ -486,7 +490,6 @@ impl SurfaceBackend for PgGatewayBackend {
         let decision_ctx = Self::build_decision_ctx(auth, &req.idempotency_key, &req.payload);
         let auth_owned = auth.clone();
         let error_catalog = Arc::clone(&self.error_catalog);
-        let started = Instant::now();
 
         let result = self
             .router
@@ -532,7 +535,6 @@ impl SurfaceBackend for PgGatewayBackend {
             )
             .await;
 
-        let elapsed = started.elapsed();
         let (receipt, causal_token) = match result {
             Ok(ok) => ok,
             Err(err) => {
@@ -545,14 +547,6 @@ impl SurfaceBackend for PgGatewayBackend {
             .get("replayed")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-
-        if !replayed {
-            self.telemetry_sink.record_outbox_lag(
-                &req.contract_id,
-                OutboxState::Pending,
-                elapsed.as_secs_f64(),
-            );
-        }
 
         Ok(CommandResponse {
             payload: receipt,

@@ -256,7 +256,32 @@ async fn wave7_live_metrics_scrape_otlp_span_capture_and_pg_application_name() {
         "expected gateway.query span with traceId {trace_id}, got: {spans:?}"
     );
 
-    // 4. Scrape live GET /metrics and verify Prometheus 0.0.4 exposition & metric increments.
+    // 4. Verify fast command execution did NOT record command latency as pgaaf_outbox_lag_seconds,
+    //    then sample real queued outbox age via runtime.outbox_lag_snapshot and scrape GET /metrics.
+    let pre_sample_metrics = http
+        .get(format!("http://{metrics_addr}/metrics"))
+        .send()
+        .await
+        .expect("GET /metrics pre-sample")
+        .text()
+        .await
+        .expect("pre-sample metrics text");
+    assert!(
+        pre_sample_metrics
+            .contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"pending\"} 0\n"),
+        "command latency must never be recorded as pgaaf_outbox_lag_seconds:\n{pre_sample_metrics}"
+    );
+
+    tokio::time::sleep(Duration::from_millis(25)).await;
+    let gw_sampled = gw
+        .sample_outbox_lag_now()
+        .await
+        .expect("pgaaf_gateway_role must execute runtime.outbox_lag_snapshot");
+    assert!(
+        gw_sampled >= 1,
+        "expected gateway outbox sampler to observe at least 1 pending row"
+    );
+
     let metrics_resp = http
         .get(format!("http://{metrics_addr}/metrics"))
         .send()
@@ -324,7 +349,7 @@ async fn wave7_live_metrics_scrape_otlp_span_capture_and_pg_application_name() {
         dsn_for_role(&primary_dsn(), "pgaaf_outbox_worker", &worker_password(), &db_name);
     let worker_client = connect(&worker_dsn).await;
     let worker_sink = TelemetrySink::with_allowed_app_dbs(["desk"]);
-    let sampled = OutboxFifoWorker::sample_lag_metrics(&worker_client, &worker_sink)
+    let sampled = OutboxFifoWorker::sample_lag_metrics(&worker_client, &worker_sink, 200)
         .await
         .expect("pgaaf_outbox_worker must read runtime.outbox_lag_snapshot");
     assert!(sampled >= 1, "expected at least 1 pending outbox row sampled");
