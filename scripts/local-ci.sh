@@ -13,12 +13,13 @@ Lanes (default: static, archify, gui-slint, pg19):
               static_dag_and_purity, and headless cargo-deny check.
   archify     Blocking Archify Rust structural/boundary gate (--fail-on warning).
   gui-slint   Isolated Slint clippy, headless Slint tests, and full 19-crate cargo-deny check.
-  pg19        Two-node PG 19 conformance suites (tier1, tier2, waves 1-5) with --test-threads=1.
+  pg19        Two-node PG 19 conformance suites (tier1, tier2, waves 1-7, m8.1) with --test-threads=1.
   seams       Opt-in S-1014 optional adapter seams (Gate 4 & Gate 5) on PG 19 port 55434.
+  chaos       Dedicated 3-node PG 19 failover, timeline fencing, and 7-surface 503 chaos suite (ADR-061).
 
 Options:
   --fast                 Run static + archify lanes only (no Slint, no Docker/PG 19).
-  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams).
+  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|chaos).
   --with-seams           Append the opt-in seams lane to the default lanes.
   --manage-docker        Force docker compose up/down for PG 19 lanes even if ports are open.
   -h, --help             Show this help message.
@@ -38,6 +39,10 @@ export PGAAF_PG19_SEAMS_IMAGE="${PGAAF_PG19_SEAMS_IMAGE:-pgaaf/postgres19-seams:
 export PGAAF_PRIMARY_DSN="${PGAAF_PRIMARY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55432/postgres}"
 export PGAAF_STANDBY_DSN="${PGAAF_STANDBY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55433/postgres}"
 export PGAAF_SEAMS_DSN="${PGAAF_SEAMS_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55434/postgres}"
+export PGAAF_CHAOS_PRIMARY_DSN="${PGAAF_CHAOS_PRIMARY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55442/postgres}"
+export PGAAF_CHAOS_STANDBY1_DSN="${PGAAF_CHAOS_STANDBY1_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55443/postgres}"
+export PGAAF_CHAOS_STANDBY2_DSN="${PGAAF_CHAOS_STANDBY2_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55444/postgres}"
+export PGAAF_CHAOS_PRIMARY_CONTAINER="${PGAAF_CHAOS_PRIMARY_CONTAINER:-pgaaf-chaos-pg19-primary}"
 export PGAAF_GATEWAY_PASSWORD="${PGAAF_GATEWAY_PASSWORD:-pgaaf_gateway_ci_pw}"
 export PGAAF_WORKER_PASSWORD="${PGAAF_WORKER_PASSWORD:-pgaaf_worker_ci_pw}"
 export PGAAF_OPERATOR_PASSWORD="${PGAAF_OPERATOR_PASSWORD:-pgaaf_operator_ci_pw}"
@@ -50,6 +55,7 @@ WITH_SEAMS=0
 MANAGE_DOCKER=0
 STARTED_PG19_COMPOSE=0
 STARTED_SEAMS_COMPOSE=0
+STARTED_CHAOS_COMPOSE=0
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -102,6 +108,10 @@ cleanup_docker() {
     if [ "$STARTED_SEAMS_COMPOSE" -eq 1 ]; then
         echo "[local-ci] Tearing down PG 19 optional seams container started by this run..."
         docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v >/dev/null 2>&1 || true
+    fi
+    if [ "$STARTED_CHAOS_COMPOSE" -eq 1 ]; then
+        echo "[local-ci] Tearing down 3-node PG 19 chaos harness started by this run..."
+        docker compose -f infra/pg19-harness/docker-compose.chaos.yml down -v >/dev/null 2>&1 || true
     fi
 }
 trap cleanup_docker EXIT
@@ -239,7 +249,11 @@ run_pg19_lane() {
         wave4_consumer_apps \
         wave5_interactive_atelier \
         wave6_b3zl_and_atelier_ast \
-        m8_1_self_upgrade_compat; do
+        m8_1_self_upgrade_compat \
+        wave7_telemetry \
+        wave7_dba_ops_inspect \
+        wave7_dba_ops_partition \
+        wave7_pool_and_breaker; do
         echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
         cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
     done
@@ -260,6 +274,20 @@ run_seams_lane() {
     cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1
 }
 
+ensure_chaos_harness() {
+    echo ">>> [chaos] Starting fresh 3-node PG 19 chaos harness via Docker Compose"
+    docker compose -f infra/pg19-harness/docker-compose.chaos.yml down -v >/dev/null 2>&1 || true
+    STARTED_CHAOS_COMPOSE=1
+    docker compose -f infra/pg19-harness/docker-compose.chaos.yml up -d --wait
+}
+
+run_chaos_lane() {
+    echo ">>> [chaos] cargo build --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-bin-dba-ops
+    echo ">>> [chaos] cargo test --package pgaaf-conformance --test wave7_ops_failover_telemetry -- --test-threads=1 --nocapture"
+    cargo test --package pgaaf-conformance --test wave7_ops_failover_telemetry -- --test-threads=1 --nocapture
+}
+
 run_lane_body() {
     case "$1" in
         static)    run_static_lane ;;
@@ -267,8 +295,9 @@ run_lane_body() {
         gui-slint) run_gui_slint_lane ;;
         pg19)      run_pg19_lane ;;
         seams)     run_seams_lane ;;
+        chaos)     run_chaos_lane ;;
         *)
-            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams)" >&2
+            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams|chaos)" >&2
             return 2
             ;;
     esac
@@ -284,9 +313,9 @@ for lane in "${SELECTED_LANES[@]}"; do
     start_ts="$(date +%s)"
     rc=0
     case "$lane" in
-        static|archify|gui-slint|pg19|seams) ;;
+        static|archify|gui-slint|pg19|seams|chaos) ;;
         *)
-            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams)" >&2
+            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams|chaos)" >&2
             exit 2
             ;;
     esac
@@ -295,6 +324,8 @@ for lane in "${SELECTED_LANES[@]}"; do
         ensure_pg19_harness || rc=$?
     elif [ "$lane" = "seams" ]; then
         ensure_seams_harness || rc=$?
+    elif [ "$lane" = "chaos" ]; then
+        ensure_chaos_harness || rc=$?
     fi
 
     if [ "$rc" -eq 0 ]; then
