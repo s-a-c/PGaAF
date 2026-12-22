@@ -1,8 +1,8 @@
 //! Pure-Rust observability seam (`ADR-059` / `0530` §4.1 & §10.2).
 //!
-//! `TelemetrySink` keeps all metric labels strictly closed-enum so high-cardinality
-//! identifiers (`tenant_id`, `principal_id`, `lsn`, `trace_id`) cannot enter the
-//! Prometheus `0.0.4` registry at the type level.
+//! `TelemetrySink` keeps all metric labels strictly closed-enum or fixed at startup via
+//! a bounded allowlist so high-cardinality identifiers (`tenant_id`, `principal_id`,
+//! `lsn`, `trace_id`) cannot enter the Prometheus `0.0.4` registry.
 
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,37 +84,15 @@ impl PoolWaitOutcome {
     }
 }
 
-/// Allowlisted application database/schema label for `pgaaf_outbox_lag_seconds`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[repr(usize)]
-pub enum AppDb {
-    Desk = 0,
-    Atelier = 1,
-    B3zl = 2,
-}
+/// Maximum number of distinct `app_db` labels that may be registered in a [`TelemetrySink`].
+pub const MAX_ALLOWED_APP_DBS: usize = 16;
 
-impl AppDb {
-    pub const ALL: [Self; 3] = [Self::Desk, Self::Atelier, Self::B3zl];
-
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Desk => "desk",
-            Self::Atelier => "atelier",
-            Self::B3zl => "b3zl",
-        }
-    }
-
-    /// Maps an allowlisted schema or contract prefix (`"desk"`, `"atelier"`, `"b3zl"`)
-    /// to its bounded `AppDb` label, returning `None` for any unknown identifier.
-    pub fn from_schema(schema: &str) -> Option<Self> {
-        let prefix = schema.split('.').next().unwrap_or(schema);
-        match prefix {
-            "desk" => Some(Self::Desk),
-            "atelier" => Some(Self::Atelier),
-            "b3zl" => Some(Self::B3zl),
-            _ => None,
-        }
-    }
+fn is_valid_app_db_label(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 32
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// Bounded state label for `pgaaf_outbox_lag_seconds`.
@@ -248,7 +226,8 @@ pub struct TelemetrySink {
     wait_for_lsn: [[AtomicU64; PoolRole::ALL.len()]; WaitForLsnOutcome::ALL.len()],
     pool_wait_ms: [[AtomicHistogram<12>; PoolWaitOutcome::ALL.len()]; PoolRole::ALL.len()],
     notify_queue_usage_ratio_bits: AtomicU64,
-    outbox_lag_seconds: [[AtomicHistogram<9>; OutboxState::ALL.len()]; AppDb::ALL.len()],
+    allowed_app_dbs: Vec<String>,
+    outbox_lag_seconds: Vec<[AtomicHistogram<9>; OutboxState::ALL.len()]>,
     otel_spans_dropped: AtomicU64,
 }
 
@@ -259,17 +238,56 @@ impl Default for TelemetrySink {
 }
 
 impl TelemetrySink {
-    /// Creates a zero-initialized, lock-free `TelemetrySink`.
+    /// Creates a zero-initialized, lock-free `TelemetrySink` with the default `["desk"]`
+    /// `app_db` allowlist.
     pub fn new() -> Self {
+        Self::with_allowed_app_dbs(["desk"])
+    }
+
+    /// Creates a zero-initialized, lock-free `TelemetrySink` with a fixed startup allowlist
+    /// of `app_db` labels for `pgaaf_outbox_lag_seconds`.
+    ///
+    /// Each label is validated (non-empty, `<= 32` bytes, ASCII lowercase `[a-z0-9_]`),
+    /// deduplicated in insertion order, and capped at [`MAX_ALLOWED_APP_DBS`]. After
+    /// construction, the set of series is immutable and strictly bounded.
+    pub fn with_allowed_app_dbs<I, S>(app_dbs: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        let mut allowed_app_dbs = Vec::new();
+        for raw in app_dbs {
+            if allowed_app_dbs.len() >= MAX_ALLOWED_APP_DBS {
+                break;
+            }
+            let name = raw.into();
+            if is_valid_app_db_label(&name) && !allowed_app_dbs.contains(&name) {
+                allowed_app_dbs.push(name);
+            }
+        }
+        let outbox_lag_seconds = (0..allowed_app_dbs.len())
+            .map(|_| std::array::from_fn(|_| AtomicHistogram::new()))
+            .collect();
+
         Self {
             wait_for_lsn: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
             pool_wait_ms: std::array::from_fn(|_| std::array::from_fn(|_| AtomicHistogram::new())),
             notify_queue_usage_ratio_bits: AtomicU64::new(0.0_f64.to_bits()),
-            outbox_lag_seconds: std::array::from_fn(|_| {
-                std::array::from_fn(|_| AtomicHistogram::new())
-            }),
+            allowed_app_dbs,
+            outbox_lag_seconds,
             otel_spans_dropped: AtomicU64::new(0),
         }
+    }
+
+    /// Returns the fixed startup allowlist of registered `app_db` labels.
+    pub fn allowed_app_dbs(&self) -> &[String] {
+        &self.allowed_app_dbs
+    }
+
+    /// Returns `true` if `app_db` (or its prefix before `.`) is in the fixed allowlist.
+    pub fn is_allowed_app_db(&self, app_db: &str) -> bool {
+        let prefix = app_db.split('.').next().unwrap_or(app_db);
+        self.allowed_app_dbs.iter().any(|allowed| allowed == prefix)
     }
 
     /// Increments `pgaaf_wait_for_lsn_outcome_total{outcome,role}` by 1.
@@ -300,14 +318,19 @@ impl TelemetrySink {
     }
 
     /// Observes an outbox lag sample in seconds in `pgaaf_outbox_lag_seconds`.
-    pub fn record_outbox_lag_seconds(
-        &self,
-        app_db: AppDb,
-        state: OutboxState,
-        lag_seconds: f64,
-    ) {
-        self.outbox_lag_seconds[app_db as usize][state as usize]
-            .observe(&OUTBOX_LAG_SECONDS_BUCKETS, lag_seconds);
+    ///
+    /// Extracts the prefix before `.` (or the exact name if no `.` is present), looks up
+    /// its index in the fixed startup allowlist, and silently drops any unregistered value.
+    pub fn record_outbox_lag(&self, app_db: &str, state: OutboxState, lag_seconds: f64) {
+        let prefix = app_db.split('.').next().unwrap_or(app_db);
+        if let Some(idx) = self
+            .allowed_app_dbs
+            .iter()
+            .position(|allowed| allowed == prefix)
+        {
+            self.outbox_lag_seconds[idx][state as usize]
+                .observe(&OUTBOX_LAG_SECONDS_BUCKETS, lag_seconds);
+        }
     }
 
     /// Increments `pgaaf_otel_spans_dropped_total` when fail-open OTLP queuing drops spans.
@@ -380,10 +403,10 @@ impl TelemetrySink {
             "# HELP pgaaf_outbox_lag_seconds Outbox dispatch lag in seconds."
         );
         let _ = writeln!(out, "# TYPE pgaaf_outbox_lag_seconds histogram");
-        for app_db in AppDb::ALL {
+        for (idx, app_db) in self.allowed_app_dbs.iter().enumerate() {
             for state in OutboxState::ALL {
-                let labels = format!("app_db=\"{}\",state=\"{}\"", app_db.as_str(), state.as_str());
-                self.outbox_lag_seconds[app_db as usize][state as usize].render(
+                let labels = format!("app_db=\"{app_db}\",state=\"{}\"", state.as_str());
+                self.outbox_lag_seconds[idx][state as usize].render(
                     &mut out,
                     "pgaaf_outbox_lag_seconds",
                     &labels,
@@ -860,7 +883,7 @@ mod tests {
 
     #[test]
     fn renders_prometheus_004_with_closed_enum_labels_and_exact_buckets() {
-        let sink = TelemetrySink::new();
+        let sink = TelemetrySink::with_allowed_app_dbs(["desk", "alpha", "beta"]);
         sink.record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Standby);
         sink.record_wait_for_lsn(WaitForLsnOutcome::TliMismatch, PoolRole::Standby);
         sink.record_wait_for_lsn(WaitForLsnOutcome::Fallback503, PoolRole::Primary);
@@ -871,9 +894,10 @@ mod tests {
 
         sink.set_notify_queue_usage_ratio(0.375);
 
-        sink.record_outbox_lag_seconds(AppDb::Desk, OutboxState::Pending, 0.05);
-        sink.record_outbox_lag_seconds(AppDb::Atelier, OutboxState::InFlight, 2.5);
-        sink.record_outbox_lag_seconds(AppDb::B3zl, OutboxState::Dlq, 400.0);
+        sink.record_outbox_lag("desk", OutboxState::Pending, 0.05);
+        sink.record_outbox_lag("alpha.publish", OutboxState::InFlight, 2.5);
+        sink.record_outbox_lag("beta.create_entry", OutboxState::Dlq, 400.0);
+        sink.record_outbox_lag("tenant_12345.leak", OutboxState::Pending, 1.0);
 
         sink.inc_otel_spans_dropped(3);
 
@@ -906,9 +930,10 @@ mod tests {
         assert!(rendered.contains("# TYPE pgaaf_outbox_lag_seconds histogram\n"));
         assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"desk\",state=\"pending\",le=\"0.01\"} 0\n"));
         assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"desk\",state=\"pending\",le=\"0.05\"} 1\n"));
-        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"atelier\",state=\"in_flight\",le=\"5\"} 1\n"));
-        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"b3zl\",state=\"dlq\",le=\"300\"} 0\n"));
-        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"b3zl\",state=\"dlq\",le=\"+Inf\"} 1\n"));
+        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"alpha\",state=\"in_flight\",le=\"5\"} 1\n"));
+        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"beta\",state=\"dlq\",le=\"300\"} 0\n"));
+        assert!(rendered.contains("pgaaf_outbox_lag_seconds_bucket{app_db=\"beta\",state=\"dlq\",le=\"+Inf\"} 1\n"));
+        assert!(!rendered.contains("tenant_12345"));
 
         // OTel drop counter
         assert!(rendered.contains("# TYPE pgaaf_otel_spans_dropped_total counter\n"));
@@ -916,20 +941,43 @@ mod tests {
     }
 
     #[test]
-    fn app_db_allowlist_rejects_unknown_schemas_and_clamps_invalid_floats() {
-        assert_eq!(AppDb::from_schema("desk"), Some(AppDb::Desk));
-        assert_eq!(AppDb::from_schema("desk.create_work_item"), Some(AppDb::Desk));
-        assert_eq!(AppDb::from_schema("atelier.publish"), Some(AppDb::Atelier));
-        assert_eq!(AppDb::from_schema("b3zl.create_budget"), Some(AppDb::B3zl));
-        assert_eq!(AppDb::from_schema("tenant_12345"), None);
+    fn app_db_allowlist_validates_dedupes_caps_and_clamps_invalid_floats() {
+        let default_sink = TelemetrySink::new();
+        assert_eq!(default_sink.allowed_app_dbs(), &["desk".to_string()]);
+        assert!(default_sink.is_allowed_app_db("desk"));
+        assert!(default_sink.is_allowed_app_db("desk.create_work_item"));
+        assert!(!default_sink.is_allowed_app_db("alpha.publish"));
+        assert!(!default_sink.is_allowed_app_db("tenant_12345"));
 
-        let sink = TelemetrySink::new();
-        sink.set_notify_queue_usage_ratio(f64::NAN);
-        assert!(sink.render_prometheus().contains("pgaaf_notify_queue_usage_ratio{cluster=\"primary\"} 0\n"));
-        sink.set_notify_queue_usage_ratio(1.7);
-        assert!(sink.render_prometheus().contains("pgaaf_notify_queue_usage_ratio{cluster=\"primary\"} 1\n"));
-        sink.record_pool_wait_ms(PoolRole::Primary, PoolWaitOutcome::EvictedRetry, -5.0);
-        assert!(sink.render_prometheus().contains("pgaaf_pool_wait_ms_sum{pool_role=\"primary\",outcome=\"evicted_retry\"} 0\n"));
+        let oversized = "a".repeat(33);
+        let validated = TelemetrySink::with_allowed_app_dbs([
+            "",
+            "UPPER",
+            "bad-dash",
+            "bad.dot",
+            oversized.as_str(),
+            "desk",
+            "alpha",
+            "desk",
+            "beta_1",
+        ]);
+        assert_eq!(
+            validated.allowed_app_dbs(),
+            &["desk".to_string(), "alpha".to_string(), "beta_1".to_string()]
+        );
+
+        let many: Vec<String> = (0..32).map(|i| format!("app_{i}")).collect();
+        let capped = TelemetrySink::with_allowed_app_dbs(many);
+        assert_eq!(capped.allowed_app_dbs().len(), MAX_ALLOWED_APP_DBS);
+        assert_eq!(capped.allowed_app_dbs().first().map(String::as_str), Some("app_0"));
+        assert_eq!(capped.allowed_app_dbs().last().map(String::as_str), Some("app_15"));
+
+        default_sink.set_notify_queue_usage_ratio(f64::NAN);
+        assert!(default_sink.render_prometheus().contains("pgaaf_notify_queue_usage_ratio{cluster=\"primary\"} 0\n"));
+        default_sink.set_notify_queue_usage_ratio(1.7);
+        assert!(default_sink.render_prometheus().contains("pgaaf_notify_queue_usage_ratio{cluster=\"primary\"} 1\n"));
+        default_sink.record_pool_wait_ms(PoolRole::Primary, PoolWaitOutcome::EvictedRetry, -5.0);
+        assert!(default_sink.render_prometheus().contains("pgaaf_pool_wait_ms_sum{pool_role=\"primary\",outcome=\"evicted_retry\"} 0\n"));
     }
 
     #[cfg(feature = "telemetry-otlp")]

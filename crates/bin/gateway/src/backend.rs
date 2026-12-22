@@ -11,8 +11,8 @@ use pgaaf_foundation::{
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
-    AppDb, CausalReadRouter, OtlpTracer, OutboxState, PolicyEpochCoordinator, RetrySafety,
-    RouterError, TelemetrySink, TypeCacheCallError, current_commit_token, current_observed_token,
+    CausalReadRouter, OtlpTracer, OutboxState, PolicyEpochCoordinator, RetrySafety, RouterError,
+    TelemetrySink, TypeCacheCallError, current_commit_token, current_observed_token,
     execute_with_type_cache_retry_on, format_application_name,
 };
 use serde_json::{Value, json};
@@ -56,12 +56,15 @@ impl PgGatewayBackend {
         issuer_url: impl Into<String>,
         registry: Arc<DomainRegistry>,
     ) -> Result<Self, String> {
+        let telemetry_sink = Arc::new(TelemetrySink::with_allowed_app_dbs(
+            registry.modules().iter().map(|m| m.schema_name()),
+        ));
         Self::new_with_telemetry(
             router,
             coordinator,
             issuer_url,
             registry,
-            Arc::new(TelemetrySink::new()),
+            telemetry_sink,
             OtlpTracer::noop(),
         )
         .await
@@ -517,9 +520,9 @@ impl SurfaceBackend for PgGatewayBackend {
             .and_then(Value::as_bool)
             .unwrap_or(false);
 
-        if !replayed && let Some(app_db) = AppDb::from_schema(&req.contract_id) {
-            self.telemetry_sink.record_outbox_lag_seconds(
-                app_db,
+        if !replayed {
+            self.telemetry_sink.record_outbox_lag(
+                &req.contract_id,
                 OutboxState::Pending,
                 elapsed.as_secs_f64(),
             );

@@ -20,7 +20,7 @@ pub use telemetry::otlp::{
     OtlpTracer,
 };
 pub use telemetry::{
-    AppDb, OUTBOX_LAG_SECONDS_BUCKETS, OutboxState, POOL_WAIT_MS_BUCKETS,
+    MAX_ALLOWED_APP_DBS, OUTBOX_LAG_SECONDS_BUCKETS, OutboxState, POOL_WAIT_MS_BUCKETS,
     PROMETHEUS_CONTENT_TYPE, PoolRole, PoolWaitOutcome, TelemetrySink, WaitForLsnOutcome,
 };
 pub use wire::{PgDomainWire, PgEnumWire, PgWire};

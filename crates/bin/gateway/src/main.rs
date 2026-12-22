@@ -1,11 +1,10 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_bin_gateway::{GatewayConfig, GatewayServer, parse_metrics_bind};
+use pgaaf_bin_gateway::{DomainRegistry, GatewayConfig, GatewayServer, parse_metrics_bind};
 use pgaaf_decision_ledgerdesk::CreateWorkItem;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
 use pgaaf_strata::{
-    AppDb, OtlpTracer, OutboxFifoWorker, OutboxState, PoolBudgetConfig, TelemetrySink,
-    parse_dsn_list,
+    OtlpTracer, OutboxFifoWorker, OutboxState, PoolBudgetConfig, TelemetrySink, parse_dsn_list,
 };
 use std::env;
 use std::net::SocketAddr;
@@ -38,7 +37,12 @@ async fn run_worker(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let telemetry_sink = Arc::new(TelemetrySink::new());
+    let telemetry_sink = Arc::new(TelemetrySink::with_allowed_app_dbs(
+        DomainRegistry::default_registry()
+            .modules()
+            .iter()
+            .map(|m| m.schema_name()),
+    ));
     let otlp_tracer = match OtlpTracer::from_env("pgaaf-outbox-worker", Arc::clone(&telemetry_sink))
     {
         Ok(t) => t,
@@ -104,10 +108,10 @@ fn record_dispatched_lag(
     elapsed: f64,
 ) {
     for item in items {
-        if let Some(app_db) = AppDb::from_schema(&item.intent_type)
-            .or_else(|| AppDb::from_schema(&item.aggregate_key))
-        {
-            telemetry_sink.record_outbox_lag_seconds(app_db, OutboxState::InFlight, elapsed);
+        if telemetry_sink.is_allowed_app_db(&item.intent_type) {
+            telemetry_sink.record_outbox_lag(&item.intent_type, OutboxState::InFlight, elapsed);
+        } else {
+            telemetry_sink.record_outbox_lag(&item.aggregate_key, OutboxState::InFlight, elapsed);
         }
     }
 }

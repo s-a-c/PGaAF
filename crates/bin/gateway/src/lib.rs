@@ -212,9 +212,11 @@ impl GatewayServer {
         }
         drop(verify_client);
 
-        let telemetry_sink = cfg
-            .telemetry_sink
-            .unwrap_or_else(|| Arc::new(TelemetrySink::new()));
+        let telemetry_sink = cfg.telemetry_sink.unwrap_or_else(|| {
+            Arc::new(TelemetrySink::with_allowed_app_dbs(
+                registry.modules().iter().map(|m| m.schema_name()),
+            ))
+        });
         let epoch_handle = SchemaTypeEpochHandle::new();
         let router = CausalReadRouter::with_config(
             &primary_dsns,
@@ -472,7 +474,7 @@ async fn handle_mcp_delete(State(state): State<McpRouteState>, headers: HeaderMa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pgaaf_strata::{AppDb, OutboxState, PoolRole, PoolWaitOutcome, WaitForLsnOutcome};
+    use pgaaf_strata::{OutboxState, PoolRole, PoolWaitOutcome, WaitForLsnOutcome};
 
     #[test]
     fn parse_metrics_bind_handles_unset_default_explicit_and_malformed() {
@@ -499,7 +501,7 @@ mod tests {
         sink.record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Standby);
         sink.record_pool_wait_ms(PoolRole::Primary, PoolWaitOutcome::Acquired, 1.5);
         sink.set_notify_queue_usage_ratio(0.125);
-        sink.record_outbox_lag_seconds(AppDb::Desk, OutboxState::Pending, 0.25);
+        sink.record_outbox_lag("desk", OutboxState::Pending, 0.25);
         sink.inc_otel_spans_dropped(2);
 
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
