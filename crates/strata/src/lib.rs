@@ -413,6 +413,7 @@ impl CausalReadRouter {
                         if standby_ring.quarantined_count() == 0 {
                             continue;
                         }
+                        let cutover_gen = standby_ring.cutover_generation();
                         let primary_tli = tokio::select! {
                             biased;
                             changed = shutdown_rx.changed() => {
@@ -431,7 +432,7 @@ impl CausalReadRouter {
                             // Fail closed: never release a quarantined standby when primary timeline is unknown.
                             continue;
                         }
-                        for slot in standby_ring.slots() {
+                        for (slot_idx, slot) in standby_ring.slots().iter().enumerate() {
                             if !slot.is_quarantined() {
                                 continue;
                             }
@@ -452,7 +453,11 @@ impl CausalReadRouter {
                                     primary_tli,
                                 )
                             {
-                                slot.mark_healthy(standby_tli);
+                                let _ = standby_ring.mark_healthy_if_generation(
+                                    slot_idx,
+                                    standby_tli,
+                                    cutover_gen,
+                                );
                             }
                         }
                     }

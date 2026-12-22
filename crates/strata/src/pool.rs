@@ -1061,6 +1061,7 @@ impl<M: managed::Manager + Send + Sync + 'static> StandbySlot<M> {
 pub struct MultiStandbyRing<M: managed::Manager + Send + Sync + 'static> {
     slots: Vec<Arc<StandbySlot<M>>>,
     cursor: AtomicUsize,
+    cutover_guard: StdMutex<u64>,
 }
 
 impl<M: managed::Manager + Send + Sync + 'static> MultiStandbyRing<M> {
@@ -1068,7 +1069,16 @@ impl<M: managed::Manager + Send + Sync + 'static> MultiStandbyRing<M> {
         Self {
             slots,
             cursor: AtomicUsize::new(0),
+            cutover_guard: StdMutex::new(0),
         }
+    }
+
+    /// Returns the current primary cutover generation counter.
+    pub fn cutover_generation(&self) -> u64 {
+        *self
+            .cutover_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1107,12 +1117,34 @@ impl<M: managed::Manager + Send + Sync + 'static> MultiStandbyRing<M> {
         }
     }
 
-    /// Quarantines all standby slots (e.g., on primary failover cutover) so tokenless reads
-    /// cannot hit an abandoned old-timeline standby until the reprober confirms it matches the
-    /// new primary timeline.
+    /// Quarantines all standby slots (e.g., on primary failover cutover) and advances the
+    /// cutover generation so in-flight reprobes from an earlier primary cannot clear quarantine.
     pub fn quarantine_all(&self) {
+        let mut generation = self
+            .cutover_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        *generation = generation.wrapping_add(1);
         for slot in &self.slots {
             slot.quarantine();
+        }
+    }
+
+    /// Releases `slots[idx]` from quarantine only if `cutover_generation` still matches
+    /// `expected_gen`, preventing stale in-flight reprobes from undoing a primary cutover.
+    pub fn mark_healthy_if_generation(&self, idx: usize, tli: u32, expected_gen: u64) -> bool {
+        let generation = self
+            .cutover_guard
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if *generation != expected_gen {
+            return false;
+        }
+        if let Some(slot) = self.slots.get(idx) {
+            slot.mark_healthy(tli);
+            true
+        } else {
+            false
         }
     }
 

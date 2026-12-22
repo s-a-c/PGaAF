@@ -327,8 +327,8 @@ impl PolicyEpochCoordinator {
                 }
             }
         }
+        driver.abort();
         drop(client);
-        let _ = driver.await;
         Ok(())
     }
 
