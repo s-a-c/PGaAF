@@ -3,6 +3,7 @@ name = "pgaaf-bin-dba-ops"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "dba-ops"
 
 [[bin]]
 name = "pgaaf-bin-dba-ops"
