@@ -60,6 +60,10 @@ _Avoid_: bare LSN, read timestamp
 The stored commit outcome partitioned across a 7-day UTC window and keyed by tenant, application instance, aggregate, idempotency key, and bucket day. Its stored request hash verifies identical payload reuse (`P0010`) and returns a strict **Contract-Seam Composite**.
 _Avoid_: dedup cache, retry token
 
+**Crypto-Shredding Envelope**:
+Per-tenant pure-Rust AEAD DEK/KEK wrapping of PII payloads. Destroying the tenant DEK renders historical `A3` **Fact Ledger** PII unrecoverable without mutating immutable ledger rows.
+_Avoid_: DELETE from fact ledger, in-DB plaintext key
+
 **DecisionSlice**:
 The minimal typed read-only snapshot inspected by a pure decision function during **Gather-Decide-Commit** to evaluate a command.
 _Avoid_: full aggregate dump, ORM entity
@@ -95,6 +99,10 @@ _Avoid_: permanent row lock, advisory lock
 **OutboxIntent**:
 A pure post-commit side-effect descriptor returned by a decision and persisted atomically into the **Event Outbox** inside the same commit transaction.
 _Avoid_: background job, inline HTTP call
+
+**OffboardingCertificate**:
+Machine-readable JSON proof emitted by `dba-ops tenant offboard` and recorded in `runtime.tenant_offboarding_receipt` capturing `shred_proof_sha256`, `fact_rows_retained`, `key_digest_before`, and `operator_principal`.
+_Avoid_: manual offboard log
 
 **PreconditionProof**:
 The typed optimistic concurrency token pairing an aggregate key with its expected **Fact Ledger** sequence checked atomically during commit.
@@ -218,6 +226,14 @@ _Avoid_: nullable attribute column, empty-string sentinel, Sidecar Migration Tab
 The Core `dba-ops` interface creating idempotency and **Fact Ledger** partitions with `ENABLE ALWAYS` triggers. It detaches expired partitions concurrently with zero `pg_partman` dependency.
 _Avoid_: pg_partman hard dependency, manual DROP TABLE rotation
 
+**PITR Verification Drill**:
+Automated `pg_basebackup`, WAL archive, `pg_verifybackup`, restore-point recovery, and `amcheck` proof verifying RPO=0 and bounded RTO on live PostgreSQL 19.
+_Avoid_: untested backup dump, logical pg_dump backup
+
+**REPACK (CONCURRENTLY)**:
+Native PostgreSQL 19 online table compaction replacing `pg_repack`, executed by `pgaaf_direct_operator` under explicit table-level `MAINTAIN` and monitored through `pg_stat_progress_repack`.
+_Avoid_: pg_repack, VACUUM FULL
+
 **Sidecar Migration Table**:
 A temporary 1:1 primary-keyed `NOT NULL` staging table in `migration_staging` used to backfill mandatory attributes without introducing nullable domain columns.
 _Avoid_: nullable staging column, Optional Extension Table, Gate 5 Optional Seam
@@ -225,6 +241,10 @@ _Avoid_: nullable staging column, Optional Extension Table, Gate 5 Optional Seam
 **TelemetrySink**:
 The pure-Rust observability seam in **Strata** recording bounded-cardinality Prometheus metrics on an admin `/metrics` listener and exporting W3C OTLP/HTTP JSON spans over rustls.
 _Avoid_: telemetry sidecar, unbounded metric registry
+
+**Tenant Quota Gate**:
+Combined PostgreSQL 19 transactional row/storage enforcement and **Gateway** write-rate limiting mapped to canonical **Error Catalog** codes and bounded **TelemetrySink** counters.
+_Avoid_: soft client cap, per-tenant Prometheus label
 
 **Two-Transaction Type Upgrade**:
 The session-locked migration split committing enum-only DDL in Transaction 1 before applying domains, tables, routines, and facets in Transaction 2. It prevents PostgreSQL `55P04` errors and bumps **Schema Type Epoch**.
