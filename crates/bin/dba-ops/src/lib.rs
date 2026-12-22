@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 pub mod inspect;
+pub mod partition;
 mod upgrade;
 
 use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, plan_upgrade, sha256_hex};
@@ -41,6 +42,21 @@ pub async fn run_cli() -> ExitCode {
         };
     }
 
+    if let [a, rest @ ..] = args.as_slice()
+        && a == "partition"
+    {
+        return match partition::run_partition_command(rest).await {
+            Ok(out) => {
+                println!("{}", out.stdout);
+                ExitCode::from(out.exit_code)
+            }
+            Err(err) => {
+                eprintln!("{err}");
+                ExitCode::from(err.exit_code)
+            }
+        };
+    }
+
     let result = match args.as_slice() {
         [a, b, rest @ ..] if a == "migrate" && b == "apply" => cmd_migrate_apply(rest).await,
         [a, b, rest @ ..] if a == "migrate" && b == "apply-atelier" => {
@@ -64,7 +80,7 @@ pub async fn run_cli() -> ExitCode {
         }
         [a, rest @ ..] if a == "epoch-sync" => cmd_epoch_sync(rest).await,
         _ => Err(
-            "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
+            "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | partition <rollover|detach|status> --dsn DSN [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>"
                 .to_string(),
         ),
     };
@@ -1081,35 +1097,17 @@ async fn cmd_idempotency_ensure_partitions(args: &[String]) -> Result<String, St
     let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
     let days_ahead = parse_days_ahead(args)?;
 
-    let client = connect_checked(&dsn).await?;
-    client
-        .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
+    let mgr = partition::PartitionRollover::connect_migration(&dsn)
         .await
-        .map_err(|e| format!("begin failed: {e}"))?;
-
-    for offset in 0..=days_ahead {
-        if let Err(e) = client
-            .execute(
-                "SELECT runtime.ensure_idempotency_partition(((pg_catalog.clock_timestamp() AT TIME ZONE 'UTC')::date + $1::integer))",
-                &[&offset],
-            )
-            .await
-        {
-            let _ = client.batch_execute("ROLLBACK;").await;
-            return Err(format!(
-                "ensure_idempotency_partition(offset={offset}) failed: {e}"
-            ));
-        }
-    }
-
-    client
-        .batch_execute("COMMIT;")
+        .map_err(|e| e.to_string())?;
+    let rows = mgr
+        .ensure_idempotency_partitions(days_ahead)
         .await
-        .map_err(|e| format!("commit failed: {e}"))?;
+        .map_err(|e| e.to_string())?;
 
     Ok(format!(
         "dba-ops idempotency ensure-partitions ok: provisioned {} UTC day partition(s) (0..={days_ahead})",
-        days_ahead + 1
+        rows.len()
     ))
 }
 
