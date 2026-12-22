@@ -105,10 +105,68 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test m8_1_self_upgrade_compat -- --test-threads=1 --nocapture
 
+      - name: Run Wave 7 Telemetry, DBA Ops, and Pool/Breaker Conformance (0530)
+        run: |
+          cargo test --package pgaaf-conformance --test wave7_telemetry -- --test-threads=1 --nocapture
+          cargo test --package pgaaf-conformance --test wave7_dba_ops_inspect -- --test-threads=1 --nocapture
+          cargo test --package pgaaf-conformance --test wave7_dba_ops_partition -- --test-threads=1 --nocapture
+          cargo test --package pgaaf-conformance --test wave7_pool_and_breaker -- --test-threads=1 --nocapture
+
       - name: Tear down PG 19 Harness
         if: always()
         run: |
           docker compose -f infra/pg19-harness/docker-compose.yml down -v
+
+  chaos-failover-lane:
+    name: 3-Node PG 19 Failover & 7-Surface 503 Chaos Lane (ADR-061)
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
+    runs-on: ubuntu-latest
+    env:
+      PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+      PGAAF_CHAOS_PRIMARY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55442/postgres
+      PGAAF_CHAOS_STANDBY1_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55443/postgres
+      PGAAF_CHAOS_STANDBY2_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55444/postgres
+      PGAAF_CHAOS_PRIMARY_CONTAINER: pgaaf-chaos-pg19-primary
+      PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
+      PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
+      PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Supply-chain and License Audit (cargo-deny headless)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --exclude pgaaf-surface-desktop-slint
+
+      - name: Build PG 19 + plpgsql_check image
+        run: |
+          docker build -f infra/pg19-harness/Dockerfile.pg19 \
+            -t "${PGAAF_PG19_IMAGE}" \
+            infra/pg19-harness
+
+      - name: Start 3-Node PG 19 Chaos Overlay (primary + standby-1 + standby-2)
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.chaos.yml up -d --wait
+
+      - name: Build dba-ops and Run 7-Surface Failover & 503 Chaos Suite
+        run: |
+          cargo build --package pgaaf-bin-dba-ops
+          cargo test --package pgaaf-conformance --test wave7_ops_failover_telemetry -- --test-threads=1 --nocapture
+
+      - name: Tear down 3-Node PG 19 Chaos Overlay
+        if: always()
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.chaos.yml down -v
 
   gui-slint-lane:
     name: Isolated GUI Surface Build (A8 Partition)
