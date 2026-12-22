@@ -1,10 +1,17 @@
 #![forbid(unsafe_code)]
 
+pub mod pool;
 pub mod telemetry;
 pub mod wire;
 
 pub use deadpool_postgres;
 pub use deadpool_postgres::tokio_postgres;
+pub use pool::{
+    BoundedClient, BoundedManager, BoundedPoolCoordinator, BoundedPoolError,
+    ERR_GATEWAY_POOL_SATURATED_CODE, ERR_GATEWAY_POOL_SATURATED_DETAIL,
+    ERR_STANDBY_TIMELINE_FENCED_CODE, FallbackTokenBucket, MultiStandbyRing, PoolBudgetConfig,
+    RouterError, StandbySlot, format_standby_timeline_fenced, parse_dsn_list,
+};
 #[cfg(feature = "telemetry-otlp")]
 pub use telemetry::otlp::{
     ActiveSpan, DEFAULT_OTLP_EXPORT_TIMEOUT, DEFAULT_OTLP_MAX_QUEUE_SIZE, OtlpTraceConfig,
@@ -31,9 +38,10 @@ use std::fmt;
 use std::future::Future;
 use std::ops::{Deref, DerefMut};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock as StdRwLock};
 use std::time::Duration;
-use tokio::sync::{RwLock, Semaphore, broadcast};
+use tokio::sync::{RwLock, broadcast, watch};
 use tokio_postgres::{AsyncMessage, Client, Config as PgConfig, NoTls, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
 use uuid::Uuid;
@@ -579,16 +587,14 @@ impl managed::Manager for EpochAwareManager {
     }
 }
 
-pub type StrataPool = managed::Pool<EpochAwareManager>;
-pub type StrataObject = managed::Object<EpochAwareManager>;
+pub type StrataPool = managed::Pool<BoundedManager<EpochAwareManager>>;
+pub type StrataObject = managed::Object<BoundedManager<EpochAwareManager>>;
 
-/// Builds an epoch-aware `deadpool` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS.
-pub fn build_epoch_pool(
+fn build_epoch_manager(
     dsn: &str,
-    max_size: usize,
     epoch_handle: SchemaTypeEpochHandle,
     is_standby: bool,
-) -> Result<StrataPool, String> {
+) -> Result<EpochAwareManager, String> {
     check_dsn_tls(dsn)?;
     let inner_mgr = if dsn_requires_tls(dsn) {
         let tls = build_rustls_connector(dsn)?;
@@ -600,11 +606,30 @@ pub fn build_epoch_pool(
         let pg_cfg = PgConfig::from_str(dsn).map_err(|e| format!("invalid PostgreSQL DSN: {e}"))?;
         Manager::from_config(pg_cfg, NoTls, clean_manager_config())
     };
-    let mgr = EpochAwareManager::new(inner_mgr, epoch_handle, is_standby);
-    StrataPool::builder(mgr)
-        .max_size(max_size)
-        .build()
-        .map_err(|e| format!("failed to build epoch-aware PostgreSQL pool: {e}"))
+    Ok(EpochAwareManager::new(inner_mgr, epoch_handle, is_standby))
+}
+
+/// Builds a bounded, epoch-aware `deadpool` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS.
+pub fn build_epoch_pool(
+    dsn: &str,
+    max_size: usize,
+    epoch_handle: SchemaTypeEpochHandle,
+    is_standby: bool,
+) -> Result<StrataPool, String> {
+    let mgr = build_epoch_manager(dsn, epoch_handle, is_standby)?;
+    let budget = PoolBudgetConfig {
+        global_max: max_size.max(1),
+        primary_floor: if is_standby { 0 } else { max_size.max(1) },
+        ..PoolBudgetConfig::default()
+    };
+    let coord = BoundedPoolCoordinator::new(budget, Arc::new(TelemetrySink::new()));
+    let role = if is_standby {
+        PoolRole::Standby
+    } else {
+        PoolRole::Primary
+    };
+    let arc_pool = coord.build_pool(mgr, role, max_size.max(1))?;
+    Ok(Arc::try_unwrap(arc_pool).unwrap_or_else(|a| (*a).clone()))
 }
 
 /// Retry policy for `execute_with_type_cache_retry` (`0526` §7.5).
@@ -686,18 +711,39 @@ where
     }
 }
 
-/// Causal read router with semaphore-bounded standby `WAIT FOR LSN`, timeline fencing (`0319`),
-/// and durable `SchemaTypeEpochHandle` cache invalidation (`0526` §7.5).
+struct PrimarySlot {
+    dsn: String,
+    pool: Arc<StrataPool>,
+}
+
+struct ReprobeShutdownGuard {
+    shutdown_tx: watch::Sender<bool>,
+}
+
+impl Drop for ReprobeShutdownGuard {
+    fn drop(&mut self) {
+        let _ = self.shutdown_tx.send(true);
+    }
+}
+
+/// Causal read router with pod-wide [`BoundedManager`] budgeting, ordered primary failover
+/// candidates (`PGAAF_PRIMARY_DSNS`), multi-standby pool ring (`PGAAF_STANDBY_DSNS`) with active
+/// timeline quarantine/reprobe, token-bucket `503` fallback circuit breaker (`ADR-063`), and
+/// durable `SchemaTypeEpochHandle` cache invalidation (`0526` §7.5).
 #[derive(Clone)]
 pub struct CausalReadRouter {
-    primary_pool: StrataPool,
-    standby_pool: Option<StrataPool>,
-    standby_wait_sem: Arc<Semaphore>,
-    standby_timeout_ms: u32,
+    coordinator: BoundedPoolCoordinator<EpochAwareManager>,
+    primary_slots: Arc<Vec<PrimarySlot>>,
+    active_primary_idx: Arc<AtomicUsize>,
+    standby_ring: Arc<MultiStandbyRing<EpochAwareManager>>,
+    fallback_breaker: Arc<FallbackTokenBucket>,
     epoch_handle: SchemaTypeEpochHandle,
+    telemetry_sink: Arc<TelemetrySink>,
+    _reprobe_guard: Arc<ReprobeShutdownGuard>,
 }
 
 impl CausalReadRouter {
+    /// Backwards-compatible constructor for a single primary and optional single standby.
     pub fn new(
         primary_dsn: &str,
         standby_dsn: Option<&str>,
@@ -706,126 +752,565 @@ impl CausalReadRouter {
         standby_timeout_ms: u32,
         epoch_handle: SchemaTypeEpochHandle,
     ) -> Result<Self, String> {
-        let primary_pool = build_epoch_pool(primary_dsn, pool_size, epoch_handle.clone(), false)?;
-        let standby_pool = match standby_dsn {
-            Some(dsn) => Some(build_epoch_pool(dsn, pool_size, epoch_handle.clone(), true)?),
-            None => None,
+        let global_max = if standby_dsn.is_some() {
+            (pool_size * 2).max(2)
+        } else {
+            pool_size.max(1)
         };
-        let capped_waiters = max_standby_waiters.min((pool_size / 2).max(1)).max(1);
-        Ok(Self {
-            primary_pool,
-            standby_pool,
-            standby_wait_sem: Arc::new(Semaphore::new(capped_waiters)),
-            standby_timeout_ms,
+        let budget = PoolBudgetConfig {
+            global_max,
+            primary_floor: pool_size.min(global_max).max(1),
+            wait_for_lsn_timeout_ms: standby_timeout_ms.max(1),
+            ..PoolBudgetConfig::default()
+        };
+        let primary_dsns = vec![primary_dsn.to_string()];
+        let standby_dsns = standby_dsn.map(|s| vec![s.to_string()]).unwrap_or_default();
+        Self::with_config_and_waiters(
+            &primary_dsns,
+            &standby_dsns,
+            budget,
+            Some(max_standby_waiters),
             epoch_handle,
+            Arc::new(TelemetrySink::new()),
+        )
+    }
+
+    /// Full ADR-063 constructor supporting ordered primary failover candidates, multi-standby
+    /// ring, pod-wide [`PoolBudgetConfig`], and shared [`TelemetrySink`].
+    pub fn with_config(
+        primary_dsns: &[String],
+        standby_dsns: &[String],
+        budget: PoolBudgetConfig,
+        epoch_handle: SchemaTypeEpochHandle,
+        telemetry_sink: Arc<TelemetrySink>,
+    ) -> Result<Self, String> {
+        Self::with_config_and_waiters(
+            primary_dsns,
+            standby_dsns,
+            budget,
+            None,
+            epoch_handle,
+            telemetry_sink,
+        )
+    }
+
+    fn with_config_and_waiters(
+        primary_dsns: &[String],
+        standby_dsns: &[String],
+        budget: PoolBudgetConfig,
+        explicit_waiters: Option<usize>,
+        epoch_handle: SchemaTypeEpochHandle,
+        telemetry_sink: Arc<TelemetrySink>,
+    ) -> Result<Self, String> {
+        if primary_dsns.is_empty() {
+            return Err("CausalReadRouter requires at least one primary DSN".to_string());
+        }
+
+        let coordinator =
+            BoundedPoolCoordinator::new(budget.clone(), Arc::clone(&telemetry_sink));
+        let primary_cap = budget.primary_pool_cap();
+        let standby_cap = budget.per_node_cap();
+        let waiters_cap = match explicit_waiters {
+            Some(w) => w.min((standby_cap / 2).max(1)).max(1),
+            None => budget.standby_waiters_cap(),
+        };
+
+        let mut primary_slots = Vec::with_capacity(primary_dsns.len());
+        for dsn in primary_dsns {
+            let mgr = build_epoch_manager(dsn, epoch_handle.clone(), false)?;
+            let pool = coordinator.build_pool(mgr, PoolRole::Primary, primary_cap)?;
+            primary_slots.push(PrimarySlot {
+                dsn: dsn.clone(),
+                pool,
+            });
+        }
+
+        let mut standby_slots = Vec::with_capacity(standby_dsns.len());
+        for dsn in standby_dsns {
+            let mgr = build_epoch_manager(dsn, epoch_handle.clone(), true)?;
+            let pool = coordinator.build_pool(mgr, PoolRole::Standby, standby_cap)?;
+            standby_slots.push(Arc::new(StandbySlot::new(dsn.clone(), pool, waiters_cap)));
+        }
+
+        let primary_slots = Arc::new(primary_slots);
+        let active_primary_idx = Arc::new(AtomicUsize::new(0));
+        let standby_ring = Arc::new(MultiStandbyRing::new(standby_slots));
+        let fallback_breaker = Arc::new(FallbackTokenBucket::new(
+            budget.fallback_burst,
+            budget.fallback_refill_per_sec,
+        ));
+
+        let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        if !standby_ring.is_empty() && tokio::runtime::Handle::try_current().is_ok() {
+            Self::spawn_quarantine_reprober(
+                Arc::clone(&primary_slots),
+                Arc::clone(&active_primary_idx),
+                Arc::clone(&standby_ring),
+                budget.reprobe_interval(),
+                shutdown_rx,
+            );
+        }
+
+        Ok(Self {
+            coordinator,
+            primary_slots,
+            active_primary_idx,
+            standby_ring,
+            fallback_breaker,
+            epoch_handle,
+            telemetry_sink,
+            _reprobe_guard: Arc::new(ReprobeShutdownGuard { shutdown_tx }),
         })
     }
 
+    fn spawn_quarantine_reprober(
+        primary_slots: Arc<Vec<PrimarySlot>>,
+        active_primary_idx: Arc<AtomicUsize>,
+        standby_ring: Arc<MultiStandbyRing<EpochAwareManager>>,
+        interval: Duration,
+        mut shutdown_rx: watch::Receiver<bool>,
+    ) {
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    biased;
+                    changed = shutdown_rx.changed() => {
+                        if changed.is_err() || *shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = ticker.tick() => {
+                        if *shutdown_rx.borrow() {
+                            break;
+                        }
+                        if standby_ring.quarantined_count() == 0 {
+                            continue;
+                        }
+                        let primary_tli = Self::probe_primary_timeline(
+                            &primary_slots,
+                            active_primary_idx.load(Ordering::Acquire),
+                        )
+                        .await;
+                        for slot in standby_ring.slots() {
+                            if !slot.is_quarantined() {
+                                continue;
+                            }
+                            if let Ok(client) = connect_checked(&slot.dsn).await
+                                && let Ok(row) = client
+                                    .query_one(
+                                        "SELECT pg_catalog.pg_is_in_recovery(), \
+                                                (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint())",
+                                        &[],
+                                    )
+                                    .await
+                            {
+                                let in_recovery: bool = row.get(0);
+                                let standby_tli = row.get::<_, i32>(1) as u32;
+                                let tli_ok = primary_tli.is_none_or(|ptli| standby_tli >= ptli);
+                                if in_recovery && tli_ok {
+                                    slot.mark_healthy(standby_tli);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    async fn probe_primary_timeline(
+        primary_slots: &[PrimarySlot],
+        active_idx: usize,
+    ) -> Option<u32> {
+        let slot = primary_slots.get(active_idx)?;
+        let client = connect_checked(&slot.dsn).await.ok()?;
+        let row = client
+            .query_one(
+                "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
+                &[],
+            )
+            .await
+            .ok()?;
+        Some(row.get::<_, i32>(0) as u32)
+    }
+
+    pub fn coordinator(&self) -> &BoundedPoolCoordinator<EpochAwareManager> {
+        &self.coordinator
+    }
+
+    pub fn budget(&self) -> &PoolBudgetConfig {
+        self.coordinator.budget()
+    }
+
+    pub fn telemetry_sink(&self) -> &Arc<TelemetrySink> {
+        &self.telemetry_sink
+    }
+
+    pub fn standby_ring(&self) -> &MultiStandbyRing<EpochAwareManager> {
+        &self.standby_ring
+    }
+
+    pub fn active_primary_index(&self) -> usize {
+        self.active_primary_idx.load(Ordering::Acquire)
+    }
+
+    pub fn active_primary_dsn(&self) -> &str {
+        let idx = self.active_primary_index();
+        &self.primary_slots[idx].dsn
+    }
+
     pub fn primary_pool(&self) -> &StrataPool {
-        &self.primary_pool
+        let idx = self.active_primary_index();
+        &self.primary_slots[idx].pool
     }
 
     pub fn standby_pool(&self) -> Option<&StrataPool> {
-        self.standby_pool.as_ref()
+        self.standby_ring
+            .slots()
+            .first()
+            .map(|slot| slot.pool.as_ref())
     }
 
     pub fn epoch_handle(&self) -> &SchemaTypeEpochHandle {
         &self.epoch_handle
     }
 
-    pub async fn primary(&self) -> Result<StrataObject, String> {
-        self.primary_pool
-            .get()
+    /// Acquires a primary connection with pod-wide budgeting and ordered failover cutover
+    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails.
+    pub async fn primary_checked(&self) -> Result<StrataObject, RouterError> {
+        let active_idx = self.active_primary_index();
+        match self
+            .coordinator
+            .get_checked(&self.primary_slots[active_idx].pool, PoolRole::Primary)
             .await
-            .map_err(|e| format!("primary pool error: {e}"))
+        {
+            Ok(conn) => Ok(conn),
+            Err(err) if err.is_pool_saturated() => Err(err),
+            Err(first_err) => {
+                if self.primary_slots.len() <= 1 {
+                    return Err(first_err);
+                }
+                // Probe ordered primary failover candidates for `pg_is_in_recovery() = false`.
+                for (idx, slot) in self.primary_slots.iter().enumerate() {
+                    if idx == active_idx {
+                        continue;
+                    }
+                    let Ok(candidate) = self
+                        .coordinator
+                        .get_checked(&slot.pool, PoolRole::Primary)
+                        .await
+                    else {
+                        continue;
+                    };
+                    let in_recovery = candidate
+                        .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+                        .await
+                        .map(|r| r.get::<_, bool>(0));
+                    if matches!(in_recovery, Ok(false)) {
+                        self.active_primary_idx.store(idx, Ordering::Release);
+                        return Ok(candidate);
+                    }
+                }
+                Err(first_err)
+            }
+        }
     }
 
-    /// Acquires a pooled connection for a read query, honoring optional `(TLI, LSN)` causality.
-    pub async fn acquire_read_connection(
+    pub async fn primary(&self) -> Result<StrataObject, String> {
+        self.primary_checked().await.map_err(Into::into)
+    }
+
+    /// Executes `op` against the active primary (with failover cutover + bounded semaphore +
+    /// single retry on stale type/plan cache errors).
+    pub async fn execute_on_primary_with_retry<T, E, F>(
+        &self,
+        safety: RetrySafety,
+        map_router_err: impl Fn(RouterError) -> E,
+        mut op: F,
+    ) -> Result<T, TypeCacheCallError<E>>
+    where
+        F: for<'a> FnMut(
+            &'a mut StrataObject,
+        )
+            -> std::pin::Pin<Box<dyn Future<Output = Result<T, TypeCacheCallError<E>>> + Send + 'a>>,
+    {
+        let mut client = self
+            .primary_checked()
+            .await
+            .map_err(|e| TypeCacheCallError::Other(map_router_err(e)))?;
+        execute_with_type_cache_retry_on(&mut client, safety, &mut op).await
+    }
+
+    async fn primary_with_timeline_fence(
+        &self,
+        token: CausalToken,
+        standby_tli: u32,
+        route_label: &str,
+    ) -> Result<(StrataObject, String), RouterError> {
+        let primary = self.primary_checked().await?;
+        if let Ok(row) = primary
+            .query_one(
+                "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
+                &[],
+            )
+            .await
+        {
+            let primary_tli = row.get::<_, i32>(0) as u32;
+            if token.timeline_id > primary_tli {
+                return Err(RouterError::standby_timeline_fenced(
+                    standby_tli,
+                    token.timeline_id,
+                ));
+            }
+        }
+        Ok((primary, route_label.to_string()))
+    }
+
+    fn consume_fallback_or_503(&self) -> Result<(), RouterError> {
+        if self.fallback_breaker.try_consume() {
+            Ok(())
+        } else {
+            self.telemetry_sink
+                .record_wait_for_lsn(WaitForLsnOutcome::Fallback503, PoolRole::Standby);
+            Err(RouterError::pool_saturated())
+        }
+    }
+
+    /// Acquires a pooled connection for a read query, honoring optional `(TLI, LSN)` causality,
+    /// multi-standby ring quarantine, primary cutover, and token-bucket `503` shedding.
+    pub async fn acquire_read_connection_checked(
         &self,
         after: Option<CausalToken>,
-    ) -> Result<(StrataObject, String), String> {
-        let Some(standby_pool) = &self.standby_pool else {
-            return Ok((self.primary().await?, "primary_only".to_string()));
+    ) -> Result<(StrataObject, String), RouterError> {
+        if self.standby_ring.is_empty() {
+            let conn = self.primary_checked().await?;
+            if after.is_some() {
+                self.telemetry_sink
+                    .record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Primary);
+            }
+            return Ok((conn, "primary_only".to_string()));
+        }
+
+        let Some((slot_idx, slot)) = self.standby_ring.next_healthy() else {
+            let conn = self.primary_checked().await?;
+            if let Some(token) = after
+                && let Ok(row) = conn
+                    .query_one(
+                        "SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()",
+                        &[],
+                    )
+                    .await
+            {
+                let primary_tli = row.get::<_, i32>(0) as u32;
+                if token.timeline_id > primary_tli {
+                    return Err(RouterError::standby_timeline_fenced(
+                        primary_tli,
+                        token.timeline_id,
+                    ));
+                }
+            }
+            return Ok((conn, "primary_all_standbys_quarantined".to_string()));
         };
 
         let Some(token) = after else {
-            let conn = standby_pool
-                .get()
+            return match self
+                .coordinator
+                .get_checked(&slot.pool, PoolRole::Standby)
                 .await
-                .map_err(|e| format!("standby pool error: {e}"))?;
-            return Ok((conn, "standby_default".to_string()));
+            {
+                Ok(conn) => Ok((conn, "standby_default".to_string())),
+                Err(err) if err.is_pool_saturated() => {
+                    self.consume_fallback_or_503()?;
+                    Ok((
+                        self.primary_checked().await?,
+                        "primary_breaker_fallback".to_string(),
+                    ))
+                }
+                Err(_) => {
+                    self.standby_ring.quarantine_slot(slot_idx);
+                    Ok((
+                        self.primary_checked().await?,
+                        "primary_standby_unavailable".to_string(),
+                    ))
+                }
+            };
         };
 
-        let permit = match self.standby_wait_sem.clone().try_acquire_owned() {
+        let permit = match slot.wait_sem.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
+                self.telemetry_sink
+                    .record_wait_for_lsn(WaitForLsnOutcome::SlotExhausted, PoolRole::Standby);
+                self.consume_fallback_or_503()?;
                 return Ok((
-                    self.primary().await?,
+                    self.primary_checked().await?,
                     "primary_breaker_fallback".to_string(),
                 ));
             }
         };
 
-        let standby = match standby_pool.get().await {
+        let standby = match self
+            .coordinator
+            .get_checked(&slot.pool, PoolRole::Standby)
+            .await
+        {
             Ok(c) => c,
+            Err(err) if err.is_pool_saturated() => {
+                drop(permit);
+                self.consume_fallback_or_503()?;
+                return Ok((
+                    self.primary_checked().await?,
+                    "primary_breaker_fallback".to_string(),
+                ));
+            }
             Err(_) => {
                 drop(permit);
+                self.standby_ring.quarantine_slot(slot_idx);
                 return Ok((
-                    self.primary().await?,
+                    self.primary_checked().await?,
                     "primary_standby_unavailable".to_string(),
                 ));
             }
         };
 
-        let tli_row = standby
-            .query_one("SELECT timeline_id FROM pg_control_checkpoint()", &[])
+        let state_row = standby
+            .query_one(
+                "SELECT pg_catalog.pg_is_in_recovery(), \
+                        (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint())",
+                &[],
+            )
             .await;
-        let standby_tli = match tli_row {
-            Ok(r) => r.get::<_, i32>(0) as u32,
+        let (in_recovery, standby_tli) = match state_row {
+            Ok(r) => (r.get::<_, bool>(0), r.get::<_, i32>(1) as u32),
             Err(_) => {
                 drop(standby);
                 drop(permit);
+                self.standby_ring.quarantine_slot(slot_idx);
                 return Ok((
-                    self.primary().await?,
+                    self.primary_checked().await?,
                     "primary_failover_fallback".to_string(),
                 ));
             }
         };
 
+        if !in_recovery {
+            drop(standby);
+            drop(permit);
+            self.standby_ring.quarantine_slot(slot_idx);
+            self.telemetry_sink
+                .record_wait_for_lsn(WaitForLsnOutcome::NotInRecovery, PoolRole::Standby);
+            return self
+                .primary_with_timeline_fence(
+                    token,
+                    standby_tli,
+                    "primary_not_in_recovery_fallback",
+                )
+                .await;
+        }
+
         match token.route_standby_or_primary(standby_tli) {
             ReadRoute::PrimaryFailoverFallback => {
                 drop(standby);
                 drop(permit);
-                Ok((
-                    self.primary().await?,
-                    "primary_failover_fallback".to_string(),
-                ))
+                self.standby_ring.quarantine_slot(slot_idx);
+                self.telemetry_sink
+                    .record_wait_for_lsn(WaitForLsnOutcome::TliMismatch, PoolRole::Standby);
+                self.primary_with_timeline_fence(token, standby_tli, "primary_failover_fallback")
+                    .await
             }
             ReadRoute::StandbyWaitForLsn => {
-                let wait_sql = format_wait_for_lsn(token.lsn, self.standby_timeout_ms);
+                let wait_sql = format_wait_for_lsn(
+                    token.lsn,
+                    self.coordinator.budget().wait_for_lsn_timeout_ms,
+                );
                 let wait_res = standby.simple_query(&wait_sql).await;
                 drop(permit);
-                let reached = match wait_res {
-                    Ok(msgs) => msgs.into_iter().any(|m| match m {
-                        SimpleQueryMessage::Row(row) => {
-                            row.get(0).is_some_and(|s| s.eq_ignore_ascii_case("success"))
+                match wait_res {
+                    Ok(msgs) => {
+                        let mut saw_success = false;
+                        let mut saw_not_in_recovery = false;
+                        for m in msgs {
+                            if let SimpleQueryMessage::Row(row) = m
+                                && let Some(status) = row.get(0)
+                            {
+                                if status.eq_ignore_ascii_case("success") {
+                                    saw_success = true;
+                                } else if status.to_ascii_lowercase().contains("not in recovery") {
+                                    saw_not_in_recovery = true;
+                                }
+                            }
                         }
-                        _ => false,
-                    }),
-                    Err(_) => false,
-                };
-                if reached {
-                    Ok((standby, "standby_wait_for_lsn".to_string()))
-                } else {
-                    drop(standby);
-                    Ok((
-                        self.primary().await?,
-                        "primary_timeout_fallback".to_string(),
-                    ))
+                        if saw_success {
+                            self.telemetry_sink
+                                .record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Standby);
+                            Ok((standby, "standby_wait_for_lsn".to_string()))
+                        } else if saw_not_in_recovery {
+                            drop(standby);
+                            self.standby_ring.quarantine_slot(slot_idx);
+                            self.telemetry_sink.record_wait_for_lsn(
+                                WaitForLsnOutcome::NotInRecovery,
+                                PoolRole::Standby,
+                            );
+                            self.primary_with_timeline_fence(
+                                token,
+                                standby_tli,
+                                "primary_not_in_recovery_fallback",
+                            )
+                            .await
+                        } else {
+                            drop(standby);
+                            self.telemetry_sink
+                                .record_wait_for_lsn(WaitForLsnOutcome::Timeout, PoolRole::Standby);
+                            self.consume_fallback_or_503()?;
+                            Ok((
+                                self.primary_checked().await?,
+                                "primary_timeout_fallback".to_string(),
+                            ))
+                        }
+                    }
+                    Err(pg_err) => {
+                        let lower = pg_err.to_string().to_ascii_lowercase();
+                        drop(standby);
+                        if lower.contains("not in recovery")
+                            || lower.contains("recovery is not in progress")
+                        {
+                            self.standby_ring.quarantine_slot(slot_idx);
+                            self.telemetry_sink.record_wait_for_lsn(
+                                WaitForLsnOutcome::NotInRecovery,
+                                PoolRole::Standby,
+                            );
+                            self.primary_with_timeline_fence(
+                                token,
+                                standby_tli,
+                                "primary_not_in_recovery_fallback",
+                            )
+                            .await
+                        } else {
+                            self.telemetry_sink
+                                .record_wait_for_lsn(WaitForLsnOutcome::Timeout, PoolRole::Standby);
+                            self.consume_fallback_or_503()?;
+                            Ok((
+                                self.primary_checked().await?,
+                                "primary_timeout_fallback".to_string(),
+                            ))
+                        }
+                    }
                 }
             }
         }
+    }
+
+    /// Backwards-compatible read-connection acquisition returning `String` errors.
+    pub async fn acquire_read_connection(
+        &self,
+        after: Option<CausalToken>,
+    ) -> Result<(StrataObject, String), String> {
+        self.acquire_read_connection_checked(after)
+            .await
+            .map_err(Into::into)
     }
 }
 
@@ -855,10 +1340,30 @@ const LISTEN_SETUP_SQL: &str = "SET SESSION idle_in_transaction_session_timeout 
      LISTEN pgaaf_domain_event; \
      LISTEN pgaaf_outbox_ready;";
 
+/// Default interval for `PolicyEpochCoordinator` `pg_notification_queue_usage()` polling (`ADR-063`).
+pub const DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL: Duration = Duration::from_secs(10);
+
 impl PolicyEpochCoordinator {
     pub async fn start(
         listen_dsn: &str,
         schema_type_epoch: SchemaTypeEpochHandle,
+    ) -> Result<Self, String> {
+        Self::start_with_telemetry(
+            listen_dsn,
+            schema_type_epoch,
+            Arc::new(TelemetrySink::new()),
+            DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL,
+        )
+        .await
+    }
+
+    /// Starts `PolicyEpochCoordinator` with a shared [`TelemetrySink`] and configurable
+    /// `pg_notification_queue_usage()` polling interval (default `10s`, `ADR-063`).
+    pub async fn start_with_telemetry(
+        listen_dsn: &str,
+        schema_type_epoch: SchemaTypeEpochHandle,
+        telemetry_sink: Arc<TelemetrySink>,
+        queue_poll_interval: Duration,
     ) -> Result<Self, String> {
         check_dsn_tls(listen_dsn)?;
 
@@ -873,6 +1378,8 @@ impl PolicyEpochCoordinator {
         let eviction_bg = eviction_tx.clone();
         let domain_bg = domain_tx.clone();
         let outbox_bg = outbox_tx.clone();
+        let telemetry_bg = telemetry_sink.clone();
+        let poll_interval = queue_poll_interval.max(Duration::from_millis(50));
 
         // Establish the initial listener connection synchronously so startup fails fast on bad DSN.
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel::<Result<(), String>>();
@@ -888,6 +1395,8 @@ impl PolicyEpochCoordinator {
                     &eviction_bg,
                     &domain_bg,
                     &outbox_bg,
+                    &telemetry_bg,
+                    poll_interval,
                     &mut ready_tx,
                 )
                 .await;
@@ -932,6 +1441,91 @@ impl PolicyEpochCoordinator {
         })
     }
 
+    async fn poll_notify_queue_usage(client: &Client, telemetry: &TelemetrySink) {
+        if let Ok(row) = client
+            .query_one(
+                "SELECT pg_catalog.pg_notification_queue_usage()::float8",
+                &[],
+            )
+            .await
+        {
+            let ratio: f64 = row.get(0);
+            telemetry.set_notify_queue_usage_ratio(ratio);
+            if ratio >= 0.50 {
+                eprintln!(
+                    "CRITICAL: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.50); telemetry-only alert"
+                );
+            } else if ratio >= 0.25 {
+                eprintln!(
+                    "WARN: PostgreSQL NOTIFY queue usage ratio is {ratio:.4} (>= 0.25); telemetry-only alert"
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_listen_loop(
+        client: Client,
+        mut msg_rx: tokio::sync::mpsc::UnboundedReceiver<(String, String)>,
+        driver: tokio::task::JoinHandle<()>,
+        epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
+        schema_type_epoch: &SchemaTypeEpochHandle,
+        eviction_tx: &broadcast::Sender<(Uuid, i64)>,
+        domain_tx: &broadcast::Sender<DomainNotifyMessage>,
+        outbox_tx: &broadcast::Sender<String>,
+        telemetry: &TelemetrySink,
+        poll_interval: Duration,
+        ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
+    ) -> Result<(), String> {
+        client
+            .batch_execute(LISTEN_SETUP_SQL)
+            .await
+            .map_err(|e| format!("LISTEN setup failed: {e}"))?;
+        let _ = schema_type_epoch.hydrate_from_client(&client).await;
+        Self::poll_notify_queue_usage(&client, telemetry).await;
+        if let Some(tx) = ready_tx.take() {
+            let _ = tx.send(Ok(()));
+        }
+
+        let mut ticker = tokio::time::interval(poll_interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await;
+
+        loop {
+            tokio::select! {
+                msg = msg_rx.recv() => {
+                    let Some((ch, payload)) = msg else {
+                        break;
+                    };
+                    Self::dispatch_notification(
+                        &ch,
+                        &payload,
+                        epochs,
+                        schema_type_epoch,
+                        eviction_tx,
+                        domain_tx,
+                        outbox_tx,
+                    )
+                    .await;
+                }
+                _ = ticker.tick() => {
+                    if Arc::strong_count(epochs) <= 1
+                        && eviction_tx.receiver_count() == 0
+                        && domain_tx.receiver_count() == 0
+                        && outbox_tx.receiver_count() == 0
+                    {
+                        break;
+                    }
+                    Self::poll_notify_queue_usage(&client, telemetry).await;
+                }
+            }
+        }
+        drop(client);
+        let _ = driver.await;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn connect_and_listen(
         listen_dsn: &str,
         epochs: &Arc<RwLock<HashMap<Uuid, i64>>>,
@@ -939,6 +1533,8 @@ impl PolicyEpochCoordinator {
         eviction_tx: &broadcast::Sender<(Uuid, i64)>,
         domain_tx: &broadcast::Sender<DomainNotifyMessage>,
         outbox_tx: &broadcast::Sender<String>,
+        telemetry: &TelemetrySink,
+        poll_interval: Duration,
         ready_tx: &mut Option<tokio::sync::oneshot::Sender<Result<(), String>>>,
     ) -> Result<(), String> {
         if dsn_requires_tls(listen_dsn) {
@@ -947,7 +1543,7 @@ impl PolicyEpochCoordinator {
             let (client, mut conn) = tokio_postgres::connect(&normalized, tls)
                 .await
                 .map_err(|e| format!("TLS listener connect failed: {e}"))?;
-            let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+            let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
             let driver = tokio::spawn(async move {
                 loop {
                     match poll_fn(|cx| conn.poll_message(cx)).await {
@@ -964,34 +1560,25 @@ impl PolicyEpochCoordinator {
                     }
                 }
             });
-            client
-                .batch_execute(LISTEN_SETUP_SQL)
-                .await
-                .map_err(|e| format!("LISTEN setup failed: {e}"))?;
-            let _ = schema_type_epoch.hydrate_from_client(&client).await;
-            if let Some(tx) = ready_tx.take() {
-                let _ = tx.send(Ok(()));
-            }
-            while let Some((ch, payload)) = msg_rx.recv().await {
-                Self::dispatch_notification(
-                    &ch,
-                    &payload,
-                    epochs,
-                    schema_type_epoch,
-                    eviction_tx,
-                    domain_tx,
-                    outbox_tx,
-                )
-                .await;
-            }
-            let _ = driver.await;
-            drop(client);
-            Ok(())
+            Self::run_listen_loop(
+                client,
+                msg_rx,
+                driver,
+                epochs,
+                schema_type_epoch,
+                eviction_tx,
+                domain_tx,
+                outbox_tx,
+                telemetry,
+                poll_interval,
+                ready_tx,
+            )
+            .await
         } else {
             let (client, mut conn) = tokio_postgres::connect(listen_dsn, NoTls)
                 .await
                 .map_err(|e| format!("listener connect failed: {e}"))?;
-            let (msg_tx, mut msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
+            let (msg_tx, msg_rx) = tokio::sync::mpsc::unbounded_channel::<(String, String)>();
             let driver = tokio::spawn(async move {
                 loop {
                     match poll_fn(|cx| conn.poll_message(cx)).await {
@@ -1008,29 +1595,20 @@ impl PolicyEpochCoordinator {
                     }
                 }
             });
-            client
-                .batch_execute(LISTEN_SETUP_SQL)
-                .await
-                .map_err(|e| format!("LISTEN setup failed: {e}"))?;
-            let _ = schema_type_epoch.hydrate_from_client(&client).await;
-            if let Some(tx) = ready_tx.take() {
-                let _ = tx.send(Ok(()));
-            }
-            while let Some((ch, payload)) = msg_rx.recv().await {
-                Self::dispatch_notification(
-                    &ch,
-                    &payload,
-                    epochs,
-                    schema_type_epoch,
-                    eviction_tx,
-                    domain_tx,
-                    outbox_tx,
-                )
-                .await;
-            }
-            let _ = driver.await;
-            drop(client);
-            Ok(())
+            Self::run_listen_loop(
+                client,
+                msg_rx,
+                driver,
+                epochs,
+                schema_type_epoch,
+                eviction_tx,
+                domain_tx,
+                outbox_tx,
+                telemetry,
+                poll_interval,
+                ready_tx,
+            )
+            .await
         }
     }
 

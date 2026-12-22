@@ -3,7 +3,10 @@
 use pgaaf_bin_gateway::{GatewayConfig, GatewayServer, parse_metrics_bind};
 use pgaaf_decision_ledgerdesk::CreateWorkItem;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
-use pgaaf_strata::{AppDb, OtlpTracer, OutboxFifoWorker, OutboxState, TelemetrySink};
+use pgaaf_strata::{
+    AppDb, OtlpTracer, OutboxFifoWorker, OutboxState, PoolBudgetConfig, TelemetrySink,
+    parse_dsn_list,
+};
 use std::env;
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -90,10 +93,22 @@ async fn main() -> ExitCode {
             .unwrap_or_else(|_| "127.0.0.1:8080".to_string())
             .parse()
             .unwrap_or_else(|_| SocketAddr::from(([127, 0, 0, 1], 8080)));
-        let primary_dsn = match env::var("PGAAF_PRIMARY_DSN") {
-            Ok(v) if !v.is_empty() => v,
-            _ => {
-                eprintln!("pgaaf-bin-gateway serve requires PGAAF_PRIMARY_DSN");
+        let primary_dsns = parse_dsn_list(
+            env::var("PGAAF_PRIMARY_DSNS").ok().as_deref(),
+            env::var("PGAAF_PRIMARY_DSN").ok().as_deref(),
+        );
+        if primary_dsns.is_empty() {
+            eprintln!("pgaaf-bin-gateway serve requires PGAAF_PRIMARY_DSN or PGAAF_PRIMARY_DSNS");
+            return ExitCode::FAILURE;
+        }
+        let standby_dsns = parse_dsn_list(
+            env::var("PGAAF_STANDBY_DSNS").ok().as_deref(),
+            env::var("PGAAF_STANDBY_DSN").ok().as_deref(),
+        );
+        let pool_budget = match PoolBudgetConfig::from_env() {
+            Ok(b) => b,
+            Err(err) => {
+                eprintln!("pgaaf-bin-gateway serve pool config error: {err}");
                 return ExitCode::FAILURE;
             }
         };
@@ -104,17 +119,22 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let primary_dsn = primary_dsns[0].clone();
+        let standby_dsn = standby_dsns.first().cloned();
         let cfg = GatewayConfig {
             bind_addr,
             primary_dsn,
-            standby_dsn: env::var("PGAAF_STANDBY_DSN").ok().filter(|s| !s.is_empty()),
+            primary_dsns,
+            standby_dsn,
+            standby_dsns,
             jwks_url: env::var("PGAAF_JWKS_URL").unwrap_or_default(),
             oauth_issuer: env::var("PGAAF_OAUTH_ISSUER").unwrap_or_default(),
             oauth_audience: env::var("PGAAF_OAUTH_AUDIENCE")
                 .unwrap_or_else(|_| "pgaaf-gateway".to_string()),
-            pool_size: 16,
-            max_standby_waiters: 8,
-            standby_timeout_ms: 2_000,
+            pool_size: pool_budget.per_node_cap(),
+            max_standby_waiters: pool_budget.standby_waiters_cap(),
+            standby_timeout_ms: pool_budget.wait_for_lsn_timeout_ms,
+            pool_budget: Some(pool_budget),
             metrics_bind,
             telemetry_sink: None,
             otlp_endpoint: None,

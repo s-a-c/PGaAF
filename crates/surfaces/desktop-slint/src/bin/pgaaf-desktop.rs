@@ -240,6 +240,8 @@ async fn fetch_active_schema(
             problem_type: String::new(),
             title: String::new(),
             detail,
+            retryable: false,
+            retry_after_secs: None,
         })?;
         return Ok(RefreshOutcome::WorkItems(WorkItemListResult {
             items,

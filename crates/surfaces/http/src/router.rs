@@ -58,6 +58,10 @@ pub fn problem_response(problem: &ProblemDetails, public_base_url: &str) -> Resp
             resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
         }
     }
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
     resp
 }
 

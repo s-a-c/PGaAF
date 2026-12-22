@@ -982,4 +982,77 @@ mod tests {
         assert!(initial_buf.contains("CAT-777"));
         assert!(initial_buf.contains("catalog.create_item"));
     }
+
+    #[tokio::test]
+    async fn a2ui_surface_emits_503_with_retry_after_1_when_backend_is_saturated() {
+        struct SaturatedBackend;
+
+        #[async_trait]
+        impl SurfaceBackend for SaturatedBackend {
+            async fn discover(
+                &self,
+                _auth: &AuthContext,
+                _surface: &str,
+                _major_version: i32,
+                _tier: &str,
+            ) -> Result<DiscoveryEnvelope, SurfaceError> {
+                Err(SurfaceError::service_unavailable(
+                    "Database connection budget is exhausted. Retry the request after the Retry-After interval.",
+                    "a2ui-503",
+                ))
+            }
+
+            async fn execute_command(
+                &self,
+                _auth: &AuthContext,
+                _req: CommandRequest,
+            ) -> Result<CommandResponse, SurfaceError> {
+                Err(SurfaceError::service_unavailable("saturated", "a2ui-503"))
+            }
+
+            async fn execute_query(
+                &self,
+                _auth: &AuthContext,
+                _req: QueryRequest,
+            ) -> Result<QueryResponse, SurfaceError> {
+                Err(SurfaceError::service_unavailable("saturated", "a2ui-503"))
+            }
+
+            async fn subscribe_events(
+                &self,
+                _auth: &AuthContext,
+                _contract_id: &str,
+            ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+                Err(SurfaceError::service_unavailable("saturated", "a2ui-503"))
+            }
+
+            fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+                let (_tx, rx) = broadcast::channel(1);
+                rx
+            }
+        }
+
+        let auth = test_auth();
+        let app = build_a2ui_router(A2uiSurfaceState {
+            backend: Arc::new(SaturatedBackend),
+            verifier: Arc::new(FakeVerifier { auth }),
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "1");
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "application/problem+json"
+        );
+    }
 }
