@@ -734,25 +734,30 @@ async fn check4_cross_transport_tli_lsn_causality() {
     let text = mcp_read["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(text.contains("CrossTransportCausal"));
 
-    // Mismatched TLI routes fail-closed to primary
+    // Future client TLI (> primary_tli) fails closed with 503 + Retry-After: 1 (0530 §10.2)
     let (_, lsn_part) = commit_token.split_once(':').unwrap();
     let mismatched_token = format!("999:{lsn_part}");
-    let fallback_read = http
+    let fenced_read = http
         .get(format!("{base}/v3/queries/desk.list_work_items"))
         .bearer_auth(&jwt)
         .header(AFTER_TOKEN_HEADER, &mismatched_token)
         .send()
         .await
         .expect("mismatched TLI read");
-    assert_eq!(fallback_read.status().as_u16(), 200);
+    assert_eq!(fenced_read.status().as_u16(), 503);
     assert_eq!(
-        fallback_read
+        fenced_read
             .headers()
-            .get(READ_ROUTE_HEADER)
-            .unwrap()
-            .to_str()
-            .unwrap(),
-        "primary_failover_fallback"
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok()),
+        Some("1")
+    );
+    let fenced_body: Value = fenced_read.json().await.expect("fenced problem json");
+    let detail = fenced_body["detail"].as_str().unwrap_or_default();
+    assert!(
+        detail.contains("ERR_STANDBY_TIMELINE_FENCED")
+            || detail.contains("does not match client token timeline"),
+        "expected ERR_STANDBY_TIMELINE_FENCED detail, got: {fenced_body}"
     );
 
     env.teardown().await;
