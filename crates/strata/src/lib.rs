@@ -1,9 +1,19 @@
 #![forbid(unsafe_code)]
 
+pub mod telemetry;
 pub mod wire;
 
 pub use deadpool_postgres;
 pub use deadpool_postgres::tokio_postgres;
+#[cfg(feature = "telemetry-otlp")]
+pub use telemetry::otlp::{
+    ActiveSpan, DEFAULT_OTLP_EXPORT_TIMEOUT, DEFAULT_OTLP_MAX_QUEUE_SIZE, OtlpTraceConfig,
+    OtlpTracer,
+};
+pub use telemetry::{
+    AppDb, OUTBOX_LAG_SECONDS_BUCKETS, OutboxState, POOL_WAIT_MS_BUCKETS,
+    PROMETHEUS_CONTENT_TYPE, PoolRole, PoolWaitOutcome, TelemetrySink, WaitForLsnOutcome,
+};
 pub use wire::{PgDomainWire, PgEnumWire, PgWire};
 
 use deadpool::managed::{self, Metrics, RecycleError, RecycleResult};

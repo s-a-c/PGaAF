@@ -1,13 +1,14 @@
 #![forbid(unsafe_code)]
 
-use pgaaf_bin_gateway::{GatewayConfig, GatewayServer};
+use pgaaf_bin_gateway::{GatewayConfig, GatewayServer, parse_metrics_bind};
 use pgaaf_decision_ledgerdesk::CreateWorkItem;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
-use pgaaf_strata::OutboxFifoWorker;
+use pgaaf_strata::{AppDb, OtlpTracer, OutboxFifoWorker, OutboxState, TelemetrySink};
 use std::env;
 use std::net::SocketAddr;
 use std::process::ExitCode;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -28,20 +29,54 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let telemetry_sink = Arc::new(TelemetrySink::new());
+        let otlp_tracer = match OtlpTracer::from_env("pgaaf-outbox-worker", Arc::clone(&telemetry_sink)) {
+            Ok(t) => t,
+            Err(err) => {
+                eprintln!("worker OTLP init failed: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
         let once = args.iter().any(|a| a == "--once");
         loop {
+            let started = Instant::now();
+            let mut span = otlp_tracer.start_span(
+                "gateway.outbox.dispatch",
+                None,
+                &[("pgaaf.operation", "outbox_dispatch".to_string())],
+            );
             match OutboxFifoWorker::run_once(&client, 32, 30_000).await {
                 Ok(items) => {
+                    let elapsed = started.elapsed().as_secs_f64();
+                    for item in &items {
+                        if let Some(app_db) = AppDb::from_schema(&item.intent_type)
+                            .or_else(|| AppDb::from_schema(&item.aggregate_key))
+                        {
+                            telemetry_sink.record_outbox_lag_seconds(
+                                app_db,
+                                OutboxState::InFlight,
+                                elapsed,
+                            );
+                        }
+                    }
+                    span.set_attribute("pgaaf.outbox.dispatched", items.len().to_string());
+                    drop(span);
                     if !items.is_empty() {
                         println!("pgaaf-outbox-worker dispatched {} intent(s)", items.len());
                     }
                     if once {
+                        otlp_tracer.flush(Duration::from_secs(2)).await;
+                        otlp_tracer.shutdown();
                         return ExitCode::SUCCESS;
                     }
                 }
                 Err(err) => {
+                    span.set_status_error("outbox dispatch error");
+                    drop(span);
                     eprintln!("worker cycle error: {err}");
                     if once {
+                        otlp_tracer.flush(Duration::from_secs(2)).await;
+                        otlp_tracer.shutdown();
                         return ExitCode::FAILURE;
                     }
                 }
@@ -62,6 +97,13 @@ async fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
+        let metrics_bind = match parse_metrics_bind(env::var("PGAAF_METRICS_BIND").ok().as_deref()) {
+            Ok(addr) => addr,
+            Err(err) => {
+                eprintln!("pgaaf-bin-gateway serve config error: {err}");
+                return ExitCode::FAILURE;
+            }
+        };
         let cfg = GatewayConfig {
             bind_addr,
             primary_dsn,
@@ -73,6 +115,9 @@ async fn main() -> ExitCode {
             pool_size: 16,
             max_standby_waiters: 8,
             standby_timeout_ms: 2_000,
+            metrics_bind,
+            telemetry_sink: None,
+            otlp_endpoint: None,
         };
         match GatewayServer::start(cfg).await {
             Ok(handle) => {

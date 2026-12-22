@@ -8,18 +8,18 @@ pub use registry::{DomainModule, DomainRegistry};
 
 use auth::Ed25519JwksAuthenticator;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use backend::PgGatewayBackend;
 use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, PolicyEpochCoordinator, SchemaHashError, SchemaTypeEpochHandle,
-    connect_checked, verify_schema_hash,
+    CausalReadRouter, OtlpTracer, PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator,
+    SchemaHashError, SchemaTypeEpochHandle, TelemetrySink, connect_checked, verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
@@ -33,6 +33,46 @@ use std::sync::Arc;
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
+/// Default loopback bind address for admin `/metrics` when `PGAAF_METRICS_BIND=default`.
+pub const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1:9090";
+
+/// Parses `PGAAF_METRICS_BIND`:
+/// - `None` or empty => disabled (`Ok(None)`)
+/// - `"default"` => `127.0.0.1:9090`
+/// - explicit `SocketAddr` (e.g. `127.0.0.1:0`, `127.0.0.1:9090`) => `Ok(Some(addr))`
+/// - malformed => fail closed (`Err`)
+pub fn parse_metrics_bind(raw: Option<&str>) -> Result<Option<SocketAddr>, String> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    if val.eq_ignore_ascii_case("default") {
+        let addr: SocketAddr = DEFAULT_METRICS_BIND_ADDR
+            .parse()
+            .map_err(|e| format!("invalid default metrics bind address: {e}"))?;
+        return Ok(Some(addr));
+    }
+    val.parse::<SocketAddr>()
+        .map(Some)
+        .map_err(|e| format!("invalid PGAAF_METRICS_BIND '{val}': {e}"))
+}
+
+/// Builds the dedicated admin Prometheus `/metrics` Axum router (`ADR-059`).
+pub fn build_metrics_router(telemetry_sink: Arc<TelemetrySink>) -> Router {
+    Router::new()
+        .route("/metrics", get(handle_admin_metrics))
+        .with_state(telemetry_sink)
+}
+
+async fn handle_admin_metrics(State(sink): State<Arc<TelemetrySink>>) -> Response {
+    let body = sink.render_prometheus();
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, PROMETHEUS_CONTENT_TYPE)],
+        body,
+    )
+        .into_response()
+}
+
 #[derive(Debug, Clone)]
 pub struct GatewayConfig {
     pub bind_addr: SocketAddr,
@@ -44,13 +84,20 @@ pub struct GatewayConfig {
     pub pool_size: usize,
     pub max_standby_waiters: usize,
     pub standby_timeout_ms: u32,
+    pub metrics_bind: Option<SocketAddr>,
+    pub telemetry_sink: Option<Arc<TelemetrySink>>,
+    pub otlp_endpoint: Option<String>,
 }
 
 pub struct GatewayHandle {
     pub addr: SocketAddr,
     pub public_base_url: String,
     pub mcp_server: Arc<McpServer>,
+    pub metrics_addr: Option<SocketAddr>,
+    pub telemetry_sink: Arc<TelemetrySink>,
+    pub otlp_tracer: OtlpTracer,
     shutdown_tx: Option<oneshot::Sender<()>>,
+    metrics_shutdown_tx: Option<oneshot::Sender<()>>,
 }
 
 impl GatewayHandle {
@@ -58,6 +105,10 @@ impl GatewayHandle {
         if let Some(tx) = self.shutdown_tx.take() {
             let _ = tx.send(());
         }
+        if let Some(tx) = self.metrics_shutdown_tx.take() {
+            let _ = tx.send(());
+        }
+        self.otlp_tracer.shutdown();
     }
 }
 
@@ -119,12 +170,24 @@ impl GatewayServer {
         )?;
         let coordinator = PolicyEpochCoordinator::start(&cfg.primary_dsn, epoch_handle).await?;
 
+        let telemetry_sink = cfg
+            .telemetry_sink
+            .unwrap_or_else(|| Arc::new(TelemetrySink::new()));
+        let otlp_tracer = match cfg.otlp_endpoint.as_deref() {
+            Some(ep) => {
+                OtlpTracer::from_endpoint(Some(ep), "pgaaf-gateway", Arc::clone(&telemetry_sink))?
+            }
+            None => OtlpTracer::from_env("pgaaf-gateway", Arc::clone(&telemetry_sink))?,
+        };
+
         let backend: Arc<dyn SurfaceBackend> = Arc::new(
-            PgGatewayBackend::new_with_registry(
+            PgGatewayBackend::new_with_telemetry(
                 router,
                 coordinator.clone(),
                 cfg.oauth_issuer.clone(),
                 registry,
+                Arc::clone(&telemetry_sink),
+                otlp_tracer.clone(),
             )
             .await?,
         );
@@ -207,11 +270,36 @@ impl GatewayServer {
                 .await;
         });
 
+        let (metrics_addr, metrics_shutdown_tx) = if let Some(bind) = cfg.metrics_bind {
+            let metrics_listener = TcpListener::bind(bind)
+                .await
+                .map_err(|e| format!("failed to bind admin metrics listener on {bind}: {e}"))?;
+            let bound_addr = metrics_listener
+                .local_addr()
+                .map_err(|e| format!("failed to inspect metrics local addr: {e}"))?;
+            let metrics_app = build_metrics_router(Arc::clone(&telemetry_sink));
+            let (mtx, mrx) = oneshot::channel::<()>();
+            tokio::spawn(async move {
+                let _ = axum::serve(metrics_listener, metrics_app)
+                    .with_graceful_shutdown(async move {
+                        let _ = mrx.await;
+                    })
+                    .await;
+            });
+            (Some(bound_addr), Some(mtx))
+        } else {
+            (None, None)
+        };
+
         Ok(GatewayHandle {
             addr,
             public_base_url,
             mcp_server,
+            metrics_addr,
+            telemetry_sink,
+            otlp_tracer,
             shutdown_tx: Some(shutdown_tx),
+            metrics_shutdown_tx,
         })
     }
 }
@@ -316,4 +404,75 @@ async fn handle_mcp_delete(State(state): State<McpRouteState>, headers: HeaderMa
         state.mcp.close_session(sid).await;
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgaaf_strata::{AppDb, OutboxState, PoolRole, PoolWaitOutcome, WaitForLsnOutcome};
+
+    #[test]
+    fn parse_metrics_bind_handles_unset_default_explicit_and_malformed() {
+        assert_eq!(parse_metrics_bind(None).expect("none"), None);
+        assert_eq!(parse_metrics_bind(Some("")).expect("empty"), None);
+        assert_eq!(parse_metrics_bind(Some("   ")).expect("whitespace"), None);
+        assert_eq!(
+            parse_metrics_bind(Some("default")).expect("default"),
+            Some(SocketAddr::from(([127, 0, 0, 1], 9090)))
+        );
+        assert_eq!(
+            parse_metrics_bind(Some("127.0.0.1:0")).expect("ephemeral"),
+            Some(SocketAddr::from(([127, 0, 0, 1], 0)))
+        );
+        assert!(
+            parse_metrics_bind(Some("not-a-socket-addr")).is_err(),
+            "malformed PGAAF_METRICS_BIND must fail closed"
+        );
+    }
+
+    #[tokio::test]
+    async fn admin_metrics_listener_serves_prometheus_004_and_shuts_down_cleanly() {
+        let sink = Arc::new(TelemetrySink::new());
+        sink.record_wait_for_lsn(WaitForLsnOutcome::Success, PoolRole::Standby);
+        sink.record_pool_wait_ms(PoolRole::Primary, PoolWaitOutcome::Acquired, 1.5);
+        sink.set_notify_queue_usage_ratio(0.125);
+        sink.record_outbox_lag_seconds(AppDb::Desk, OutboxState::Pending, 0.25);
+        sink.inc_otel_spans_dropped(2);
+
+        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind admin metrics listener");
+        let addr = listener.local_addr().expect("metrics addr");
+        let (tx, rx) = oneshot::channel::<()>();
+        let app = build_metrics_router(Arc::clone(&sink));
+        let server_task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+
+        let resp = reqwest::Client::new()
+            .get(format!("http://{addr}/metrics"))
+            .send()
+            .await
+            .expect("GET /metrics");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let ct = resp
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(ct, PROMETHEUS_CONTENT_TYPE);
+        let body = resp.text().await.expect("metrics body");
+        assert!(body.contains("pgaaf_wait_for_lsn_outcome_total{outcome=\"success\",role=\"standby\"} 1\n"));
+        assert!(body.contains("pgaaf_pool_wait_ms_count{pool_role=\"primary\",outcome=\"acquired\"} 1\n"));
+        assert!(body.contains("pgaaf_notify_queue_usage_ratio{cluster=\"primary\"} 0.125\n"));
+        assert!(body.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"pending\"} 1\n"));
+        assert!(body.contains("pgaaf_otel_spans_dropped_total 2\n"));
+
+        let _ = tx.send(());
+        server_task.await.expect("graceful shutdown");
+    }
 }
