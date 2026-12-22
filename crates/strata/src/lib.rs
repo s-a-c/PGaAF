@@ -463,6 +463,30 @@ pub enum TypeCacheCallError<E> {
     Other(E),
 }
 
+/// Returns `true` when `err` is PostgreSQL SQLSTATE `25006` (`read_only_sql_transaction`),
+/// indicating the active primary was demoted to a read-only standby in flight.
+pub fn is_read_only_sql_error(err: &tokio_postgres::Error) -> bool {
+    is_read_only_sqlstate(err.as_db_error().map(|db| db.code().code()))
+}
+
+fn is_read_only_sqlstate(code: Option<&str>) -> bool {
+    code == Some("25006")
+}
+
+fn should_failover_on_read_only_sqlstate(code: Option<&str>, primary_slot_count: usize) -> bool {
+    primary_slot_count > 1 && is_read_only_sqlstate(code)
+}
+
+fn should_failover_on_read_only_error(
+    err: &tokio_postgres::Error,
+    primary_slot_count: usize,
+) -> bool {
+    should_failover_on_read_only_sqlstate(
+        err.as_db_error().map(|db| db.code().code()),
+        primary_slot_count,
+    )
+}
+
 /// Returns `true` when `err` indicates a stale type/plan cache error eligible for a single retry.
 pub fn is_retryable_type_cache_error(err: &tokio_postgres::Error, safety: RetrySafety) -> bool {
     if let Some(db_err) = err.as_db_error() {
@@ -772,6 +796,13 @@ impl CausalReadRouter {
         self.active_primary_idx.load(Ordering::Acquire)
     }
 
+    /// Sets the active primary candidate index when `idx` is within bounds.
+    pub fn set_active_primary_index(&self, idx: usize) {
+        if idx < self.primary_slots.len() {
+            self.active_primary_idx.store(idx, Ordering::Release);
+        }
+    }
+
     pub fn active_primary_dsn(&self) -> &str {
         let idx = self.active_primary_index();
         &self.primary_slots[idx].dsn
@@ -793,9 +824,37 @@ impl CausalReadRouter {
         &self.epoch_handle
     }
 
+    async fn probe_and_switch_primary(
+        &self,
+        skip_idx: usize,
+        fallback_err: RouterError,
+    ) -> Result<StrataObject, RouterError> {
+        for (idx, slot) in self.primary_slots.iter().enumerate() {
+            if idx == skip_idx {
+                continue;
+            }
+            let Ok(candidate) = self
+                .coordinator
+                .get_checked(&slot.pool, PoolRole::Primary)
+                .await
+            else {
+                continue;
+            };
+            let in_recovery = candidate
+                .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+                .await
+                .map(|r| r.get::<_, bool>(0));
+            if matches!(in_recovery, Ok(false)) {
+                self.active_primary_idx.store(idx, Ordering::Release);
+                return Ok(candidate);
+            }
+        }
+        Err(fallback_err)
+    }
+
     /// Acquires a primary connection with pod-wide budgeting and ordered failover cutover
-    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails or hangs while
-    /// global permits remain available.
+    /// (`SELECT pg_is_in_recovery() = false`) when the active primary fails, hangs, or is demoted
+    /// while global permits remain available.
     pub async fn primary_checked(&self) -> Result<StrataObject, RouterError> {
         let active_idx = self.active_primary_index();
         match self
@@ -803,7 +862,32 @@ impl CausalReadRouter {
             .get_checked(&self.primary_slots[active_idx].pool, PoolRole::Primary)
             .await
         {
-            Ok(conn) => Ok(conn),
+            Ok(conn) => {
+                if self.primary_slots.len() <= 1 {
+                    return Ok(conn);
+                }
+                match conn
+                    .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+                    .await
+                    .map(|r| r.get::<_, bool>(0))
+                {
+                    Ok(false) => Ok(conn),
+                    Ok(true) => {
+                        drop(conn);
+                        let demoted_err = RouterError::Backend(format!(
+                            "active primary candidate index {active_idx} is in recovery"
+                        ));
+                        self.probe_and_switch_primary(active_idx, demoted_err).await
+                    }
+                    Err(pg_err) => {
+                        drop(conn);
+                        let probe_err = RouterError::Backend(format!(
+                            "active primary recovery check failed: {pg_err}"
+                        ));
+                        self.probe_and_switch_primary(active_idx, probe_err).await
+                    }
+                }
+            }
             Err(first_err) => {
                 if !should_probe_primary_failover(
                     &first_err,
@@ -812,28 +896,7 @@ impl CausalReadRouter {
                 ) {
                     return Err(first_err);
                 }
-                // Probe ordered primary failover candidates for `pg_is_in_recovery() = false`.
-                for (idx, slot) in self.primary_slots.iter().enumerate() {
-                    if idx == active_idx {
-                        continue;
-                    }
-                    let Ok(candidate) = self
-                        .coordinator
-                        .get_checked(&slot.pool, PoolRole::Primary)
-                        .await
-                    else {
-                        continue;
-                    };
-                    let in_recovery = candidate
-                        .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
-                        .await
-                        .map(|r| r.get::<_, bool>(0));
-                    if matches!(in_recovery, Ok(false)) {
-                        self.active_primary_idx.store(idx, Ordering::Release);
-                        return Ok(candidate);
-                    }
-                }
-                Err(first_err)
+                self.probe_and_switch_primary(active_idx, first_err).await
             }
         }
     }
@@ -843,7 +906,7 @@ impl CausalReadRouter {
     }
 
     /// Executes `op` against the active primary (with failover cutover + bounded semaphore +
-    /// single retry on stale type/plan cache errors).
+    /// single retry on stale type/plan cache errors and in-flight primary demotion `25006`).
     pub async fn execute_on_primary_with_retry<T, E, F>(
         &self,
         safety: RetrySafety,
@@ -860,7 +923,23 @@ impl CausalReadRouter {
             .primary_checked()
             .await
             .map_err(|e| TypeCacheCallError::Other(map_router_err(e)))?;
-        execute_with_type_cache_retry_on(&mut client, safety, &mut op).await
+        match execute_with_type_cache_retry_on(&mut client, safety, &mut op).await {
+            Err(TypeCacheCallError::Pg(pg_err))
+                if should_failover_on_read_only_error(&pg_err, self.primary_slots.len()) =>
+            {
+                let current_idx = self.active_primary_index();
+                drop(client);
+                let demoted_err = RouterError::Backend(format!(
+                    "active primary candidate index {current_idx} returned read_only_sql_transaction (25006): {pg_err}"
+                ));
+                let mut promoted = self
+                    .probe_and_switch_primary(current_idx, demoted_err)
+                    .await
+                    .map_err(|e| TypeCacheCallError::Other(map_router_err(e)))?;
+                execute_with_type_cache_retry_on(&mut promoted, safety, &mut op).await
+            }
+            other => other,
+        }
     }
 
     async fn primary_with_timeline_fence(
@@ -1222,5 +1301,17 @@ mod tests {
         assert!(should_probe_primary_failover(&sat, 2, 1));
         assert!(should_probe_primary_failover(&backend, 2, 0));
         assert!(!should_probe_primary_failover(&backend, 1, 4));
+    }
+
+    #[test]
+    fn read_only_sqlstate_25006_triggers_failover_only_when_multi_candidate() {
+        assert!(is_read_only_sqlstate(Some("25006")));
+        assert!(!is_read_only_sqlstate(Some("40001")));
+        assert!(!is_read_only_sqlstate(None));
+
+        assert!(!should_failover_on_read_only_sqlstate(Some("25006"), 1));
+        assert!(should_failover_on_read_only_sqlstate(Some("25006"), 2));
+        assert!(!should_failover_on_read_only_sqlstate(Some("42501"), 2));
+        assert!(!should_failover_on_read_only_sqlstate(None, 2));
     }
 }

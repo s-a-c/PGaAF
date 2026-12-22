@@ -6,7 +6,7 @@ use crate::telemetry::{PoolRole, PoolWaitOutcome, TelemetrySink};
 use deadpool::managed::{self, Metrics, PoolError, RecycleError, RecycleResult};
 use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
@@ -433,15 +433,13 @@ struct RegisteredPool<M: managed::Manager + Send + Sync + 'static> {
     pool: Weak<managed::Pool<BoundedManager<M>>>,
 }
 
-const EVICT_FLAG_ANY: u8 = 1;
-const EVICT_FLAG_STANDBY: u8 = 2;
-
 struct CoordinatorShared<M: managed::Manager + Send + Sync + 'static> {
     budget: PoolBudgetConfig,
     global_sem: Arc<Semaphore>,
     standby_cap_sem: Arc<Semaphore>,
     evict_notify: Arc<Notify>,
-    evict_flags: Arc<AtomicU8>,
+    any_evict_demand: Arc<AtomicUsize>,
+    standby_evict_demand: Arc<AtomicUsize>,
     registry: Arc<StdMutex<Vec<RegisteredPool<M>>>>,
     telemetry: Arc<TelemetrySink>,
     next_conn_id: AtomicU64,
@@ -474,7 +472,8 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
         let global_sem = Arc::new(Semaphore::new(budget.global_max.max(1)));
         let standby_cap_sem = Arc::new(Semaphore::new(budget.standby_global_cap()));
         let evict_notify = Arc::new(Notify::new());
-        let evict_flags = Arc::new(AtomicU8::new(0));
+        let any_evict_demand = Arc::new(AtomicUsize::new(0));
+        let standby_evict_demand = Arc::new(AtomicUsize::new(0));
         let registry = Arc::new(StdMutex::new(Vec::new()));
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
 
@@ -483,7 +482,8 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
             global_sem: Arc::clone(&global_sem),
             standby_cap_sem: Arc::clone(&standby_cap_sem),
             evict_notify: Arc::clone(&evict_notify),
-            evict_flags: Arc::clone(&evict_flags),
+            any_evict_demand: Arc::clone(&any_evict_demand),
+            standby_evict_demand: Arc::clone(&standby_evict_demand),
             registry: Arc::clone(&registry),
             telemetry,
             next_conn_id: AtomicU64::new(1),
@@ -495,7 +495,8 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
             Self::spawn_evictor(
                 Arc::clone(&registry),
                 Arc::clone(&evict_notify),
-                Arc::clone(&evict_flags),
+                Arc::clone(&any_evict_demand),
+                Arc::clone(&standby_evict_demand),
                 shutdown_rx.clone(),
             );
             Self::spawn_sweeper(
@@ -620,7 +621,8 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
     fn spawn_evictor(
         registry: Arc<StdMutex<Vec<RegisteredPool<M>>>>,
         evict_notify: Arc<Notify>,
-        evict_flags: Arc<AtomicU8>,
+        any_evict_demand: Arc<AtomicUsize>,
+        standby_evict_demand: Arc<AtomicUsize>,
         mut shutdown_rx: watch::Receiver<bool>,
     ) {
         tokio::spawn(async move {
@@ -636,17 +638,11 @@ impl<M: managed::Manager + Send + Sync + 'static> BoundedPoolCoordinator<M> {
                         if *shutdown_rx.borrow() {
                             break;
                         }
-                        let flags = evict_flags.swap(0, Ordering::AcqRel);
-                        let mut evicted = false;
-                        if (flags & EVICT_FLAG_STANDBY) != 0 {
-                            evicted = evict_one_lru_idle_from_registry(
-                                &registry,
-                                Some(PoolRole::Standby),
-                            );
-                        }
-                        if !evicted && (flags == 0 || (flags & EVICT_FLAG_ANY) != 0) {
-                            let _ = evict_one_lru_idle_from_registry(&registry, None);
-                        }
+                        let _ = drain_eviction_demand(
+                            &registry,
+                            &any_evict_demand,
+                            &standby_evict_demand,
+                        );
                     }
                 }
             }
@@ -752,6 +748,38 @@ fn evict_one_lru_idle_from_registry<M: managed::Manager + Send + Sync + 'static>
     evicted
 }
 
+/// Drains accumulated eviction demand counters in a single wakeup pass, preferring standby
+/// demand first and stopping early once no idle connection can be evicted.
+fn drain_eviction_demand<M: managed::Manager + Send + Sync + 'static>(
+    registry: &StdMutex<Vec<RegisteredPool<M>>>,
+    any_evict_demand: &AtomicUsize,
+    standby_evict_demand: &AtomicUsize,
+) -> usize {
+    let mut evicted_total = 0usize;
+    let mut standby_remaining = standby_evict_demand.swap(0, Ordering::AcqRel);
+    let mut any_remaining = any_evict_demand.swap(0, Ordering::AcqRel);
+
+    while standby_remaining > 0 {
+        standby_remaining -= 1;
+        if evict_one_lru_idle_from_registry(registry, Some(PoolRole::Standby)) {
+            evicted_total += 1;
+        } else {
+            break;
+        }
+    }
+
+    while any_remaining > 0 {
+        any_remaining -= 1;
+        if evict_one_lru_idle_from_registry(registry, None) {
+            evicted_total += 1;
+        } else {
+            break;
+        }
+    }
+
+    evicted_total
+}
+
 /// Evicts idle connections exceeding `idle_ttl` or `max_lifetime` across all live pools.
 fn sweep_registry_once<M: managed::Manager + Send + Sync + 'static>(
     registry: &StdMutex<Vec<RegisteredPool<M>>>,
@@ -806,8 +834,8 @@ where
                 Err(_) => {
                     evicted_retry = true;
                     self.shared
-                        .evict_flags
-                        .fetch_or(EVICT_FLAG_STANDBY, Ordering::Release);
+                        .standby_evict_demand
+                        .fetch_add(1, Ordering::AcqRel);
                     self.shared.evict_notify.notify_one();
                     match tokio::time::timeout_at(
                         deadline,
@@ -830,8 +858,8 @@ where
             Err(_) => {
                 evicted_retry = true;
                 self.shared
-                    .evict_flags
-                    .fetch_or(EVICT_FLAG_ANY, Ordering::Release);
+                    .any_evict_demand
+                    .fetch_add(1, Ordering::AcqRel);
                 self.shared.evict_notify.notify_one();
                 match tokio::time::timeout_at(
                     deadline,
@@ -1334,5 +1362,62 @@ mod tests {
             "connection exceeding max_lifetime must be replaced on recycle"
         );
         drop(refreshed);
+    }
+
+    #[tokio::test]
+    async fn coalesced_eviction_demand_reclaims_multiple_idle_connections_for_concurrent_waiters() {
+        let budget = PoolBudgetConfig {
+            global_max: 4,
+            primary_floor: 2,
+            acquire_timeout_ms: 400,
+            idle_ttl_secs: 60,
+            max_lifetime_secs: 1800,
+            sweeper_interval_secs: 60,
+            ..PoolBudgetConfig::default()
+        };
+        let sink = Arc::new(TelemetrySink::new());
+        let coord = BoundedPoolCoordinator::new(budget, sink);
+
+        let primary = coord
+            .build_pool(FakeManager::default(), PoolRole::Primary, 4)
+            .unwrap();
+        let standby = coord
+            .build_pool(FakeManager::default(), PoolRole::Standby, 2)
+            .unwrap();
+
+        // Populate 2 idle standby connections and 2 active primary connections (global_sem == 0).
+        let s1 = coord.get_checked(&standby, PoolRole::Standby).await.unwrap();
+        let s2 = coord.get_checked(&standby, PoolRole::Standby).await.unwrap();
+        let p1 = coord.get_checked(&primary, PoolRole::Primary).await.unwrap();
+        let p2 = coord.get_checked(&primary, PoolRole::Primary).await.unwrap();
+        drop(s1);
+        drop(s2);
+        assert_eq!(standby.status().available, 2);
+        assert_eq!(coord.global_available_permits(), 0);
+
+        // Two concurrent primary waiters contend simultaneously; even when their notifications
+        // coalesce into one wakeup, both idle standby connections must be reclaimed.
+        let (r3, r4) = tokio::join!(
+            coord.get_checked(&primary, PoolRole::Primary),
+            coord.get_checked(&primary, PoolRole::Primary),
+        );
+        let p3 = r3.expect("first concurrent waiter must succeed via demand eviction");
+        let p4 = r4.expect("second concurrent waiter must succeed via demand eviction");
+        assert_eq!(standby.status().size, 0);
+        assert_eq!(primary.status().size, 4);
+
+        drop(p1);
+        drop(p2);
+        drop(p3);
+        drop(p4);
+
+        // Also directly verify a single coalesced drain pass evicts multiple idle connections
+        // and stops cleanly without spinning when demand exceeds available idle connections.
+        let any_demand = AtomicUsize::new(5);
+        let standby_demand = AtomicUsize::new(0);
+        let evicted = drain_eviction_demand(&coord.shared.registry, &any_demand, &standby_demand);
+        assert_eq!(evicted, 4);
+        assert_eq!(any_demand.load(Ordering::Acquire), 0);
+        assert_eq!(primary.status().size, 0);
     }
 }

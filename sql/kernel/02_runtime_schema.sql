@@ -1102,6 +1102,41 @@ $$;
 REVOKE ALL ON FUNCTION runtime.outbox_operator_replay(bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_operator_skip(bigint) FROM PUBLIC;
 
+-- Read-only outbox enqueue-age snapshot for least-privilege outbox worker and direct operator telemetry
+CREATE OR REPLACE FUNCTION runtime.outbox_lag_snapshot(
+    p_limit integer DEFAULT 200
+)
+RETURNS TABLE (
+    seq bigint,
+    status text,
+    aggregate_key text,
+    lag_seconds double precision
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        o.outbox_seq AS seq,
+        o.status::text AS status,
+        o.aggregate_key AS aggregate_key,
+        GREATEST(
+            0.0::double precision,
+            EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - o.created_at))::double precision
+        ) AS lag_seconds
+    FROM runtime.outbox o
+    WHERE o.status IN ('pending', 'in_flight', 'dead_letter')
+    ORDER BY o.outbox_seq ASC
+    LIMIT GREATEST(1, COALESCE(p_limit, 200));
+END;
+$$;
+
+REVOKE ALL ON FUNCTION runtime.outbox_lag_snapshot(integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION runtime.outbox_lag_snapshot(integer)
+    TO pgaaf_outbox_worker, pgaaf_direct_operator;
+
 RESET ROLE;
 
 -- ---------------------------------------------------------------------------

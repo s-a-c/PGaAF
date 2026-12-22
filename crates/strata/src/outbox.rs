@@ -429,6 +429,14 @@ fn parse_outbox_state(status: &str) -> Option<OutboxState> {
     }
 }
 
+fn is_undefined_function_sqlstate(code: Option<&str>) -> bool {
+    code == Some("42883")
+}
+
+fn is_undefined_function_error(err: &tokio_postgres::Error) -> bool {
+    is_undefined_function_sqlstate(err.as_db_error().map(|db| db.code().code()))
+}
+
 impl OutboxFifoWorker {
     /// Claims up to `batch_size` strict-FIFO/relaxed outbox rows and acks each with its lease token.
     pub async fn run_once(
@@ -445,6 +453,30 @@ impl OutboxFifoWorker {
             .await
             .map_err(|e| format!("outbox_claim failed: {e}"))?;
 
+        let lag_by_seq = if rows.is_empty() {
+            HashMap::new()
+        } else {
+            let snapshot_limit = batch_size.max(200);
+            match worker_client
+                .query(
+                    "SELECT seq, status, aggregate_key, lag_seconds \
+                     FROM runtime.outbox_lag_snapshot($1)",
+                    &[&snapshot_limit],
+                )
+                .await
+            {
+                Ok(lag_rows) => lag_rows
+                    .into_iter()
+                    .map(|r| (r.get::<_, i64>(0), r.get::<_, f64>(3)))
+                    .collect::<HashMap<i64, f64>>(),
+                Err(err) if is_undefined_function_error(&err) => HashMap::new(),
+                Err(err) => {
+                    eprintln!("outbox_lag_snapshot failed during run_once: {err}");
+                    HashMap::new()
+                }
+            }
+        };
+
         let mut dispatched = Vec::with_capacity(rows.len());
         for row in rows {
             let outbox_seq: i64 = row.get(0);
@@ -452,20 +484,7 @@ impl OutboxFifoWorker {
             let aggregate_key: String = row.get(2);
             let intent_type: String = row.get(3);
             let payload_json: Value = row.get(4);
-
-            // Best-effort real enqueue age (`clock_timestamp() - created_at`); falls back to None
-            // when the least-privilege worker role cannot SELECT `runtime.outbox` directly.
-            let enqueue_lag_secs = worker_client
-                .query_opt(
-                    "SELECT GREATEST(0.0, EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - created_at))::double precision) \
-                     FROM runtime.outbox \
-                     WHERE outbox_seq = $1",
-                    &[&outbox_seq],
-                )
-                .await
-                .ok()
-                .flatten()
-                .map(|r| r.get::<_, f64>(0));
+            let enqueue_lag_secs = lag_by_seq.get(&outbox_seq).copied();
 
             let acked: bool = worker_client
                 .query_one(
@@ -489,36 +508,32 @@ impl OutboxFifoWorker {
         Ok(dispatched)
     }
 
-    /// Samples `runtime.outbox` rows in `pending`, `in_flight`, and `dead_letter` states and
-    /// records their real enqueue lag (`clock_timestamp() - created_at`) into `telemetry`.
+    /// Samples `runtime.outbox` rows in `pending`, `in_flight`, and `dead_letter` states via
+    /// `runtime.outbox_lag_snapshot($1)` and records their real enqueue lag into `telemetry`.
     pub async fn sample_lag_metrics(
         client: &Client,
         telemetry: &TelemetrySink,
     ) -> Result<usize, String> {
-        let rows = client
+        let rows = match client
             .query(
-                "SELECT \
-                    status::text, \
-                    intent_type, \
-                    aggregate_key, \
-                    GREATEST(0.0, EXTRACT(EPOCH FROM (pg_catalog.clock_timestamp() - created_at))::double precision) \
-                 FROM runtime.outbox \
-                 WHERE status IN ('pending', 'in_flight', 'dead_letter') \
-                 ORDER BY outbox_seq ASC \
-                 LIMIT 256",
-                &[],
+                "SELECT seq, status, aggregate_key, lag_seconds \
+                 FROM runtime.outbox_lag_snapshot($1)",
+                &[&256_i32],
             )
             .await
-            .map_err(|e| format!("sample outbox lag metrics failed: {e}"))?;
+        {
+            Ok(rows) => rows,
+            Err(err) if is_undefined_function_error(&err) => return Ok(0),
+            Err(err) => return Err(format!("sample outbox lag metrics failed: {err}")),
+        };
 
         let mut recorded = 0usize;
         for row in rows {
-            let status: String = row.get(0);
-            let intent_type: String = row.get(1);
+            let status: String = row.get(1);
             let aggregate_key: String = row.get(2);
             let lag_secs: f64 = row.get(3);
             if let Some(state) = parse_outbox_state(&status) {
-                Self::record_lag_sample(telemetry, &intent_type, &aggregate_key, state, lag_secs);
+                Self::record_lag_sample(telemetry, "", &aggregate_key, state, lag_secs);
                 recorded += 1;
             }
         }
@@ -611,5 +626,12 @@ mod tests {
         let prom = sink.render_prometheus();
         assert!(prom.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"in_flight\"} 1"));
         assert!(prom.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"dlq\"} 1"));
+    }
+
+    #[test]
+    fn undefined_function_sqlstate_detection_matches_only_42883() {
+        assert!(is_undefined_function_sqlstate(Some("42883")));
+        assert!(!is_undefined_function_sqlstate(Some("42501")));
+        assert!(!is_undefined_function_sqlstate(None));
     }
 }

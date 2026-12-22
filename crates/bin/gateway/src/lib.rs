@@ -193,13 +193,12 @@ impl GatewayServer {
 
         let primary_dsns = cfg.resolved_primary_dsns();
         let standby_dsns = cfg.resolved_standby_dsns();
-        let primary_bootstrap_dsn = primary_dsns
-            .first()
-            .ok_or_else(|| "GatewayConfig requires at least one primary DSN".to_string())?
-            .clone();
+        if primary_dsns.is_empty() {
+            return Err("GatewayConfig requires at least one primary DSN".to_string());
+        }
         let pool_budget = cfg.resolved_pool_budget();
 
-        let verify_client = connect_checked(&primary_bootstrap_dsn).await?;
+        let (active_primary_idx, verify_client) = connect_writable_primary(&primary_dsns).await?;
         for module in registry.modules() {
             let schema = module.schema_name();
             let expected_sha = module.forma_ir_sha256();
@@ -210,6 +209,7 @@ impl GatewayServer {
                 Err(err) => return Err(err.to_string()),
             }
         }
+        let error_catalog = PgGatewayBackend::load_error_catalog(&verify_client).await?;
         drop(verify_client);
 
         let telemetry_sink = cfg.telemetry_sink.unwrap_or_else(|| {
@@ -225,6 +225,7 @@ impl GatewayServer {
             epoch_handle.clone(),
             Arc::clone(&telemetry_sink),
         )?;
+        router.set_active_primary_index(active_primary_idx);
         let coordinator = PolicyEpochCoordinator::start_with_candidates(
             &primary_dsns,
             epoch_handle,
@@ -241,15 +242,15 @@ impl GatewayServer {
         };
 
         let backend: Arc<dyn SurfaceBackend> = Arc::new(
-            PgGatewayBackend::new_with_telemetry(
+            PgGatewayBackend::new_with_telemetry_and_catalog(
                 router.clone(),
                 coordinator.clone(),
                 cfg.oauth_issuer.clone(),
                 registry,
                 Arc::clone(&telemetry_sink),
                 otlp_tracer.clone(),
-            )
-            .await?,
+                error_catalog,
+            ),
         );
         let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,
@@ -363,6 +364,45 @@ impl GatewayServer {
             metrics_shutdown_tx,
         })
     }
+}
+
+async fn select_writable_primary_candidate<T, F, Fut>(
+    candidates: &[String],
+    mut probe_fn: F,
+) -> Result<(usize, T), String>
+where
+    F: FnMut(usize, String) -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if candidates.is_empty() {
+        return Err("GatewayConfig requires at least one primary DSN".to_string());
+    }
+    let mut last_err: Option<String> = None;
+    for (idx, dsn) in candidates.iter().enumerate() {
+        match probe_fn(idx, dsn.clone()).await {
+            Ok(val) => return Ok((idx, val)),
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| "no writable primary candidate available".to_string()))
+}
+
+async fn connect_writable_primary(
+    candidates: &[String],
+) -> Result<(usize, pgaaf_strata::tokio_postgres::Client), String> {
+    select_writable_primary_candidate(candidates, |idx, dsn| async move {
+        let client = connect_checked(&dsn).await?;
+        let in_recovery: bool = client
+            .query_one("SELECT pg_catalog.pg_is_in_recovery()", &[])
+            .await
+            .map_err(|e| format!("primary candidate index {idx} recovery check failed: {e}"))?
+            .get(0);
+        if in_recovery {
+            return Err(format!("primary candidate index {idx} is in recovery"));
+        }
+        Ok(client)
+    })
+    .await
 }
 
 async fn handle_mcp_post(
@@ -580,5 +620,38 @@ mod tests {
         );
         assert_eq!(cfg.resolved_pool_budget().global_max, 10);
         assert_eq!(cfg.resolved_pool_budget().fallback_burst, 3);
+    }
+
+    #[tokio::test]
+    async fn select_writable_primary_candidate_skips_unreachable_and_recovery_nodes() {
+        let candidates = vec![
+            "postgres://p0/db".to_string(),
+            "postgres://p1/db".to_string(),
+            "postgres://p2/db".to_string(),
+        ];
+        let (idx, selected) = select_writable_primary_candidate(&candidates, |i, dsn| async move {
+            match i {
+                0 => Err("connection refused".to_string()),
+                1 => Err("primary candidate index 1 is in recovery".to_string()),
+                _ => Ok(dsn),
+            }
+        })
+        .await
+        .expect("should select third writable candidate");
+        assert_eq!(idx, 2);
+        assert_eq!(selected, "postgres://p2/db");
+
+        let err = select_writable_primary_candidate::<String, _, _>(&candidates, |i, _| async move {
+            Err(format!("candidate {i} unavailable"))
+        })
+        .await
+        .expect_err("all candidates failing must return last error");
+        assert_eq!(err, "candidate 2 unavailable");
+
+        assert!(
+            select_writable_primary_candidate::<(), _, _>(&[], |_, _| async { Ok(()) })
+                .await
+                .is_err()
+        );
     }
 }

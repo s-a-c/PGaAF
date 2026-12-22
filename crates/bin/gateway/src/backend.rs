@@ -70,15 +70,9 @@ impl PgGatewayBackend {
         .await
     }
 
-    pub async fn new_with_telemetry(
-        router: CausalReadRouter,
-        coordinator: PolicyEpochCoordinator,
-        issuer_url: impl Into<String>,
-        registry: Arc<DomainRegistry>,
-        telemetry_sink: Arc<TelemetrySink>,
-        otlp_tracer: OtlpTracer,
-    ) -> Result<Self, String> {
-        let client = router.primary().await?;
+    pub async fn load_error_catalog(
+        client: &tokio_postgres::Client,
+    ) -> Result<Vec<ErrorCatalogEntry>, String> {
         let rows = client
             .query(
                 "SELECT sqlstate, error_code, http_status, cli_exit_code, mcp_is_error, \
@@ -89,7 +83,7 @@ impl PgGatewayBackend {
             .await
             .map_err(|e| format!("failed to load runtime.error_catalog: {e}"))?;
 
-        let catalog: Vec<ErrorCatalogEntry> = rows
+        Ok(rows
             .into_iter()
             .map(|r| ErrorCatalogEntry {
                 sqlstate: r.get(0),
@@ -101,7 +95,39 @@ impl PgGatewayBackend {
                 problem_type_uri: r.get(6),
                 title: r.get(7),
             })
-            .collect();
+            .collect())
+    }
+
+    pub async fn new_with_telemetry(
+        router: CausalReadRouter,
+        coordinator: PolicyEpochCoordinator,
+        issuer_url: impl Into<String>,
+        registry: Arc<DomainRegistry>,
+        telemetry_sink: Arc<TelemetrySink>,
+        otlp_tracer: OtlpTracer,
+    ) -> Result<Self, String> {
+        let client = router.primary().await?;
+        let catalog = Self::load_error_catalog(&client).await?;
+        Ok(Self::new_with_telemetry_and_catalog(
+            router,
+            coordinator,
+            issuer_url,
+            registry,
+            telemetry_sink,
+            otlp_tracer,
+            catalog,
+        ))
+    }
+
+    pub fn new_with_telemetry_and_catalog(
+        router: CausalReadRouter,
+        coordinator: PolicyEpochCoordinator,
+        issuer_url: impl Into<String>,
+        registry: Arc<DomainRegistry>,
+        telemetry_sink: Arc<TelemetrySink>,
+        otlp_tracer: OtlpTracer,
+        catalog: Vec<ErrorCatalogEntry>,
+    ) -> Self {
 
         let (event_tx, _) = broadcast::channel(256);
         let (eviction_tx, _) = broadcast::channel(256);
@@ -169,7 +195,7 @@ impl PgGatewayBackend {
             }
         });
 
-        Ok(Self {
+        Self {
             router,
             registry,
             error_catalog: Arc::new(catalog),
@@ -178,7 +204,7 @@ impl PgGatewayBackend {
             eviction_tx,
             telemetry_sink,
             otlp_tracer,
-        })
+        }
     }
 
     fn map_pg_err(&self, err: &tokio_postgres::Error, correlation_id: &str) -> SurfaceError {

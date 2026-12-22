@@ -10,7 +10,7 @@ use std::env;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> ExitCode {
@@ -68,7 +68,6 @@ async fn run_worker_cycle(
     otlp_tracer: &OtlpTracer,
     once: bool,
 ) -> Option<ExitCode> {
-    let started = Instant::now();
     let mut span = otlp_tracer.start_span(
         "gateway.outbox.dispatch",
         None,
@@ -77,7 +76,7 @@ async fn run_worker_cycle(
     let _ = OutboxFifoWorker::sample_lag_metrics(client, telemetry_sink).await;
     match OutboxFifoWorker::run_once(client, 32, 30_000).await {
         Ok(items) => {
-            record_dispatched_lag(telemetry_sink, &items, started.elapsed().as_secs_f64());
+            record_dispatched_lag(telemetry_sink, &items);
             span.set_attribute("pgaaf.outbox.dispatched", items.len().to_string());
             drop(span);
             if !items.is_empty() {
@@ -106,17 +105,17 @@ async fn run_worker_cycle(
 fn record_dispatched_lag(
     telemetry_sink: &TelemetrySink,
     items: &[pgaaf_strata::DispatchedIntent],
-    elapsed: f64,
 ) {
     for item in items {
-        let lag_secs = item.enqueue_lag_secs.unwrap_or(elapsed);
-        OutboxFifoWorker::record_lag_sample(
-            telemetry_sink,
-            &item.intent_type,
-            &item.aggregate_key,
-            OutboxState::InFlight,
-            lag_secs,
-        );
+        if let Some(lag_secs) = item.enqueue_lag_secs {
+            OutboxFifoWorker::record_lag_sample(
+                telemetry_sink,
+                &item.intent_type,
+                &item.aggregate_key,
+                OutboxState::InFlight,
+                lag_secs,
+            );
+        }
     }
 }
 
@@ -228,4 +227,44 @@ async fn verify_startup_schema(dsn: &str) -> Result<(), String> {
     pgaaf_strata::verify_schema_hash(&client, FORMA_SCHEMA_NAME, FORMA_IR_SHA256)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgaaf_strata::DispatchedIntent;
+    use serde_json::json;
+
+    #[test]
+    fn record_dispatched_lag_skips_missing_enqueue_lag_and_records_genuine_samples() {
+        let sink = TelemetrySink::with_allowed_app_dbs(["desk"]);
+        let items = vec![
+            DispatchedIntent {
+                outbox_seq: 1,
+                aggregate_key: "agg-1".to_string(),
+                intent_type: "desk".to_string(),
+                payload_json: json!({}),
+                enqueue_lag_secs: None,
+            },
+            DispatchedIntent {
+                outbox_seq: 2,
+                aggregate_key: "agg-2".to_string(),
+                intent_type: "desk".to_string(),
+                payload_json: json!({}),
+                enqueue_lag_secs: Some(2.5),
+            },
+        ];
+
+        record_dispatched_lag(&sink, &items);
+
+        let prom = sink.render_prometheus();
+        assert!(
+            prom.contains("pgaaf_outbox_lag_seconds_count{app_db=\"desk\",state=\"in_flight\"} 1\n"),
+            "expected exactly 1 genuine lag sample (not 2), got:\n{prom}"
+        );
+        assert!(
+            prom.contains("pgaaf_outbox_lag_seconds_sum{app_db=\"desk\",state=\"in_flight\"} 2.5\n"),
+            "expected lag sum 2.5, got:\n{prom}"
+        );
+    }
 }

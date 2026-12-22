@@ -11,7 +11,9 @@ use pgaaf_conformance::{
 };
 use pgaaf_core_axioms::Sha256Digest;
 use pgaaf_decision_ledgerdesk::generated::{FORMA_IR_SHA256, FORMA_SCHEMA_NAME};
-use pgaaf_strata::{PROMETHEUS_CONTENT_TYPE, PgWire, format_application_name};
+use pgaaf_strata::{
+    OutboxFifoWorker, PROMETHEUS_CONTENT_TYPE, PgWire, TelemetrySink, format_application_name,
+};
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -316,6 +318,26 @@ async fn wave7_live_metrics_scrape_otlp_span_capture_and_pg_application_name() {
         .get(0);
     assert_eq!(observed_stat_activity, expected_app_name);
     tx.commit().await.expect("commit tx");
+
+    // 5b. Verify least-privilege pgaaf_outbox_worker obtains real enqueue age via runtime.outbox_lag_snapshot.
+    let worker_dsn =
+        dsn_for_role(&primary_dsn(), "pgaaf_outbox_worker", &worker_password(), &db_name);
+    let worker_client = connect(&worker_dsn).await;
+    let worker_sink = TelemetrySink::with_allowed_app_dbs(["desk"]);
+    let sampled = OutboxFifoWorker::sample_lag_metrics(&worker_client, &worker_sink)
+        .await
+        .expect("pgaaf_outbox_worker must read runtime.outbox_lag_snapshot");
+    assert!(sampled >= 1, "expected at least 1 pending outbox row sampled");
+    let dispatched = OutboxFifoWorker::run_once(&worker_client, 16, 30_000)
+        .await
+        .expect("pgaaf_outbox_worker run_once");
+    assert!(
+        dispatched
+            .iter()
+            .any(|item| item.enqueue_lag_secs.is_some()),
+        "expected dispatched outbox intent to include real enqueue_lag_secs from runtime.outbox_lag_snapshot"
+    );
+    drop(worker_client);
 
     // 6. Cleanly shut down gateway (including admin /metrics listener) and drop ephemeral DB.
     gw.shutdown();
