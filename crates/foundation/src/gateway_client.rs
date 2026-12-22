@@ -27,6 +27,8 @@ pub struct HttpError {
     pub problem_type: String,
     pub title: String,
     pub detail: String,
+    pub retryable: bool,
+    pub retry_after_secs: Option<u64>,
 }
 
 impl HttpError {
@@ -36,6 +38,11 @@ impl HttpError {
         self.status == 409
             && (self.problem_type == "urn:pgaaf:error:policy-epoch-stale"
                 || self.title.eq_ignore_ascii_case("Policy Epoch Stale"))
+    }
+
+    /// Returns `true` iff this error is a `503 Service Unavailable` backpressure response.
+    pub fn is_service_unavailable(&self) -> bool {
+        self.status == 503
     }
 
     /// Formats the error with an `HTTP {status}` prefix when `status != 0`
@@ -437,11 +444,18 @@ mod http_impl {
             problem_type: String::new(),
             title: String::new(),
             detail,
+            retryable: true,
+            retry_after_secs: None,
         }
     }
 
     async fn parse_http_error(resp: reqwest::Response) -> HttpError {
         let status = resp.status().as_u16();
+        let retry_after_secs = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.trim().parse::<u64>().ok());
         let body = resp.text().await.unwrap_or_default();
         if let Ok(problem) = serde_json::from_str::<ProblemDetails>(&body) {
             return HttpError {
@@ -449,6 +463,8 @@ mod http_impl {
                 problem_type: problem.r#type,
                 title: problem.title,
                 detail: problem.detail,
+                retryable: problem.retryable || status == 503,
+                retry_after_secs,
             };
         }
         HttpError {
@@ -456,6 +472,8 @@ mod http_impl {
             problem_type: String::new(),
             title: String::new(),
             detail: body.trim().to_string(),
+            retryable: status == 503,
+            retry_after_secs,
         }
     }
 }
@@ -475,8 +493,11 @@ mod tests {
             problem_type: "urn:pgaaf:error:policy-epoch-stale".to_string(),
             title: "Policy Epoch Stale".to_string(),
             detail: "re-discover".to_string(),
+            retryable: false,
+            retry_after_secs: None,
         };
         assert!(err.is_policy_epoch_stale());
+        assert!(!err.is_service_unavailable());
         assert_eq!(err.to_string(), "Policy Epoch Stale (409): re-discover");
         assert_eq!(
             err.format_status_prefixed(),
@@ -488,14 +509,30 @@ mod tests {
             problem_type: "urn:pgaaf:error:precondition-conflict".to_string(),
             title: "Precondition Conflict".to_string(),
             detail: "expected seq 1".to_string(),
+            retryable: false,
+            retry_after_secs: None,
         };
         assert!(!domain_conflict.is_policy_epoch_stale());
+
+        let unavailable = HttpError {
+            status: 503,
+            problem_type: "urn:pgaaf:error:service_unavailable".to_string(),
+            title: "Service Unavailable".to_string(),
+            detail: "Database connection budget is exhausted.".to_string(),
+            retryable: true,
+            retry_after_secs: Some(1),
+        };
+        assert!(unavailable.is_service_unavailable());
+        assert!(unavailable.retryable);
+        assert_eq!(unavailable.retry_after_secs, Some(1));
 
         let transport = HttpError {
             status: 0,
             problem_type: String::new(),
             title: String::new(),
             detail: "connection refused".to_string(),
+            retryable: true,
+            retry_after_secs: None,
         };
         assert!(!transport.is_policy_epoch_stale());
         assert_eq!(transport.to_string(), "connection refused");

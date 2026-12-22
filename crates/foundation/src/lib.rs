@@ -726,6 +726,26 @@ impl SurfaceError {
             },
         }
     }
+
+    pub fn service_unavailable(
+        detail: impl Into<String>,
+        correlation_id: impl Into<String>,
+    ) -> Self {
+        let cid = correlation_id.into();
+        Self {
+            problem: ProblemDetails {
+                r#type: "urn:pgaaf:error:service_unavailable".to_string(),
+                title: "Service Unavailable".to_string(),
+                status: 503,
+                instance: cid.clone(),
+                cli_exit_code: 75,
+                mcp_is_error: true,
+                retryable: true,
+                detail: detail.into(),
+                correlation_id: cid,
+            },
+        }
+    }
 }
 
 impl fmt::Display for SurfaceError {

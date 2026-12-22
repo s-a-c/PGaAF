@@ -66,7 +66,7 @@ fn problem_response(problem: &ProblemDetails) -> Response {
     let body = serde_json::to_string(problem).unwrap_or_else(|_| {
         r#"{"type":"urn:pgaaf:error:internal","title":"Internal Error","status":500}"#.to_string()
     });
-    (
+    let mut resp = (
         status,
         [(
             header::CONTENT_TYPE,
@@ -74,7 +74,12 @@ fn problem_response(problem: &ProblemDetails) -> Response {
         )],
         body,
     )
-        .into_response()
+        .into_response();
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
+    resp
 }
 
 async fn authenticate_request(

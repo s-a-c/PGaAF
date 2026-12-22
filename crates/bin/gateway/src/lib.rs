@@ -18,8 +18,9 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, OtlpTracer, PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator,
-    SchemaHashError, SchemaTypeEpochHandle, TelemetrySink, connect_checked, verify_schema_hash,
+    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, OtlpTracer, PROMETHEUS_CONTENT_TYPE,
+    PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError, SchemaTypeEpochHandle,
+    TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
@@ -77,22 +78,66 @@ async fn handle_admin_metrics(State(sink): State<Arc<TelemetrySink>>) -> Respons
 pub struct GatewayConfig {
     pub bind_addr: SocketAddr,
     pub primary_dsn: String,
+    pub primary_dsns: Vec<String>,
     pub standby_dsn: Option<String>,
+    pub standby_dsns: Vec<String>,
     pub jwks_url: String,
     pub oauth_issuer: String,
     pub oauth_audience: String,
     pub pool_size: usize,
     pub max_standby_waiters: usize,
     pub standby_timeout_ms: u32,
+    pub pool_budget: Option<PoolBudgetConfig>,
     pub metrics_bind: Option<SocketAddr>,
     pub telemetry_sink: Option<Arc<TelemetrySink>>,
     pub otlp_endpoint: Option<String>,
+}
+
+impl GatewayConfig {
+    /// Resolves ordered primary failover candidate DSNs, preferring `primary_dsns` and
+    /// falling back to `primary_dsn`.
+    pub fn resolved_primary_dsns(&self) -> Vec<String> {
+        if !self.primary_dsns.is_empty() {
+            return self.primary_dsns.clone();
+        }
+        parse_dsn_list(None, Some(&self.primary_dsn))
+    }
+
+    /// Resolves ordered standby ring DSNs, preferring `standby_dsns` and falling back to
+    /// `standby_dsn`.
+    pub fn resolved_standby_dsns(&self) -> Vec<String> {
+        if !self.standby_dsns.is_empty() {
+            return self.standby_dsns.clone();
+        }
+        parse_dsn_list(None, self.standby_dsn.as_deref())
+    }
+
+    /// Resolves the pod-wide [`PoolBudgetConfig`], using `pool_budget` when explicitly provided
+    /// or deriving compatible defaults from `pool_size` and `standby_timeout_ms`.
+    pub fn resolved_pool_budget(&self) -> PoolBudgetConfig {
+        if let Some(budget) = &self.pool_budget {
+            return budget.clone();
+        }
+        let has_standby = !self.resolved_standby_dsns().is_empty();
+        let global_max = if has_standby {
+            (self.pool_size * 2).max(2)
+        } else {
+            self.pool_size.max(1)
+        };
+        PoolBudgetConfig {
+            global_max,
+            primary_floor: self.pool_size.min(global_max).max(1),
+            wait_for_lsn_timeout_ms: self.standby_timeout_ms.max(1),
+            ..PoolBudgetConfig::default()
+        }
+    }
 }
 
 pub struct GatewayHandle {
     pub addr: SocketAddr,
     pub public_base_url: String,
     pub mcp_server: Arc<McpServer>,
+    pub router: CausalReadRouter,
     pub metrics_addr: Option<SocketAddr>,
     pub telemetry_sink: Arc<TelemetrySink>,
     pub otlp_tracer: OtlpTracer,
@@ -146,7 +191,15 @@ impl GatewayServer {
             }
         }
 
-        let verify_client = connect_checked(&cfg.primary_dsn).await?;
+        let primary_dsns = cfg.resolved_primary_dsns();
+        let standby_dsns = cfg.resolved_standby_dsns();
+        let primary_bootstrap_dsn = primary_dsns
+            .first()
+            .ok_or_else(|| "GatewayConfig requires at least one primary DSN".to_string())?
+            .clone();
+        let pool_budget = cfg.resolved_pool_budget();
+
+        let verify_client = connect_checked(&primary_bootstrap_dsn).await?;
         for module in registry.modules() {
             let schema = module.schema_name();
             let expected_sha = module.forma_ir_sha256();
@@ -159,20 +212,25 @@ impl GatewayServer {
         }
         drop(verify_client);
 
-        let epoch_handle = SchemaTypeEpochHandle::new();
-        let router = CausalReadRouter::new(
-            &cfg.primary_dsn,
-            cfg.standby_dsn.as_deref(),
-            cfg.pool_size,
-            cfg.max_standby_waiters,
-            cfg.standby_timeout_ms,
-            epoch_handle.clone(),
-        )?;
-        let coordinator = PolicyEpochCoordinator::start(&cfg.primary_dsn, epoch_handle).await?;
-
         let telemetry_sink = cfg
             .telemetry_sink
             .unwrap_or_else(|| Arc::new(TelemetrySink::new()));
+        let epoch_handle = SchemaTypeEpochHandle::new();
+        let router = CausalReadRouter::with_config(
+            &primary_dsns,
+            &standby_dsns,
+            pool_budget,
+            epoch_handle.clone(),
+            Arc::clone(&telemetry_sink),
+        )?;
+        let coordinator = PolicyEpochCoordinator::start_with_telemetry(
+            &primary_bootstrap_dsn,
+            epoch_handle,
+            Arc::clone(&telemetry_sink),
+            DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL,
+        )
+        .await?;
+
         let otlp_tracer = match cfg.otlp_endpoint.as_deref() {
             Some(ep) => {
                 OtlpTracer::from_endpoint(Some(ep), "pgaaf-gateway", Arc::clone(&telemetry_sink))?
@@ -182,7 +240,7 @@ impl GatewayServer {
 
         let backend: Arc<dyn SurfaceBackend> = Arc::new(
             PgGatewayBackend::new_with_telemetry(
-                router,
+                router.clone(),
                 coordinator.clone(),
                 cfg.oauth_issuer.clone(),
                 registry,
@@ -295,6 +353,7 @@ impl GatewayServer {
             addr,
             public_base_url,
             mcp_server,
+            router,
             metrics_addr,
             telemetry_sink,
             otlp_tracer,
@@ -334,6 +393,10 @@ async fn handle_mcp_post(
     let result = state.mcp.handle_jsonrpc(&auth, session_id, body).await;
     let status = StatusCode::from_u16(result.http_status).unwrap_or(StatusCode::OK);
     let mut resp = (status, Json(result.response)).into_response();
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        resp.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    }
     if let Some(sid) = result.session_id
         && let (Ok(hname), Ok(hval)) = (
             HeaderName::from_bytes(MCP_SESSION_ID_HEADER.as_bytes()),
@@ -474,5 +537,46 @@ mod tests {
 
         let _ = tx.send(());
         server_task.await.expect("graceful shutdown");
+    }
+
+    #[test]
+    fn gateway_config_resolves_multi_dsn_lists_and_pool_budget() {
+        let cfg = GatewayConfig {
+            bind_addr: SocketAddr::from(([127, 0, 0, 1], 0)),
+            primary_dsn: "postgres://primary-fallback/db".to_string(),
+            primary_dsns: vec![
+                "postgres://p1/db".to_string(),
+                "postgres://p2/db".to_string(),
+            ],
+            standby_dsn: Some("postgres://standby-fallback/db".to_string()),
+            standby_dsns: vec![
+                "postgres://s1/db".to_string(),
+                "postgres://s2/db".to_string(),
+            ],
+            jwks_url: String::new(),
+            oauth_issuer: String::new(),
+            oauth_audience: "pgaaf-gateway".to_string(),
+            pool_size: 8,
+            max_standby_waiters: 4,
+            standby_timeout_ms: 250,
+            pool_budget: Some(PoolBudgetConfig {
+                global_max: 10,
+                fallback_burst: 3,
+                ..PoolBudgetConfig::default()
+            }),
+            metrics_bind: None,
+            telemetry_sink: None,
+            otlp_endpoint: None,
+        };
+        assert_eq!(
+            cfg.resolved_primary_dsns(),
+            vec!["postgres://p1/db", "postgres://p2/db"]
+        );
+        assert_eq!(
+            cfg.resolved_standby_dsns(),
+            vec!["postgres://s1/db", "postgres://s2/db"]
+        );
+        assert_eq!(cfg.resolved_pool_budget().global_max, 10);
+        assert_eq!(cfg.resolved_pool_budget().fallback_burst, 3);
     }
 }
