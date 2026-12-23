@@ -60,6 +60,10 @@ _Avoid_: bare LSN, read timestamp
 The stored commit outcome partitioned across a 7-day UTC window and keyed by tenant, application instance, aggregate, idempotency key, and bucket day. Its stored request hash verifies identical payload reuse (`P0010`) and returns a strict **Contract-Seam Composite**.
 _Avoid_: dedup cache, retry token
 
+**ConflictContext**:
+Typed `RFC 9457` extension payload emitted on `P0009` optimistic-concurrency mismatches. It carries the entity key, expected and actual **Fact Ledger** sequences, and authorized server head snapshot.
+_Avoid_: raw 409 string, policy revocation error
+
 **Crypto-Shredding Envelope**:
 Per-tenant pure-Rust AEAD DEK/KEK wrapping of PII payloads. Destroying the tenant DEK renders historical `A3` **Fact Ledger** PII unrecoverable without mutating immutable ledger rows.
 _Avoid_: DELETE from fact ledger, in-DB plaintext key
@@ -87,6 +91,10 @@ _Avoid_: mutable audit table, application log
 **Gather-Decide-Commit**:
 The three-phase write lifecycle separating minimal read snapshot gathering (**DecisionSlice**), pure deterministic Rust evaluation, and single-transaction PostgreSQL 19 commit with **PreconditionProof** verification.
 _Avoid_: CRUD handler, active record
+
+**KekRing**:
+Pure-Rust multi-version master key ring in **Strata** holding active and historical master keys in zeroized memory. **Gateway** unwraps any key version while `dba-ops` rotates tenant keys online without rewriting **Fact Ledgers**.
+_Avoid_: single static KEK, in-DB key ring
 
 **Multi-Instance Tenancy**:
 The composite `(tenant_id, app_instance_id)` isolation boundary enforced by `FORCE RLS` across every runtime and domain table so one tenant can host multiple isolated application instances.
@@ -143,7 +151,7 @@ A declarative **FormaIR** mutation primitive (`create_entity`, `update_entity`, 
 _Avoid_: custom SQL template, domain-specific codegen branch
 
 **Null-Impossible Domain**:
-A domain attribute forbidding `NULL` at type and column level. Optional absence is modeled explicitly through **Optional Extension Tables** rather than nullable columns.
+A domain attribute forbidding `NULL` at type and column level. Models represent optional absence explicitly through **Optional Extension Tables** rather than nullable columns.
 _Avoid_: nullable core column
 
 **Read-Only Projection**:
@@ -196,9 +204,17 @@ _Avoid_: adapter host, fat client
 A long-running MCP execution handle derived from a command-plus-event **Derived Surface Projection** so MCP clients can poll or cancel asynchronous work deterministically.
 _Avoid_: ad-hoc background thread, untracked RPC
 
+**RexLivePane**:
+Live Rex terminal status pane bridge consuming `(TLI, LSN)` event streams and **Principal Policy Epoch** revocations. It emits OSC `7501` status frames, SHA-256 MAC OSC `7577` resume payloads, and `init.lua` pane hooks.
+_Avoid_: Lua daemon, raw PTY scraper
+
 **Schema Switcher**:
 The navigation control in interactive **Surfaces** (`Web`, `TUI`, `Desktop-Slint`) that selects which schema from the **Surface Discovery Envelope** is currently displayed.
 _Avoid_: hardcoded tab, app router
+
+**SseBackfillCursor**:
+The canonical `(tli, lsn, seq)` event cursor carried in SSE `id` frames and HTTP `Last-Event-ID` headers to replay missed events under `FORCE RLS` and detect post-failover timeline jumps.
+_Avoid_: bare timestamp cursor, unauthenticated offset
 
 **Surface**:
 Any of the eight presentation adapters (`CLI`, `HTTP`, `MCP`, `Web`, `TUI`, `Desktop-Slint`, `A2UI`, `Rex`) rendered and routed solely from the **Surface Discovery Envelope**.

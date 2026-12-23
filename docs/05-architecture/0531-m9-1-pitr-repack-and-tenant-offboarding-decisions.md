@@ -373,4 +373,5 @@ cargo test --package pgaaf-conformance --test static_dag_and_purity
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)](0530-wave7-production-ops-failover-and-telemetry-decisions.md)
+- Next: [Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)
