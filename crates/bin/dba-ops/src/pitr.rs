@@ -40,7 +40,7 @@ dba-ops pitr verify --backup-dir DIR [--format json|table]
 Validate backup manifest checksums with pg_verifybackup.";
 
 pub const HELP_PITR_DRILL: &str = "\
-dba-ops pitr drill --dsn DSN --archive-dir DIR --restore-point NAME [--backup-dir DIR] [--max-rto-secs N] [--restore-port N] [--expect-sql SQL] [--exclude-sql SQL] [--docker-image IMAGE] [--format json|table]
+dba-ops pitr drill --dsn DSN --backup-dir DIR --archive-dir DIR --restore-point NAME [--max-rto-secs N] [--restore-port N] [--expect-sql SQL] [--exclude-sql SQL] [--docker-image IMAGE] [--format json|table]
 Run a full PITR restore drill, verify RPO=0 and RTO, and run amcheck.";
 
 pub fn err_pitr_verify_failed(dir: &str) -> OperatorError {
@@ -107,7 +107,7 @@ pub struct PitrDrillOptions {
     pub dsn: String,
     pub archive_dir: PathBuf,
     pub restore_point: String,
-    pub backup_dir: Option<PathBuf>,
+    pub backup_dir: PathBuf,
     pub max_rto_secs: u64,
     pub restore_port: u16,
     pub expect_sql: Option<String>,
@@ -241,7 +241,12 @@ pub fn parse_pitr_args(args: &[String]) -> Result<PitrCommand, OperatorError> {
             }
             let backup_dir = flag_value(rest, "--backup-dir")
                 .filter(|s| !s.trim().is_empty())
-                .map(PathBuf::from);
+                .map(PathBuf::from)
+                .ok_or_else(|| {
+                    err_invalid_args(
+                        "Missing required --backup-dir DIR argument. Provide a base backup taken before --restore-point.",
+                    )
+                })?;
             let max_rto_secs = match flag_value(rest, "--max-rto-secs") {
                 Some(raw) => {
                     let parsed: u64 = raw.parse().map_err(|_| {
@@ -473,16 +478,6 @@ impl Drop for EphemeralContainerGuard {
     }
 }
 
-struct TempDirGuard {
-    path: PathBuf,
-}
-
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
-    }
-}
-
 async fn run_amcheck_on_restored(
     client: &pgaaf_strata::tokio_postgres::Client,
 ) -> Result<(bool, usize), OperatorError> {
@@ -619,16 +614,13 @@ async fn execute_drill(opts: &PitrDrillOptions) -> Result<InspectOutput, Operato
         )));
     }
 
-    let mut _temp_backup_guard: Option<TempDirGuard> = None;
-    let backup_path = match &opts.backup_dir {
-        Some(dir) => canonicalize_or_abs(dir)?,
-        None => {
-            let tmp = env::temp_dir().join(format!("pgaaf-pitr-drill-{}", Uuid::now_v7()));
-            run_pg_basebackup(&opts.dsn, &tmp, &opts.docker_image)?;
-            _temp_backup_guard = Some(TempDirGuard { path: tmp.clone() });
-            tmp
-        }
-    };
+    let backup_path = canonicalize_or_abs(&opts.backup_dir)?;
+    if !backup_path.is_dir() {
+        return Err(err_invalid_args(format!(
+            "Base backup directory '{}' does not exist.",
+            backup_path.display()
+        )));
+    }
 
     // Mandatory pg_verifybackup check before booting ephemeral recovery container
     run_pg_verifybackup(&backup_path, &opts.docker_image)?;
@@ -843,6 +835,8 @@ mod tests {
             "drill",
             "--dsn",
             "postgres://postgres:pw@127.0.0.1:55452/postgres",
+            "--backup-dir",
+            "/tmp/backup",
             "--archive-dir",
             "/tmp/wal",
             "--restore-point",
@@ -853,16 +847,31 @@ mod tests {
             PitrCommand::Drill(opts) => {
                 assert_eq!(opts.max_rto_secs, DEFAULT_MAX_RTO_SECS);
                 assert_eq!(opts.restore_port, DEFAULT_RESTORE_PORT);
+                assert_eq!(opts.backup_dir, PathBuf::from("/tmp/backup"));
                 assert_eq!(opts.restore_point, "m9_1.target-1");
                 assert_eq!(opts.format, OutputFormat::Json);
             }
             other => panic!("expected Drill, got {other:?}"),
         }
 
+        let missing_backup = parse_pitr_args(&s(&[
+            "drill",
+            "--dsn",
+            "postgres://postgres:pw@127.0.0.1:55452/postgres",
+            "--archive-dir",
+            "/tmp/wal",
+            "--restore-point",
+            "m9_1.target-1",
+        ]))
+        .expect_err("drill without --backup-dir must fail");
+        assert_eq!(missing_backup.code, ERR_PITR_INVALID_ARGS);
+
         let bad = parse_pitr_args(&s(&[
             "drill",
             "--dsn",
             "postgres://postgres:pw@127.0.0.1:55452/postgres",
+            "--backup-dir",
+            "/tmp/backup",
             "--archive-dir",
             "/tmp/wal",
             "--restore-point",

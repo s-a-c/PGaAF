@@ -228,6 +228,11 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.release_window'::regclass, 'r
 
 GRANT SELECT, INSERT ON TABLE atelier.release_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE atelier.release_window TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_release_window_enforce_quota ON atelier.release_window;
+CREATE TRIGGER trg_release_window_enforce_quota
+    BEFORE INSERT ON atelier.release_window
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE TABLE atelier.revision_column_proj (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -974,7 +979,6 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
-    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.publish_release'
@@ -1052,10 +1056,7 @@ BEGIN
         tenant_id, app_instance_id, public_id, project_id, revision_id, active_during, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_project_id, p_revision_id, p_active_during, p_channel
-    )
-    RETURNING pg_catalog.pg_column_size(release_window)::bigint INTO v_row_bytes;
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+    );
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json

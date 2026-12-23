@@ -306,7 +306,7 @@ None. All nine grill decisions (`q1` through `q9`) resolved cleanly with Option 
 
 - `dba-ops pitr backup --dsn DSN --out DIR` — Create a SHA-256 checksummed base backup with `pg_basebackup`.
 - `dba-ops pitr verify --backup-dir DIR` — Validate backup manifest checksums with `pg_verifybackup`.
-- `dba-ops pitr drill --dsn DSN --archive-dir DIR --restore-point NAME [--max-rto-secs N] [--format json|table]` — Run a full PITR restore drill, verify RPO=0 and RTO, and run `amcheck`.
+- `dba-ops pitr drill --dsn DSN --backup-dir DIR --archive-dir DIR --restore-point NAME [--max-rto-secs N] [--format json|table]` — Run a full PITR restore drill, verify RPO=0 and RTO, and run `amcheck`.
 - `dba-ops repack plan --dsn DSN [--schema NAME] [--min-dead-pct N] [--format json|table]` — List bloated tables that pass the repack threshold and resolve their target indexes.
 - `dba-ops repack run --dsn DSN [--table SCHEMA.TABLE [--index IDX] | --from-bloat --min-dead-pct N] [--lock-timeout MS] [--statement-timeout MS] [--include-ledgers] [--dry-run] [--format json|table]` — Compact target tables with native PG 19 `REPACK (CONCURRENTLY)` as `pgaaf_direct_operator`.
 - `dba-ops repack status --dsn DSN [--format json|table]` — Read active compaction progress from `pg_stat_progress_repack`.
@@ -333,7 +333,7 @@ None. All nine grill decisions (`q1` through `q9`) resolved cleanly with Option 
 
 1. Run `dba-ops pitr backup --dsn "$OPERATOR_DSN" --out "$BACKUP_DIR"` to capture a checksummed base backup.
 2. Run `dba-ops pitr verify --backup-dir "$BACKUP_DIR"` to verify every file against `backup_manifest`.
-3. Run `dba-ops pitr drill --dsn "$OPERATOR_DSN" --archive-dir "$WAL_DIR" --restore-point "$POINT" --max-rto-secs 60`.
+3. Run `dba-ops pitr drill --dsn "$OPERATOR_DSN" --backup-dir "$BACKUP_DIR" --archive-dir "$WAL_DIR" --restore-point "$POINT" --max-rto-secs 60`.
 4. Confirm that `rpo_zero_verified`, `post_target_excluded`, and `amcheck_clean` are all `true`.
 
 #### Online Table Compaction with REPACK (CONCURRENTLY)

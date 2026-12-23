@@ -682,7 +682,6 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
-    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -760,10 +759,7 @@ BEGIN
         {insert_cols}
     ) VALUES (
         {insert_vals}
-    )
-    RETURNING pg_catalog.pg_column_size({entity_name})::bigint INTO v_row_bytes;
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+    );
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json

@@ -16,6 +16,7 @@ const EMPTY_SHA256_HEX: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934c
 
 pub const ERR_TENANT_OFFBOARD_CONFIRM_REQUIRED: &str = "ERR_TENANT_OFFBOARD_CONFIRM_REQUIRED";
 pub const ERR_TENANT_ALREADY_OFFBOARDED: &str = "ERR_TENANT_ALREADY_OFFBOARDED";
+pub const ERR_TENANT_PLAINTEXT_FACTS_PRESENT: &str = "ERR_TENANT_PLAINTEXT_FACTS_PRESENT";
 pub const ERR_TENANT_INVALID_ARGS: &str = "ERR_TENANT_INVALID_ARGS";
 pub const ERR_TENANT_OFFBOARD_FAILED: &str = "ERR_TENANT_OFFBOARD_FAILED";
 
@@ -41,6 +42,16 @@ pub fn err_tenant_already_offboarded(tenant_id: Uuid) -> OperatorError {
         code: ERR_TENANT_ALREADY_OFFBOARDED,
         message: format!(
             "Tenant '{tenant_id}' is already offboarded. Inspect runtime.tenant_offboarding_receipt for proof."
+        ),
+        exit_code: EXIT_OPERATIONAL_ERROR,
+    }
+}
+
+pub fn err_tenant_plaintext_facts_present(tenant_id: Uuid, count: i64) -> OperatorError {
+    OperatorError {
+        code: ERR_TENANT_PLAINTEXT_FACTS_PRESENT,
+        message: format!(
+            "Cannot certify cryptographic shredding for tenant '{tenant_id}': {count} historical fact row(s) contain unencrypted PII or lack a tenant encryption key."
         ),
         exit_code: EXIT_OPERATIONAL_ERROR,
     }
@@ -88,6 +99,7 @@ pub struct OffboardingCertificate {
     pub key_digest_before: String,
     pub fact_rows_retained: i64,
     pub heads_scrubbed: i64,
+    pub outbox_rows_scrubbed: i64,
     pub shred_proof_sha256: String,
     pub operator_principal: String,
     pub shredded_at: String,
@@ -197,6 +209,17 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
         )));
     }
 
+    // Serialize offboarding against in-flight tenant writes and key creation (shared lock on
+    // write paths, exclusive lock here) so no uncommitted write can land after head scrubbing.
+    tx.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock( \
+             pg_catalog.hashtextextended('pgaaf:tenant_lifecycle:' || $1::uuid::text, 0) \
+         )",
+        &[&opts.tenant_id],
+    )
+    .await
+    .map_err(|e| err_offboard_failed(format!("acquire tenant lifecycle lock failed: {e}")))?;
+
     // Fail closed if tenant is already offboarded
     let already_receipt: bool = tx
         .query_one(
@@ -220,6 +243,72 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
         .map(|r| r.get(0));
     if already_state.as_deref() == Some("offboarded") {
         return Err(err_tenant_already_offboarded(opts.tenant_id));
+    }
+
+    // Verify historical A3 Fact Ledger rows before certifying cryptographic shredding:
+    // fail closed if any retained fact row contains plaintext PII without v1 AEAD envelopes.
+    let fact_pii_checks: &[(&str, &[&str])] = &[
+        ("desk.work_item_fact", &["title", "assignee"]),
+        (
+            "atelier.model_project_fact",
+            &["slug", "title", "manifest_toml", "models_toml"],
+        ),
+        ("b3zl.bead_fact", &["label", "owner"]),
+    ];
+
+    let mut fact_rows_retained: i64 = 0;
+    let mut plaintext_fact_rows: i64 = 0;
+    for (fact_tbl, pii_keys) in fact_pii_checks {
+        if table_exists(&tx, fact_tbl).await? {
+            let cnt: i64 = tx
+                .query_one(
+                    &format!("SELECT pg_catalog.count(*) FROM {fact_tbl} WHERE tenant_id = $1"),
+                    &[&opts.tenant_id],
+                )
+                .await
+                .map_err(|e| {
+                    err_offboard_failed(format!("count retained facts in '{fact_tbl}' failed: {e}"))
+                })?
+                .get(0);
+            fact_rows_retained += cnt;
+
+            let keys_vec: Vec<&str> = pii_keys.to_vec();
+            let plain_cnt: i64 = tx
+                .query_one(
+                    &format!(
+                        "SELECT pg_catalog.count(*) \
+                           FROM {fact_tbl} \
+                          WHERE tenant_id = $1 \
+                            AND EXISTS ( \
+                                  SELECT 1 \
+                                    FROM pg_catalog.unnest($2::text[]) AS k(key_name) \
+                                   WHERE (payload::jsonb) ? k.key_name \
+                                     AND NOT ( \
+                                         pg_catalog.jsonb_typeof((payload::jsonb) -> k.key_name) = 'object' \
+                                         AND ((payload::jsonb) -> k.key_name) ->> '_enc' = 'v1' \
+                                         AND ((payload::jsonb) -> k.key_name) ? 'kid' \
+                                         AND ((payload::jsonb) -> k.key_name) ? 'nonce' \
+                                         AND ((payload::jsonb) -> k.key_name) ? 'ct' \
+                                     ) \
+                                )"
+                    ),
+                    &[&opts.tenant_id, &keys_vec],
+                )
+                .await
+                .map_err(|e| {
+                    err_offboard_failed(format!(
+                        "verify encrypted fact envelopes in '{fact_tbl}' failed: {e}"
+                    ))
+                })?
+                .get(0);
+            plaintext_fact_rows += plain_cnt;
+        }
+    }
+    if plaintext_fact_rows > 0 {
+        return Err(err_tenant_plaintext_facts_present(
+            opts.tenant_id,
+            plaintext_fact_rows,
+        ));
     }
 
     // Step 1: Revoke principals (bumping policy_epoch to fire LISTEN pgaaf_policy_epoch) and
@@ -290,6 +379,12 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
             (kid, digest)
         }
         None => {
+            if fact_rows_retained > 0 {
+                return Err(err_tenant_plaintext_facts_present(
+                    opts.tenant_id,
+                    fact_rows_retained,
+                ));
+            }
             let kid = Uuid::now_v7();
             let digest = EMPTY_SHA256_HEX.to_string();
             tx.execute(
@@ -358,26 +453,21 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
         }
     }
 
-    let mut fact_rows_retained: i64 = 0;
-    for fact_tbl in [
-        "desk.work_item_fact",
-        "atelier.model_project_fact",
-        "b3zl.bead_fact",
-    ] {
-        if table_exists(&tx, fact_tbl).await? {
-            let cnt: i64 = tx
-                .query_one(
-                    &format!("SELECT pg_catalog.count(*) FROM {fact_tbl} WHERE tenant_id = $1"),
-                    &[&opts.tenant_id],
-                )
-                .await
-                .map_err(|e| {
-                    err_offboard_failed(format!("count retained facts in '{fact_tbl}' failed: {e}"))
-                })?
-                .get(0);
-            fact_rows_retained += cnt;
-        }
-    }
+    let outbox_rows_scrubbed = tx
+        .execute(
+            "UPDATE runtime.outbox \
+                SET payload_json = '{\"shredded\":true}'::jsonb::runtime.no_null_jsonb_object, \
+                    last_error = '[SHREDDED]', \
+                    status = CASE \
+                        WHEN status IN ('pending', 'in_flight') THEN 'dead_letter'::runtime.outbox_status \
+                        ELSE status \
+                    END \
+              WHERE tenant_id = $1",
+            &[&opts.tenant_id],
+        )
+        .await
+        .map_err(|e| err_offboard_failed(format!("scrub runtime.outbox failed: {e}")))?
+        as i64;
 
     // Step 4: Append immutable A3 receipt and emit OffboardingCertificate.
     let shred_proof_sha256 = compute_shred_proof_sha256(
@@ -427,6 +517,7 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
         key_digest_before,
         fact_rows_retained,
         heads_scrubbed,
+        outbox_rows_scrubbed,
         shred_proof_sha256,
         operator_principal,
         shredded_at,

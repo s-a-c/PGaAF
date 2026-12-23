@@ -249,7 +249,17 @@ pub(crate) fn emit_entity_table(sql: &mut String, schema: &str, name: &str, enti
         .unwrap();
         writeln!(
             sql,
-            "GRANT MAINTAIN ON TABLE {schema}.{name} TO pgaaf_direct_operator;\n"
+            "GRANT MAINTAIN ON TABLE {schema}.{name} TO pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "DROP TRIGGER IF EXISTS trg_{name}_enforce_quota ON {schema}.{name};"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "CREATE TRIGGER trg_{name}_enforce_quota\n    BEFORE INSERT ON {schema}.{name}\n    FOR EACH ROW\n    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();\n"
         )
         .unwrap();
     } else {

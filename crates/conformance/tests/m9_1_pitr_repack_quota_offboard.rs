@@ -338,6 +338,30 @@ async fn adr064_pitr_backup_verify_tamper_and_restore_point_drill() {
     let drill_json: Value =
         serde_json::from_slice(&drill_out.stdout).expect("parse pitr drill json");
     assert_eq!(drill_json["ok"], true);
+
+    // Negative control: pitr drill with --restore-point but no --backup-dir must fail closed
+    let missing_backup_drill = Command::new(dba_ops_bin())
+        .args([
+            "pitr",
+            "drill",
+            "--dsn",
+            &db_dsn,
+            "--archive-dir",
+            archive_dir.to_str().unwrap(),
+            "--restore-point",
+            &restore_point,
+        ])
+        .output()
+        .expect("run pitr drill without --backup-dir");
+    assert!(
+        !missing_backup_drill.status.success(),
+        "pitr drill without --backup-dir must fail"
+    );
+    assert!(
+        String::from_utf8_lossy(&missing_backup_drill.stderr).contains("ERR_PITR_INVALID_ARGS"),
+        "expected ERR_PITR_INVALID_ARGS, got: {}",
+        String::from_utf8_lossy(&missing_backup_drill.stderr)
+    );
     assert_eq!(drill_json["backup_verified"], true);
     assert_eq!(drill_json["rpo_zero_verified"], true);
     assert_eq!(drill_json["post_target_excluded"], true);
@@ -684,6 +708,27 @@ async fn adr066_hybrid_quotas_pg19_gateway_p0013_and_bounded_metrics() {
     assert_eq!(direct_err.code().map(|c| c.code()), Some("P0013"));
     pg_gw.batch_execute("ROLLBACK;").await.expect("rb direct");
 
+    // Raw temporal table INSERT bypass attempt also hits P0013 via BEFORE INSERT trigger
+    let res_id = Uuid::now_v7();
+    pg_gw
+        .batch_execute("BEGIN;")
+        .await
+        .expect("begin direct temporal");
+    set_pooled_ctx(&pg_gw, t_entities, instance, principal, "desk_operator").await;
+    let raw_temporal_err = pg_gw
+        .execute(
+            "INSERT INTO desk.resource_reservation (tenant_id, app_instance_id, resource_id, valid_during, holder) \
+             VALUES ($1, $2, $3, tstzrange('2026-06-01 10:00:00+00', '2026-06-01 12:00:00+00'), 'alice')",
+            &[&t_entities, &instance, &res_id],
+        )
+        .await
+        .expect_err("raw temporal INSERT must fail with P0013");
+    assert_eq!(raw_temporal_err.code().map(|c| c.code()), Some("P0013"));
+    pg_gw
+        .batch_execute("ROLLBACK;")
+        .await
+        .expect("rb direct temporal");
+
     // 2. Storage bytes quota breach (max_storage_bytes = 1024)
     let t_storage = Uuid::now_v7();
     admin
@@ -1006,7 +1051,41 @@ async fn adr067_tenant_offboarding_crypto_shredding_a3_and_force_rls() {
     assert_eq!(cert["ok"], true);
     assert_eq!(cert["fact_rows_retained"], 3);
     assert!(cert["heads_scrubbed"].as_i64().unwrap_or(0) >= 4);
+    assert!(
+        cert["outbox_rows_scrubbed"].as_i64().unwrap_or(0) >= 3,
+        "expected >= 3 outbox rows scrubbed, got {cert}"
+    );
     assert_eq!(cert["shred_proof_sha256"].as_str().unwrap().len(), 64);
+
+    // Verify retained runtime.outbox PII for victim is scrubbed while bystander outbox stays intact
+    let victim_outbox_leak: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM runtime.outbox \
+              WHERE tenant_id = $1 \
+                AND payload_json::text <> '{\"shredded\": true}'",
+            &[&victim],
+        )
+        .await
+        .expect("check victim outbox scrubbed")
+        .get(0);
+    assert_eq!(
+        victim_outbox_leak, 0,
+        "victim runtime.outbox payloads must be scrubbed to {{\"shredded\": true}}"
+    );
+    let bystander_outbox_intact: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM runtime.outbox \
+              WHERE tenant_id = $1 \
+                AND payload_json::text LIKE '%Bystander Secret Title%'",
+            &[&bystander],
+        )
+        .await
+        .expect("check bystander outbox intact")
+        .get(0);
+    assert_eq!(
+        bystander_outbox_intact, 1,
+        "bystander runtime.outbox must remain intact"
+    );
 
     // Re-running offboard must fail with ERR_TENANT_ALREADY_OFFBOARDED
     let dup_out = Command::new(dba_ops_bin())
@@ -1123,6 +1202,79 @@ async fn adr067_tenant_offboarding_crypto_shredding_a3_and_force_rls() {
         .expect_err("direct SQL after offboard must raise P0016");
     assert_eq!(p0016_err.code().map(|c| c.code()), Some("P0016"));
     pg_gw.batch_execute("ROLLBACK;").await.expect("rb direct");
+
+    // Raw temporal table INSERT for offboarded tenant also raises P0016 via BEFORE INSERT trigger
+    let off_res_id = Uuid::now_v7();
+    pg_gw
+        .batch_execute("BEGIN;")
+        .await
+        .expect("begin direct temporal offboard");
+    set_pooled_ctx(&pg_gw, victim, inst_v, prin_v, "desk_operator").await;
+    let p0016_temporal = pg_gw
+        .execute(
+            "INSERT INTO desk.resource_reservation (tenant_id, app_instance_id, resource_id, valid_during, holder) \
+             VALUES ($1, $2, $3, tstzrange('2026-06-01 10:00:00+00', '2026-06-01 12:00:00+00'), 'alice')",
+            &[&victim, &inst_v, &off_res_id],
+        )
+        .await
+        .expect_err("raw temporal INSERT after offboard must raise P0016");
+    assert_eq!(p0016_temporal.code().map(|c| c.code()), Some("P0016"));
+    pg_gw
+        .batch_execute("ROLLBACK;")
+        .await
+        .expect("rb direct temporal offboard");
+
+    // Negative control: tenant with plaintext historical facts must be rejected with ERR_TENANT_PLAINTEXT_FACTS_PRESENT
+    let plain_tenant = Uuid::now_v7();
+    let plain_inst = Uuid::now_v7();
+    let plain_prin = Uuid::now_v7();
+    pg_gw
+        .batch_execute("BEGIN;")
+        .await
+        .expect("begin plaintext seed");
+    set_pooled_ctx(&pg_gw, plain_tenant, plain_inst, plain_prin, "desk_operator").await;
+    pg_gw
+        .query_one(
+            "SELECT desk.create_work_item($1, 'Unencrypted Historical PII', 1::smallint)",
+            &[&format!("off-plain-{plain_tenant}")],
+        )
+        .await
+        .expect("seed plaintext fact row");
+    pg_gw
+        .batch_execute("COMMIT;")
+        .await
+        .expect("commit plaintext seed");
+
+    let plain_off = Command::new(dba_ops_bin())
+        .args([
+            "tenant",
+            "offboard",
+            "--dsn",
+            &db_dsn,
+            "--tenant-id",
+            &plain_tenant.to_string(),
+            "--confirm-shred",
+        ])
+        .output()
+        .expect("run offboard on plaintext tenant");
+    assert!(
+        !plain_off.status.success(),
+        "offboard on plaintext historical facts must fail closed"
+    );
+    assert!(
+        String::from_utf8_lossy(&plain_off.stderr).contains("ERR_TENANT_PLAINTEXT_FACTS_PRESENT"),
+        "expected ERR_TENANT_PLAINTEXT_FACTS_PRESENT, got: {}",
+        String::from_utf8_lossy(&plain_off.stderr)
+    );
+    let plain_receipt_cnt: i64 = admin
+        .query_one(
+            "SELECT count(*) FROM runtime.tenant_offboarding_receipt WHERE tenant_id = $1",
+            &[&plain_tenant],
+        )
+        .await
+        .expect("check zero receipt for rejected plaintext tenant")
+        .get(0);
+    assert_eq!(plain_receipt_cnt, 0);
 
     drop(pg_gw);
     gw.shutdown();

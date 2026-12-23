@@ -1430,6 +1430,10 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
+    PERFORM pg_catalog.pg_advisory_xact_lock_shared(
+        pg_catalog.hashtextextended('pgaaf:tenant_lifecycle:' || v_tenant_id::text, 0)
+    );
+
     SELECT te.max_entities_per_instance, te.max_storage_bytes, te.lifecycle_state
       INTO v_max_entities, v_max_storage, v_lifecycle_state
       FROM runtime.tenant_entitlements te
@@ -1502,6 +1506,26 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION runtime.trg_enforce_temporal_insert_quota()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    IF runtime.current_tenant_id() IS NULL OR runtime.current_app_instance_id() IS NULL THEN
+        IF pg_catalog.current_setting('is_superuser', true) = 'on'
+           OR pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER') THEN
+            RETURN NEW;
+        END IF;
+    END IF;
+    PERFORM runtime.enforce_tenant_quota(1::bigint, pg_catalog.pg_column_size(NEW)::bigint);
+    RETURN NEW;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION runtime.trg_enforce_temporal_insert_quota() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION runtime.trg_enforce_temporal_insert_quota() TO pgaaf_migration_owner, pgaaf_kernel_exec;
+
 CREATE OR REPLACE FUNCTION runtime.ensure_tenant_key(
     p_kid uuid,
     p_kek_version smallint,
@@ -1530,6 +1554,10 @@ BEGIN
     END IF;
 
     v_tenant_id := pg_catalog.error_on_null(runtime.current_tenant_id());
+
+    PERFORM pg_catalog.pg_advisory_xact_lock_shared(
+        pg_catalog.hashtextextended('pgaaf:tenant_lifecycle:' || v_tenant_id::text, 0)
+    );
 
     SELECT te.lifecycle_state
       INTO v_lifecycle_state
@@ -1710,7 +1738,7 @@ REVOKE ALL ON FUNCTION runtime.outbox_ack(bigint, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_nack(bigint, uuid, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION runtime.provision_app_instance(text, text) TO pgaaf_gateway_role, pgaaf_direct_operator;
-GRANT EXECUTE ON FUNCTION runtime.enforce_tenant_quota(bigint, bigint) TO pgaaf_kernel_exec, pgaaf_gateway_role;
+GRANT EXECUTE ON FUNCTION runtime.enforce_tenant_quota(bigint, bigint) TO pgaaf_kernel_exec, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT EXECUTE ON FUNCTION runtime.ensure_tenant_key(uuid, smallint, bytea, text) TO pgaaf_gateway_role;
 GRANT EXECUTE ON FUNCTION runtime.outbox_claim(integer, integer) TO pgaaf_outbox_worker;
 GRANT EXECUTE ON FUNCTION runtime.outbox_ack(bigint, uuid) TO pgaaf_outbox_worker;

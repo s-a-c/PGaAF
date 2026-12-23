@@ -144,6 +144,11 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.release_window'::regclass, 'r
 
 GRANT SELECT, INSERT ON TABLE atelier.release_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE atelier.release_window TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_release_window_enforce_quota ON atelier.release_window;
+CREATE TRIGGER trg_release_window_enforce_quota
+    BEFORE INSERT ON atelier.release_window
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE TABLE atelier.revision_column_proj (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,

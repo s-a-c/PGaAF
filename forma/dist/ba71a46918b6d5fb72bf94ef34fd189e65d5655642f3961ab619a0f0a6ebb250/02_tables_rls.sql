@@ -32,6 +32,11 @@ SELECT runtime.ensure_tenant_instance_rls('desk.resource_reservation'::regclass,
 
 GRANT SELECT, INSERT ON TABLE desk.resource_reservation TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE desk.resource_reservation TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_resource_reservation_enforce_quota ON desk.resource_reservation;
+CREATE TRIGGER trg_resource_reservation_enforce_quota
+    BEFORE INSERT ON desk.resource_reservation
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE TABLE desk.work_item (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,

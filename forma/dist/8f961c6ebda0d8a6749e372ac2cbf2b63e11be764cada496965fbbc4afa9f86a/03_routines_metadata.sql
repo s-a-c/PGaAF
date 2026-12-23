@@ -763,7 +763,6 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
-    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.schedule_warp'
@@ -841,10 +840,7 @@ BEGIN
         tenant_id, app_instance_id, public_id, bead_id, scheduled_during, strand
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_bead_id, p_scheduled_during, p_strand
-    )
-    RETURNING pg_catalog.pg_column_size(warp_window)::bigint INTO v_row_bytes;
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+    );
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -894,7 +890,6 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
-    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.schedule_warp_link'
@@ -972,10 +967,7 @@ BEGIN
         tenant_id, app_instance_id, public_id, source_bead_id, target_bead_id, relation, valid_during
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_source_bead_id, p_target_bead_id, p_relation, p_valid_during
-    )
-    RETURNING pg_catalog.pg_column_size(warp_link)::bigint INTO v_row_bytes;
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+    );
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json

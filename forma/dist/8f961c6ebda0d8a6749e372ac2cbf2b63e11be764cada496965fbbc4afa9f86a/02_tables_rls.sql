@@ -134,6 +134,11 @@ SELECT runtime.ensure_tenant_instance_rls('b3zl.warp_link'::regclass, 'warp_link
 
 GRANT SELECT, INSERT ON TABLE b3zl.warp_link TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE b3zl.warp_link TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_warp_link_enforce_quota ON b3zl.warp_link;
+CREATE TRIGGER trg_warp_link_enforce_quota
+    BEFORE INSERT ON b3zl.warp_link
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE TABLE b3zl.warp_window (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -152,6 +157,11 @@ SELECT runtime.ensure_tenant_instance_rls('b3zl.warp_window'::regclass, 'warp_wi
 
 GRANT SELECT, INSERT ON TABLE b3zl.warp_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE b3zl.warp_window TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_warp_window_enforce_quota ON b3zl.warp_window;
+CREATE TRIGGER trg_warp_window_enforce_quota
+    BEFORE INSERT ON b3zl.warp_window
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE INDEX bead_label_trgm_idx
     ON b3zl.bead

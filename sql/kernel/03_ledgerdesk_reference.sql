@@ -68,6 +68,11 @@ SELECT runtime.ensure_tenant_instance_rls('desk.resource_reservation'::regclass,
 
 GRANT SELECT, INSERT ON TABLE desk.resource_reservation TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE desk.resource_reservation TO pgaaf_direct_operator;
+DROP TRIGGER IF EXISTS trg_resource_reservation_enforce_quota ON desk.resource_reservation;
+CREATE TRIGGER trg_resource_reservation_enforce_quota
+    BEFORE INSERT ON desk.resource_reservation
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();
 
 CREATE TABLE desk.work_item (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -667,7 +672,6 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
-    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.reserve_slot'
@@ -750,10 +754,7 @@ BEGIN
         tenant_id, app_instance_id, public_id, resource_id, valid_during, holder
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_resource_id, p_valid_during, v_holder
-    )
-    RETURNING pg_catalog.pg_column_size(resource_reservation)::bigint INTO v_row_bytes;
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+    );
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
