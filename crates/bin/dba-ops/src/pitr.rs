@@ -359,6 +359,76 @@ fn canonicalize_or_abs(path: &Path) -> Result<PathBuf, OperatorError> {
     }
 }
 
+fn prepare_docker_dsn_and_cert_mounts(
+    dsn: &str,
+) -> Result<(String, Vec<(PathBuf, String)>), OperatorError> {
+    let rewritten_host = rewrite_dsn_for_docker_host(dsn);
+    let mut mounts: Vec<(PathBuf, String)> = Vec::new();
+    let cert_map = [
+        ("sslrootcert", "/pitr-certs/root.crt"),
+        ("sslcert", "/pitr-certs/client.crt"),
+        ("sslkey", "/pitr-certs/client.key"),
+    ];
+
+    if rewritten_host.starts_with("postgres://") || rewritten_host.starts_with("postgresql://") {
+        let Some((base, query)) = rewritten_host.split_once('?') else {
+            return Ok((rewritten_host, mounts));
+        };
+        let mut new_params: Vec<String> = Vec::new();
+        for pair in query.split('&') {
+            if pair.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = pair.split_once('=')
+                && let Some((_, container_path)) = cert_map.iter().find(|(ck, _)| *ck == k)
+                && !v.is_empty()
+                && !(k == "sslrootcert" && v == "system")
+            {
+                let host_path = fs::canonicalize(Path::new(v)).map_err(|e| {
+                    err_exec_failed(format!(
+                        "failed to resolve host TLS file for '{k}': {e}"
+                    ))
+                })?;
+                if !mounts.iter().any(|(_, cp)| cp == container_path) {
+                    mounts.push((host_path, (*container_path).to_string()));
+                }
+                new_params.push(format!("{k}={container_path}"));
+                continue;
+            }
+            new_params.push(pair.to_string());
+        }
+        let rebuilt = if new_params.is_empty() {
+            base.to_string()
+        } else {
+            format!("{base}?{}", new_params.join("&"))
+        };
+        return Ok((rebuilt, mounts));
+    }
+
+    let mut tokens: Vec<String> = Vec::new();
+    for tok in rewritten_host.split_whitespace() {
+        if let Some((k, raw_v)) = tok.split_once('=')
+            && let Some((_, container_path)) = cert_map.iter().find(|(ck, _)| *ck == k)
+        {
+            let v = raw_v.trim_matches('\'').trim_matches('"');
+            if !v.is_empty() && !(k == "sslrootcert" && v == "system") {
+                let host_path = fs::canonicalize(Path::new(v)).map_err(|e| {
+                    err_exec_failed(format!(
+                        "failed to resolve host TLS file for '{k}': {e}"
+                    ))
+                })?;
+                if !mounts.iter().any(|(_, cp)| cp == container_path) {
+                    mounts.push((host_path, (*container_path).to_string()));
+                }
+                tokens.push(format!("{k}={container_path}"));
+                continue;
+            }
+        }
+        tokens.push(tok.to_string());
+    }
+    Ok((tokens.join(" "), mounts))
+}
+
 fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<(), OperatorError> {
     validate_operator_dsn_mtls(dsn)?;
     let abs_out = canonicalize_or_abs(out_dir)?;
@@ -394,11 +464,10 @@ fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<()
             .arg("--wal-method=stream")
             .arg("--checkpoint=fast")
             .arg("--manifest-checksums=SHA256")
-            .arg("--no-sync")
             .output()
             .map_err(|e| err_exec_failed(format!("failed to spawn pg_basebackup: {e}")))?
     } else {
-        let docker_dsn = rewrite_dsn_for_docker_host(dsn);
+        let (docker_dsn, cert_mounts) = prepare_docker_dsn_and_cert_mounts(dsn)?;
         let mut cmd = Command::new("docker");
         cmd.arg("run").arg("--rm");
         if cfg!(target_os = "linux") {
@@ -407,8 +476,12 @@ fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<()
             cmd.arg("--add-host=host.docker.internal:host-gateway");
         }
         cmd.arg("-v")
-            .arg(format!("{}:/pitr-out", abs_out.display()))
-            .arg(docker_image)
+            .arg(format!("{}:/pitr-out", abs_out.display()));
+        for (host_path, container_path) in &cert_mounts {
+            cmd.arg("-v")
+                .arg(format!("{}:{}:ro", host_path.display(), container_path));
+        }
+        cmd.arg(docker_image)
             .arg("pg_basebackup")
             .arg("--dbname")
             .arg(&docker_dsn)
@@ -416,8 +489,7 @@ fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<()
             .arg("--format=plain")
             .arg("--wal-method=stream")
             .arg("--checkpoint=fast")
-            .arg("--manifest-checksums=SHA256")
-            .arg("--no-sync");
+            .arg("--manifest-checksums=SHA256");
         cmd.output()
             .map_err(|e| err_exec_failed(format!("failed to spawn docker pg_basebackup: {e}")))?
     };
@@ -543,7 +615,9 @@ async fn evaluate_sql_assertion(
     if let Ok(n) = first.try_get::<_, i32>(0) {
         return Ok(n > 0);
     }
-    Ok(true)
+    Err(err_pitr_assertion_failed(
+        "PITR assertion must return a non-NULL boolean or integer.",
+    ))
 }
 
 async fn execute_backup(opts: &PitrBackupOptions) -> Result<InspectOutput, OperatorError> {
@@ -906,5 +980,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out, "postgres://postgres:pw@127.0.0.1:55453/pitr_db");
+    }
+
+    #[test]
+    fn prepare_docker_dsn_mounts_and_rewrites_tls_cert_paths() {
+        let dir = env::temp_dir().join(format!("pgaaf-pitr-certs-{}", Uuid::now_v7()));
+        fs::create_dir_all(&dir).unwrap();
+        let root_ca = dir.join("ca.crt");
+        let client_crt = dir.join("op.crt");
+        let client_key = dir.join("op.key");
+        fs::write(&root_ca, b"dummy-ca").unwrap();
+        fs::write(&client_crt, b"dummy-crt").unwrap();
+        fs::write(&client_key, b"dummy-key").unwrap();
+
+        let dsn = format!(
+            "postgres://pgaaf_direct_operator:pw@db.example.internal:5432/pgaaf?sslmode=verify-full&sslrootcert={}&sslcert={}&sslkey={}",
+            root_ca.display(),
+            client_crt.display(),
+            client_key.display()
+        );
+        let (rewritten, mounts) = prepare_docker_dsn_and_cert_mounts(&dsn).expect("mounts");
+        assert!(rewritten.contains("sslmode=verify-full"));
+        assert!(rewritten.contains("sslrootcert=/pitr-certs/root.crt"));
+        assert!(rewritten.contains("sslcert=/pitr-certs/client.crt"));
+        assert!(rewritten.contains("sslkey=/pitr-certs/client.key"));
+        assert_eq!(mounts.len(), 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

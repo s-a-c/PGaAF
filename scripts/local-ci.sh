@@ -52,7 +52,7 @@ export PGAAF_OPERATOR_PASSWORD="${PGAAF_OPERATOR_PASSWORD:-pgaaf_operator_ci_pw}
 
 OUT_DIR="$REPO_ROOT/target/local-ci"
 mkdir -p "$OUT_DIR"
-export PGAAF_PITR_ARCHIVE_DIR="${PGAAF_PITR_ARCHIVE_DIR:-$OUT_DIR/pitr-wal-archive}"
+PITR_ARCHIVE_OWNED_DIR=""
 
 SELECTED_LANES=()
 WITH_SEAMS=0
@@ -127,7 +127,9 @@ cleanup_docker() {
     if [ "$STARTED_PITR_COMPOSE" -eq 1 ]; then
         echo "[local-ci] Tearing down PG 19 PITR harness started by this run..."
         docker compose -f infra/pg19-harness/docker-compose.pitr.yml down -v >/dev/null 2>&1 || true
-        rm -rf "$PGAAF_PITR_ARCHIVE_DIR" >/dev/null 2>&1 || true
+        if [ -n "$PITR_ARCHIVE_OWNED_DIR" ]; then
+            rm -rf "$PITR_ARCHIVE_OWNED_DIR" >/dev/null 2>&1 || true
+        fi
     fi
 }
 trap cleanup_docker EXIT
@@ -370,8 +372,13 @@ run_seams_lane() {
 ensure_pitr_harness() {
     echo ">>> [pitr] Starting fresh PG 19 PITR harness via Docker Compose"
     docker compose -f infra/pg19-harness/docker-compose.pitr.yml down -v >/dev/null 2>&1 || true
-    rm -rf "$PGAAF_PITR_ARCHIVE_DIR"
-    mkdir -p "$PGAAF_PITR_ARCHIVE_DIR"
+    if [ -n "${PGAAF_PITR_ARCHIVE_DIR:-}" ]; then
+        mkdir -p "$PGAAF_PITR_ARCHIVE_DIR"
+        PITR_ARCHIVE_OWNED_DIR="$(mktemp -d "$PGAAF_PITR_ARCHIVE_DIR/run.XXXXXX")"
+    else
+        PITR_ARCHIVE_OWNED_DIR="$(mktemp -d "$OUT_DIR/pitr-wal-archive.XXXXXX")"
+    fi
+    export PGAAF_PITR_ARCHIVE_DIR="$PITR_ARCHIVE_OWNED_DIR"
     chmod 0777 "$PGAAF_PITR_ARCHIVE_DIR"
     STARTED_PITR_COMPOSE=1
     docker compose -f infra/pg19-harness/docker-compose.pitr.yml up -d --wait

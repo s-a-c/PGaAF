@@ -45,9 +45,13 @@ fn extension_upsert_param(cmd: &CommandDef) -> Option<&str> {
     }
 }
 
-fn format_extension_mutation_block(ir: &FormaIR, schema: &str, cmd: &CommandDef) -> (bool, bool, String) {
+fn format_extension_mutation_block(
+    ir: &FormaIR,
+    schema: &str,
+    cmd: &CommandDef,
+) -> (bool, bool, bool, String) {
     let Some(em) = &cmd.extension_mutation else {
-        return (false, false, String::new());
+        return (false, false, false, String::new());
     };
     let parent_entity_name = em.parent_entity.as_deref().unwrap_or(&cmd.entity);
     let cross_entity = parent_entity_name != cmd.entity;
@@ -77,14 +81,19 @@ fn format_extension_mutation_block(ir: &FormaIR, schema: &str, cmd: &CommandDef)
         "v_internal_id"
     };
 
-    match &em.mode {
+    let writes_row = match &em.mode {
         ExtensionMutationMode::Upsert { param } => {
             writeln!(
                 block,
-                "\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, id, {}\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, {target_id_var}, p_{param}\n    )\n    ON CONFLICT (tenant_id, app_instance_id, id)\n    DO UPDATE SET {} = EXCLUDED.{};\n",
-                ext.table_name, ext.column_name, ext.column_name, ext.column_name
+                "\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, id, {}\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, {target_id_var}, p_{param}\n    )\n    ON CONFLICT (tenant_id, app_instance_id, id)\n    DO UPDATE SET {} = EXCLUDED.{}\n    RETURNING pg_catalog.pg_column_size({})::bigint INTO v_extra_bytes;\n    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);\n",
+                ext.table_name,
+                ext.column_name,
+                ext.column_name,
+                ext.column_name,
+                ext.table_name
             )
             .unwrap();
+            true
         }
         ExtensionMutationMode::Clear => {
             writeln!(
@@ -93,10 +102,11 @@ fn format_extension_mutation_block(ir: &FormaIR, schema: &str, cmd: &CommandDef)
                 ext.table_name
             )
             .unwrap();
+            false
         }
-    }
+    };
 
-    (cross_entity, !cross_entity, block)
+    (cross_entity, !cross_entity, writes_row, block)
 }
 
 pub(crate) fn emit_create_entity_function(
@@ -117,7 +127,7 @@ pub(crate) fn emit_create_entity_function(
         .collect();
     let hash_expr = format_request_hash_expr(schema, name, &non_idem);
     let ext_param = extension_upsert_param(cmd);
-    let (needs_ext_parent_id, ext_needs_internal_id, ext_block) =
+    let (needs_ext_parent_id, ext_needs_internal_id, ext_writes_row, ext_block) =
         format_extension_mutation_block(ir, schema, cmd);
     let needs_principal = entity.aggregate_head || entity.ledger.is_some();
     let needs_internal_id = entity.ledger.is_some() || ext_needs_internal_id;
@@ -152,6 +162,9 @@ pub(crate) fn emit_create_entity_function(
         "    v_detail jsonb;".to_string(),
         "    v_row_bytes bigint;".to_string(),
     ]);
+    if ext_writes_row || entity.ledger.is_some() {
+        declare_lines.push("    v_extra_bytes bigint;".to_string());
+    }
     if entity.ledger.is_some() {
         declare_lines.push("    v_fact_payload jsonb;".to_string());
     }
@@ -207,8 +220,8 @@ pub(crate) fn emit_create_entity_function(
     let ledger_block = if let Some(ledger) = &entity.ledger {
         let payload_expr = format_ledger_payload_jsonb(&non_idem);
         format!(
-            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,\n        1, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    );\n",
-            ledger.table_name
+            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,\n        1, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    )\n    RETURNING pg_catalog.pg_column_size({})::bigint INTO v_extra_bytes;\n    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);\n",
+            ledger.table_name, ledger.table_name
         )
     } else {
         String::new()
@@ -318,9 +331,9 @@ BEGIN
     ) VALUES (
         {insert_vals}
     ){returning_clause}
-
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 {ext_block}{ledger_block}
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
     ) VALUES (
@@ -368,7 +381,7 @@ pub(crate) fn emit_update_entity_function(
         .filter(|p| p.name != "idempotency_key")
         .collect();
     let ext_param = extension_upsert_param(cmd);
-    let (needs_ext_parent_id, _ext_needs_internal_id, ext_block) =
+    let (needs_ext_parent_id, _ext_needs_internal_id, ext_writes_row, ext_block) =
         format_extension_mutation_block(ir, schema, cmd);
     let update_params: Vec<&crate::ir::ParamDef> = cmd
         .params
@@ -408,6 +421,10 @@ pub(crate) fn emit_update_entity_function(
     if needs_ext_parent_id {
         declare_lines.push("    v_ext_parent_id bigint;".to_string());
     }
+    if ext_writes_row || has_ledger {
+        declare_lines.push("    v_row_bytes bigint := 0;".to_string());
+        declare_lines.push("    v_extra_bytes bigint := 0;".to_string());
+    }
     if has_ledger {
         declare_lines.push("    v_fact_payload jsonb;".to_string());
     }
@@ -435,9 +452,11 @@ pub(crate) fn emit_update_entity_function(
     let ledger_block = if let Some(ledger) = &entity.ledger {
         let payload_expr = format_ledger_payload_jsonb(&update_params);
         format!(
-            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, p_{target_id_param},\n        v_next_seq, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    );\n",
-            ledger.table_name
+            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, p_{target_id_param},\n        v_next_seq, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    )\n    RETURNING pg_catalog.pg_column_size({})::bigint INTO v_extra_bytes;\n    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);\n    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);\n",
+            ledger.table_name, ledger.table_name
         )
+    } else if ext_writes_row {
+        "\n    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);\n".to_string()
     } else {
         "\n    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_detail)::bigint);\n".to_string()
     };

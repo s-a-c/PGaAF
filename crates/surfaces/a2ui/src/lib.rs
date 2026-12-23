@@ -1055,4 +1055,85 @@ mod tests {
             "application/problem+json"
         );
     }
+
+    #[tokio::test]
+    async fn a2ui_surface_emits_429_with_computed_retry_after_header() {
+        struct RateLimitedBackend;
+
+        #[async_trait]
+        impl SurfaceBackend for RateLimitedBackend {
+            async fn discover(
+                &self,
+                _auth: &AuthContext,
+                _surface: &str,
+                _major_version: i32,
+                _tier: &str,
+            ) -> Result<DiscoveryEnvelope, SurfaceError> {
+                let problem = pgaaf_foundation::ProblemDetails {
+                    r#type: "urn:pgaaf:error:quota-exceeded".to_string(),
+                    title: "Quota Exceeded".to_string(),
+                    status: 429,
+                    instance: "a2ui-429".to_string(),
+                    cli_exit_code: 75,
+                    mcp_is_error: true,
+                    retryable: true,
+                    detail: "Write rate limit exceeded".to_string(),
+                    correlation_id: "a2ui-429".to_string(),
+                    quota_dimension: Some("write_rate".to_string()),
+                    limit: Some(2),
+                    current: Some(2),
+                    retry_after_secs: Some(7),
+                };
+                Err(SurfaceError::from_problem(problem))
+            }
+
+            async fn execute_command(
+                &self,
+                _auth: &AuthContext,
+                _req: CommandRequest,
+            ) -> Result<CommandResponse, SurfaceError> {
+                Err(SurfaceError::service_unavailable("unused", "a2ui-429"))
+            }
+
+            async fn execute_query(
+                &self,
+                _auth: &AuthContext,
+                _req: QueryRequest,
+            ) -> Result<QueryResponse, SurfaceError> {
+                Err(SurfaceError::service_unavailable("unused", "a2ui-429"))
+            }
+
+            async fn subscribe_events(
+                &self,
+                _auth: &AuthContext,
+                _contract_id: &str,
+            ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+                Err(SurfaceError::service_unavailable("unused", "a2ui-429"))
+            }
+
+            fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+                let (_tx, rx) = broadcast::channel(1);
+                rx
+            }
+        }
+
+        let auth = test_auth();
+        let app = build_a2ui_router(A2uiSurfaceState {
+            backend: Arc::new(RateLimitedBackend),
+            verifier: Arc::new(FakeVerifier { auth }),
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "7");
+    }
 }

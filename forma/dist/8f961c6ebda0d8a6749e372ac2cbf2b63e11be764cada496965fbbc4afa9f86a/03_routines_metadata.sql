@@ -255,6 +255,8 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_row_bytes bigint := 0;
+    v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -368,7 +370,6 @@ BEGIN
         pg_catalog.jsonb_build_object('actor', v_principal_id)
     );
     PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
-    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO b3zl.bead_fact (
         tenant_id, app_instance_id, bead_id, bead_public_id,
         ledger_seq, event_type, payload
@@ -376,7 +377,10 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_bead_id,
         v_next_seq, 'bead.clear_bead_owner',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(bead_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (
@@ -428,6 +432,7 @@ DECLARE
     v_public_id uuid;
     v_detail jsonb;
     v_row_bytes bigint;
+    v_extra_bytes bigint;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -510,15 +515,15 @@ BEGIN
     )
     RETURNING id, pg_catalog.pg_column_size(bead)::bigint INTO v_internal_id, v_row_bytes;
 
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
-
     INSERT INTO b3zl.bead_ownership (
         tenant_id, app_instance_id, id, owner
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_owner
     )
     ON CONFLICT (tenant_id, app_instance_id, id)
-    DO UPDATE SET owner = EXCLUDED.owner;
+    DO UPDATE SET owner = EXCLUDED.owner
+    RETURNING pg_catalog.pg_column_size(bead_ownership)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
 
 
     v_fact_payload := COALESCE(
@@ -533,7 +538,11 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'bead.create_bead',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(bead_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -1020,6 +1029,8 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_row_bytes bigint := 0;
+    v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -1129,7 +1140,9 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_owner
     )
     ON CONFLICT (tenant_id, app_instance_id, id)
-    DO UPDATE SET owner = EXCLUDED.owner;
+    DO UPDATE SET owner = EXCLUDED.owner
+    RETURNING pg_catalog.pg_column_size(bead_ownership)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
 
 
     v_fact_payload := COALESCE(
@@ -1137,7 +1150,6 @@ BEGIN
         pg_catalog.jsonb_build_object('actor', v_principal_id, 'state', p_state, 'owner', p_owner)
     );
     PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
-    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO b3zl.bead_fact (
         tenant_id, app_instance_id, bead_id, bead_public_id,
         ledger_seq, event_type, payload
@@ -1145,7 +1157,10 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_bead_id,
         v_next_seq, 'bead.transition_bead',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(bead_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (

@@ -19,7 +19,7 @@
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "204efe920c6c4baf8f580a9729dc3f1263ec126ff2537548d8423b291b2dac65",
+      "sha256": "3bd13a011e55ca8c3c2d9dd1be74727e4e45134d2866383fa44a10fbf1f05b0a",
       "pre_commit_tx": false
     },
     {

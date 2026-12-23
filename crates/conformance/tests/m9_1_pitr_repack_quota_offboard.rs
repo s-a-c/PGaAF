@@ -362,6 +362,36 @@ async fn adr064_pitr_backup_verify_tamper_and_restore_point_drill() {
         "expected ERR_PITR_INVALID_ARGS, got: {}",
         String::from_utf8_lossy(&missing_backup_drill.stderr)
     );
+
+    // Negative control: NULL assertion SQL must fail closed with ERR_PITR_ASSERTION_FAILED
+    let null_assert_drill = Command::new(dba_ops_bin())
+        .args([
+            "pitr",
+            "drill",
+            "--dsn",
+            &db_dsn,
+            "--backup-dir",
+            backup_dir.to_str().unwrap(),
+            "--archive-dir",
+            archive_dir.to_str().unwrap(),
+            "--restore-point",
+            &restore_point,
+            "--max-rto-secs",
+            "60",
+            "--expect-sql",
+            "SELECT NULL::boolean",
+        ])
+        .output()
+        .expect("run pitr drill with NULL expect-sql");
+    assert!(
+        !null_assert_drill.status.success(),
+        "NULL expect-sql must fail closed"
+    );
+    assert!(
+        String::from_utf8_lossy(&null_assert_drill.stderr).contains("ERR_PITR_ASSERTION_FAILED"),
+        "expected ERR_PITR_ASSERTION_FAILED, got: {}",
+        String::from_utf8_lossy(&null_assert_drill.stderr)
+    );
     assert_eq!(drill_json["backup_verified"], true);
     assert_eq!(drill_json["rpo_zero_verified"], true);
     assert_eq!(drill_json["post_target_excluded"], true);
@@ -761,6 +791,36 @@ async fn adr066_hybrid_quotas_pg19_gateway_p0013_and_bounded_metrics() {
     let body_s: Value = rs.json().await.expect("parse storage 429");
     assert_eq!(body_s["quota_dimension"], "storage_bytes");
     assert_eq!(body_s["limit"], 1024);
+
+    // 2b. Verify storage quota charges head + extension + fact bytes atomically for b3zl.create_bead
+    let t_bead_bytes = Uuid::now_v7();
+    let tok_bead = idp.mint_jwt(t_bead_bytes, instance, principal, &["b3zl_operator"], 1);
+    let r_bead = http
+        .post(format!("{}/v3/commands/b3zl.create_bead", gw.public_base_url))
+        .bearer_auth(&tok_bead)
+        .header("idempotency-key", format!("q-bead-bytes-{t_bead_bytes}"))
+        .json(&json!({"label": "Quota Byte Accounting Bead", "owner": "charlie@example.com"}))
+        .send()
+        .await
+        .expect("create bead for byte accounting");
+    assert_eq!(r_bead.status(), reqwest::StatusCode::ACCEPTED);
+    let (charged_bytes, head_only_bytes): (i64, i64) = {
+        let row = admin
+            .query_one(
+                "SELECT u.storage_bytes, pg_catalog.pg_column_size(b)::bigint \
+                   FROM runtime.tenant_quota_usage u \
+                   JOIN b3zl.bead b ON b.tenant_id = u.tenant_id AND b.app_instance_id = u.app_instance_id \
+                  WHERE u.tenant_id = $1 AND u.app_instance_id = $2",
+                &[&t_bead_bytes, &instance],
+            )
+            .await
+            .expect("query bead quota bytes");
+        (row.get(0), row.get(1))
+    };
+    assert!(
+        charged_bytes > head_only_bytes,
+        "storage_bytes ({charged_bytes}) must exceed main head row ({head_only_bytes}) by including ownership + fact bytes"
+    );
 
     // 3. Gateway write-rate token bucket (max_writes_per_minute = 2)
     let t_rate = Uuid::now_v7();
@@ -1275,6 +1335,13 @@ async fn adr067_tenant_offboarding_crypto_shredding_a3_and_force_rls() {
         .expect("check zero receipt for rejected plaintext tenant")
         .get(0);
     assert_eq!(plain_receipt_cnt, 0);
+
+    // Verify standalone incremental M9.1 kernel migration runs cleanly and idempotently
+    let m9_1_migration_sql = include_str!("../../../sql/kernel/migrations/20261223_m9_1_quotas_keys_offboarding.sql");
+    admin
+        .batch_execute(m9_1_migration_sql)
+        .await
+        .expect("apply 20261223_m9_1_quotas_keys_offboarding.sql idempotently");
 
     drop(pg_gw);
     gw.shutdown();

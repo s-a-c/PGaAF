@@ -310,6 +310,8 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_row_bytes bigint := 0;
+    v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -425,14 +427,15 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, v_assignee
     )
     ON CONFLICT (tenant_id, app_instance_id, id)
-    DO UPDATE SET assignee = EXCLUDED.assignee;
+    DO UPDATE SET assignee = EXCLUDED.assignee
+    RETURNING pg_catalog.pg_column_size(work_item_assignment)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
 
     v_fact_payload := COALESCE(
         NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
         pg_catalog.jsonb_build_object('assignee', v_assignee, 'actor', v_principal_id)
     );
     PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
-    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
 
     INSERT INTO desk.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
@@ -441,7 +444,11 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_work_item_id,
         v_next_seq, 'work_item.assigned',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(work_item_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+
+    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (
@@ -505,6 +512,7 @@ DECLARE
     v_public_id uuid;
     v_detail jsonb;
     v_row_bytes bigint;
+    v_extra_bytes bigint;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -588,13 +596,13 @@ BEGIN
     )
     RETURNING id, pg_catalog.pg_column_size(work_item)::bigint INTO v_internal_id, v_row_bytes;
 
-    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
-
     INSERT INTO migration_staging.work_item__priority (
         tenant_id, app_instance_id, id, priority
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_priority
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(work_item__priority)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
 
     v_fact_payload := COALESCE(
         NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
@@ -609,7 +617,11 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'work_item.created',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(work_item_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -806,6 +818,8 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_row_bytes bigint := 0;
+    v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
@@ -920,7 +934,6 @@ BEGIN
         pg_catalog.jsonb_build_object('actor', v_principal_id)
     );
     PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
-    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO desk.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
         ledger_seq, event_type, payload
@@ -928,7 +941,10 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_work_item_id,
         v_next_seq, 'work_item.unassign_work_item',
         v_fact_payload::runtime.no_null_jsonb_object
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(work_item_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (
