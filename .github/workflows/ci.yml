@@ -35,8 +35,15 @@ jobs:
       PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -137,8 +144,15 @@ jobs:
       PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -238,8 +252,15 @@ jobs:
       PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
