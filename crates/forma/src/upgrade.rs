@@ -848,6 +848,13 @@ fn emit_shadow_swap_entity_sql(
     )
     .unwrap();
     emit_entity_table_grants(sql, schema, &next_tbl, entity);
+    if entity.temporal_key.is_some() {
+        writeln!(
+            sql,
+            "DROP TRIGGER IF EXISTS trg_{entity_name}_enforce_quota ON {schema}.{next_tbl};\nCREATE TRIGGER trg_{entity_name}_enforce_quota\n    BEFORE INSERT ON {schema}.{next_tbl}\n    FOR EACH ROW\n    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();\n"
+        )
+        .unwrap();
+    }
 
     for idx in &entity.indexes {
         let idx_name = bounded_pg_ident(&idx.name, "idx");
