@@ -65,9 +65,10 @@ jobs:
           for p in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml")):
               in_env, ei = False, 0
               for n, l in enumerate(open(p, encoding="utf-8"), 1):
-                  s = l.lstrip(" ")
-                  i = len(l) - len(s)
-                  if not s or s.startswith("#"): continue
+                  r = l.rstrip("\r\n")
+                  s = r.lstrip(" ")
+                  i = len(r) - len(s)
+                  if not s.strip() or s.startswith("#"): continue
                   if re.match(r"^env:\s*$", s) and i == 4: in_env, ei = True, i; continue
                   if in_env:
                       if i <= ei: in_env = False

@@ -257,9 +257,10 @@ for path in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/wor
     env_indent = 0
     with open(path, encoding="utf-8") as fh:
         for lineno, line in enumerate(fh, 1):
-            stripped = line.lstrip(" ")
-            indent = len(line) - len(stripped)
-            if not stripped or stripped.startswith("#"):
+            raw = line.rstrip("\r\n")
+            stripped = raw.lstrip(" ")
+            indent = len(raw) - len(stripped)
+            if not stripped.strip() or stripped.startswith("#"):
                 continue
             if re.match(r"^env:\s*$", stripped) and indent == 4:
                 in_job_env = True

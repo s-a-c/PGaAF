@@ -9,5 +9,8 @@ fi
 JOB_ID="$1"
 REPO="${2:-$(gh repo view --json nameWithOwner -q .nameWithOwner)}"
 
-gh api --allow-escape-sequences "repos/${REPO}/actions/jobs/${JOB_ID}/logs" \
-    | sed -E $'s/\x1b\\[[0-9;]*[[:alpha:]]//g'
+if grep -q -- --allow-escape-sequences <<< "$(gh api --help 2>&1 || true)"; then
+    gh api --allow-escape-sequences "repos/${REPO}/actions/jobs/${JOB_ID}/logs"
+else
+    gh api "repos/${REPO}/actions/jobs/${JOB_ID}/logs"
+fi | sed -E $'s/\x1b\\[[0-9;]*[[:alpha:]]//g'
