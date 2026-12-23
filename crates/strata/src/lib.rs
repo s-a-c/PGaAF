@@ -1,12 +1,19 @@
 #![forbid(unsafe_code)]
 
+pub mod crypto;
 pub mod epoch;
 pub mod outbox;
 pub mod pool;
+pub mod quota;
 pub mod telemetry;
 pub mod tls;
 pub mod wire;
 
+pub use crypto::{
+    CryptoError, DecodedField, EnvelopeAad, MasterKek, PGAAF_TENANT_KEK_HEX_ENV, TenantDek,
+    decode_payload_fields, decrypt_field, encrypt_field, is_encrypted_envelope,
+    unwrap_pii_fields_in_payload, wrap_pii_fields_in_payload,
+};
 pub use deadpool_postgres;
 pub use deadpool_postgres::tokio_postgres;
 pub use epoch::{
@@ -22,6 +29,7 @@ pub use pool::{
     ERR_STANDBY_TIMELINE_FENCED_CODE, FallbackTokenBucket, MultiStandbyRing, PoolBudgetConfig,
     RouterError, StandbySlot, format_standby_timeline_fenced, parse_dsn_list,
 };
+pub use quota::{QuotaDimension, QuotaExceeded, QuotaLayer, TenantWriteRateLimiter};
 #[cfg(feature = "telemetry-otlp")]
 pub use telemetry::otlp::{
     ActiveSpan, DEFAULT_OTLP_EXPORT_TIMEOUT, DEFAULT_OTLP_MAX_QUEUE_SIZE, OtlpTraceConfig,

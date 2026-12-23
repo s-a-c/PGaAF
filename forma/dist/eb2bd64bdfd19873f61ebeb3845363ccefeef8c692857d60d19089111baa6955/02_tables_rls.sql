@@ -42,6 +42,7 @@ CREATE TABLE atelier.model_project (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_project'::regclass, 'model_project_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_project TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE atelier.model_project TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.model_project_latest_revision (
@@ -58,6 +59,7 @@ CREATE TABLE atelier.model_project_latest_revision (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_project_latest_revision'::regclass, 'model_project_latest_revision_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_project_latest_revision TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project_latest_revision TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE atelier.model_project_latest_revision TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.model_project_fact (
@@ -79,6 +81,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.model_project_fact'::regclass
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE atelier.model_project_fact
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.model_project_fact TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project_fact TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.model_project_fact TO pgaaf_kernel_exec;
 
 SELECT runtime.ensure_ledger_partition(
@@ -120,6 +123,7 @@ CREATE TABLE atelier.model_revision (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_revision'::regclass, 'model_revision_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_revision TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_revision TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE atelier.model_revision TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.release_window (
@@ -139,6 +143,7 @@ CREATE TABLE atelier.release_window (
 SELECT runtime.ensure_tenant_instance_rls('atelier.release_window'::regclass, 'release_window_tenant_instance_isolation');
 
 GRANT SELECT, INSERT ON TABLE atelier.release_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.release_window TO pgaaf_direct_operator;
 
 CREATE TABLE atelier.revision_column_proj (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -161,6 +166,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_column_proj'::regcla
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_column_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_column_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_column_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_column_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_entity_proj (
@@ -184,6 +190,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_entity_proj'::regcla
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_entity_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_entity_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_entity_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_entity_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_operation_proj (
@@ -206,6 +213,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_operation_proj'::reg
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_operation_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_operation_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_operation_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_operation_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_type_proj (
@@ -228,6 +236,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_type_proj'::regclass
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_type_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_type_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_type_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_type_proj TO pgaaf_kernel_exec;
 
 ALTER TABLE atelier.revision_column_proj

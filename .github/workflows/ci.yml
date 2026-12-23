@@ -133,6 +133,8 @@ jobs:
       PGAAF_CHAOS_STANDBY1_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55443/postgres
       PGAAF_CHAOS_STANDBY2_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55444/postgres
       PGAAF_CHAOS_PRIMARY_CONTAINER: pgaaf-chaos-pg19-primary
+      PGAAF_PITR_PRIMARY_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55452/postgres
+      PGAAF_PITR_ARCHIVE_DIR: ${{ runner.temp }}/pitr-wal-archive
       PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
       PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
       PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
@@ -158,15 +160,23 @@ jobs:
         run: |
           docker compose -f infra/pg19-harness/docker-compose.chaos.yml up -d --wait
 
-      - name: Build dba-ops and Run 7-Surface Failover & 503 Chaos Suite
+      - name: Start PG 19 PITR Overlay (ADR-064)
+        run: |
+          mkdir -p "${PGAAF_PITR_ARCHIVE_DIR}"
+          chmod 0777 "${PGAAF_PITR_ARCHIVE_DIR}"
+          docker compose -f infra/pg19-harness/docker-compose.pitr.yml up -d --wait
+
+      - name: Build dba-ops and Run 7-Surface Failover & M9.1 PITR/REPACK/Quota/Offboard Suites
         run: |
           cargo build --package pgaaf-bin-dba-ops
           cargo test --package pgaaf-conformance --test wave7_ops_failover_telemetry -- --test-threads=1 --nocapture
+          cargo test --package pgaaf-conformance --test m9_1_pitr_repack_quota_offboard -- --test-threads=1 --nocapture
 
-      - name: Tear down 3-Node PG 19 Chaos Overlay
+      - name: Tear down 3-Node PG 19 Chaos & PITR Overlays
         if: always()
         run: |
           docker compose -f infra/pg19-harness/docker-compose.chaos.yml down -v
+          docker compose -f infra/pg19-harness/docker-compose.pitr.yml down -v
 
   gui-slint-lane:
     name: Isolated GUI Surface Build (A8 Partition)

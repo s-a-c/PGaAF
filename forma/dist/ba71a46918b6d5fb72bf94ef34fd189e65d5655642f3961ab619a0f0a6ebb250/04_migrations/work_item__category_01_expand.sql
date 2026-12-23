@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS migration_staging.work_item__category (
 SELECT runtime.ensure_tenant_instance_rls('migration_staging.work_item__category'::regclass, 'work_item_category_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE migration_staging.work_item__category TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE migration_staging.work_item__category TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE migration_staging.work_item__category TO pgaaf_kernel_exec;
 
 RESET ROLE;

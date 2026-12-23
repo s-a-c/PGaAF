@@ -18,7 +18,7 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, OtlpTracer, OutboxFifoWorker,
+    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, MasterKek, OtlpTracer, OutboxFifoWorker,
     PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError,
     SchemaTypeEpochHandle, TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
 };
@@ -255,6 +255,19 @@ impl GatewayServer {
         cfg: GatewayConfig,
         required_schemas: Vec<String>,
     ) -> Result<GatewayHandle, String> {
+        let master_kek = MasterKek::from_env()
+            .map_err(|e| format!("invalid PGAAF_TENANT_KEK_HEX: {e}"))?
+            .map(Arc::new);
+        Self::start_with_required_schemas_and_kek(cfg, required_schemas, master_kek).await
+    }
+
+    /// Starts the gateway server with an explicit optional `MasterKek` for `ADR-067` AEAD
+    /// crypto-shredding envelopes.
+    pub async fn start_with_required_schemas_and_kek(
+        cfg: GatewayConfig,
+        required_schemas: Vec<String>,
+        master_kek: Option<Arc<MasterKek>>,
+    ) -> Result<GatewayHandle, String> {
         let registry = Arc::new(DomainRegistry::default_registry());
         for schema in &required_schemas {
             if registry.find_by_schema(schema).is_none() {
@@ -324,7 +337,8 @@ impl GatewayServer {
                 Arc::clone(&telemetry_sink),
                 otlp_tracer.clone(),
                 error_catalog,
-            ),
+            )
+            .with_master_kek(master_kek),
         );
         let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,

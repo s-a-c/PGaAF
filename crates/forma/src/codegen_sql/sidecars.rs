@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS {sidecar_tbl} (
 SELECT runtime.ensure_tenant_instance_rls('{sidecar_tbl}'::regclass, '{entity_name}_{attr}_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE {sidecar_tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE {sidecar_tbl} TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE {sidecar_tbl} TO pgaaf_kernel_exec;
 
 RESET ROLE;
@@ -186,6 +187,7 @@ INNER JOIN {sidecar_tbl} s
 SELECT runtime.ensure_tenant_instance_rls('{schema}.{next_tbl}'::regclass, '{entity_name}_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE {schema}.{next_tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE {schema}.{next_tbl} TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE {schema}.{next_tbl} TO pgaaf_kernel_exec;
 
 SET LOCAL lock_timeout = '2s';

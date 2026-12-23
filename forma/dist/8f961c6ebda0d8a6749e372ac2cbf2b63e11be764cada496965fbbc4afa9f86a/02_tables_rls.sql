@@ -32,6 +32,7 @@ CREATE TABLE b3zl.bead (
 SELECT runtime.ensure_tenant_instance_rls('b3zl.bead'::regclass, 'bead_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE b3zl.bead TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.bead TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE b3zl.bead TO pgaaf_kernel_exec;
 
 CREATE TABLE b3zl.bead_ownership (
@@ -48,6 +49,7 @@ CREATE TABLE b3zl.bead_ownership (
 SELECT runtime.ensure_tenant_instance_rls('b3zl.bead_ownership'::regclass, 'bead_ownership_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE b3zl.bead_ownership TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.bead_ownership TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE b3zl.bead_ownership TO pgaaf_kernel_exec;
 
 CREATE TABLE b3zl.bead_fact (
@@ -69,6 +71,7 @@ SELECT runtime.ensure_tenant_instance_rls('b3zl.bead_fact'::regclass, 'bead_fact
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE b3zl.bead_fact
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE b3zl.bead_fact TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.bead_fact TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE b3zl.bead_fact TO pgaaf_kernel_exec;
 
 SELECT runtime.ensure_ledger_partition(
@@ -109,6 +112,7 @@ CREATE TABLE b3zl.lattice_link (
 SELECT runtime.ensure_tenant_instance_rls('b3zl.lattice_link'::regclass, 'lattice_link_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE b3zl.lattice_link TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.lattice_link TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE b3zl.lattice_link TO pgaaf_kernel_exec;
 
 CREATE TABLE b3zl.warp_link (
@@ -129,6 +133,7 @@ CREATE TABLE b3zl.warp_link (
 SELECT runtime.ensure_tenant_instance_rls('b3zl.warp_link'::regclass, 'warp_link_tenant_instance_isolation');
 
 GRANT SELECT, INSERT ON TABLE b3zl.warp_link TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.warp_link TO pgaaf_direct_operator;
 
 CREATE TABLE b3zl.warp_window (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -146,6 +151,7 @@ CREATE TABLE b3zl.warp_window (
 SELECT runtime.ensure_tenant_instance_rls('b3zl.warp_window'::regclass, 'warp_window_tenant_instance_isolation');
 
 GRANT SELECT, INSERT ON TABLE b3zl.warp_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE b3zl.warp_window TO pgaaf_direct_operator;
 
 CREATE INDEX bead_label_trgm_idx
     ON b3zl.bead

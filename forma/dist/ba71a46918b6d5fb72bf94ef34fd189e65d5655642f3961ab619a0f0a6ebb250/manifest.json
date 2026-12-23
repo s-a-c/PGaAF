@@ -13,19 +13,19 @@
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "0cc7132275c14399583c6a430e974f0275ca41ede48f9b91a52e3bd4eb9b9b13",
+      "sha256": "df55dd5696bda0c572ab14309aa1475d55f496f53d4080130bbb1d572edc3806",
       "pre_commit_tx": false
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "e1cc190890374280d3852290c6c08baa27edcde0fe23c1164104154bc2f89dee",
+      "sha256": "cbaec4208bcdd3c6beee0ce92a4be4672bd6ab007a35af085fe963ce8b621e38",
       "pre_commit_tx": false
     },
     {
       "order": 4,
       "path": "04_migrations/work_item__priority_01_expand.sql",
-      "sha256": "82aacc1472545f9ab9c6fdab2884fbcd93eb1512861c82589eee31b040802c29",
+      "sha256": "b1f39f229791381b6e1cdd822dfe6cbf971b911d8795df4f982ebd90eadf7ee9",
       "pre_commit_tx": false
     },
     {
@@ -49,7 +49,7 @@
     {
       "order": 8,
       "path": "04_migrations/work_item__category_01_expand.sql",
-      "sha256": "6a5aeeff674f2c13c6c4472095ba1a921f89922ef4ab020c86b8ef4c39a9fc70",
+      "sha256": "a0afe7afc49c954add3b0437551ae0fba3add223c47434c402976f2508626243",
       "pre_commit_tx": false
     },
     {
@@ -61,7 +61,7 @@
     {
       "order": 10,
       "path": "04_migrations/work_item__category_03_converge.sql",
-      "sha256": "2256973f840e460898fa73704fb16e1bc3bfe2729c9e1398dadac58263874ca4",
+      "sha256": "8052c271b4e7f95f425f30562891fb8ad3a9178786e495074349cf0f3bafc4b4",
       "pre_commit_tx": false
     },
     {

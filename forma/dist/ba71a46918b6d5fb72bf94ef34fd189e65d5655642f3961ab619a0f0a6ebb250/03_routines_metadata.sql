@@ -133,6 +133,7 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.assign_work_item'
@@ -249,13 +250,20 @@ BEGIN
     ON CONFLICT (tenant_id, app_instance_id, id)
     DO UPDATE SET assignee = EXCLUDED.assignee;
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('assignee', v_assignee, 'actor', v_principal_id)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
+
     INSERT INTO desk.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_work_item_id,
         v_next_seq, 'work_item.assigned',
-        pg_catalog.jsonb_build_object('assignee', v_assignee, 'actor', v_principal_id)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     -- Step 4: Atomic outbox enqueue
@@ -319,6 +327,8 @@ DECLARE
     v_internal_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.create_work_item'
@@ -399,7 +409,9 @@ BEGIN
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, v_title, 1, v_principal_id
     )
-    RETURNING id INTO v_internal_id;
+    RETURNING id, pg_catalog.pg_column_size(work_item)::bigint INTO v_internal_id, v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO migration_staging.work_item__priority (
         tenant_id, app_instance_id, id, priority
@@ -407,13 +419,19 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_internal_id, p_priority
     );
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('title', v_title, 'priority', p_priority, 'actor', v_principal_id)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+
     INSERT INTO desk.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'work_item.created',
-        pg_catalog.jsonb_build_object('title', v_title, 'priority', p_priority, 'actor', v_principal_id)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     INSERT INTO runtime.outbox (
@@ -477,6 +495,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.reserve_slot'
@@ -559,7 +578,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, resource_id, valid_during, holder
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_resource_id, p_valid_during, v_holder
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(resource_reservation)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -611,6 +633,7 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.unassign_work_item'
@@ -719,13 +742,19 @@ BEGIN
        AND id = v_internal_id;
 
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO desk.work_item_fact (
         tenant_id, app_instance_id, work_item_id, work_item_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_work_item_id,
         v_next_seq, 'work_item.unassign_work_item',
-        pg_catalog.jsonb_build_object('actor', v_principal_id)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     -- Step 4: Atomic outbox enqueue

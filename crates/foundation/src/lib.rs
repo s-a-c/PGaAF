@@ -56,6 +56,14 @@ pub struct ProblemDetails {
     pub retryable: bool,
     pub detail: String,
     pub correlation_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quota_dimension: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after_secs: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +91,10 @@ impl ErrorCatalogEntry {
             retryable: self.retryable,
             detail: self.error_code.clone(),
             correlation_id: cid,
+            quota_dimension: None,
+            limit: None,
+            current: None,
+            retry_after_secs: None,
         }
     }
 }
@@ -515,6 +527,10 @@ pub fn fallback_redacted_error(correlation_id: impl Into<String>) -> ProblemDeta
         retryable: false,
         detail: "An unmapped database error occurred and has been redacted.".to_string(),
         correlation_id: cid,
+        quota_dimension: None,
+        limit: None,
+        current: None,
+        retry_after_secs: None,
     }
 }
 
@@ -655,6 +671,10 @@ impl SurfaceError {
                 retryable: false,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }
@@ -672,6 +692,10 @@ impl SurfaceError {
                 retryable: true,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }
@@ -689,6 +713,10 @@ impl SurfaceError {
                 retryable: false,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }
@@ -706,6 +734,10 @@ impl SurfaceError {
                 retryable: false,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }
@@ -723,6 +755,10 @@ impl SurfaceError {
                 retryable: false,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }
@@ -743,6 +779,10 @@ impl SurfaceError {
                 retryable: true,
                 detail: detail.into(),
                 correlation_id: cid,
+                quota_dimension: None,
+                limit: None,
+                current: None,
+                retry_after_secs: None,
             },
         }
     }

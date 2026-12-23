@@ -63,8 +63,8 @@ BEGIN
 END
 $$;
 
--- Allow gateway and migration roles to inspect timeline and WAL LSN for causal/epoch tokens (A6, 0526 §7.5)
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role, pgaaf_migration_owner;
+-- Allow gateway, migration, and direct operator roles to inspect timeline and WAL LSN for causal/epoch tokens and PITR drills (A6, 0526 §7.5, ADR-064)
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role, pgaaf_migration_owner, pgaaf_direct_operator;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_last_wal_replay_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
 

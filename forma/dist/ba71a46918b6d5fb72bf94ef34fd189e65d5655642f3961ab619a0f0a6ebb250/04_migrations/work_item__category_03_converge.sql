@@ -41,6 +41,7 @@ INNER JOIN migration_staging.work_item__category s
 SELECT runtime.ensure_tenant_instance_rls('desk.work_item__next_ba71a469'::regclass, 'work_item_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE desk.work_item__next_ba71a469 TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE desk.work_item__next_ba71a469 TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item__next_ba71a469 TO pgaaf_kernel_exec;
 
 SET LOCAL lock_timeout = '2s';

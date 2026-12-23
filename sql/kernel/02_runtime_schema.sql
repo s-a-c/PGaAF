@@ -15,7 +15,7 @@ SET LOCAL ROLE pgaaf_migration_owner;
 CREATE TYPE runtime.contract_type_kind AS ENUM ('domain', 'enum', 'range');
 CREATE TYPE runtime.surface_kind AS ENUM ('cli', 'http', 'mcp', 'web', 'tui', 'desktop-slint', 'a2ui', 'rex');
 CREATE TYPE runtime.subscription_tier AS ENUM ('starter', 'free', 'pro', 'enterprise');
-CREATE TYPE runtime.instance_status AS ENUM ('active', 'suspended', 'archived');
+CREATE TYPE runtime.instance_status AS ENUM ('active', 'suspended', 'archived', 'offboarded');
 CREATE TYPE runtime.surface_tier AS ENUM ('kernel', 'gateway', 'domain');
 
 CREATE DOMAIN runtime.sha256_bytes AS bytea
@@ -132,6 +132,7 @@ CREATE POLICY principal_bindings_migration_owner ON runtime.principal_bindings
 
 GRANT SELECT ON TABLE runtime.principal_bindings
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.principal_bindings TO pgaaf_direct_operator;
 
 CREATE OR REPLACE FUNCTION runtime.current_tenant_id()
 RETURNS uuid
@@ -267,6 +268,9 @@ CREATE TABLE runtime.tenant_entitlements (
     subscription_tier         runtime.subscription_tier NOT NULL,
     max_app_instances         integer                   NOT NULL CHECK (max_app_instances >= 1),
     max_entities_per_instance bigint                    NOT NULL CHECK (max_entities_per_instance >= 1),
+    max_storage_bytes         bigint                    NOT NULL DEFAULT 1073741824 CHECK (max_storage_bytes >= 1024),
+    max_writes_per_minute     integer                   NOT NULL DEFAULT 600 CHECK (max_writes_per_minute >= 1),
+    lifecycle_state           text                      NOT NULL DEFAULT 'active' CHECK (lifecycle_state IN ('active', 'offboarded')),
     updated_at                timestamptz               NOT NULL DEFAULT pg_catalog.clock_timestamp()
 );
 
@@ -286,8 +290,82 @@ CREATE POLICY tenant_entitlements_migration_owner ON runtime.tenant_entitlements
 
 GRANT SELECT ON TABLE runtime.tenant_entitlements
     TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.tenant_entitlements TO pgaaf_direct_operator;
 GRANT SELECT, UPDATE ON TABLE runtime.tenant_entitlements
     TO pgaaf_kernel_exec;
+
+CREATE TABLE runtime.tenant_quota_usage (
+    tenant_id       uuid        NOT NULL,
+    app_instance_id uuid        NOT NULL,
+    entity_count    bigint      NOT NULL DEFAULT 0 CHECK (entity_count >= 0),
+    storage_bytes   bigint      NOT NULL DEFAULT 0 CHECK (storage_bytes >= 0),
+    updated_at      timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+    PRIMARY KEY (tenant_id, app_instance_id)
+);
+
+SELECT runtime.ensure_tenant_instance_rls('runtime.tenant_quota_usage'::regclass, 'tenant_quota_usage_tenant_instance_isolation');
+
+GRANT SELECT ON TABLE runtime.tenant_quota_usage TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.tenant_quota_usage TO pgaaf_direct_operator;
+GRANT SELECT, INSERT, UPDATE ON TABLE runtime.tenant_quota_usage TO pgaaf_kernel_exec;
+
+CREATE TABLE runtime.tenant_keys (
+    tenant_id         uuid        NOT NULL,
+    kid               uuid        NOT NULL,
+    kek_version       smallint    NOT NULL DEFAULT 1 CHECK (kek_version >= 1),
+    wrapped_dek       bytea       NOT NULL,
+    key_digest_sha256 text        NOT NULL CHECK (key_digest_sha256 ~ '^[0-9a-f]{64}$'),
+    key_state         text        NOT NULL DEFAULT 'active' CHECK (key_state IN ('active', 'rotating', 'shredded')),
+    updated_at        timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp(),
+    PRIMARY KEY (tenant_id, kid)
+);
+
+ALTER TABLE runtime.tenant_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runtime.tenant_keys FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_keys_isolation ON runtime.tenant_keys
+    FOR ALL
+    USING (tenant_id = runtime.current_tenant_id())
+    WITH CHECK (tenant_id = runtime.current_tenant_id());
+
+CREATE POLICY tenant_keys_migration_owner ON runtime.tenant_keys
+    FOR ALL
+    TO pgaaf_migration_owner
+    USING (true)
+    WITH CHECK (true);
+
+GRANT SELECT ON TABLE runtime.tenant_keys TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.tenant_keys TO pgaaf_direct_operator;
+GRANT SELECT, INSERT, UPDATE ON TABLE runtime.tenant_keys TO pgaaf_kernel_exec;
+
+CREATE TABLE runtime.tenant_offboarding_receipt (
+    receipt_id         uuid        PRIMARY KEY DEFAULT pg_catalog.uuidv7(),
+    tenant_id          uuid        NOT NULL UNIQUE,
+    shredded_kid       uuid        NOT NULL,
+    key_digest_before  text        NOT NULL CHECK (key_digest_before ~ '^[0-9a-f]{64}$'),
+    fact_rows_retained bigint      NOT NULL CHECK (fact_rows_retained >= 0),
+    shred_proof_sha256 text        NOT NULL CHECK (shred_proof_sha256 ~ '^[0-9a-f]{64}$'),
+    operator_principal text        NOT NULL CHECK (pg_catalog.char_length(pg_catalog.btrim(operator_principal)) > 0),
+    shredded_at        timestamptz NOT NULL DEFAULT pg_catalog.clock_timestamp()
+);
+
+ALTER TABLE runtime.tenant_offboarding_receipt ENABLE ROW LEVEL SECURITY;
+ALTER TABLE runtime.tenant_offboarding_receipt FORCE ROW LEVEL SECURITY;
+
+CREATE POLICY tenant_offboarding_receipt_isolation ON runtime.tenant_offboarding_receipt
+    FOR SELECT
+    USING (tenant_id = runtime.current_tenant_id());
+
+CREATE POLICY tenant_offboarding_receipt_migration_owner ON runtime.tenant_offboarding_receipt
+    FOR ALL
+    TO pgaaf_migration_owner
+    USING (true)
+    WITH CHECK (true);
+
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE runtime.tenant_offboarding_receipt
+    FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator, pgaaf_kernel_exec;
+GRANT SELECT ON TABLE runtime.tenant_offboarding_receipt TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.tenant_offboarding_receipt TO pgaaf_direct_operator;
 
 CREATE TABLE runtime.app_instances (
     tenant_id       uuid        NOT NULL,
@@ -317,6 +395,7 @@ CREATE POLICY app_instances_migration_owner ON runtime.app_instances
     WITH CHECK (true);
 
 GRANT SELECT ON TABLE runtime.app_instances TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.app_instances TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.app_instances TO pgaaf_kernel_exec;
 
 -- ---------------------------------------------------------------------------
@@ -334,6 +413,7 @@ ALTER TABLE runtime.schema_type_epoch ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runtime.schema_type_epoch FORCE ROW LEVEL SECURITY;
 
 GRANT SELECT ON TABLE runtime.schema_type_epoch TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.schema_type_epoch TO pgaaf_direct_operator;
 GRANT ALL ON TABLE runtime.schema_type_epoch TO pgaaf_migration_owner;
 
 CREATE POLICY schema_type_epoch_read ON runtime.schema_type_epoch
@@ -359,6 +439,7 @@ ALTER TABLE runtime.contract_type_facets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runtime.contract_type_facets FORCE ROW LEVEL SECURITY;
 
 GRANT SELECT ON TABLE runtime.contract_type_facets TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.contract_type_facets TO pgaaf_direct_operator;
 GRANT ALL ON TABLE runtime.contract_type_facets TO pgaaf_migration_owner;
 
 CREATE POLICY contract_type_facets_read ON runtime.contract_type_facets
@@ -409,6 +490,7 @@ CREATE POLICY contract_metadata_migration_owner ON runtime.contract_metadata
 
 GRANT SELECT ON TABLE runtime.contract_metadata
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.contract_metadata TO pgaaf_direct_operator;
 
 -- 1:1 100% NOT NULL companion table for Task derivation (0516 q3, preserves A3 attnotnull = true)
 CREATE TABLE runtime.contract_task_bindings (
@@ -437,6 +519,7 @@ CREATE POLICY contract_task_bindings_migration_owner ON runtime.contract_task_bi
 
 GRANT SELECT ON TABLE runtime.contract_task_bindings
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.contract_task_bindings TO pgaaf_direct_operator;
 
 CREATE OR REPLACE FUNCTION runtime.validate_contract_task_binding()
 RETURNS trigger
@@ -615,6 +698,7 @@ INSERT INTO runtime.error_catalog (
     ('P0011', 'CAUSAL_WAIT_TIMEOUT',          503, 75, true, true,  'urn:pgaaf:error:causal-wait-timeout',        'Causal Wait Timeout',              'Standby causal wait budget exhausted.',                   'gateway'),
     ('P0012', 'UNSUPPORTED_SCHEMA_MAJOR',     400, 64, true, false, 'urn:pgaaf:error:unsupported-schema-major',   'Unsupported Schema Major',         'Unsupported discover_surface client major version.',      'kernel'),
     ('P0013', 'RATE_OR_BUDGET_EXCEEDED',      429, 75, true, true,  'urn:pgaaf:error:rate-or-budget-exceeded',    'Rate or Budget Exceeded',          'Subscription quota or surface token budget exceeded.',    'gateway'),
+    ('P0016', 'TENANT_OFFBOARDED',            410, 77, true, false, 'urn:pgaaf:error:tenant-offboarded',          'Tenant Offboarded',                'Tenant is offboarded and its encryption keys are destroyed.', 'kernel'),
     ('23P01', 'TEMPORAL_OVERLAP_VIOLATION',   409, 65, true, false, 'urn:pgaaf:error:temporal-overlap',           'Temporal Exclusion Violation',     'Overlapping temporal range rejected by WITHOUT OVERLAPS.','kernel'),
     ('23502', 'NOT_NULL_VIOLATION',           400, 65, true, false, 'urn:pgaaf:error:not-null-violation',         'Not Null Violation',               'Required non-null attribute was missing.',                'kernel'),
     ('23505', 'UNIQUE_CONSTRAINT_CONFLICT',   409, 65, true, false, 'urn:pgaaf:error:unique-constraint-conflict', 'Unique Constraint Conflict',       'Duplicate unique key violation.',                         'kernel'),
@@ -626,6 +710,7 @@ INSERT INTO runtime.error_catalog (
 
 GRANT SELECT ON TABLE runtime.error_catalog
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.error_catalog TO pgaaf_direct_operator;
 
 CREATE OR REPLACE FUNCTION runtime.discover_surface(
     p_surface text DEFAULT 'all',
@@ -834,6 +919,7 @@ CREATE TABLE runtime.command_idempotency (
 SELECT runtime.ensure_tenant_instance_rls('runtime.command_idempotency'::regclass, 'command_idempotency_tenant_instance_isolation');
 
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.command_idempotency TO pgaaf_kernel_exec;
+GRANT MAINTAIN ON TABLE runtime.command_idempotency TO pgaaf_direct_operator;
 
 CREATE OR REPLACE FUNCTION runtime.ensure_idempotency_partition(p_day date)
 RETURNS void
@@ -849,6 +935,10 @@ BEGIN
         v_part_name,
         p_day,
         v_next_day
+    );
+    EXECUTE pg_catalog.format(
+        'GRANT MAINTAIN ON TABLE runtime.%I TO pgaaf_direct_operator',
+        v_part_name
     );
 END;
 $$;
@@ -926,6 +1016,7 @@ CREATE POLICY outbox_migration_owner ON runtime.outbox
 
 REVOKE ALL ON TABLE runtime.outbox FROM PUBLIC, pgaaf_outbox_worker, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.outbox TO pgaaf_kernel_exec;
+GRANT MAINTAIN ON TABLE runtime.outbox TO pgaaf_direct_operator;
 
 -- ---------------------------------------------------------------------------
 -- 7. Append-only ledger guard & per-leaf partition helper (A3, 0508 §6.5)
@@ -941,6 +1032,18 @@ BEGIN
         USING ERRCODE = 'P0007';
 END;
 $$;
+
+CREATE TRIGGER trg_tenant_offboarding_receipt_immutable
+    BEFORE UPDATE OR DELETE ON runtime.tenant_offboarding_receipt
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.forbid_ledger_mutation();
+ALTER TABLE runtime.tenant_offboarding_receipt ENABLE ALWAYS TRIGGER trg_tenant_offboarding_receipt_immutable;
+
+CREATE TRIGGER trg_tenant_offboarding_receipt_immutable_trunc
+    BEFORE TRUNCATE ON runtime.tenant_offboarding_receipt
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION runtime.forbid_ledger_mutation();
+ALTER TABLE runtime.tenant_offboarding_receipt ENABLE ALWAYS TRIGGER trg_tenant_offboarding_receipt_immutable_trunc;
 
 CREATE OR REPLACE FUNCTION runtime.ensure_ledger_partition(
     p_parent regclass,
@@ -967,6 +1070,10 @@ BEGIN
 
     EXECUTE pg_catalog.format(
         'REVOKE UPDATE, DELETE, TRUNCATE ON TABLE %s FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator',
+        v_fq_leaf
+    );
+    EXECUTE pg_catalog.format(
+        'GRANT MAINTAIN ON TABLE %s TO pgaaf_direct_operator',
         v_fq_leaf
     );
 
@@ -1056,6 +1163,7 @@ $$;
 
 GRANT SELECT ON TABLE runtime.schema_migrations
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE runtime.schema_migrations TO pgaaf_direct_operator;
 
 -- Operator replay/skip for dead_letter outbox rows (granted strictly to pgaaf_migration_owner / dba-ops)
 CREATE OR REPLACE FUNCTION runtime.outbox_operator_replay(p_outbox_seq bigint)
@@ -1241,10 +1349,11 @@ SECURITY DEFINER
 SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
-    v_tenant_id     uuid;
-    v_max_instances integer;
-    v_active_count  integer;
-    v_new_id        uuid;
+    v_tenant_id       uuid;
+    v_max_instances   integer;
+    v_lifecycle_state text;
+    v_active_count    integer;
+    v_new_id          uuid;
 BEGIN
     v_tenant_id := runtime.current_tenant_id();
     IF v_tenant_id IS NULL THEN
@@ -1252,8 +1361,8 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
-    SELECT te.max_app_instances
-      INTO v_max_instances
+    SELECT te.max_app_instances, te.lifecycle_state
+      INTO v_max_instances, v_lifecycle_state
       FROM runtime.tenant_entitlements te
      WHERE te.tenant_id = v_tenant_id
      FOR UPDATE;
@@ -1261,6 +1370,11 @@ BEGIN
     IF NOT FOUND THEN
         RAISE EXCEPTION 'Tenant entitlement missing for %', v_tenant_id
             USING ERRCODE = 'P0006';
+    END IF;
+
+    IF v_lifecycle_state = 'offboarded' THEN
+        RAISE EXCEPTION 'Tenant % is offboarded and its encryption keys are destroyed.', v_tenant_id
+            USING ERRCODE = 'P0016';
     END IF;
 
     SELECT pg_catalog.count(*)::integer
@@ -1271,7 +1385,12 @@ BEGIN
 
     IF v_active_count >= v_max_instances THEN
         RAISE EXCEPTION 'Subscription app instance quota exceeded (% / %)', v_active_count, v_max_instances
-            USING ERRCODE = 'P0013';
+            USING ERRCODE = 'P0013',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'quota_dimension', 'instances',
+                      'limit', v_max_instances,
+                      'current', v_active_count
+                  )::text;
     END IF;
 
     INSERT INTO runtime.app_instances (tenant_id, app_slug, instance_name)
@@ -1279,6 +1398,183 @@ BEGIN
     RETURNING app_instance_id INTO v_new_id;
 
     RETURN v_new_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION runtime.enforce_tenant_quota(
+    p_entity_delta bigint,
+    p_bytes_delta bigint
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_tenant_id       uuid;
+    v_app_instance_id uuid;
+    v_has_entitlement boolean := false;
+    v_max_entities    bigint;
+    v_max_storage     bigint;
+    v_lifecycle_state text;
+    v_inst_status     runtime.instance_status;
+    v_cur_entities    bigint;
+    v_cur_bytes       bigint;
+    v_next_entities   bigint;
+    v_next_bytes      bigint;
+BEGIN
+    v_tenant_id := runtime.current_tenant_id();
+    v_app_instance_id := runtime.current_app_instance_id();
+    IF v_tenant_id IS NULL OR v_app_instance_id IS NULL THEN
+        RAISE EXCEPTION 'Untrusted session cannot enforce tenant quota'
+            USING ERRCODE = '42501';
+    END IF;
+
+    SELECT te.max_entities_per_instance, te.max_storage_bytes, te.lifecycle_state
+      INTO v_max_entities, v_max_storage, v_lifecycle_state
+      FROM runtime.tenant_entitlements te
+     WHERE te.tenant_id = v_tenant_id;
+
+    IF FOUND THEN
+        v_has_entitlement := true;
+        IF v_lifecycle_state = 'offboarded' THEN
+            RAISE EXCEPTION 'Tenant % is offboarded and its encryption keys are destroyed.', v_tenant_id
+                USING ERRCODE = 'P0016';
+        END IF;
+    END IF;
+
+    SELECT ai.status
+      INTO v_inst_status
+      FROM runtime.app_instances ai
+     WHERE ai.tenant_id = v_tenant_id
+       AND ai.app_instance_id = v_app_instance_id;
+
+    IF FOUND AND v_inst_status = 'offboarded'::runtime.instance_status THEN
+        RAISE EXCEPTION 'Tenant instance % is offboarded and its encryption keys are destroyed.', v_app_instance_id
+            USING ERRCODE = 'P0016';
+    END IF;
+
+    INSERT INTO runtime.tenant_quota_usage (
+        tenant_id, app_instance_id, entity_count, storage_bytes, updated_at
+    ) VALUES (
+        v_tenant_id, v_app_instance_id, 0, 0, pg_catalog.clock_timestamp()
+    )
+    ON CONFLICT (tenant_id, app_instance_id) DO NOTHING;
+
+    SELECT u.entity_count, u.storage_bytes
+      INTO v_cur_entities, v_cur_bytes
+      FROM runtime.tenant_quota_usage u
+     WHERE u.tenant_id = v_tenant_id
+       AND u.app_instance_id = v_app_instance_id
+     FOR UPDATE;
+
+    v_next_entities := v_cur_entities + GREATEST(0::bigint, COALESCE(p_entity_delta, 0::bigint));
+    v_next_bytes := v_cur_bytes + GREATEST(0::bigint, COALESCE(p_bytes_delta, 0::bigint));
+
+    IF v_has_entitlement THEN
+        IF v_next_entities > v_max_entities THEN
+            RAISE EXCEPTION 'Tenant entity quota exceeded (% / %)', v_next_entities, v_max_entities
+                USING ERRCODE = 'P0013',
+                      DETAIL = pg_catalog.jsonb_build_object(
+                          'quota_dimension', 'entities',
+                          'limit', v_max_entities,
+                          'current', v_cur_entities
+                      )::text;
+        END IF;
+
+        IF v_next_bytes > v_max_storage THEN
+            RAISE EXCEPTION 'Tenant storage quota exceeded (% / %)', v_next_bytes, v_max_storage
+                USING ERRCODE = 'P0013',
+                      DETAIL = pg_catalog.jsonb_build_object(
+                          'quota_dimension', 'storage_bytes',
+                          'limit', v_max_storage,
+                          'current', v_cur_bytes
+                      )::text;
+        END IF;
+    END IF;
+
+    UPDATE runtime.tenant_quota_usage
+       SET entity_count = v_next_entities,
+           storage_bytes = v_next_bytes,
+           updated_at = pg_catalog.clock_timestamp()
+     WHERE tenant_id = v_tenant_id
+       AND app_instance_id = v_app_instance_id;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION runtime.ensure_tenant_key(
+    p_kid uuid,
+    p_kek_version smallint,
+    p_wrapped_dek bytea,
+    p_key_digest_sha256 text
+)
+RETURNS TABLE (
+    kid uuid,
+    kek_version smallint,
+    wrapped_dek bytea,
+    key_digest_sha256 text,
+    key_state text
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_tenant_id       uuid;
+    v_lifecycle_state text;
+    v_existing        RECORD;
+BEGIN
+    IF NOT runtime.is_trusted_pooled_session() THEN
+        RAISE EXCEPTION 'Untrusted session cannot access tenant keys'
+            USING ERRCODE = '42501';
+    END IF;
+
+    v_tenant_id := pg_catalog.error_on_null(runtime.current_tenant_id());
+
+    SELECT te.lifecycle_state
+      INTO v_lifecycle_state
+      FROM runtime.tenant_entitlements te
+     WHERE te.tenant_id = v_tenant_id;
+
+    IF FOUND AND v_lifecycle_state = 'offboarded' THEN
+        RAISE EXCEPTION 'Tenant % is offboarded and its encryption keys are destroyed.', v_tenant_id
+            USING ERRCODE = 'P0016';
+    END IF;
+
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended('runtime.tenant_keys:' || v_tenant_id::text, 0)
+    );
+
+    SELECT tk.kid, tk.kek_version, tk.wrapped_dek, tk.key_digest_sha256, tk.key_state
+      INTO v_existing
+      FROM runtime.tenant_keys tk
+     WHERE tk.tenant_id = v_tenant_id
+       AND tk.key_state = 'active'
+     ORDER BY tk.updated_at DESC
+     LIMIT 1;
+
+    IF FOUND THEN
+        RETURN QUERY SELECT v_existing.kid, v_existing.kek_version, v_existing.wrapped_dek, v_existing.key_digest_sha256, v_existing.key_state;
+        RETURN;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1
+          FROM runtime.tenant_keys tk
+         WHERE tk.tenant_id = v_tenant_id
+           AND tk.key_state = 'shredded'
+    ) THEN
+        RAISE EXCEPTION 'Tenant % encryption key is shredded.', v_tenant_id
+            USING ERRCODE = 'P0016';
+    END IF;
+
+    INSERT INTO runtime.tenant_keys (
+        tenant_id, kid, kek_version, wrapped_dek, key_digest_sha256, key_state, updated_at
+    ) VALUES (
+        v_tenant_id, p_kid, p_kek_version, p_wrapped_dek, p_key_digest_sha256, 'active', pg_catalog.clock_timestamp()
+    );
+
+    RETURN QUERY SELECT p_kid, p_kek_version, p_wrapped_dek, p_key_digest_sha256, 'active'::text;
 END;
 $$;
 
@@ -1407,11 +1703,15 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION runtime.provision_app_instance(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION runtime.enforce_tenant_quota(bigint, bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION runtime.ensure_tenant_key(uuid, smallint, bytea, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_claim(integer, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_ack(bigint, uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION runtime.outbox_nack(bigint, uuid, text) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION runtime.provision_app_instance(text, text) TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT EXECUTE ON FUNCTION runtime.enforce_tenant_quota(bigint, bigint) TO pgaaf_kernel_exec, pgaaf_gateway_role;
+GRANT EXECUTE ON FUNCTION runtime.ensure_tenant_key(uuid, smallint, bytea, text) TO pgaaf_gateway_role;
 GRANT EXECUTE ON FUNCTION runtime.outbox_claim(integer, integer) TO pgaaf_outbox_worker;
 GRANT EXECUTE ON FUNCTION runtime.outbox_ack(bigint, uuid) TO pgaaf_outbox_worker;
 GRANT EXECUTE ON FUNCTION runtime.outbox_nack(bigint, uuid, text) TO pgaaf_outbox_worker;

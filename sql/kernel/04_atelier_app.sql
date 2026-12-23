@@ -126,6 +126,7 @@ CREATE TABLE atelier.model_project (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_project'::regclass, 'model_project_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_project TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE atelier.model_project TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.model_project_latest_revision (
@@ -142,6 +143,7 @@ CREATE TABLE atelier.model_project_latest_revision (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_project_latest_revision'::regclass, 'model_project_latest_revision_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_project_latest_revision TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project_latest_revision TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE atelier.model_project_latest_revision TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.model_project_fact (
@@ -163,6 +165,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.model_project_fact'::regclass
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE atelier.model_project_fact
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.model_project_fact TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_project_fact TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.model_project_fact TO pgaaf_kernel_exec;
 
 SELECT runtime.ensure_ledger_partition(
@@ -204,6 +207,7 @@ CREATE TABLE atelier.model_revision (
 SELECT runtime.ensure_tenant_instance_rls('atelier.model_revision'::regclass, 'model_revision_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE atelier.model_revision TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.model_revision TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE atelier.model_revision TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.release_window (
@@ -223,6 +227,7 @@ CREATE TABLE atelier.release_window (
 SELECT runtime.ensure_tenant_instance_rls('atelier.release_window'::regclass, 'release_window_tenant_instance_isolation');
 
 GRANT SELECT, INSERT ON TABLE atelier.release_window TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.release_window TO pgaaf_direct_operator;
 
 CREATE TABLE atelier.revision_column_proj (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -245,6 +250,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_column_proj'::regcla
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_column_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_column_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_column_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_column_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_entity_proj (
@@ -268,6 +274,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_entity_proj'::regcla
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_entity_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_entity_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_entity_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_entity_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_operation_proj (
@@ -290,6 +297,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_operation_proj'::reg
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_operation_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_operation_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_operation_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_operation_proj TO pgaaf_kernel_exec;
 
 CREATE TABLE atelier.revision_type_proj (
@@ -312,6 +320,7 @@ SELECT runtime.ensure_tenant_instance_rls('atelier.revision_type_proj'::regclass
 REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE atelier.revision_type_proj
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE atelier.revision_type_proj TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE atelier.revision_type_proj TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE atelier.revision_type_proj TO pgaaf_kernel_exec;
 
 ALTER TABLE atelier.revision_column_proj
@@ -808,6 +817,8 @@ DECLARE
     v_internal_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.create_project'
@@ -887,15 +898,22 @@ BEGIN
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_slug, p_title, p_target_schema, 1, v_principal_id
     )
-    RETURNING id INTO v_internal_id;
+    RETURNING id, pg_catalog.pg_column_size(model_project)::bigint INTO v_internal_id, v_row_bytes;
 
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
+
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'slug', p_slug, 'title', p_title, 'target_schema', p_target_schema)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
     INSERT INTO atelier.model_project_fact (
         tenant_id, app_instance_id, model_project_id, model_project_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'model_project.create_project',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'slug', p_slug, 'title', p_title, 'target_schema', p_target_schema)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     INSERT INTO runtime.outbox (
@@ -956,6 +974,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.publish_release'
@@ -1033,7 +1052,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, project_id, revision_id, active_during, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_project_id, p_revision_id, p_active_during, p_channel
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(release_window)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -1095,6 +1117,7 @@ DECLARE
     v_ext_parent_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.register_revision'
@@ -1172,7 +1195,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, project_id, version_label, manifest_toml, models_toml, forma_ir_sha256
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_project_id, p_version_label, p_manifest_toml, p_models_toml, p_forma_ir_sha256
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(model_revision)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     SELECT p.id
       INTO v_ext_parent_id
@@ -1254,6 +1280,7 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.update_project_status'
@@ -1356,13 +1383,19 @@ BEGIN
        AND app_instance_id = v_app_instance_id
        AND id = v_internal_id;
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'status', p_status)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO atelier.model_project_fact (
         tenant_id, app_instance_id, model_project_id, model_project_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_model_project_id,
         v_next_seq, 'model_project.update_project_status',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'status', p_status)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     -- Step 4: Atomic outbox enqueue

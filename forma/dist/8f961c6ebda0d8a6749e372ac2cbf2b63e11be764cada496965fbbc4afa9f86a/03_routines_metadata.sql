@@ -255,6 +255,7 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.clear_bead_owner'
@@ -362,13 +363,19 @@ BEGIN
        AND id = v_internal_id;
 
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO b3zl.bead_fact (
         tenant_id, app_instance_id, bead_id, bead_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_bead_id,
         v_next_seq, 'bead.clear_bead_owner',
-        pg_catalog.jsonb_build_object('actor', v_principal_id)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     -- Step 4: Atomic outbox enqueue
@@ -420,6 +427,8 @@ DECLARE
     v_internal_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.create_bead'
@@ -499,7 +508,9 @@ BEGIN
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_label, 1, v_principal_id
     )
-    RETURNING id INTO v_internal_id;
+    RETURNING id, pg_catalog.pg_column_size(bead)::bigint INTO v_internal_id, v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO b3zl.bead_ownership (
         tenant_id, app_instance_id, id, owner
@@ -510,13 +521,18 @@ BEGIN
     DO UPDATE SET owner = EXCLUDED.owner;
 
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'label', p_label, 'owner', p_owner)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
     INSERT INTO b3zl.bead_fact (
         tenant_id, app_instance_id, bead_id, bead_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'bead.create_bead',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'label', p_label, 'owner', p_owner)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     INSERT INTO runtime.outbox (
@@ -576,6 +592,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.link_beads'
@@ -684,7 +701,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, source_bead_id, target_bead_id, relation
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_source_bead_id, p_target_bead_id, p_relation
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(lattice_link)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -743,6 +763,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.schedule_warp'
@@ -820,7 +841,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, bead_id, scheduled_during, strand
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_bead_id, p_scheduled_during, p_strand
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(warp_window)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -870,6 +894,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.schedule_warp_link'
@@ -947,7 +972,10 @@ BEGIN
         tenant_id, app_instance_id, public_id, source_bead_id, target_bead_id, relation, valid_during
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_source_bead_id, p_target_bead_id, p_relation, p_valid_during
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(warp_link)::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -1000,6 +1028,7 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke b3zl.transition_bead'
@@ -1111,13 +1140,19 @@ BEGIN
     DO UPDATE SET owner = EXCLUDED.owner;
 
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'state', p_state, 'owner', p_owner)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);
     INSERT INTO b3zl.bead_fact (
         tenant_id, app_instance_id, bead_id, bead_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_bead_id,
         v_next_seq, 'bead.transition_bead',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'state', p_state, 'owner', p_owner)
+        v_fact_payload::runtime.no_null_jsonb_object
     );
 
     -- Step 4: Atomic outbox enqueue

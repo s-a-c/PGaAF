@@ -783,6 +783,10 @@ impl OperatorIntrospector {
         Ok(Self { client })
     }
 
+    pub fn client(&self) -> &tokio_postgres::Client {
+        &self.client
+    }
+
     pub async fn inspect_statements(
         &self,
         opts: &StatementsOptions,

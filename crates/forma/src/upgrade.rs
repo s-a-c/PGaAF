@@ -561,7 +561,7 @@ fn emit_expand_types_tables_sql(
             .unwrap_or_default();
         writeln!(
             sql,
-            "CREATE TABLE IF NOT EXISTS {sidecar_tbl} (\n    tenant_id uuid NOT NULL,\n    app_instance_id uuid NOT NULL,\n    id bigint NOT NULL,\n    {} {} NOT NULL DEFAULT {}{check_clause},\n    PRIMARY KEY (tenant_id, app_instance_id, id),\n    FOREIGN KEY (tenant_id, app_instance_id, id)\n        REFERENCES {schema}.{entity_name} (tenant_id, app_instance_id, id)\n        ON DELETE RESTRICT\n);\n\nSELECT runtime.ensure_tenant_instance_rls('{sidecar_tbl}'::regclass, '{entity_name}_{}_tenant_instance_isolation');\n\nGRANT SELECT ON TABLE {sidecar_tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT SELECT, INSERT, UPDATE ON TABLE {sidecar_tbl} TO pgaaf_kernel_exec;\n",
+            "CREATE TABLE IF NOT EXISTS {sidecar_tbl} (\n    tenant_id uuid NOT NULL,\n    app_instance_id uuid NOT NULL,\n    id bigint NOT NULL,\n    {} {} NOT NULL DEFAULT {}{check_clause},\n    PRIMARY KEY (tenant_id, app_instance_id, id),\n    FOREIGN KEY (tenant_id, app_instance_id, id)\n        REFERENCES {schema}.{entity_name} (tenant_id, app_instance_id, id)\n        ON DELETE RESTRICT\n);\n\nSELECT runtime.ensure_tenant_instance_rls('{sidecar_tbl}'::regclass, '{entity_name}_{}_tenant_instance_isolation');\n\nGRANT SELECT ON TABLE {sidecar_tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT MAINTAIN ON TABLE {sidecar_tbl} TO pgaaf_direct_operator;\nGRANT SELECT, INSERT, UPDATE ON TABLE {sidecar_tbl} TO pgaaf_kernel_exec;\n",
             sc.attribute, sc.pg_type, sc.default, sc.attribute
         )
         .unwrap();
@@ -1070,19 +1070,19 @@ fn emit_entity_table_grants(sql: &mut String, schema: &str, table: &str, entity:
     if entity.read_only_projection {
         writeln!(
             sql,
-            "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE {schema}.{table}\n    FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT SELECT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT SELECT, INSERT ON TABLE {schema}.{table} TO pgaaf_kernel_exec;\n"
+            "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON TABLE {schema}.{table}\n    FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT SELECT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT MAINTAIN ON TABLE {schema}.{table} TO pgaaf_direct_operator;\nGRANT SELECT, INSERT ON TABLE {schema}.{table} TO pgaaf_kernel_exec;\n"
         )
         .unwrap();
     } else if entity.temporal_key.is_some() {
         writeln!(
             sql,
-            "GRANT SELECT, INSERT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;\n"
+            "GRANT SELECT, INSERT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;\nGRANT MAINTAIN ON TABLE {schema}.{table} TO pgaaf_direct_operator;\n"
         )
         .unwrap();
     } else {
         writeln!(
             sql,
-            "GRANT SELECT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT SELECT, INSERT, UPDATE ON TABLE {schema}.{table} TO pgaaf_kernel_exec;\n"
+            "GRANT SELECT ON TABLE {schema}.{table} TO pgaaf_gateway_role, pgaaf_direct_operator;\nGRANT MAINTAIN ON TABLE {schema}.{table} TO pgaaf_direct_operator;\nGRANT SELECT, INSERT, UPDATE ON TABLE {schema}.{table} TO pgaaf_kernel_exec;\n"
         )
         .unwrap();
     }

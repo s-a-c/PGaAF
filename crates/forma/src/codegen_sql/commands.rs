@@ -150,7 +150,11 @@ pub(crate) fn emit_create_entity_function(
     declare_lines.extend([
         "    v_public_id uuid;".to_string(),
         "    v_detail jsonb;".to_string(),
+        "    v_row_bytes bigint;".to_string(),
     ]);
+    if entity.ledger.is_some() {
+        declare_lines.push("    v_fact_payload jsonb;".to_string());
+    }
 
     let principal_assign = if needs_principal {
         "\n    v_principal_id := pg_catalog.error_on_null(runtime.current_principal_id());"
@@ -191,15 +195,19 @@ pub(crate) fn emit_create_entity_function(
     }
 
     let returning_clause = if needs_internal_id {
-        "\n    RETURNING id INTO v_internal_id;"
+        format!(
+            "\n    RETURNING id, pg_catalog.pg_column_size({entity_name})::bigint INTO v_internal_id, v_row_bytes;"
+        )
     } else {
-        ";"
+        format!(
+            "\n    RETURNING pg_catalog.pg_column_size({entity_name})::bigint INTO v_row_bytes;"
+        )
     };
 
     let ledger_block = if let Some(ledger) = &entity.ledger {
         let payload_expr = format_ledger_payload_jsonb(&non_idem);
         format!(
-            "\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,\n        1, '{entity_name}.{name}',\n        {payload_expr}\n    );\n",
+            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,\n        1, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    );\n",
             ledger.table_name
         )
     } else {
@@ -310,6 +318,8 @@ BEGIN
     ) VALUES (
         {insert_vals}
     ){returning_clause}
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 {ext_block}{ledger_block}
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -398,6 +408,9 @@ pub(crate) fn emit_update_entity_function(
     if needs_ext_parent_id {
         declare_lines.push("    v_ext_parent_id bigint;".to_string());
     }
+    if has_ledger {
+        declare_lines.push("    v_fact_payload jsonb;".to_string());
+    }
 
     let principal_assign = if has_ledger {
         "\n    v_principal_id := pg_catalog.error_on_null(runtime.current_principal_id());"
@@ -422,11 +435,11 @@ pub(crate) fn emit_update_entity_function(
     let ledger_block = if let Some(ledger) = &entity.ledger {
         let payload_expr = format_ledger_payload_jsonb(&update_params);
         format!(
-            "\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, p_{target_id_param},\n        v_next_seq, '{entity_name}.{name}',\n        {payload_expr}\n    );\n",
+            "\n    v_fact_payload := COALESCE(\n        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,\n        {payload_expr}\n    );\n    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);\n    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_fact_payload)::bigint);\n    INSERT INTO {schema}.{} (\n        tenant_id, app_instance_id, {entity_name}_id, {entity_name}_public_id,\n        ledger_seq, event_type, payload\n    ) VALUES (\n        v_tenant_id, v_app_instance_id, v_internal_id, p_{target_id_param},\n        v_next_seq, '{entity_name}.{name}',\n        v_fact_payload::runtime.no_null_jsonb_object\n    );\n",
             ledger.table_name
         )
     } else {
-        String::new()
+        "\n    PERFORM runtime.enforce_tenant_quota(0::bigint, pg_catalog.pg_column_size(v_detail)::bigint);\n".to_string()
     };
 
     let domain_notify = format_domain_event_notify(
@@ -669,6 +682,7 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -746,7 +760,10 @@ BEGIN
         {insert_cols}
     ) VALUES (
         {insert_vals}
-    );
+    )
+    RETURNING pg_catalog.pg_column_size({entity_name})::bigint INTO v_row_bytes;
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json

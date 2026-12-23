@@ -31,6 +31,7 @@ CREATE TABLE desk.resource_reservation (
 SELECT runtime.ensure_tenant_instance_rls('desk.resource_reservation'::regclass, 'resource_reservation_tenant_instance_isolation');
 
 GRANT SELECT, INSERT ON TABLE desk.resource_reservation TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE desk.resource_reservation TO pgaaf_direct_operator;
 
 CREATE TABLE desk.work_item (
     id bigint GENERATED ALWAYS AS IDENTITY NOT NULL,
@@ -49,6 +50,7 @@ CREATE TABLE desk.work_item (
 SELECT runtime.ensure_tenant_instance_rls('desk.work_item'::regclass, 'work_item_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE desk.work_item TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE desk.work_item TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE desk.work_item TO pgaaf_kernel_exec;
 
 CREATE TABLE desk.work_item_assignment (
@@ -65,6 +67,7 @@ CREATE TABLE desk.work_item_assignment (
 SELECT runtime.ensure_tenant_instance_rls('desk.work_item_assignment'::regclass, 'work_item_assignment_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE desk.work_item_assignment TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE desk.work_item_assignment TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE desk.work_item_assignment TO pgaaf_kernel_exec;
 
 CREATE TABLE migration_staging.work_item__priority (
@@ -81,6 +84,7 @@ CREATE TABLE migration_staging.work_item__priority (
 SELECT runtime.ensure_tenant_instance_rls('migration_staging.work_item__priority'::regclass, 'work_item_priority_tenant_instance_isolation');
 
 GRANT SELECT ON TABLE migration_staging.work_item__priority TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE migration_staging.work_item__priority TO pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE migration_staging.work_item__priority TO pgaaf_kernel_exec;
 
 CREATE TABLE desk.work_item_fact (
@@ -102,6 +106,7 @@ SELECT runtime.ensure_tenant_instance_rls('desk.work_item_fact'::regclass, 'work
 REVOKE UPDATE, DELETE, TRUNCATE ON TABLE desk.work_item_fact
     FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT ON TABLE desk.work_item_fact TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT MAINTAIN ON TABLE desk.work_item_fact TO pgaaf_direct_operator;
 GRANT SELECT, INSERT ON TABLE desk.work_item_fact TO pgaaf_kernel_exec;
 
 SELECT runtime.ensure_ledger_partition(
