@@ -63,9 +63,9 @@ BEGIN
 END
 $$;
 
--- Allow gateway, migration, and direct operator roles to inspect timeline and WAL LSN for causal/epoch tokens and PITR drills (A6, 0526 §7.5, ADR-064)
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role, pgaaf_migration_owner, pgaaf_direct_operator;
-GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
+-- Allow gateway, migration, kernel_exec, and direct operator roles to inspect timeline and WAL LSN for causal/epoch tokens, SSE backfill, and PITR drills (A6, 0526 §7.5, ADR-064, ADR-069)
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_gateway_role, pgaaf_migration_owner, pgaaf_direct_operator, pgaaf_kernel_exec;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner, pgaaf_kernel_exec;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_last_wal_replay_lsn() TO pgaaf_gateway_role, pgaaf_migration_owner;
 
 -- Core introspection privileges strictly scoped to pgaaf_direct_operator (S-1013, 0324 q7, A2)

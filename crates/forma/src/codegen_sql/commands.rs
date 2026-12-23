@@ -168,6 +168,11 @@ pub(crate) fn emit_create_entity_function(
     if entity.ledger.is_some() {
         declare_lines.push("    v_fact_payload jsonb;".to_string());
     }
+    declare_lines.push("    v_commit_tli integer;".to_string());
+    declare_lines.push("    v_commit_lsn pg_lsn;".to_string());
+    if cmd.task_event.is_some() {
+        declare_lines.push("    v_outbox_seq bigint;".to_string());
+    }
 
     let principal_assign = if needs_principal {
         "\n    v_principal_id := pg_catalog.error_on_null(runtime.current_principal_id());"
@@ -238,6 +243,14 @@ pub(crate) fn emit_create_entity_function(
     };
 
     let domain_notify = format_domain_event_notify(schema, cmd.task_event.as_deref(), "v_public_id");
+    let (outbox_contract_id, outbox_channel, outbox_returning) = match cmd.task_event.as_deref() {
+        Some(ev) => (
+            format!("{schema}.event_{ev}"),
+            "pgaaf_domain_event",
+            "\n    RETURNING outbox_seq INTO v_outbox_seq;",
+        ),
+        None => (String::new(), "", ";"),
+    };
     let dag_guard_block = format_dag_guard_block(schema, entity_name, cmd.dag_guard.as_ref());
     let intent_type = escape_sql_literal(&cmd.outbox_intent_type);
 
@@ -334,13 +347,18 @@ BEGIN
 {ext_block}{ledger_block}
     PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, '{schema}.{entity_name}:' || v_public_id::text,
         '{intent_type}', '{}'::runtime.outbox_ordering,
-        {outbox_payload}
-    );
+        {outbox_payload},
+        v_commit_tli, v_commit_lsn, '{outbox_contract_id}', '{outbox_channel}'
+    ){outbox_returning}
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
     RETURN ROW(
@@ -428,6 +446,11 @@ pub(crate) fn emit_update_entity_function(
     if has_ledger {
         declare_lines.push("    v_fact_payload jsonb;".to_string());
     }
+    declare_lines.push("    v_commit_tli integer;".to_string());
+    declare_lines.push("    v_commit_lsn pg_lsn;".to_string());
+    if cmd.task_event.is_some() {
+        declare_lines.push("    v_outbox_seq bigint;".to_string());
+    }
 
     let principal_assign = if has_ledger {
         "\n    v_principal_id := pg_catalog.error_on_null(runtime.current_principal_id());"
@@ -466,6 +489,14 @@ pub(crate) fn emit_update_entity_function(
         cmd.task_event.as_deref(),
         &format!("p_{target_id_param}"),
     );
+    let (outbox_contract_id, outbox_channel, outbox_returning) = match cmd.task_event.as_deref() {
+        Some(ev) => (
+            format!("{schema}.event_{ev}"),
+            "pgaaf_domain_event",
+            "\n    RETURNING outbox_seq INTO v_outbox_seq;",
+        ),
+        None => (String::new(), "", ";"),
+    };
     let intent_type = escape_sql_literal(&cmd.outbox_intent_type);
 
     writeln!(
@@ -570,7 +601,12 @@ BEGIN
 
     IF v_current_seq <> p_expected_ledger_seq THEN
         RAISE EXCEPTION 'Precondition conflict: expected ledger_seq %, found %', p_expected_ledger_seq, v_current_seq
-            USING ERRCODE = 'P0009';
+            USING ERRCODE = 'P0009',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'entity_key', v_aggregate_key,
+                      'expected_ledger_seq', p_expected_ledger_seq,
+                      'actual_ledger_seq', v_current_seq
+                  )::text;
     END IF;
 
     -- Step 3: Mutate projection, apply extension mutation, append immutable fact
@@ -581,13 +617,18 @@ BEGIN
        AND id = v_internal_id;
 {ext_block}{ledger_block}
     -- Step 4: Atomic outbox enqueue
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         '{intent_type}', '{}'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('{entity_name}_id', p_{target_id_param}, 'public_id', p_{target_id_param}, 'ledger_seq', v_next_seq)
-    );
+        pg_catalog.jsonb_build_object('{entity_name}_id', p_{target_id_param}, 'public_id', p_{target_id_param}, 'ledger_seq', v_next_seq),
+        v_commit_tli, v_commit_lsn, '{outbox_contract_id}', '{outbox_channel}'
+    ){outbox_returning}
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
     RETURN ROW(
@@ -673,6 +714,16 @@ pub(crate) fn emit_insert_temporal_function(
     }
 
     let domain_notify = format_domain_event_notify(schema, cmd.task_event.as_deref(), "v_public_id");
+    let (outbox_contract_id, outbox_channel, outbox_returning, outbox_seq_decl) =
+        match cmd.task_event.as_deref() {
+            Some(ev) => (
+                format!("{schema}.event_{ev}"),
+                "pgaaf_domain_event",
+                "\n    RETURNING outbox_seq INTO v_outbox_seq;",
+                "\n    v_outbox_seq bigint;",
+            ),
+            None => (String::new(), "", ";", ""),
+        };
     let dag_guard_block = format_dag_guard_block(schema, entity_name, cmd.dag_guard.as_ref());
     let intent_type = escape_sql_literal(&cmd.outbox_intent_type);
 
@@ -701,6 +752,8 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;{outbox_seq_decl}
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke {schema}.{name}'
@@ -780,13 +833,18 @@ BEGIN
         {insert_vals}
     );
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         '{intent_type}', '{}'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('{entity_name}_id', v_public_id, 'public_id', v_public_id)
-    );
+        pg_catalog.jsonb_build_object('{entity_name}_id', v_public_id, 'public_id', v_public_id),
+        v_commit_tli, v_commit_lsn, '{outbox_contract_id}', '{outbox_channel}'
+    ){outbox_returning}
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);{domain_notify}
     RETURN ROW(

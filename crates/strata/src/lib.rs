@@ -10,8 +10,9 @@ pub mod tls;
 pub mod wire;
 
 pub use crypto::{
-    CryptoError, DecodedField, EnvelopeAad, MasterKek, PGAAF_TENANT_KEK_HEX_ENV, TenantDek,
-    decode_payload_fields, decrypt_field, encrypt_field, is_encrypted_envelope,
+    CryptoError, DecodedField, ERR_KEK_RING_INVALID, EnvelopeAad, KekProvider, KekRing, MasterKek,
+    PGAAF_TENANT_KEK_ACTIVE_VERSION_ENV, PGAAF_TENANT_KEK_HEX_ENV, PGAAF_TENANT_KEK_RING_ENV,
+    TenantDek, decode_payload_fields, decrypt_field, encrypt_field, is_encrypted_envelope,
     unwrap_pii_fields_in_payload, wrap_pii_fields_in_payload,
 };
 pub use deadpool_postgres;

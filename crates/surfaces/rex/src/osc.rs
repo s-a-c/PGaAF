@@ -10,10 +10,11 @@ pub const OSC_7577_PREFIX: &str = "\x1b]7577;";
 pub const OSC_ST: &str = "\x1b\\";
 pub const DEFAULT_APP_NAME: &str = "pgaaf";
 
-/// Typed program status states for Rex OSC 7501 (`0322` §4.1).
+/// Typed program status states for Rex OSC 7501 (`0322` §4.1, `0532` §4.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RexStatusState {
+    Idle,
     Working,
     Blocked,
     Done,
@@ -24,6 +25,7 @@ pub enum RexStatusState {
 impl RexStatusState {
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Idle => "idle",
             Self::Working => "working",
             Self::Blocked => "blocked",
             Self::Done => "done",
@@ -71,8 +73,24 @@ impl Osc7501Frame {
         }
     }
 
+    pub fn idle() -> Self {
+        Self::new(RexStatusState::Idle)
+    }
+
     pub fn working(contract_id: impl Into<String>) -> Self {
         Self::new(RexStatusState::Working).with_msg(contract_id)
+    }
+
+    pub fn conflict(entity_key: impl AsRef<str>) -> Self {
+        Self::new(RexStatusState::Blocked)
+            .with_kind(RexStatusKind::Question)
+            .with_msg(format!("conflict:{}", entity_key.as_ref()))
+    }
+
+    pub fn revoked(policy_epoch: i64) -> Self {
+        Self::new(RexStatusState::Blocked)
+            .with_kind(RexStatusKind::Auth)
+            .with_msg(format!("revoked:epoch={policy_epoch}"))
     }
 
     pub fn blocked_auth(login_hint: impl Into<String>) -> Self {
@@ -155,12 +173,16 @@ fn validate_osc_token_value(field: &str, value: &str) -> Result<(), RexError> {
     Ok(())
 }
 
-/// Structured resume metadata payload for Rex OSC 7577 (`0322` §4.1).
+/// Structured resume metadata payload for Rex OSC 7577 (`0322` §4.1, `0532` §4.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Osc7577ResumePayload {
     pub cwd: String,
     pub argv: Vec<String>,
     pub intent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_event_id: Option<String>,
 }
 
 /// Computes the hex-encoded SHA-256 MAC over `payload` + `token` (`0322` §4.1).

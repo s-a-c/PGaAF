@@ -13,6 +13,16 @@ export struct GenericRowView {
     cells: [string],
 }
 
+export struct ConflictDialogState {
+    visible: bool,
+    entity_key: string,
+    expected_seq: int,
+    actual_seq: int,
+    server_head_summary: string,
+    can_reapply: bool,
+    detail: string,
+}
+
 export component LedgerDeskWindow inherits Window {
     title: "PGaAF LedgerDesk (Slint Desktop)";
     preferred-width: 920px;
@@ -36,12 +46,24 @@ export component LedgerDeskWindow inherits Window {
     in-out property <string> selected-command: "";
     in-out property <string> command-payload-json: "";
     in-out property <bool> show-command-bar: false;
+    in-out property <ConflictDialogState> conflict-dialog: {
+        visible: false,
+        entity_key: "",
+        expected_seq: 0,
+        actual_seq: 0,
+        server_head_summary: "",
+        can_reapply: false,
+        detail: "",
+    };
 
     callback create-item(string, int);
     callback refresh-requested();
     callback select-schema(string);
     callback toggle-command-bar();
     callback run-generic-command(string, string);
+    callback reload-after-conflict();
+    callback reapply-conflict();
+    callback dismiss-conflict();
 
     VerticalBox {
         padding: 12px;
@@ -294,6 +316,99 @@ export component LedgerDeskWindow inherits Window {
             alignment: end;
             AboutSlint {
                 preferred-height: 56px;
+            }
+        }
+    }
+
+    // Interactive P0009 Precondition Conflict overlay dialog (ADR-068)
+    if root.conflict-dialog.visible: Rectangle {
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.height;
+        background: #00000099;
+
+        Rectangle {
+            width: min(560px, root.width - 32px);
+            background: #1e1e2e;
+            border-color: #f9e2af;
+            border-width: 2px;
+            border-radius: 8px;
+
+            VerticalBox {
+                padding: 16px;
+                spacing: 10px;
+
+                Text {
+                    text: "Precondition Conflict (409)";
+                    color: #f9e2af;
+                    font-weight: 700;
+                    font-size: 16px;
+                }
+
+                Text {
+                    text: "Entity: " + root.conflict-dialog.entity_key;
+                    color: #cdd6f4;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    text: "Expected ledger_seq=" + root.conflict-dialog.expected_seq + "  |  Actual ledger_seq=" + root.conflict-dialog.actual_seq;
+                    color: #89b4fa;
+                    wrap: word-wrap;
+                }
+
+                if root.conflict-dialog.server_head_summary != "": Text {
+                    text: "Server head: " + root.conflict-dialog.server_head_summary;
+                    color: #94e2d5;
+                    wrap: word-wrap;
+                }
+
+                if !root.conflict-dialog.can_reapply: Rectangle {
+                    background: #45475a;
+                    border-radius: 4px;
+
+                    HorizontalBox {
+                        padding: 8px;
+                        Text {
+                            text: "Reload-only: server head unavailable or command lacks expected_ledger_seq";
+                            color: #f9e2af;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.conflict-dialog.detail != "": Text {
+                    text: root.conflict-dialog.detail;
+                    color: #bac2de;
+                    wrap: word-wrap;
+                }
+
+                HorizontalBox {
+                    spacing: 8px;
+                    alignment: end;
+
+                    Button {
+                        text: "Reload";
+                        clicked => {
+                            root.reload-after-conflict();
+                        }
+                    }
+
+                    if root.conflict-dialog.can_reapply: Button {
+                        text: "Reapply";
+                        clicked => {
+                            root.reapply-conflict();
+                        }
+                    }
+
+                    Button {
+                        text: "Dismiss";
+                        clicked => {
+                            root.dismiss-conflict();
+                        }
+                    }
+                }
             }
         }
     }

@@ -8,12 +8,19 @@ use hkdf::Hkdf;
 use pgaaf_core_axioms::{AppInstanceId, TenantId, Uuid};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::env;
 use std::fmt;
 use zeroize::Zeroizing;
 
 /// Environment variable holding a 64-hex-character (32-byte) master KEK (`ADR-067`).
 pub const PGAAF_TENANT_KEK_HEX_ENV: &str = "PGAAF_TENANT_KEK_HEX";
+/// Environment variable holding comma-separated `<version>:<64-hex>` master KEK entries (`ADR-071`).
+pub const PGAAF_TENANT_KEK_RING_ENV: &str = "PGAAF_TENANT_KEK_RING";
+/// Optional environment variable selecting the active wrapping KEK version in [`KekRing`] (`ADR-071`).
+pub const PGAAF_TENANT_KEK_ACTIVE_VERSION_ENV: &str = "PGAAF_TENANT_KEK_ACTIVE_VERSION";
+/// Canonical STE100 error code for invalid KEK ring configuration (`ADR-071`).
+pub const ERR_KEK_RING_INVALID: &str = "ERR_KEK_RING_INVALID";
 
 const ENVELOPE_VERSION: &str = "v1";
 const NONCE_LEN: usize = 12;
@@ -116,6 +123,239 @@ impl MasterKek {
         hk.expand(&info, out.as_mut())
             .map_err(|_| CryptoError::InvalidKeyMaterial("hkdf expand failed".to_string()))?;
         Ok(out)
+    }
+}
+
+/// Pure-Rust provider seam for versioned tenant Key Encryption Keys (`ADR-071`).
+pub trait KekProvider: Send + Sync {
+    fn get(&self, version: i16) -> Option<&MasterKek>;
+    fn active(&self) -> &MasterKek;
+}
+
+impl<T: KekProvider + ?Sized> KekProvider for &T {
+    fn get(&self, version: i16) -> Option<&MasterKek> {
+        (**self).get(version)
+    }
+
+    fn active(&self) -> &MasterKek {
+        (**self).active()
+    }
+}
+
+impl<T: KekProvider + ?Sized> KekProvider for std::sync::Arc<T> {
+    fn get(&self, version: i16) -> Option<&MasterKek> {
+        (**self).get(version)
+    }
+
+    fn active(&self) -> &MasterKek {
+        (**self).active()
+    }
+}
+
+impl KekProvider for MasterKek {
+    fn get(&self, version: i16) -> Option<&MasterKek> {
+        (self.version == version).then_some(self)
+    }
+
+    fn active(&self) -> &MasterKek {
+        self
+    }
+}
+
+fn err_kek_ring_invalid(reason: impl fmt::Display) -> CryptoError {
+    CryptoError::InvalidKeyMaterial(format!(
+        "Invalid KEK ring configuration: '{reason}'. Fix PGAAF_TENANT_KEK_RING or PGAAF_TENANT_KEK_ACTIVE_VERSION and retry."
+    ))
+}
+
+/// Multi-version master Key Encryption Key ring held strictly outside PostgreSQL 19 inside
+/// `Zeroizing<[u8; 32]>` memory (`ADR-071`).
+#[derive(Clone)]
+pub struct KekRing {
+    active_version: i16,
+    keys: BTreeMap<i16, MasterKek>,
+}
+
+impl fmt::Debug for KekRing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let versions: Vec<i16> = self.keys.keys().copied().collect();
+        f.debug_struct("KekRing")
+            .field("active_version", &self.active_version)
+            .field("versions", &versions)
+            .finish()
+    }
+}
+
+impl KekProvider for KekRing {
+    fn get(&self, version: i16) -> Option<&MasterKek> {
+        self.keys.get(&version)
+    }
+
+    fn active(&self) -> &MasterKek {
+        self.keys
+            .get(&self.active_version)
+            .expect("KekRing invariant: active_version must exist in keys")
+    }
+}
+
+impl KekRing {
+    /// Wraps a single [`MasterKek`] into a one-key [`KekRing`].
+    pub fn from_single(kek: MasterKek) -> Self {
+        let active_version = kek.version();
+        let mut keys = BTreeMap::new();
+        keys.insert(active_version, kek);
+        Self {
+            active_version,
+            keys,
+        }
+    }
+
+    /// Constructs a [`KekRing`] from an explicit list of [`MasterKek`]s and an optional active
+    /// version override (defaults to the highest version in `keys`).
+    pub fn from_keys(
+        keys: Vec<MasterKek>,
+        active_version: Option<i16>,
+    ) -> Result<Self, CryptoError> {
+        if keys.is_empty() {
+            return Err(err_kek_ring_invalid("ring must contain at least one key"));
+        }
+        let mut map = BTreeMap::new();
+        for key in keys {
+            let ver = key.version();
+            if ver < 1 {
+                return Err(err_kek_ring_invalid(format!("version {ver} must be >= 1")));
+            }
+            if map.insert(ver, key).is_some() {
+                return Err(err_kek_ring_invalid(format!("duplicate KEK version {ver}")));
+            }
+        }
+        let resolved_active = match active_version {
+            Some(ver) => {
+                if ver < 1 {
+                    return Err(err_kek_ring_invalid(format!(
+                        "active version {ver} must be >= 1"
+                    )));
+                }
+                if !map.contains_key(&ver) {
+                    return Err(err_kek_ring_invalid(format!(
+                        "active version {ver} is not present in ring"
+                    )));
+                }
+                ver
+            }
+            None => *map
+                .keys()
+                .next_back()
+                .expect("non-empty ring has a highest version"),
+        };
+        Ok(Self {
+            active_version: resolved_active,
+            keys: map,
+        })
+    }
+
+    /// Parses a comma-separated `<version>:<64-hex>` string into a [`KekRing`].
+    pub fn parse_ring_str(
+        ring_str: &str,
+        active_version_override: Option<i16>,
+    ) -> Result<Self, CryptoError> {
+        let trimmed = ring_str.trim();
+        if trimmed.is_empty() {
+            return Err(err_kek_ring_invalid("ring string is empty"));
+        }
+        let mut parsed = Vec::new();
+        for raw_entry in trimmed.split(',') {
+            let entry = raw_entry.trim();
+            if entry.is_empty() {
+                return Err(err_kek_ring_invalid("empty entry in ring"));
+            }
+            let Some((ver_raw, hex_raw)) = entry.split_once(':') else {
+                return Err(err_kek_ring_invalid(
+                    "entry must use <version>:<64-hex> format",
+                ));
+            };
+            let ver_trimmed = ver_raw.trim();
+            let version: i16 = ver_trimmed.parse().map_err(|_| {
+                err_kek_ring_invalid(format!("invalid KEK version '{ver_trimmed}'"))
+            })?;
+            if version < 1 {
+                return Err(err_kek_ring_invalid(format!(
+                    "version {version} must be >= 1"
+                )));
+            }
+            let kek = MasterKek::from_hex(version, hex_raw).map_err(err_kek_ring_invalid)?;
+            parsed.push(kek);
+        }
+        Self::from_keys(parsed, active_version_override)
+    }
+
+    /// Loads [`KekRing`] from `PGAAF_TENANT_KEK_RING` (with optional
+    /// `PGAAF_TENANT_KEK_ACTIVE_VERSION`), falling back to `PGAAF_TENANT_KEK_HEX` (`version = 1`).
+    /// Returns `Ok(None)` when neither ring nor fallback hex is configured.
+    pub fn from_env() -> Result<Option<Self>, CryptoError> {
+        let ring_env = env::var(PGAAF_TENANT_KEK_RING_ENV).ok();
+        let active_env = env::var(PGAAF_TENANT_KEK_ACTIVE_VERSION_ENV).ok();
+        let hex_env = env::var(PGAAF_TENANT_KEK_HEX_ENV).ok();
+        Self::from_env_values(
+            ring_env.as_deref(),
+            active_env.as_deref(),
+            hex_env.as_deref(),
+        )
+    }
+
+    /// Pure-Rust parser backing [`KekRing::from_env`] for deterministic unit tests without
+    /// mutating process environment variables.
+    pub fn from_env_values(
+        ring_env: Option<&str>,
+        active_version_env: Option<&str>,
+        hex_env: Option<&str>,
+    ) -> Result<Option<Self>, CryptoError> {
+        let active_override = match active_version_env.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                let ver: i16 = raw.parse().map_err(|_| {
+                    err_kek_ring_invalid(format!("invalid active version '{raw}'"))
+                })?;
+                if ver < 1 {
+                    return Err(err_kek_ring_invalid(format!(
+                        "active version {ver} must be >= 1"
+                    )));
+                }
+                Some(ver)
+            }
+            None => None,
+        };
+
+        if let Some(ring_raw) = ring_env.map(str::trim).filter(|s| !s.is_empty()) {
+            return Self::parse_ring_str(ring_raw, active_override).map(Some);
+        }
+
+        if let Some(hex_raw) = hex_env.map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(active) = active_override
+                && active != 1
+            {
+                return Err(err_kek_ring_invalid(format!(
+                    "active version {active} does not match fallback PGAAF_TENANT_KEK_HEX version 1"
+                )));
+            }
+            let kek = MasterKek::from_hex(1, hex_raw).map_err(err_kek_ring_invalid)?;
+            return Ok(Some(Self::from_single(kek)));
+        }
+
+        if let Some(active) = active_override {
+            return Err(err_kek_ring_invalid(format!(
+                "active version {active} is set without PGAAF_TENANT_KEK_RING or PGAAF_TENANT_KEK_HEX"
+            )));
+        }
+
+        Ok(None)
+    }
+
+    pub const fn active_version(&self) -> i16 {
+        self.active_version
+    }
+
+    pub fn versions(&self) -> Vec<i16> {
+        self.keys.keys().copied().collect()
     }
 }
 
@@ -512,5 +752,91 @@ mod tests {
             ..aad
         };
         assert!(decrypt_field(Some(&unwrapped), &wrong_aad, &encrypted["title"]).is_err());
+    }
+
+    #[test]
+    fn kek_ring_parsing_fallback_validation_and_dual_version_unwrap() {
+        let v1_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let v2_hex = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+        // Default active version picks highest version
+        let ring = KekRing::parse_ring_str(&format!("1:{v1_hex},2:{v2_hex}"), None)
+            .expect("valid dual-version ring");
+        assert_eq!(ring.active_version(), 2);
+        assert_eq!(ring.active().version(), 2);
+        assert_eq!(ring.versions(), vec![1, 2]);
+        assert!(ring.get(1).is_some());
+        assert!(ring.get(2).is_some());
+        assert!(ring.get(3).is_none());
+
+        // Redacted Debug never prints key material
+        let dbg = format!("{ring:?}");
+        assert!(!dbg.contains("01234567"));
+        assert!(!dbg.contains("fedcba98"));
+
+        // Explicit active version override
+        let ring_v1_active =
+            KekRing::parse_ring_str(&format!("1:{v1_hex},2:{v2_hex}"), Some(1))
+                .expect("explicit v1 active");
+        assert_eq!(ring_v1_active.active_version(), 1);
+        assert_eq!(ring_v1_active.active().version(), 1);
+
+        // PGAAF_TENANT_KEK_HEX fallback (version = 1)
+        let fallback = KekRing::from_env_values(None, None, Some(v1_hex))
+            .expect("fallback hex")
+            .expect("some ring");
+        assert_eq!(fallback.active_version(), 1);
+        assert!(fallback.get(1).is_some());
+        assert!(fallback.get(2).is_none());
+
+        // Fallback with matching active version 1 succeeds; mismatched fails closed
+        assert!(KekRing::from_env_values(None, Some("1"), Some(v1_hex)).is_ok());
+        let bad_fallback_active = KekRing::from_env_values(None, Some("2"), Some(v1_hex))
+            .expect_err("mismatched active version on fallback must fail");
+        assert!(
+            bad_fallback_active
+                .to_string()
+                .contains("Invalid KEK ring configuration:")
+        );
+
+        // Unset ring and hex yields Ok(None)
+        assert!(KekRing::from_env_values(None, None, None).unwrap().is_none());
+
+        // Reject duplicate version, version < 1, empty ring, malformed hex, missing active
+        for bad in [
+            KekRing::parse_ring_str("", None),
+            KekRing::parse_ring_str(&format!("1:{v1_hex},1:{v2_hex}"), None),
+            KekRing::parse_ring_str(&format!("0:{v1_hex}"), None),
+            KekRing::parse_ring_str("1:nothex", None),
+            KekRing::parse_ring_str(&format!("1:{v1_hex}"), Some(2)),
+        ] {
+            let err = bad.expect_err("malformed ring must fail closed");
+            assert!(
+                err.to_string().contains("Invalid KEK ring configuration:"),
+                "unexpected error: {err}"
+            );
+        }
+
+        // Dual-version KekProvider wrap/unwrap across MasterKek and KekRing
+        let tenant = TenantId(Uuid::now_v7());
+        let dek = TenantDek::generate();
+        let v1_kek = MasterKek::from_hex(1, v1_hex).expect("v1");
+        assert!(v1_kek.get(1).is_some());
+        assert!(v1_kek.get(2).is_none());
+        assert_eq!(v1_kek.active().version(), 1);
+
+        let wrapped_v1 = dek.wrap(v1_kek.active(), tenant).expect("wrap v1");
+        let unwrapped_via_ring =
+            TenantDek::unwrap(&wrapped_v1, ring.get(1).expect("v1 in ring"), tenant, dek.kid())
+                .expect("unwrap v1 via ring");
+        assert_eq!(dek.digest_sha256_hex(), unwrapped_via_ring.digest_sha256_hex());
+
+        let wrapped_v2 = unwrapped_via_ring
+            .wrap(ring.active(), tenant)
+            .expect("wrap v2");
+        let unwrapped_v2 =
+            TenantDek::unwrap(&wrapped_v2, ring.get(2).expect("v2 in ring"), tenant, dek.kid())
+                .expect("unwrap v2");
+        assert_eq!(dek.digest_sha256_hex(), unwrapped_v2.digest_sha256_hex());
     }
 }

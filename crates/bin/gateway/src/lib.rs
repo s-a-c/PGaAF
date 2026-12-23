@@ -18,9 +18,10 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, MasterKek, OtlpTracer, OutboxFifoWorker,
-    PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError,
-    SchemaTypeEpochHandle, TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
+    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, KekRing, MasterKek, OtlpTracer,
+    OutboxFifoWorker, PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig,
+    SchemaHashError, SchemaTypeEpochHandle, TelemetrySink, connect_checked, parse_dsn_list,
+    verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
 use pgaaf_surface_http::{
@@ -282,6 +283,74 @@ async fn verify_runtime_m9_1_compat(
     Ok(())
 }
 
+async fn verify_runtime_m10_compat(
+    client: &pgaaf_strata::tokio_postgres::Client,
+) -> Result<(), String> {
+    let row = client
+        .query_one(
+            "SELECT \
+                 (SELECT count(*) = 4 \
+                    FROM pg_catalog.pg_attribute a \
+                    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                   WHERE n.nspname = 'runtime' \
+                     AND c.relname = 'outbox' \
+                     AND a.attname IN ('commit_tli', 'commit_lsn', 'contract_id', 'channel') \
+                     AND NOT a.attisdropped) AS has_outbox_cols, \
+                 pg_catalog.to_regclass('runtime.idx_outbox_sse_backfill') IS NOT NULL AS has_idx_backfill, \
+                 pg_catalog.to_regclass('runtime.idx_outbox_delivered_prune') IS NOT NULL AS has_idx_prune, \
+                 EXISTS ( \
+                     SELECT 1 FROM pg_catalog.pg_proc p \
+                      WHERE p.oid = pg_catalog.to_regprocedure('runtime.read_sse_backfill(bigint, integer, text[], integer)') \
+                        AND p.prosecdef \
+                 ) AS has_read_sse_backfill, \
+                 EXISTS ( \
+                     SELECT 1 FROM pg_catalog.pg_proc p \
+                      WHERE p.oid = pg_catalog.to_regprocedure('runtime.list_tenant_keys_for_rotation(smallint, smallint, uuid, uuid, uuid, integer)') \
+                        AND p.prosecdef \
+                 ) AS has_list_keys_rotation, \
+                 EXISTS ( \
+                     SELECT 1 FROM pg_catalog.pg_proc p \
+                      WHERE p.oid = pg_catalog.to_regprocedure('runtime.rotate_tenant_key(uuid, uuid, smallint, smallint, bytea, text)') \
+                        AND p.prosecdef \
+                 ) AS has_rotate_tenant_key, \
+                 pg_catalog.has_function_privilege('pgaaf_kernel_exec', 'pg_catalog.pg_control_checkpoint()', 'EXECUTE') AS has_checkpoint_exec, \
+                 pg_catalog.has_function_privilege('pgaaf_kernel_exec', 'pg_catalog.pg_current_wal_lsn()', 'EXECUTE') AS has_wal_lsn_exec",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("failed to verify M10 runtime schema compatibility: {e}"))?;
+
+    let has_outbox_cols: bool = row.get(0);
+    let has_idx_backfill: bool = row.get(1);
+    let has_idx_prune: bool = row.get(2);
+    let has_read_sse_backfill: bool = row.get(3);
+    let has_list_keys_rotation: bool = row.get(4);
+    let has_rotate_tenant_key: bool = row.get(5);
+    let has_checkpoint_exec: bool = row.get(6);
+    let has_wal_lsn_exec: bool = row.get(7);
+
+    if !(has_outbox_cols
+        && has_idx_backfill
+        && has_idx_prune
+        && has_read_sse_backfill
+        && has_list_keys_rotation
+        && has_rotate_tenant_key
+        && has_checkpoint_exec
+        && has_wal_lsn_exec)
+    {
+        return Err(format!(
+            "incompatible runtime schema for M10 gateway (outbox_cols={has_outbox_cols}, \
+             idx_outbox_sse_backfill={has_idx_backfill}, idx_outbox_delivered_prune={has_idx_prune}, \
+             read_sse_backfill={has_read_sse_backfill}, list_tenant_keys_for_rotation={has_list_keys_rotation}, \
+             rotate_tenant_key={has_rotate_tenant_key}, pg_control_checkpoint_exec={has_checkpoint_exec}, \
+             pg_current_wal_lsn_exec={has_wal_lsn_exec}); \
+             apply sql/kernel/migrations/20261223_m10_sse_backfill_and_kek_rotation.sql before starting the gateway"
+        ));
+    }
+    Ok(())
+}
+
 pub struct GatewayServer;
 
 impl GatewayServer {
@@ -300,18 +369,29 @@ impl GatewayServer {
         cfg: GatewayConfig,
         required_schemas: Vec<String>,
     ) -> Result<GatewayHandle, String> {
-        let master_kek = MasterKek::from_env()
-            .map_err(|e| format!("invalid PGAAF_TENANT_KEK_HEX: {e}"))?
+        let kek_ring = KekRing::from_env()
+            .map_err(|e| format!("invalid KEK ring configuration: {e}"))?
             .map(Arc::new);
-        Self::start_with_required_schemas_and_kek(cfg, required_schemas, master_kek).await
+        Self::start_with_required_schemas_and_kek_ring(cfg, required_schemas, kek_ring).await
     }
 
     /// Starts the gateway server with an explicit optional `MasterKek` for `ADR-067` AEAD
-    /// crypto-shredding envelopes.
+    /// crypto-shredding envelopes (wrapped as a single-key [`KekRing`]).
     pub async fn start_with_required_schemas_and_kek(
         cfg: GatewayConfig,
         required_schemas: Vec<String>,
         master_kek: Option<Arc<MasterKek>>,
+    ) -> Result<GatewayHandle, String> {
+        let kek_ring = master_kek.map(|k| Arc::new(KekRing::from_single((*k).clone())));
+        Self::start_with_required_schemas_and_kek_ring(cfg, required_schemas, kek_ring).await
+    }
+
+    /// Starts the gateway server with an explicit optional multi-version [`KekRing`] for
+    /// `ADR-067` / `ADR-071` AEAD crypto-shredding and online KEK rotation.
+    pub async fn start_with_required_schemas_and_kek_ring(
+        cfg: GatewayConfig,
+        required_schemas: Vec<String>,
+        kek_ring: Option<Arc<KekRing>>,
     ) -> Result<GatewayHandle, String> {
         let registry = Arc::new(DomainRegistry::default_registry());
         for schema in &required_schemas {
@@ -341,6 +421,7 @@ impl GatewayServer {
             }
         }
         verify_runtime_m9_1_compat(&verify_client).await?;
+        verify_runtime_m10_compat(&verify_client).await?;
         let error_catalog = PgGatewayBackend::load_error_catalog(&verify_client).await?;
         drop(verify_client);
 
@@ -384,7 +465,7 @@ impl GatewayServer {
                 otlp_tracer.clone(),
                 error_catalog,
             )
-            .with_master_kek(master_kek),
+            .with_kek_ring(kek_ring),
         );
         let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,

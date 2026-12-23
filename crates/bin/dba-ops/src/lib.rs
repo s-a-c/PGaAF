@@ -5,6 +5,7 @@ pub mod offboard;
 pub mod partition;
 pub mod pitr;
 pub mod repack;
+pub mod rotate_kek;
 mod upgrade;
 
 use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, plan_upgrade, sha256_hex};
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use uuid::Uuid;
 
-const CLI_USAGE: &str = "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | partition <rollover|detach|status> --dsn DSN [OPTIONS] | pitr <backup|verify|drill> [OPTIONS] | repack <plan|run|status> --dsn DSN [OPTIONS] | tenant offboard --dsn DSN --tenant-id UUID --confirm-shred [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>";
+const CLI_USAGE: &str = "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | partition <rollover|detach|status> --dsn DSN [OPTIONS] | pitr <backup|verify|drill> [OPTIONS] | repack <plan|run|status> --dsn DSN [OPTIONS] | tenant <offboard|rotate-kek> --dsn DSN [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>";
 
 pub async fn run_cli() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();

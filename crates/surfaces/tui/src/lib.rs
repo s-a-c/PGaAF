@@ -4,13 +4,15 @@ pub mod client;
 pub mod ui;
 
 pub use client::{
-    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, GatewayClient, RawQueryResult, SmokeReport,
-    SseMessage, SseRefreshDecision, TuiClient, TuiConfig, WorkItemListResult, next_schema,
+    CommandCallResult, ConflictContext, DEFAULT_SSE_CONTRACT_ID, GatewayClient, HttpError,
+    RawQueryResult, SmokeReport, SseMessage, SseRefreshDecision, TuiClient, TuiConfig,
+    WorkItemListResult, apply_sse_state_update, apply_tui_http_error, next_schema,
     run_interactive, run_smoke, sse_refresh_decision,
 };
 pub use ui::{
-    CommandPromptState, GenericAppView, PromptAction, SseStatus, TuiState, WorkItemRow, render,
-    render_command_prompt, render_generic_app,
+    CommandPromptState, ConflictAction, ConflictModalState, GenericAppView, PromptAction,
+    SseStatus, TuiState, WorkItemRow, render, render_command_prompt, render_conflict_modal,
+    render_generic_app,
 };
 
 use pgaaf_foundation::SurfaceEnvelope;
@@ -599,5 +601,184 @@ mod tests {
                 "expected footer token `{token}` with open prompt:\n{rendered}"
             );
         }
+    }
+
+    #[test]
+    fn conflict_modal_renders_at_60x20_and_supports_reapply_reload_and_fallback() {
+        use crossterm::event::KeyCode;
+
+        let conflict = ConflictContext {
+            entity_key: "desk.work_item:0193f000-0000-7000-8000-000000000001".to_string(),
+            expected_ledger_seq: 2,
+            actual_ledger_seq: 4,
+            server_head: Some(serde_json::json!({
+                "status": "assigned",
+                "assignee": "bob",
+                "ledger_seq": 4
+            })),
+        };
+        let payload = serde_json::json!({
+            "work_item_id": "0193f000-0000-7000-8000-000000000001",
+            "assignee": "alice",
+            "expected_ledger_seq": 2
+        });
+
+        let mut state = TuiState::new("3.3", 7);
+        state.sse_status = SseStatus::Connected;
+        state.open_conflict_modal(
+            "desk.assign_work_item",
+            payload.clone(),
+            conflict.clone(),
+            "Precondition conflict: expected ledger_seq 2, found 4",
+        );
+
+        let modal = state.conflict_modal.as_ref().expect("modal open");
+        assert!(modal.can_reapply());
+        assert_eq!(
+            modal.handle_key(KeyCode::Char('a')),
+            ConflictAction::Reapply {
+                contract_id: "desk.assign_work_item".to_string(),
+                payload: serde_json::json!({
+                    "work_item_id": "0193f000-0000-7000-8000-000000000001",
+                    "assignee": "alice",
+                    "expected_ledger_seq": 4
+                }),
+            }
+        );
+        assert_eq!(modal.handle_key(KeyCode::Char('r')), ConflictAction::Reload);
+        assert_eq!(modal.handle_key(KeyCode::Esc), ConflictAction::Cancel);
+
+        let mut terminal = Terminal::new(TestBackend::new(60, 20)).expect("test terminal");
+        terminal
+            .draw(|frame| render(frame, &mut state))
+            .expect("draw conflict modal at 60x20");
+        let rendered = buffer_text(&terminal);
+        let normalized: String = rendered.split_whitespace().collect::<Vec<_>>().join(" ");
+        for expected in [
+            "Precondition Conflict (409)",
+            "expected 2 vs actual 4",
+            "[r] Reload",
+            "[a] Reapply",
+            "[Esc] Cancel",
+        ] {
+            assert!(
+                normalized.contains(expected),
+                "expected `{expected}` in 60x20 conflict modal:\n{rendered}"
+            );
+        }
+
+        // Reload-only fallback when server_head is None
+        let fallback_conflict = ConflictContext {
+            entity_key: "desk.work_item:0193f000-0000-7000-8000-000000000002".to_string(),
+            expected_ledger_seq: 1,
+            actual_ledger_seq: 3,
+            server_head: None,
+        };
+        state.open_conflict_modal(
+            "desk.assign_work_item",
+            payload,
+            fallback_conflict,
+            "Head lookup unavailable",
+        );
+        let modal = state.conflict_modal.as_ref().expect("fallback modal");
+        assert!(!modal.can_reapply());
+        assert_eq!(modal.reapply_payload(), None);
+        assert_eq!(
+            modal.handle_key(KeyCode::Char('a')),
+            ConflictAction::Continue
+        );
+        assert_eq!(modal.handle_key(KeyCode::Char('r')), ConflictAction::Reload);
+
+        terminal
+            .draw(|frame| render(frame, &mut state))
+            .expect("draw reload-only conflict modal at 60x20");
+        let fallback_rendered = buffer_text(&terminal);
+        let fallback_norm: String = fallback_rendered
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            fallback_norm.contains("Reload-only"),
+            "expected Reload-only banner:\n{fallback_rendered}"
+        );
+        assert!(
+            !fallback_norm.contains("[a] Reapply"),
+            "Reload-only modal must hide `[a] Reapply`:\n{fallback_rendered}"
+        );
+    }
+
+    #[test]
+    fn tui_409_disambiguation_never_revokes_on_precondition_conflict() {
+        let mut state = TuiState::new("3.3", 5);
+        state.sse_status = SseStatus::Connected;
+
+        let conflict_err = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:precondition-conflict".to_string(),
+            title: "Precondition Conflict".to_string(),
+            detail: "expected 1, found 2".to_string(),
+            retryable: true,
+            retry_after_secs: None,
+            conflict: Some(ConflictContext {
+                entity_key: "desk.work_item:wi-1".to_string(),
+                expected_ledger_seq: 1,
+                actual_ledger_seq: 2,
+                server_head: None,
+            }),
+        };
+        let payload = serde_json::json!({ "expected_ledger_seq": 1 });
+        apply_tui_http_error(
+            &mut state,
+            &conflict_err,
+            Some(("desk.assign_work_item", &payload)),
+        );
+        assert_ne!(state.sse_status, SseStatus::Revoked);
+        assert!(state.revoked_notice.is_none());
+        assert!(state.conflict_modal.is_some());
+
+        let stale_err = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:policy-epoch-stale".to_string(),
+            title: "Policy Epoch Stale".to_string(),
+            detail: "re-discover".to_string(),
+            retryable: false,
+            retry_after_secs: None,
+            conflict: None,
+        };
+        apply_tui_http_error(&mut state, &stale_err, None);
+        assert_eq!(state.sse_status, SseStatus::Revoked);
+        assert!(state.revoked_notice.is_some());
+        assert!(state.conflict_modal.is_none());
+    }
+
+    #[test]
+    fn tui_persists_last_event_id_across_delta_and_resync() {
+        let mut state = TuiState::new("3.3", 5);
+        let delta = SseMessage::Delta {
+            event_type: "delta".to_string(),
+            payload: serde_json::json!({}),
+            causal_token: None,
+            event_id: Some("1:0/1000:42".to_string()),
+        };
+        assert!(!apply_sse_state_update(&mut state, &delta));
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/1000:42"));
+        assert_eq!(state.sse_status, SseStatus::Connected);
+
+        let resync = SseMessage::Resync {
+            reason: "tli_mismatch".to_string(),
+            server_tli: Some(2),
+            latest_cursor: Some("2:0/2000:45".to_string()),
+        };
+        assert!(apply_sse_state_update(&mut state, &resync));
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/2000:45"));
+        assert_eq!(state.sse_status, SseStatus::Reconnecting);
+
+        let clear_resync = SseMessage::Resync {
+            reason: "broadcast_lag".to_string(),
+            server_tli: None,
+            latest_cursor: None,
+        };
+        assert!(apply_sse_state_update(&mut state, &clear_resync));
+        assert_eq!(state.last_event_id, None);
     }
 }

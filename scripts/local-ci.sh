@@ -368,6 +368,8 @@ ensure_pg19_harness() {
 }
 
 run_pg19_lane() {
+    echo ">>> [pg19] cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
     local suite
     for suite in \
         tier1_axioms \
@@ -382,7 +384,8 @@ run_pg19_lane() {
         wave7_telemetry \
         wave7_dba_ops_inspect \
         wave7_dba_ops_partition \
-        wave7_pool_and_breaker; do
+        wave7_pool_and_breaker \
+        m10_wave8_ux_sse_rex_kek; do
         echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
         cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
     done

@@ -1,31 +1,36 @@
+#[path = "backend_sse.rs"]
+mod backend_sse;
+
 use crate::registry::{DomainRegistry, preview_atelier_revision_forma, roles_allow};
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
-    AppInstanceId, DecisionContext, IdempotencyKey, PrincipalId, TenantId, Uuid,
-    validate_jsonb_payload,
+    AppInstanceId, CausalToken, DecisionContext, IdempotencyKey, PgLsn, PrincipalId, TenantId,
+    Uuid, validate_jsonb_payload,
 };
 use pgaaf_foundation::{
-    AuthContext, CommandRequest, CommandResponse, DiscoveryEnvelope, ErrorCatalogEntry,
-    EventNotification, FormaPreviewRequest, FormaPreviewResult, QueryRequest, QueryResponse,
-    SurfaceBackend, SurfaceError, resolve_sqlstate,
+    AuthContext, CommandRequest, CommandResponse, ConflictContext, DiscoveryEnvelope,
+    ErrorCatalogEntry, EventNotification, FormaPreviewRequest, FormaPreviewResult, QueryRequest,
+    QueryResponse, SseBackfillCursor, SseBackfillResult, SurfaceBackend, SurfaceError,
+    resolve_sqlstate,
 };
 use pgaaf_strata::tokio_postgres;
 use pgaaf_strata::{
-    CausalReadRouter, EnvelopeAad, MasterKek, OtlpTracer, PolicyEpochCoordinator, QuotaDimension,
-    QuotaLayer, RetrySafety, RouterError, TelemetrySink, TenantDek, TenantWriteRateLimiter,
-    TypeCacheCallError, current_commit_token, current_observed_token,
-    execute_with_type_cache_retry_on, format_application_name, unwrap_pii_fields_in_payload,
-    wrap_pii_fields_in_payload,
+    CausalReadRouter, EnvelopeAad, KekProvider, KekRing, MasterKek, OtlpTracer,
+    PolicyEpochCoordinator, QuotaDimension, QuotaLayer, RetrySafety, RouterError, TelemetrySink,
+    TenantDek, TenantWriteRateLimiter, TypeCacheCallError, current_commit_token,
+    current_observed_token, execute_with_type_cache_retry_on, format_application_name,
+    unwrap_pii_fields_in_payload, wrap_pii_fields_in_payload,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::broadcast;
 
 const DEFAULT_MAX_WRITES_PER_MINUTE: u32 = 600;
 const RATE_LIMIT_CACHE_TTL: Duration = Duration::from_secs(2);
+const MAX_CONFLICT_SERVER_HEAD_BYTES: usize = 8_192;
 
 /// Live PostgreSQL 19 `SurfaceBackend` implementation backed by `crates/strata`
 /// and a pluggable `DomainRegistry` (`0522` q3).
@@ -40,7 +45,7 @@ pub struct PgGatewayBackend {
     otlp_tracer: OtlpTracer,
     write_rate_limiter: Arc<TenantWriteRateLimiter>,
     rate_limit_cache: Arc<Mutex<HashMap<TenantId, (u32, Instant)>>>,
-    master_kek: Option<Arc<MasterKek>>,
+    kek_ring: Option<Arc<KekRing>>,
 }
 
 impl PgGatewayBackend {
@@ -141,8 +146,8 @@ impl PgGatewayBackend {
         catalog: Vec<ErrorCatalogEntry>,
     ) -> Self {
 
-        let (event_tx, _) = broadcast::channel(256);
-        let (eviction_tx, _) = broadcast::channel(256);
+        let (event_tx, _) = broadcast::channel(1024);
+        let (eviction_tx, _) = broadcast::channel(1024);
 
         let mut domain_rx = coordinator.subscribe_domain_events();
         let event_tx_bg = event_tx.clone();
@@ -177,17 +182,41 @@ impl PgGatewayBackend {
                                     .map(str::to_string)
                                     .unwrap_or_else(|| msg.channel.clone()),
                             };
+                            let outbox_seq =
+                                msg.payload.get("outbox_seq").and_then(Value::as_i64);
+                            let causal_token = match (
+                                msg.payload
+                                    .get("commit_tli")
+                                    .and_then(Value::as_i64)
+                                    .and_then(|v| u32::try_from(v).ok()),
+                                msg.payload
+                                    .get("commit_lsn")
+                                    .and_then(Value::as_str)
+                                    .and_then(|s| PgLsn::parse(s).ok()),
+                            ) {
+                                (Some(timeline_id), Some(lsn)) => {
+                                    Some(CausalToken { timeline_id, lsn })
+                                }
+                                _ => None,
+                            };
                             let _ = event_tx_bg.send(EventNotification {
                                 channel: msg.channel,
                                 contract_id,
                                 tenant_id,
                                 app_instance_id,
                                 payload: msg.payload,
-                                causal_token: None,
+                                causal_token,
+                                outbox_seq,
                             });
                         }
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        let _ = event_tx_bg.send(EventNotification::lag_sentinel(
+                            TenantId(Uuid::nil()),
+                            AppInstanceId(Uuid::nil()),
+                        ));
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -209,7 +238,13 @@ impl PgGatewayBackend {
                         }
                         let _ = eviction_tx_bg.send((PrincipalId(pid), epoch));
                     }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Lagged(_)) => {
+                        if let Ok(mut guard) = rate_limit_cache_bg.lock() {
+                            guard.clear();
+                        }
+                        let _ = eviction_tx_bg.send((PrincipalId(Uuid::nil()), i64::MAX));
+                        continue;
+                    }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
@@ -226,13 +261,18 @@ impl PgGatewayBackend {
             otlp_tracer,
             write_rate_limiter: Arc::new(TenantWriteRateLimiter::new()),
             rate_limit_cache,
-            master_kek: None,
+            kek_ring: None,
         }
     }
 
-    pub fn with_master_kek(mut self, kek: Option<Arc<MasterKek>>) -> Self {
-        self.master_kek = kek;
+    pub fn with_kek_ring(mut self, ring: Option<Arc<KekRing>>) -> Self {
+        self.kek_ring = ring;
         self
+    }
+
+    pub fn with_master_kek(self, kek: Option<Arc<MasterKek>>) -> Self {
+        let ring = kek.map(|k| Arc::new(KekRing::from_single((*k).clone())));
+        self.with_kek_ring(ring)
     }
 
     fn map_pg_err(&self, err: &tokio_postgres::Error, correlation_id: &str) -> SurfaceError {
@@ -379,14 +419,15 @@ impl PgGatewayBackend {
     #[allow(clippy::result_large_err)]
     async fn load_or_create_tenant_dek(
         tx: &tokio_postgres::Transaction<'_>,
-        kek: &MasterKek,
+        ring: &KekRing,
         auth: &AuthContext,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
     ) -> Result<TenantDek, TypeCacheCallError<SurfaceError>> {
+        let active_kek = ring.active();
         let candidate = TenantDek::generate();
         let wrapped = candidate
-            .wrap(kek, auth.tenant_id)
+            .wrap(active_kek, auth.tenant_id)
             .map_err(|_| {
                 TypeCacheCallError::Other(SurfaceError::from_problem(resolve_sqlstate(
                     error_catalog,
@@ -397,15 +438,23 @@ impl PgGatewayBackend {
         let digest = candidate.digest_sha256_hex();
         let row = tx
             .query_one(
-                "SELECT kid, wrapped_dek \
+                "SELECT kid, kek_version, wrapped_dek \
                  FROM runtime.ensure_tenant_key($1, $2, $3, $4)",
-                &[&candidate.kid(), &kek.version(), &wrapped, &digest],
+                &[&candidate.kid(), &active_kek.version(), &wrapped, &digest],
             )
             .await
             .map_err(TypeCacheCallError::Pg)?;
         let kid: Uuid = row.get(0);
-        let stored_wrapped: Vec<u8> = row.get(1);
-        TenantDek::unwrap(&stored_wrapped, kek, auth.tenant_id, kid).map_err(|_| {
+        let stored_kek_version: i16 = row.get(1);
+        let stored_wrapped: Vec<u8> = row.get(2);
+        let unwrap_kek = ring.get(stored_kek_version).ok_or_else(|| {
+            TypeCacheCallError::Other(SurfaceError::from_problem(resolve_sqlstate(
+                error_catalog,
+                "XX000",
+                cid,
+            )))
+        })?;
+        TenantDek::unwrap(&stored_wrapped, unwrap_kek, auth.tenant_id, kid).map_err(|_| {
             TypeCacheCallError::Other(SurfaceError::from_problem(resolve_sqlstate(
                 error_catalog,
                 "XX000",
@@ -417,13 +466,13 @@ impl PgGatewayBackend {
     #[allow(clippy::result_large_err)]
     async fn maybe_set_encrypted_fact_payload(
         tx: &tokio_postgres::Transaction<'_>,
-        kek: Option<&MasterKek>,
+        kek_ring: Option<&KekRing>,
         auth: &AuthContext,
         req: &CommandRequest,
         error_catalog: &[ErrorCatalogEntry],
         cid: &str,
     ) -> Result<(), TypeCacheCallError<SurfaceError>> {
-        let Some(kek) = kek else {
+        let Some(kek_ring) = kek_ring else {
             return Ok(());
         };
         let (fact_table, raw_fact, pii_keys): (&str, Value, &[&str]) = match req.contract_id.as_str()
@@ -538,7 +587,7 @@ impl PgGatewayBackend {
             _ => return Ok(()),
         };
 
-        let dek = Self::load_or_create_tenant_dek(tx, kek, auth, error_catalog, cid).await?;
+        let dek = Self::load_or_create_tenant_dek(tx, kek_ring, auth, error_catalog, cid).await?;
         let aad = EnvelopeAad {
             tenant_id: auth.tenant_id,
             app_instance_id: auth.app_instance_id,
@@ -573,7 +622,7 @@ impl PgGatewayBackend {
     /// active DEKs decrypt back to plaintext; shredded DEKs emit `RedactedPii` tombstones (`ADR-067`).
     pub async fn decode_fact_payload_for_tenant(
         client: &tokio_postgres::Client,
-        kek: &MasterKek,
+        kek: &(impl KekProvider + ?Sized),
         tenant_id: TenantId,
         app_instance_id: AppInstanceId,
         fact_table: &str,
@@ -593,7 +642,7 @@ impl PgGatewayBackend {
         let key_row = match embedded_kid {
             Some(kid) => client
                 .query_opt(
-                    "SELECT kid, wrapped_dek, key_state \
+                    "SELECT kid, kek_version, wrapped_dek, key_state \
                      FROM runtime.tenant_keys \
                      WHERE tenant_id = $1 AND kid = $2",
                     &[&tenant_id.0, &kid],
@@ -602,7 +651,7 @@ impl PgGatewayBackend {
                 .map_err(|e| format!("query runtime.tenant_keys by kid failed: {e}"))?,
             None => client
                 .query_opt(
-                    "SELECT kid, wrapped_dek, key_state \
+                    "SELECT kid, kek_version, wrapped_dek, key_state \
                      FROM runtime.tenant_keys \
                      WHERE tenant_id = $1 \
                      ORDER BY (key_state = 'active') DESC, updated_at DESC \
@@ -616,11 +665,17 @@ impl PgGatewayBackend {
         let active_dek = match key_row {
             Some(row) => {
                 let kid: Uuid = row.get(0);
-                let wrapped: Vec<u8> = row.get(1);
-                let state: String = row.get(2);
+                let kek_version: i16 = row.get(1);
+                let wrapped: Vec<u8> = row.get(2);
+                let state: String = row.get(3);
                 if matches!(state.as_str(), "active" | "rotating") && !wrapped.is_empty() {
+                    let version_kek = kek.get(kek_version).ok_or_else(|| {
+                        format!(
+                            "KEK version '{kek_version}' is absent from KekRing. Load the required key version and retry."
+                        )
+                    })?;
                     Some(
-                        TenantDek::unwrap(&wrapped, kek, tenant_id, kid)
+                        TenantDek::unwrap(&wrapped, version_kek, tenant_id, kid)
                             .map_err(|e| format!("unwrap tenant DEK failed: {e}"))?,
                     )
                 } else {
@@ -763,70 +818,46 @@ impl PgGatewayBackend {
         }
     }
 
-    /// Returns a per-subscriber broadcast receiver that forwards only events matching
-    /// `(tenant_id, app_instance_id)` and the caller's authorized `allowed_contracts`.
-    fn spawn_scoped_event_receiver(
-        &self,
+    #[allow(clippy::result_large_err)]
+    async fn check_policy_epoch_in_tx(
+        tx: &tokio_postgres::Transaction<'_>,
         auth: &AuthContext,
-        allowed_contracts: HashSet<String>,
-    ) -> broadcast::Receiver<EventNotification> {
-        let (scoped_tx, scoped_rx) = broadcast::channel(128);
-        let mut raw_rx = self.event_tx.subscribe();
-        let mut evict_rx = self.eviction_tx.subscribe();
-        let tenant_id = auth.tenant_id;
-        let instance_id = auth.app_instance_id;
-        let principal_id = auth.principal_id;
-        let auth_epoch = auth.policy_epoch;
-
-        tokio::spawn(async move {
-            let mut liveness = tokio::time::interval(Duration::from_secs(30));
-            liveness.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            loop {
-                tokio::select! {
-                    msg = raw_rx.recv() => {
-                        match msg {
-                            Ok(ev) => {
-                                if ev.tenant_id == tenant_id
-                                    && ev.app_instance_id == instance_id
-                                    && allowed_contracts.contains(&ev.contract_id)
-                                    && scoped_tx.send(ev).is_err()
-                                {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {
-                                if scoped_tx.receiver_count() == 0 {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                    evict = evict_rx.recv() => {
-                        match evict {
-                            Ok((pid, epoch)) => {
-                                if pid == principal_id && epoch > auth_epoch {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Lagged(_)) => {
-                                if scoped_tx.receiver_count() == 0 {
-                                    break;
-                                }
-                            }
-                            Err(broadcast::error::RecvError::Closed) => break,
-                        }
-                    }
-                    _ = liveness.tick() => {
-                        if scoped_tx.receiver_count() == 0 {
-                            break;
-                        }
-                    }
-                }
+        cid: &str,
+    ) -> Result<(), TypeCacheCallError<SurfaceError>> {
+        if auth.policy_epoch < 1 {
+            return Err(TypeCacheCallError::Other(
+                SurfaceError::policy_epoch_stale(
+                    "Token policy_epoch stale; re-authenticate",
+                    cid,
+                ),
+            ));
+        }
+        let row = tx
+            .query_opt(
+                "SELECT policy_epoch \
+                 FROM runtime.principal_bindings \
+                 WHERE tenant_id = runtime.current_tenant_id() \
+                   AND app_instance_id = runtime.current_app_instance_id() \
+                   AND principal_id = runtime.current_principal_id()",
+                &[],
+            )
+            .await
+            .map_err(TypeCacheCallError::Pg)?;
+        if let Some(r) = row {
+            let db_epoch: i64 = r.try_get(0).map_err(TypeCacheCallError::Pg)?;
+            if db_epoch > auth.policy_epoch {
+                return Err(TypeCacheCallError::Other(
+                    SurfaceError::policy_epoch_stale(
+                        format!(
+                            "Token policy_epoch {} is stale (current {}); re-authenticate",
+                            auth.policy_epoch, db_epoch
+                        ),
+                        cid,
+                    ),
+                ));
             }
-        });
-
-        scoped_rx
+        }
+        Ok(())
     }
 }
 
@@ -942,7 +973,7 @@ impl SurfaceBackend for PgGatewayBackend {
         let decision_ctx = Self::build_decision_ctx(auth, &req.idempotency_key, &req.payload);
         let auth_owned = auth.clone();
         let error_catalog = Arc::clone(&self.error_catalog);
-        let master_kek = self.master_kek.clone();
+        let kek_ring = self.kek_ring.clone();
 
         let result = self
             .router
@@ -957,7 +988,7 @@ impl SurfaceBackend for PgGatewayBackend {
                     let decision_ctx = decision_ctx.clone();
                     let error_catalog = Arc::clone(&error_catalog);
                     let active_traceparent = active_traceparent.clone();
-                    let master_kek = master_kek.clone();
+                    let kek_ring = kek_ring.clone();
                     Box::pin(async move {
                         let tx = client
                             .transaction()
@@ -974,7 +1005,7 @@ impl SurfaceBackend for PgGatewayBackend {
 
                         Self::maybe_set_encrypted_fact_payload(
                             &tx,
-                            master_kek.as_deref(),
+                            kek_ring.as_deref(),
                             &auth_owned,
                             &req,
                             &error_catalog,
@@ -982,9 +1013,16 @@ impl SurfaceBackend for PgGatewayBackend {
                         )
                         .await?;
 
-                        let receipt = module
+                        let receipt = match module
                             .execute_command(&tx, &auth_owned, &req, &decision_ctx, &error_catalog, &cid)
-                            .await?;
+                            .await
+                        {
+                            Ok(receipt) => receipt,
+                            Err(err) => {
+                                let _ = tx.rollback().await;
+                                return Err(err);
+                            }
+                        };
 
                         tx.commit().await.map_err(TypeCacheCallError::Pg)?;
 
@@ -1003,6 +1041,54 @@ impl SurfaceBackend for PgGatewayBackend {
 
         let (receipt, causal_token) = match result {
             Ok(ok) => ok,
+            Err(TypeCacheCallError::Pg(pg_err))
+                if pg_err.code().map(|c| c.code()) == Some("P0009") =>
+            {
+                span.set_status_error("precondition conflict");
+                let mut problem = resolve_sqlstate(&self.error_catalog, "P0009", &cid);
+                if let Some(detail_raw) = pg_err.as_db_error().and_then(|d| d.detail())
+                    && let Ok(parsed) = serde_json::from_str::<Value>(detail_raw)
+                    && let (Some(entity_key), Some(expected_ledger_seq), Some(mut actual_ledger_seq)) = (
+                        parsed.get("entity_key").and_then(Value::as_str).map(str::to_string),
+                        parsed.get("expected_ledger_seq").and_then(Value::as_i64),
+                        parsed.get("actual_ledger_seq").and_then(Value::as_i64),
+                    )
+                {
+                    let mut server_head = None;
+                    if let Ok(mut read_client) = self.router.primary_checked().await
+                        && let Ok(read_tx) = read_client
+                            .build_transaction()
+                            .read_only(true)
+                            .start()
+                            .await
+                        && Self::set_pooled_ctx(&read_tx, auth, active_traceparent.as_deref(), &cid)
+                            .await
+                            .is_ok()
+                    {
+                        if let Ok(Some(val)) = module.fetch_server_head(&read_tx, &entity_key).await {
+                            if let Some(seq) = val.get("ledger_seq").and_then(Value::as_i64)
+                                && seq > actual_ledger_seq
+                            {
+                                actual_ledger_seq = seq;
+                            }
+                            if serde_json::to_vec(&val)
+                                .map(|v| v.len() <= MAX_CONFLICT_SERVER_HEAD_BYTES)
+                                .unwrap_or(false)
+                            {
+                                server_head = Some(val);
+                            }
+                        }
+                        let _ = read_tx.commit().await;
+                    }
+                    problem.conflict = Some(ConflictContext {
+                        entity_key,
+                        expected_ledger_seq,
+                        actual_ledger_seq,
+                        server_head,
+                    });
+                }
+                return Err(SurfaceError::from_problem(problem));
+            }
             Err(err) => {
                 span.set_status_error("command execution failed");
                 return Err(self.unwrap_call_err(err, &cid));
@@ -1117,99 +1203,26 @@ impl SurfaceBackend for PgGatewayBackend {
         auth: &AuthContext,
         contract_id: &str,
     ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
-        let cid = Uuid::now_v7().to_string();
-        if contract_id == "all" {
-            let mut client = self
-                .router
-                .primary_checked()
-                .await
-                .map_err(|e| self.map_router_err(e, &cid))?;
-            let tx = client
-                .build_transaction()
-                .read_only(true)
-                .start()
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?;
-            Self::set_pooled_ctx(&tx, auth, None, &cid)
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?;
-            Self::check_tenant_not_offboarded(&tx, &self.error_catalog, &cid)
-                .await
-                .map_err(|e| self.unwrap_call_err(e, &cid))?;
-            let rows = tx
-                .query(
-                    "SELECT contract_id, required_roles::text[] \
-                     FROM runtime.contract_metadata \
-                     WHERE primitive_kind = 'event'",
-                    &[],
-                )
-                .await
-                .map_err(|e| self.map_pg_err(&e, &cid))?;
-            tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
-
-            let allowed_contracts: HashSet<String> = rows
-                .into_iter()
-                .filter_map(|row| {
-                    let cid_val: String = row.get(0);
-                    let required_roles: Vec<String> = row.get(1);
-                    if roles_allow(&required_roles, &auth.roles) {
-                        Some(cid_val)
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-
-            if allowed_contracts.is_empty() {
-                return Err(SurfaceError::forbidden(
-                    "Caller lacks read role for event stream",
-                    &cid,
-                ));
-            }
-            return Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts));
-        }
-
-        let canonical_id = match contract_id {
-            "pgaaf_work_item_assigned" => "desk.event_work_item_assigned",
-            "pgaaf_work_item_created" => "desk.event_work_item_created",
-            other => other,
-        };
-
-        if self.registry.find_event(canonical_id).is_none() {
-            return Err(SurfaceError::not_found(
-                format!("Unknown event contract '{contract_id}'"),
-                &cid,
-            ));
-        }
-
-        let mut client = self
-            .router
-            .primary_checked()
-            .await
-            .map_err(|e| self.map_router_err(e, &cid))?;
-        let tx = client
-            .build_transaction()
-            .read_only(true)
-            .start()
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::set_pooled_ctx(&tx, auth, None, &cid)
-            .await
-            .map_err(|e| self.map_pg_err(&e, &cid))?;
-        Self::check_tenant_not_offboarded(&tx, &self.error_catalog, &cid)
-            .await
-            .map_err(|e| self.unwrap_call_err(e, &cid))?;
-        Self::verify_contract_roles(&tx, auth, canonical_id, "event", &cid)
-            .await
-            .map_err(|e| self.unwrap_call_err(e, &cid))?;
-        tx.commit().await.map_err(|e| self.map_pg_err(&e, &cid))?;
-
-        let allowed_contracts = HashSet::from([canonical_id.to_string()]);
-        Ok(self.spawn_scoped_event_receiver(auth, allowed_contracts))
+        self.subscribe_events_impl(auth, contract_id).await
     }
 
     fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
         self.eviction_tx.subscribe()
+    }
+
+    async fn verify_policy_epoch(&self, auth: &AuthContext) -> Result<(), SurfaceError> {
+        self.verify_policy_epoch_impl(auth).await
+    }
+
+    async fn read_sse_backfill(
+        &self,
+        auth: &AuthContext,
+        contract_id: &str,
+        cursor: &SseBackfillCursor,
+        max_events: u32,
+    ) -> Result<SseBackfillResult, SurfaceError> {
+        self.read_sse_backfill_impl(auth, contract_id, cursor, max_events)
+            .await
     }
 
     fn protected_resource_metadata(&self, resource_url: &str) -> Value {

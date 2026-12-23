@@ -3,11 +3,12 @@
 use pgaaf_foundation::{CausalToken, DiscoveredOperation};
 use pgaaf_surface_desktop_slint::{
     DEFAULT_SSE_CONTRACT_ID, DesktopClient, DesktopState, HttpError, LedgerDeskWindow,
-    RefreshOutcome, SseMessage, WorkItemListResult, parse_work_item_rows,
+    RefreshOutcome, SseMessage, WorkItemListResult, parse_work_item_rows, sse_reconnect_backoff,
 };
 use serde_json::{Value, json};
 use slint::{ComponentHandle, SharedString};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -39,32 +40,74 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             refresh_active_schema(&client, &state, None).await;
             sync_state_async(&state, &weak);
 
-            let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
-            if client
-                .subscribe_events(DEFAULT_SSE_CONTRACT_ID, tx)
-                .await
-                .is_ok()
-            {
-                while let Some(msg) = rx.recv().await {
-                    let is_revoked = matches!(msg, SseMessage::Revoked { .. });
-                    let should_refresh = match &msg {
-                        SseMessage::Delta { payload, .. } => state
-                            .lock()
-                            .ok()
-                            .is_some_and(|g| g.sse_matches_active_schema(payload)),
-                        _ => false,
-                    };
-                    if let Ok(mut guard) = state.lock() {
-                        guard.apply_sse_message(&msg);
+            let mut reconnect_attempt: u32 = 0;
+            loop {
+                let is_revoked = state.lock().ok().is_some_and(|g| g.revoked);
+                if is_revoked {
+                    break;
+                }
+                let cursor = state.lock().ok().and_then(|g| g.last_event_id.clone());
+                let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
+                match client
+                    .subscribe_events_with_cursor(DEFAULT_SSE_CONTRACT_ID, cursor.as_deref(), tx)
+                    .await
+                {
+                    Ok(sse_handle) => {
+                        let mut should_break = false;
+                        while let Some(msg) = rx.recv().await {
+                            let msg_is_revoked = matches!(msg, SseMessage::Revoked { .. });
+                            let msg_is_resync = matches!(msg, SseMessage::Resync { .. });
+                            let msg_is_disconnected = matches!(msg, SseMessage::Disconnected(_));
+                            let should_refresh = match &msg {
+                                SseMessage::Delta { payload, .. } => {
+                                    reconnect_attempt = 0;
+                                    state
+                                        .lock()
+                                        .ok()
+                                        .is_some_and(|g| g.sse_matches_active_schema(payload))
+                                }
+                                SseMessage::Resync { .. } => true,
+                                _ => false,
+                            };
+                            if let Ok(mut guard) = state.lock() {
+                                guard.apply_sse_message(&msg);
+                            }
+                            if should_refresh {
+                                refresh_active_schema(&client, &state, None).await;
+                            }
+                            sync_state_async(&state, &weak);
+                            if msg_is_revoked {
+                                should_break = true;
+                                break;
+                            }
+                            if msg_is_resync || msg_is_disconnected {
+                                break;
+                            }
+                        }
+                        sse_handle.abort();
+                        if should_break {
+                            break;
+                        }
                     }
-                    if should_refresh {
-                        refresh_active_schema(&client, &state, None).await;
-                    }
-                    sync_state_async(&state, &weak);
-                    if is_revoked {
-                        break;
+                    Err(err) => {
+                        let revoked_err = err.is_policy_epoch_stale();
+                        if let Ok(mut guard) = state.lock() {
+                            guard.apply_http_error(&err, None);
+                        }
+                        sync_state_async(&state, &weak);
+                        if revoked_err {
+                            break;
+                        }
                     }
                 }
+                let seed = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(0)
+                    ^ u64::from(reconnect_attempt);
+                let delay = sse_reconnect_backoff(reconnect_attempt, seed);
+                reconnect_attempt = reconnect_attempt.saturating_add(1);
+                tokio::time::sleep(delay).await;
             }
         });
     }
@@ -175,7 +218,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Err(err) => {
                         if let Ok(mut guard) = state.lock() {
-                            apply_http_error(&mut guard, &err);
+                            guard.apply_http_error(&err, Some((&contract, &payload)));
                         }
                     }
                 }
@@ -199,7 +242,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = Arc::clone(&state);
             let weak = weak.clone();
             handle.spawn(async move {
-                match client.create_work_item(&title_str, priority as i16).await {
+                let payload = json!({
+                    "title": title_str,
+                    "priority": priority as i16,
+                });
+                match client
+                    .execute_command_raw("desk.create_work_item", &payload)
+                    .await
+                {
                     Ok(cmd) => {
                         let tok = cmd.commit_token;
                         if let Ok(mut guard) = state.lock() {
@@ -212,7 +262,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Err(err) => {
                         if let Ok(mut guard) = state.lock() {
-                            guard.status_message = err;
+                            guard.apply_http_error(&err, Some(("desk.create_work_item", &payload)));
                         }
                     }
                 }
@@ -221,10 +271,95 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Wire conflict dialog callbacks (ADR-068).
+    {
+        let client = client.clone();
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        let handle = rt.handle().clone();
+        window.on_reload_after_conflict(move || {
+            if let Ok(mut guard) = state.lock() {
+                guard.dismiss_conflict();
+            }
+            let client = client.clone();
+            let state = Arc::clone(&state);
+            let weak = weak.clone();
+            handle.spawn(async move {
+                refresh_active_schema(&client, &state, None).await;
+                sync_state_async(&state, &weak);
+            });
+        });
+    }
+
+    {
+        let client = client.clone();
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        let handle = rt.handle().clone();
+        window.on_reapply_conflict(move || {
+            let req = state
+                .lock()
+                .ok()
+                .and_then(|mut guard| {
+                    let built = guard
+                        .pending_conflict
+                        .as_ref()
+                        .and_then(|p| p.build_reapply_request());
+                    guard.dismiss_conflict();
+                    built
+                });
+            let Some((contract_id, payload, idempotency_key)) = req else {
+                sync_state_async(&state, &weak);
+                return;
+            };
+            let client = client.clone();
+            let state = Arc::clone(&state);
+            let weak = weak.clone();
+            handle.spawn(async move {
+                match client
+                    .execute_command_raw_with_idempotency_key(
+                        &contract_id,
+                        &payload,
+                        Some(&idempotency_key),
+                    )
+                    .await
+                {
+                    Ok(cmd) => {
+                        let tok = cmd.commit_token;
+                        if let Ok(mut guard) = state.lock() {
+                            guard.apply_command_result(&cmd);
+                        }
+                        refresh_active_schema(&client, &state, tok).await;
+                    }
+                    Err(err) => {
+                        if let Ok(mut guard) = state.lock() {
+                            guard.apply_http_error(&err, Some((&contract_id, &payload)));
+                        }
+                    }
+                }
+                sync_state_async(&state, &weak);
+            });
+        });
+    }
+
+    {
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        window.on_dismiss_conflict(move || {
+            if let Ok(mut guard) = state.lock() {
+                guard.dismiss_conflict();
+                if let Some(w) = weak.upgrade() {
+                    guard.sync_to_window(&w);
+                }
+            }
+        });
+    }
+
     window.run()?;
     Ok(())
 }
 
+#[allow(clippy::result_large_err)]
 async fn fetch_active_schema(
     client: &DesktopClient,
     active_schema: &str,
@@ -242,6 +377,7 @@ async fn fetch_active_schema(
             detail,
             retryable: false,
             retry_after_secs: None,
+            conflict: None,
         })?;
         return Ok(RefreshOutcome::WorkItems(WorkItemListResult {
             items,
@@ -282,32 +418,11 @@ async fn refresh_active_schema(
     if let Ok(mut guard) = state.lock() {
         match result {
             Err(err) if matches!(err.status, 401 | 403) || err.is_policy_epoch_stale() => {
-                apply_http_error(&mut guard, &err);
+                guard.apply_http_error(&err, None);
             }
             _ if guard.active_schema != target_schema => {}
             Ok(outcome) => guard.apply_refresh(outcome),
-            Err(err) => apply_http_error(&mut guard, &err),
-        }
-    }
-}
-
-fn apply_http_error(state: &mut DesktopState, err: &HttpError) {
-    if err.is_policy_epoch_stale() {
-        state.revoked = true;
-        state.revoked_reason = Some(err.to_string());
-        state.status_message = err.to_string();
-        return;
-    }
-    match err.status {
-        404 => {
-            state.status_message = err.detail.clone();
-        }
-        401 | 403 => {
-            state.status_message = err.to_string();
-            state.revoked = true;
-        }
-        _ => {
-            state.status_message = err.to_string();
+            Err(err) => guard.apply_http_error(&err, None),
         }
     }
 }

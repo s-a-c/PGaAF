@@ -6,6 +6,9 @@ use crate::inspect::{
     validate_operator_dsn_mtls, verify_post_connect_mtls,
 };
 use crate::partition::{MIGRATION_OWNER_ROLE, err_migration_role_required};
+use crate::rotate_kek::{
+    HELP_TENANT_ROTATE_KEK, TenantRotateKekOptions, execute_rotate_kek, parse_rotate_kek_args,
+};
 use crate::{flag_value, has_flag};
 use pgaaf_core_axioms::Uuid;
 use pgaaf_forma::sha256_hex;
@@ -21,8 +24,9 @@ pub const ERR_TENANT_INVALID_ARGS: &str = "ERR_TENANT_INVALID_ARGS";
 pub const ERR_TENANT_OFFBOARD_FAILED: &str = "ERR_TENANT_OFFBOARD_FAILED";
 
 pub const HELP_TENANT_OVERVIEW: &str = "\
-dba-ops tenant <offboard> --dsn DSN --tenant-id UUID --confirm-shred [OPTIONS]
-  offboard  Revoke tenant principals, destroy wrapped DEKs, scrub mutable heads, and emit an OffboardingCertificate.";
+dba-ops tenant <offboard|rotate-kek> --dsn DSN [OPTIONS]
+  offboard    Revoke tenant principals, destroy wrapped DEKs, scrub mutable heads, and emit an OffboardingCertificate.
+  rotate-kek  Re-wrap active tenant DEKs in runtime.tenant_keys from V_OLD to V_NEW as pgaaf_direct_operator over verified mTLS without modifying A3 Fact Ledgers.";
 
 pub const HELP_TENANT_OFFBOARD: &str = "\
 dba-ops tenant offboard --dsn DSN --tenant-id UUID --confirm-shred [--lock-timeout MS] [--statement-timeout MS] [--format json|table]
@@ -82,10 +86,11 @@ pub struct TenantOffboardOptions {
     pub format: OutputFormat,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum TenantCommand {
     Help(&'static str),
     Offboard(TenantOffboardOptions),
+    RotateKek(TenantRotateKekOptions),
 }
 
 /// Machine-readable JSON proof emitted by `dba-ops tenant offboard` (`ADR-067`).
@@ -128,13 +133,18 @@ pub fn parse_tenant_args(args: &[String]) -> Result<TenantCommand, OperatorError
     if rest.iter().any(|a| a == "--help" || a == "-h") {
         return match sub {
             "offboard" => Ok(TenantCommand::Help(HELP_TENANT_OFFBOARD)),
+            "rotate-kek" => Ok(TenantCommand::Help(HELP_TENANT_ROTATE_KEK)),
             _ => Ok(TenantCommand::Help(HELP_TENANT_OVERVIEW)),
         };
     }
 
+    if sub == "rotate-kek" {
+        return parse_rotate_kek_args(rest).map(TenantCommand::RotateKek);
+    }
+
     if sub != "offboard" {
         return Err(err_invalid_args(format!(
-            "Unknown tenant subcommand '{sub}'. Expected offboard."
+            "Unknown tenant subcommand '{sub}'. Expected offboard or rotate-kek."
         )));
     }
 
@@ -557,6 +567,7 @@ pub async fn run_tenant_command(args: &[String]) -> Result<InspectOutput, Operat
             exit_code: EXIT_OK,
         }),
         TenantCommand::Offboard(opts) => execute_offboard(&opts).await,
+        TenantCommand::RotateKek(opts) => execute_rotate_kek(&opts).await,
     }
 }
 

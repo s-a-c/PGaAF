@@ -2,6 +2,7 @@
 
 mod contract;
 mod oauth;
+mod rex_live;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use contract::{handle_json_response, handle_problem_response, refresh_surface_cache, run_contract};
@@ -9,15 +10,14 @@ use oauth::{
     KeyringTokenStore, OAuthEndpoints, discover_oauth_endpoints, run_client_credentials_login,
     run_device_login, run_pkce_login, run_refresh_token_grant,
 };
-use pgaaf_foundation::{
-    DiscoveryEnvelope, MCP_SESSION_ID_HEADER, parse_causal_token_header,
-};
+use pgaaf_foundation::{DiscoveryEnvelope, MCP_SESSION_ID_HEADER, parse_causal_token_header};
 use pgaaf_surface_cli::{
     CausalTokenCache, CliConfig, DynamicInvocation, MemoryTokenStore, OutputFormat,
     STATIC_RESERVED_SUBCOMMANDS, StoredCredentials, TokenStore, augment_with_dynamic_subcommands,
     extract_dynamic_invocation, render_output, resolve_bearer_token,
 };
 use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
+use rex_live::{handle_rex_status, handle_rex_watch};
 use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -64,7 +64,7 @@ struct Cli {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum CliFormat {
+pub(crate) enum CliFormat {
     Json,
     Table,
 }
@@ -151,6 +151,27 @@ enum RexAction {
         #[arg(long)]
         surface_json: Option<PathBuf>,
     },
+    /// Stream live gateway SSE updates with (TLI, LSN) backfill using the active CLI profile or PGAAF_OAUTH_BEARER, emitting OSC 7501 status frames and SHA-256 MAC OSC 7577 resume frames.
+    Watch {
+        /// Application schema filter when --contract is all
+        #[arg(long, default_value = "desk")]
+        schema: String,
+        /// Event contract ID or 'all'
+        #[arg(long, default_value = "all")]
+        contract: String,
+        /// Initial Last-Event-ID backfill cursor (<tli>:<lsn>:<seq>)
+        #[arg(long)]
+        last_event_id: Option<String>,
+        /// Exit 0 after receiving 1 live SSE Delta frame (5-second timeout, else exit 70)
+        #[arg(long)]
+        smoke: bool,
+    },
+    /// Fetch a one-shot Rex status snapshot from GET /v3/surface?surface=rex&tier=all plus <state_dir>/rex_cursor_<profile>_<schema>.json and emit the matching OSC 7501 frame.
+    Status {
+        /// Application schema for cursor lookup
+        #[arg(long, default_value = "desk")]
+        schema: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -220,15 +241,15 @@ enum McpAction {
     },
 }
 
-struct GlobalOpts {
-    gateway: Option<String>,
-    profile: Option<String>,
-    state_dir: Option<PathBuf>,
-    no_keyring: bool,
-    causal_token: Option<String>,
-    no_causal: bool,
-    output: CliFormat,
-    rex_osc: bool,
+pub(crate) struct GlobalOpts {
+    pub(crate) gateway: Option<String>,
+    pub(crate) profile: Option<String>,
+    pub(crate) state_dir: Option<PathBuf>,
+    pub(crate) no_keyring: bool,
+    pub(crate) causal_token: Option<String>,
+    pub(crate) no_causal: bool,
+    pub(crate) output: CliFormat,
+    pub(crate) rex_osc: bool,
 }
 
 enum DispatchTarget {
@@ -336,7 +357,7 @@ fn rex_osc_enabled(flag: bool) -> bool {
     flag || std::env::var_os("REX_TERM").is_some_and(|v| !v.is_empty())
 }
 
-fn emit_rex_osc(enabled: bool, frame: &Osc7501Frame) {
+pub(crate) fn emit_rex_osc(enabled: bool, frame: &Osc7501Frame) {
     if enabled && let Ok(seq) = frame.encode() {
         use std::io::Write;
         let _ = write!(std::io::stderr(), "{seq}");
@@ -361,20 +382,21 @@ fn load_input_json(source: Option<&str>) -> Result<Option<String>, String> {
     }
 }
 
-struct CliRuntime {
-    globals: GlobalOpts,
-    profile: String,
-    profile_cfg: pgaaf_surface_cli::ProfileConfig,
-    cli_config: CliConfig,
-    config_path: PathBuf,
-    cache_path: PathBuf,
-    surface_cache_path: PathBuf,
-    base: String,
-    client: reqwest::Client,
-    store: Box<dyn TokenStore>,
-    bearer: Option<String>,
-    rex_osc: bool,
-    hygiene: RexSecretHygiene,
+pub(crate) struct CliRuntime {
+    pub(crate) globals: GlobalOpts,
+    pub(crate) state_dir: PathBuf,
+    pub(crate) profile: String,
+    pub(crate) profile_cfg: pgaaf_surface_cli::ProfileConfig,
+    pub(crate) cli_config: CliConfig,
+    pub(crate) config_path: PathBuf,
+    pub(crate) cache_path: PathBuf,
+    pub(crate) surface_cache_path: PathBuf,
+    pub(crate) base: String,
+    pub(crate) client: reqwest::Client,
+    pub(crate) store: Box<dyn TokenStore>,
+    pub(crate) bearer: Option<String>,
+    pub(crate) rex_osc: bool,
+    pub(crate) hygiene: RexSecretHygiene,
 }
 
 async fn resolve_bearer_from_store(
@@ -459,15 +481,41 @@ fn is_stale_surface_error(code: ExitCode, err_code: Option<&str>) -> bool {
         })
 }
 
-fn emit_contract_osc_outcome(rex_osc: bool, code: ExitCode, err_code: Option<&str>) {
+fn contract_osc_frame(
+    code: ExitCode,
+    err_code: Option<&str>,
+    fallback_entity_key: &str,
+) -> Osc7501Frame {
     if code == ExitCode::SUCCESS {
-        emit_rex_osc(rex_osc, &Osc7501Frame::done());
-    } else {
-        emit_rex_osc(
-            rex_osc,
-            &Osc7501Frame::error(err_code.unwrap_or("COMMAND_FAILED")),
-        );
+        return Osc7501Frame::done();
     }
+    if let Some(rest) =
+        err_code.and_then(|c| c.strip_prefix("urn:pgaaf:error:precondition-conflict:"))
+    {
+        let key = if rest.is_empty() {
+            fallback_entity_key
+        } else {
+            rest
+        };
+        return Osc7501Frame::conflict(key);
+    }
+    if err_code == Some("urn:pgaaf:error:precondition-conflict") {
+        return Osc7501Frame::conflict(fallback_entity_key);
+    }
+    if err_code == Some("urn:pgaaf:error:policy-epoch-stale") {
+        return Osc7501Frame::revoked(0);
+    }
+    Osc7501Frame::error(err_code.unwrap_or("COMMAND_FAILED"))
+}
+
+fn emit_contract_osc_outcome(
+    rex_osc: bool,
+    code: ExitCode,
+    err_code: Option<&str>,
+    fallback_entity_key: &str,
+) {
+    let frame = contract_osc_frame(code, err_code, fallback_entity_key);
+    emit_rex_osc(rex_osc, &frame);
 }
 
 async fn handle_dynamic_dispatch(rt: &CliRuntime, dyn_inv: DynamicInvocation) -> ExitCode {
@@ -478,6 +526,11 @@ async fn handle_dynamic_dispatch(rt: &CliRuntime, dyn_inv: DynamicInvocation) ->
             return ExitCode::from(64);
         }
     };
+    let fallback_entity_key = dyn_inv
+        .resource_key
+        .as_deref()
+        .unwrap_or(&dyn_inv.contract_id)
+        .to_string();
     emit_rex_osc(rt.rex_osc, &Osc7501Frame::working(&dyn_inv.contract_id));
     let (mut code, mut err_code) = run_contract(
         &rt.client,
@@ -526,7 +579,12 @@ async fn handle_dynamic_dispatch(rt: &CliRuntime, dyn_inv: DynamicInvocation) ->
         .await;
     }
 
-    emit_contract_osc_outcome(rt.rex_osc, code, err_code.as_deref());
+    emit_contract_osc_outcome(
+        rt.rex_osc,
+        code,
+        err_code.as_deref(),
+        &fallback_entity_key,
+    );
     code
 }
 
@@ -1037,6 +1095,7 @@ async fn async_main(
     let mut rt = CliRuntime {
         rex_osc: rex_osc_enabled(globals.rex_osc),
         globals,
+        state_dir: state_dir.clone(),
         profile,
         profile_cfg,
         cli_config,
@@ -1067,24 +1126,33 @@ async fn async_main(
             resource_key,
         }) => {
             emit_rex_osc(rt.rex_osc, &Osc7501Frame::working(&contract_id));
-            let (code, err_code) = run_contract(
-                &rt.client,
-                &rt.base,
-                rt.bearer.as_deref(),
-                rt.globals.output.into(),
-                &rt.profile,
-                rt.globals.causal_token.as_deref(),
-                rt.globals.no_causal,
-                &rt.cache_path,
-                &contract_id,
-                args,
-                json_payload,
-                idempotency_key,
-                resource_key,
-            )
-            .await;
-            emit_contract_osc_outcome(rt.rex_osc, code, err_code.as_deref());
-            code
+    let fallback_entity_key = resource_key
+        .as_deref()
+        .unwrap_or(&contract_id)
+        .to_string();
+    let (code, err_code) = run_contract(
+        &rt.client,
+        &rt.base,
+        rt.bearer.as_deref(),
+        rt.globals.output.into(),
+        &rt.profile,
+        rt.globals.causal_token.as_deref(),
+        rt.globals.no_causal,
+        &rt.cache_path,
+        &contract_id,
+        args,
+        json_payload,
+        idempotency_key,
+        resource_key,
+    )
+    .await;
+    emit_contract_osc_outcome(
+        rt.rex_osc,
+        code,
+        err_code.as_deref(),
+        &fallback_entity_key,
+    );
+    code
         }
         DispatchTarget::Static(Commands::Mcp {
             action: McpAction::Serve { stdio: _ },
@@ -1097,6 +1165,18 @@ async fn async_main(
         DispatchTarget::Static(Commands::Rex {
             action: RexAction::EmitLua { surface_json },
         }) => handle_rex_emit_lua(&rt, surface_json).await,
+        DispatchTarget::Static(Commands::Rex {
+            action:
+                RexAction::Watch {
+                    schema,
+                    contract,
+                    last_event_id,
+                    smoke,
+                },
+        }) => handle_rex_watch(&rt, &schema, &contract, last_event_id, smoke).await,
+        DispatchTarget::Static(Commands::Rex {
+            action: RexAction::Status { schema },
+        }) => handle_rex_status(&rt, &schema).await,
     }
 }
 
@@ -1257,5 +1337,121 @@ mod tests {
                 schema: Some(ref s),
             } if s == "atelier"
         ));
+    }
+
+    #[test]
+    fn cli_parses_rex_watch_and_status_with_defaults_and_overrides() {
+        let watch_defaults = Cli::try_parse_from(["pgaaf", "rex", "watch"])
+            .expect("parse rex watch defaults");
+        assert!(matches!(
+            watch_defaults.command,
+            Commands::Rex {
+                action: RexAction::Watch {
+                    ref schema,
+                    ref contract,
+                    last_event_id: None,
+                    smoke: false,
+                }
+            } if schema == "desk" && contract == "all"
+        ));
+
+        let watch_custom = Cli::try_parse_from([
+            "pgaaf",
+            "--gateway",
+            "http://127.0.0.1:9090",
+            "--state-dir",
+            "/tmp/pgaaf-rex-test",
+            "--format",
+            "json",
+            "rex",
+            "watch",
+            "--schema",
+            "atelier",
+            "--contract",
+            "atelier.project_changed",
+            "--last-event-id",
+            "1:0/16B3748:42",
+            "--smoke",
+        ])
+        .expect("parse rex watch custom");
+        assert_eq!(
+            watch_custom.gateway.as_deref(),
+            Some("http://127.0.0.1:9090")
+        );
+        assert_eq!(
+            watch_custom.state_dir.as_deref(),
+            Some(Path::new("/tmp/pgaaf-rex-test"))
+        );
+        assert!(matches!(
+            watch_custom.command,
+            Commands::Rex {
+                action: RexAction::Watch {
+                    ref schema,
+                    ref contract,
+                    last_event_id: Some(ref cur),
+                    smoke: true,
+                }
+            } if schema == "atelier"
+                && contract == "atelier.project_changed"
+                && cur == "1:0/16B3748:42"
+        ));
+
+        let status_defaults = Cli::try_parse_from(["pgaaf", "rex", "status"])
+            .expect("parse rex status defaults");
+        assert!(matches!(
+            status_defaults.command,
+            Commands::Rex {
+                action: RexAction::Status { ref schema }
+            } if schema == "desk"
+        ));
+
+        let status_custom = Cli::try_parse_from([
+            "pgaaf",
+            "rex",
+            "status",
+            "--schema",
+            "atelier",
+            "--format",
+            "json",
+        ])
+        .expect("parse rex status custom");
+        assert!(matches!(
+            status_custom.command,
+            Commands::Rex {
+                action: RexAction::Status { ref schema }
+            } if schema == "atelier"
+        ));
+    }
+
+    #[test]
+    fn contract_osc_frame_emits_conflict_on_precondition_conflict() {
+        assert_eq!(
+            contract_osc_frame(
+                ExitCode::from(75),
+                Some("urn:pgaaf:error:precondition-conflict"),
+                "work_item:42"
+            ),
+            Osc7501Frame::conflict("work_item:42")
+        );
+        assert_eq!(
+            contract_osc_frame(
+                ExitCode::from(75),
+                Some("urn:pgaaf:error:precondition-conflict:item-99"),
+                "desk.assign_work_item"
+            ),
+            Osc7501Frame::conflict("item-99")
+        );
+        assert_eq!(
+            contract_osc_frame(ExitCode::SUCCESS, None, "desk.assign_work_item"),
+            Osc7501Frame::done()
+        );
+        assert_eq!(
+            contract_osc_frame(
+                ExitCode::from(70),
+                Some("HTTP_500"),
+                "desk.assign_work_item"
+            ),
+            Osc7501Frame::error("HTTP_500")
+        );
     }
 }

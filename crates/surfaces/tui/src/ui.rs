@@ -1,7 +1,7 @@
 use crossterm::event::KeyCode;
 use pgaaf_foundation::{
-    CausalToken, DiscoveredOperation, DiscoveryEnvelope, OperationArgSpec, TypeCatalog,
-    format_causal_token_header, json_to_generic_table,
+    CausalToken, ConflictContext, DiscoveredOperation, DiscoveryEnvelope, OperationArgSpec,
+    TypeCatalog, format_causal_token_header, json_to_generic_table,
 };
 use ratatui::{
     Frame,
@@ -9,7 +9,8 @@ use ratatui::{
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{
-        Block, Borders, Cell, List, ListItem, ListState, Paragraph, Row, Table, TableState, Wrap,
+        Block, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table, TableState,
+        Wrap,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,110 @@ fn authorized_commands_for_schema(
         .collect();
     cmds.sort_by(|a, b| a.contract_id.cmp(&b.contract_id));
     cmds
+}
+
+/// Action returned by `ConflictModalState::handle_key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ConflictAction {
+    Continue,
+    Reload,
+    Reapply { contract_id: String, payload: Value },
+    Cancel,
+}
+
+/// Interactive `P0009` optimistic-concurrency conflict modal state (`ADR-068`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictModalState {
+    pub contract_id: String,
+    pub original_payload: Value,
+    pub conflict: ConflictContext,
+    pub detail: String,
+}
+
+impl ConflictModalState {
+    pub fn new(
+        contract_id: impl Into<String>,
+        original_payload: Value,
+        conflict: ConflictContext,
+        detail: impl Into<String>,
+    ) -> Self {
+        Self {
+            contract_id: contract_id.into(),
+            original_payload,
+            conflict,
+            detail: detail.into(),
+        }
+    }
+
+    /// Reapply is enabled only when `server_head` is present and the submitted payload
+    /// carries `expected_ledger_seq`.
+    pub fn can_reapply(&self) -> bool {
+        self.conflict.server_head.is_some()
+            && self
+                .original_payload
+                .as_object()
+                .is_some_and(|obj| obj.contains_key("expected_ledger_seq"))
+    }
+
+    /// Builds the updated command payload with `expected_ledger_seq` set to `actual_ledger_seq`.
+    pub fn reapply_payload(&self) -> Option<Value> {
+        if !self.can_reapply() {
+            return None;
+        }
+        let mut updated = self.original_payload.clone();
+        if let Some(obj) = updated.as_object_mut() {
+            obj.insert(
+                "expected_ledger_seq".to_string(),
+                json!(self.conflict.actual_ledger_seq),
+            );
+        }
+        Some(updated)
+    }
+
+    /// Formats a compact human-readable summary of `server_head`, if present.
+    pub fn server_head_summary(&self) -> Option<String> {
+        let head = self.conflict.server_head.as_ref()?;
+        let rendered = match head {
+            Value::Object(map) => {
+                let mut pairs: Vec<(&String, &Value)> = map.iter().collect();
+                pairs.sort_by_key(|(a, _)| *a);
+                pairs
+                    .into_iter()
+                    .map(|(k, v)| match v {
+                        Value::String(s) => format!("{k}={s}"),
+                        other => format!("{k}={other}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+            other => other.to_string(),
+        };
+        const MAX_CHARS: usize = 160;
+        if rendered.chars().count() > MAX_CHARS {
+            let truncated: String = rendered.chars().take(MAX_CHARS - 3).collect();
+            Some(format!("{truncated}..."))
+        } else {
+            Some(rendered)
+        }
+    }
+
+    pub fn handle_key(&self, code: KeyCode) -> ConflictAction {
+        match code {
+            KeyCode::Char('r') | KeyCode::Char('R') => ConflictAction::Reload,
+            KeyCode::Char('a') | KeyCode::Char('A') => {
+                if let Some(payload) = self.reapply_payload() {
+                    ConflictAction::Reapply {
+                        contract_id: self.contract_id.clone(),
+                        payload,
+                    }
+                } else {
+                    ConflictAction::Continue
+                }
+            }
+            KeyCode::Esc => ConflictAction::Cancel,
+            _ => ConflictAction::Continue,
+        }
+    }
 }
 
 /// Action returned by `CommandPromptState::handle_key`.
@@ -304,6 +409,7 @@ pub struct TuiState {
     pub schema_version: String,
     pub policy_epoch: i64,
     pub causal_token: Option<CausalToken>,
+    pub last_event_id: Option<String>,
     pub sse_status: SseStatus,
     pub revoked_notice: Option<String>,
     pub work_items: Vec<WorkItemRow>,
@@ -312,6 +418,7 @@ pub struct TuiState {
     pub active_schema: String,
     pub envelope: DiscoveryEnvelope,
     pub command_prompt: Option<CommandPromptState>,
+    pub conflict_modal: Option<ConflictModalState>,
 }
 
 impl TuiState {
@@ -329,6 +436,7 @@ impl TuiState {
             schema_version,
             policy_epoch,
             causal_token: None,
+            last_event_id: None,
             sse_status: SseStatus::Reconnecting,
             revoked_notice: None,
             work_items: Vec::new(),
@@ -337,7 +445,32 @@ impl TuiState {
             active_schema: "desk".to_string(),
             envelope,
             command_prompt: None,
+            conflict_modal: None,
         }
+    }
+
+    pub fn open_conflict_modal(
+        &mut self,
+        contract_id: impl Into<String>,
+        original_payload: Value,
+        conflict: ConflictContext,
+        detail: impl Into<String>,
+    ) {
+        self.command_prompt = None;
+        self.status_message = format!(
+            "Conflict on {} (expected {}, actual {})",
+            conflict.entity_key, conflict.expected_ledger_seq, conflict.actual_ledger_seq
+        );
+        self.conflict_modal = Some(ConflictModalState::new(
+            contract_id,
+            original_payload,
+            conflict,
+            detail,
+        ));
+    }
+
+    pub fn close_conflict_modal(&mut self) {
+        self.conflict_modal = None;
     }
 
     pub fn authorized_commands(&self, schema: &str) -> Vec<DiscoveredOperation> {
@@ -387,8 +520,81 @@ impl TuiState {
 
     pub fn apply_revocation(&mut self, notice: impl Into<String>) {
         self.sse_status = SseStatus::Revoked;
+        self.conflict_modal = None;
         self.revoked_notice = Some(notice.into());
     }
+}
+
+/// Renders the centered `P0009` conflict resolution modal overlay (`ADR-068`).
+pub fn render_conflict_modal(frame: &mut Frame, modal: &ConflictModalState, area: Rect) {
+    if area.width < 4 || area.height < 4 {
+        return;
+    }
+    let modal_w = area.width.saturating_sub(4).clamp(16, 56).min(area.width);
+    let modal_h = area.height.saturating_sub(4).clamp(8, 14).min(area.height);
+    let modal_area = Rect {
+        x: area.x + area.width.saturating_sub(modal_w) / 2,
+        y: area.y + area.height.saturating_sub(modal_h) / 2,
+        width: modal_w,
+        height: modal_h,
+    };
+
+    frame.render_widget(Clear, modal_area);
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(
+                "Entity: ",
+                Style::default()
+                    .fg(Color::Yellow)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(modal.conflict.entity_key.as_str()),
+        ]),
+        Line::from(format!(
+            "Seq: expected {} vs actual {}",
+            modal.conflict.expected_ledger_seq, modal.conflict.actual_ledger_seq
+        )),
+    ];
+
+    if let Some(summary) = modal.server_head_summary() {
+        lines.push(Line::from(format!("Server head: {summary}")));
+    }
+
+    if !modal.can_reapply() {
+        lines.push(Line::from(Span::styled(
+            "Reload-only: server head unavailable or command lacks expected_ledger_seq",
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
+
+    if !modal.detail.is_empty() {
+        lines.push(Line::from(modal.detail.as_str()));
+    }
+
+    let action_hints = if modal.can_reapply() {
+        "[r] Reload  [a] Reapply  [Esc] Cancel"
+    } else {
+        "[r] Reload  [Esc] Cancel"
+    };
+    lines.push(Line::from(Span::styled(
+        action_hints,
+        Style::default()
+            .fg(Color::Cyan)
+            .add_modifier(Modifier::BOLD),
+    )));
+
+    let widget = Paragraph::new(lines)
+        .wrap(Wrap { trim: true })
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::Yellow))
+                .title("Precondition Conflict (409)"),
+        );
+    frame.render_widget(widget, modal_area);
 }
 
 fn place_word_on_fresh_line(word_len: usize, max_w: usize, total_lines: &mut usize) -> (usize, bool) {
@@ -685,6 +891,10 @@ pub fn render(frame: &mut Frame, state: &mut TuiState) {
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(Color::Cyan));
     frame.render_widget(footer, chunks[next_chunk]);
+
+    if let Some(modal) = state.conflict_modal.as_ref() {
+        render_conflict_modal(frame, modal, area);
+    }
 }
 
 /// Pure render function for viewing any discovered application schema via `GenericAppView`.
@@ -856,4 +1066,8 @@ pub fn render_generic_app(frame: &mut Frame, state: &TuiState, view: &mut Generi
         .wrap(Wrap { trim: true })
         .style(Style::default().fg(Color::Cyan));
     frame.render_widget(footer, chunks[next_chunk]);
+
+    if let Some(modal) = state.conflict_modal.as_ref() {
+        render_conflict_modal(frame, modal, area);
+    }
 }
