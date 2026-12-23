@@ -1067,7 +1067,17 @@ async fn handle_web_events(
         let schema_prefix = format!("{}.", st.schema);
 
         loop {
-            match st.coalesced.next().await {
+            let next_item = tokio::select! {
+                biased;
+                policy_epoch = next_matching_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch) => {
+                    st.pending.clear();
+                    st.terminated = true;
+                    let html = render_revoked_fragment(policy_epoch).into_string();
+                    return Some((Ok(Event::default().event("revoked").data(html)), st));
+                }
+                item = st.coalesced.next() => item,
+            };
+            match next_item {
                 Some(CoalescedEvent::Revoked { policy_epoch }) => {
                     st.terminated = true;
                     let html = render_revoked_fragment(policy_epoch).into_string();

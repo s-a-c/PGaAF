@@ -288,7 +288,7 @@ struct HttpSseState {
     principal_id: pgaaf_foundation::PrincipalId,
     initial_epoch: i64,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
-    evict_watch: tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
+    evict_watch: Option<tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>>,
     seen_seqs: HashSet<i64>,
     pending: VecDeque<Event>,
     terminated: bool,
@@ -431,7 +431,7 @@ async fn handle_events(
         principal_id,
         initial_epoch: auth_epoch,
         coalesced,
-        evict_watch,
+        evict_watch: Some(evict_watch),
         seen_seqs,
         pending,
         terminated: false,
@@ -441,10 +441,12 @@ async fn handle_events(
         if st.terminated {
             return None;
         }
-        if let Some(policy_epoch) =
-            poll_http_eviction(&mut st.evict_watch, st.principal_id, st.initial_epoch)
+        if let Some(ref mut watch) = st.evict_watch
+            && let Some(policy_epoch) =
+                poll_http_eviction(watch, st.principal_id, st.initial_epoch)
         {
             st.pending.clear();
+            st.evict_watch = None;
             st.terminated = true;
             let data = json!({ "policy_epoch": policy_epoch });
             return Some((
@@ -453,8 +455,12 @@ async fn handle_events(
             ));
         }
         if let Some(ev) = st.pending.pop_front() {
+            if st.pending.is_empty() {
+                st.evict_watch = None;
+            }
             return Some((Ok::<Event, Infallible>(ev), st));
         }
+        st.evict_watch = None;
 
         loop {
             match st.coalesced.next().await {

@@ -9,25 +9,38 @@
 
 BEGIN;
 
+SET LOCAL lock_timeout = '5s';
+
 -- 1. Grant timeline and WAL LSN inspection functions to pgaaf_kernel_exec (ADR-069)
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_checkpoint() TO pgaaf_kernel_exec;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_current_wal_lsn() TO pgaaf_kernel_exec;
 
 SET LOCAL ROLE pgaaf_migration_owner;
 
--- 2. Extend runtime.outbox with SSE backfill metadata and indexes (ADR-069)
+-- 2. Extend runtime.outbox with SSE backfill metadata (ADR-069)
 ALTER TABLE runtime.outbox
-    ADD COLUMN IF NOT EXISTS commit_tli  integer NOT NULL DEFAULT 1 CHECK (commit_tli >= 1),
+    ADD COLUMN IF NOT EXISTS commit_tli  integer NOT NULL DEFAULT 1,
     ADD COLUMN IF NOT EXISTS commit_lsn  pg_lsn  NOT NULL DEFAULT '0/0'::pg_lsn,
     ADD COLUMN IF NOT EXISTS contract_id text    NOT NULL DEFAULT '',
     ADD COLUMN IF NOT EXISTS channel     text    NOT NULL DEFAULT '';
 
-CREATE INDEX IF NOT EXISTS idx_outbox_sse_backfill
-    ON runtime.outbox (tenant_id, app_instance_id, outbox_seq);
-
-CREATE INDEX IF NOT EXISTS idx_outbox_delivered_prune
-    ON runtime.outbox (created_at, outbox_seq)
-    WHERE status = 'delivered';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1
+          FROM pg_catalog.pg_constraint c
+          JOIN pg_catalog.pg_class t ON t.oid = c.conrelid
+          JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace
+         WHERE n.nspname = 'runtime'
+           AND t.relname = 'outbox'
+           AND c.conname = 'outbox_commit_tli_check'
+    ) THEN
+        ALTER TABLE runtime.outbox
+            ADD CONSTRAINT outbox_commit_tli_check
+            CHECK (commit_tli >= 1) NOT VALID;
+    END IF;
+END;
+$$;
 
 -- 3. Widen runtime.tenant_keys RLS policy for pgaaf_kernel_exec SECURITY DEFINER rotation routines (ADR-071)
 DROP POLICY IF EXISTS tenant_keys_isolation ON runtime.tenant_keys;
@@ -78,7 +91,7 @@ DECLARE
     v_now_lsn         pg_lsn;
     v_max_seq         bigint;
     v_latest_cursor   text;
-    v_overflow        boolean;
+    v_rows            jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot read SSE backfill'
@@ -92,20 +105,18 @@ BEGIN
     SELECT c.timeline_id
       INTO v_server_tli
       FROM pg_catalog.pg_control_checkpoint() c;
-    v_now_lsn := pg_catalog.pg_current_wal_lsn();
-
-    SELECT MAX(o.outbox_seq)
-      INTO v_max_seq
-      FROM runtime.outbox o
-     WHERE o.tenant_id = v_tenant_id
-       AND o.app_instance_id = v_app_instance_id
-       AND o.contract_id <> ''
-       AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
-       AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours';
-
-    v_latest_cursor := v_server_tli::text || ':' || v_now_lsn::text || ':' || COALESCE(v_max_seq, 0)::text;
 
     IF p_client_tli IS DISTINCT FROM v_server_tli THEN
+        SELECT MAX(o.outbox_seq)
+          INTO v_max_seq
+          FROM runtime.outbox o
+         WHERE o.tenant_id = v_tenant_id
+           AND o.app_instance_id = v_app_instance_id
+           AND o.contract_id <> ''
+           AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+           AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours';
+        v_now_lsn := pg_catalog.pg_current_wal_lsn();
+        v_latest_cursor := v_server_tli::text || ':' || v_now_lsn::text || ':' || COALESCE(v_max_seq, 0)::text;
         RETURN QUERY SELECT
             true, 'tli_mismatch'::text, v_server_tli, v_latest_cursor,
             NULL::bigint, NULL::text, NULL::text, NULL::integer, NULL::pg_lsn, NULL::jsonb;
@@ -120,16 +131,39 @@ BEGIN
            AND o.outbox_seq = p_after_seq
            AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours'
     ) THEN
+        SELECT MAX(o.outbox_seq)
+          INTO v_max_seq
+          FROM runtime.outbox o
+         WHERE o.tenant_id = v_tenant_id
+           AND o.app_instance_id = v_app_instance_id
+           AND o.contract_id <> ''
+           AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+           AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours';
+        v_now_lsn := pg_catalog.pg_current_wal_lsn();
+        v_latest_cursor := v_server_tli::text || ':' || v_now_lsn::text || ':' || COALESCE(v_max_seq, 0)::text;
         RETURN QUERY SELECT
             true, 'retention_gap'::text, v_server_tli, v_latest_cursor,
             NULL::bigint, NULL::text, NULL::text, NULL::integer, NULL::pg_lsn, NULL::jsonb;
         RETURN;
     END IF;
 
-    SELECT COUNT(*) > v_limit
-      INTO v_overflow
+    -- Materialize bounded rows first, then sample pg_current_wal_lsn() strictly after so
+    -- every returned event and latest_cursor carries an LSN >= the commit LSN of all rows.
+    SELECT COALESCE(
+        pg_catalog.jsonb_agg(
+            pg_catalog.jsonb_build_object(
+                'outbox_seq', sub.outbox_seq,
+                'contract_id', sub.contract_id,
+                'channel', sub.channel,
+                'payload_json', sub.payload_json::jsonb
+            )
+            ORDER BY sub.outbox_seq ASC
+        ),
+        '[]'::jsonb
+    )
+      INTO v_rows
       FROM (
-          SELECT 1
+          SELECT o.outbox_seq, o.contract_id, o.channel, o.payload_json
             FROM runtime.outbox o
            WHERE o.tenant_id = v_tenant_id
              AND o.app_instance_id = v_app_instance_id
@@ -141,7 +175,19 @@ BEGIN
            LIMIT v_limit + 1
       ) sub;
 
-    IF v_overflow THEN
+    SELECT MAX(o.outbox_seq)
+      INTO v_max_seq
+      FROM runtime.outbox o
+     WHERE o.tenant_id = v_tenant_id
+       AND o.app_instance_id = v_app_instance_id
+       AND o.contract_id <> ''
+       AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+       AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours';
+
+    v_now_lsn := pg_catalog.pg_current_wal_lsn();
+    v_latest_cursor := v_server_tli::text || ':' || v_now_lsn::text || ':' || COALESCE(v_max_seq, 0)::text;
+
+    IF pg_catalog.jsonb_array_length(v_rows) > v_limit THEN
         RETURN QUERY SELECT
             true, 'cap_exceeded'::text, v_server_tli, v_latest_cursor,
             NULL::bigint, NULL::text, NULL::text, NULL::integer, NULL::pg_lsn, NULL::jsonb;
@@ -154,21 +200,13 @@ BEGIN
         NULL::text,
         v_server_tli,
         v_latest_cursor,
-        o.outbox_seq,
-        o.contract_id,
-        o.channel,
+        (elem->>'outbox_seq')::bigint,
+        (elem->>'contract_id')::text,
+        (elem->>'channel')::text,
         v_server_tli,
         v_now_lsn,
-        o.payload_json::jsonb
-      FROM runtime.outbox o
-     WHERE o.tenant_id = v_tenant_id
-       AND o.app_instance_id = v_app_instance_id
-       AND o.outbox_seq > p_after_seq
-       AND o.contract_id <> ''
-       AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
-       AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours'
-     ORDER BY o.outbox_seq ASC
-     LIMIT v_limit;
+        elem->'payload_json'
+      FROM pg_catalog.jsonb_array_elements(v_rows) AS elem;
 END;
 $$;
 
@@ -301,3 +339,17 @@ RESET ROLE;
 REVOKE CREATE ON SCHEMA runtime FROM pgaaf_kernel_exec;
 
 COMMIT;
+
+-- CONCURRENT_INDEXES
+SET ROLE pgaaf_migration_owner;
+
+ALTER TABLE runtime.outbox VALIDATE CONSTRAINT outbox_commit_tli_check;
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_outbox_sse_backfill
+    ON runtime.outbox (tenant_id, app_instance_id, outbox_seq);
+
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_outbox_delivered_prune
+    ON runtime.outbox (created_at, outbox_seq)
+    WHERE status = 'delivered';
+
+RESET ROLE;

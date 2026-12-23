@@ -351,6 +351,10 @@ impl DesktopState {
         self.pending_conflict = None;
     }
 
+    pub fn commit_resync_cursor(&mut self, latest_cursor: Option<String>) {
+        self.last_event_id = latest_cursor;
+    }
+
     pub fn apply_sse_message(&mut self, msg: &SseMessage) {
         match msg {
             SseMessage::Delta {
@@ -371,7 +375,21 @@ impl DesktopState {
                 latest_cursor,
                 ..
             } => {
-                self.last_event_id = latest_cursor.clone();
+                if let Some(tok) = latest_cursor
+                    .as_deref()
+                    .and_then(|c| pgaaf_foundation::SseBackfillCursor::parse(c).ok())
+                    .and_then(|c| {
+                        u32::try_from(c.timeline_id)
+                            .ok()
+                            .map(|timeline_id| CausalToken {
+                                timeline_id,
+                                lsn: c.lsn,
+                            })
+                    })
+                {
+                    self.causal_token =
+                        pgaaf_foundation::advance_causal_token(self.causal_token, Some(tok));
+                }
                 self.status_message = format!("SSE resync ({reason}) — refreshing");
             }
             SseMessage::Revoked {
@@ -978,6 +996,10 @@ mod tests {
             server_tli: Some(2),
             latest_cursor: Some("2:0/5000:15".to_string()),
         });
+        // Cursor is committed only after refresh succeeds, but causal_token advances immediately.
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/4000:12"));
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(2));
+        state.commit_resync_cursor(Some("2:0/5000:15".to_string()));
         assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
 
         state.apply_sse_message(&SseMessage::Resync {
@@ -985,6 +1007,8 @@ mod tests {
             server_tli: None,
             latest_cursor: None,
         });
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
+        state.commit_resync_cursor(None);
         assert_eq!(state.last_event_id, None);
     }
 }

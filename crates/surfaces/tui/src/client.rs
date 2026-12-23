@@ -483,10 +483,28 @@ pub fn apply_sse_state_update(state: &mut TuiState, msg: &SseMessage) -> bool {
             latest_cursor,
             ..
         } => {
-            state.last_event_id = latest_cursor.clone();
-            state.sse_status = SseStatus::Reconnecting;
+            if let Some(tok) = latest_cursor
+                .as_deref()
+                .and_then(|c| pgaaf_foundation::SseBackfillCursor::parse(c).ok())
+                .and_then(|c| {
+                    u32::try_from(c.timeline_id)
+                        .ok()
+                        .map(|timeline_id| pgaaf_foundation::CausalToken {
+                            timeline_id,
+                            lsn: c.lsn,
+                        })
+                })
+            {
+                state.causal_token =
+                    pgaaf_foundation::advance_causal_token(state.causal_token, Some(tok));
+            }
             state.status_message = format!("SSE resync ({reason}): refreshing");
-            true
+            if latest_cursor.is_some() {
+                state.sse_status = SseStatus::Reconnecting;
+                true
+            } else {
+                false
+            }
         }
         SseMessage::Revoked {
             policy_epoch,
@@ -522,7 +540,7 @@ async fn load_active_schema(
     state: &mut TuiState,
     generic_view: &mut Option<GenericAppView>,
     success_status: Option<String>,
-) {
+) -> bool {
     if state.active_schema == "desk" {
         *generic_view = None;
         match client.list_work_items(state.causal_token).await {
@@ -537,8 +555,12 @@ async fn load_active_schema(
                 if let Some(msg) = success_status {
                     state.status_message = msg;
                 }
+                true
             }
-            Err(err) => apply_tui_http_error(state, &err, None),
+            Err(err) => {
+                apply_tui_http_error(state, &err, None);
+                false
+            }
         }
     } else {
         let list_contract = state
@@ -557,6 +579,7 @@ async fn load_active_schema(
                 if let Some(msg) = success_status {
                     state.status_message = msg;
                 }
+                true
             }
             Some(contract_id) => {
                 match client
@@ -580,6 +603,7 @@ async fn load_active_schema(
                         if let Some(msg) = success_status {
                             state.status_message = msg;
                         }
+                        true
                     }
                     Err(err) => {
                         if !err.is_policy_epoch_stale() {
@@ -592,6 +616,7 @@ async fn load_active_schema(
                             *generic_view = Some(view);
                         }
                         apply_tui_http_error(state, &err, None);
+                        false
                     }
                 }
             }
@@ -626,17 +651,26 @@ async fn handle_sse_message(
             }
             sync_after_sse_delta(client, state, generic_view, &event_type).await;
         }
-        SseMessage::Resync { reason, .. } => {
-            if let Some(h) = sse_handle.take() {
+        SseMessage::Resync {
+            reason,
+            latest_cursor,
+            ..
+        } => {
+            if needs_reconnect
+                && let Some(h) = sse_handle.take()
+            {
                 h.abort();
             }
-            load_active_schema(
+            let refreshed = load_active_schema(
                 client,
                 state,
                 generic_view,
                 Some(format!("SSE resync ({reason}): refreshed")),
             )
             .await;
+            if refreshed {
+                state.last_event_id = latest_cursor;
+            }
             if needs_reconnect && state.revoked_notice.is_none() {
                 *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
             }
@@ -719,7 +753,13 @@ async fn handle_conflict_key_event(
         ConflictAction::Continue => {}
         ConflictAction::Cancel => {
             state.close_conflict_modal();
-            state.status_message = "Conflict dismissed".to_string();
+            load_active_schema(
+                client,
+                state,
+                generic_view,
+                Some("Conflict dismissed".to_string()),
+            )
+            .await;
         }
         ConflictAction::Reload => {
             state.close_conflict_modal();

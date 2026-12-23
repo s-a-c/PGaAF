@@ -128,7 +128,7 @@ struct A2uiSseState {
     schema: String,
     list_contract_id: Option<String>,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
-    evict_watch: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
+    evict_watch: Option<tokio::sync::broadcast::Receiver<(PrincipalId, i64)>>,
     seen_seqs: HashSet<i64>,
     pending: VecDeque<Event>,
     terminated: bool,
@@ -487,18 +487,24 @@ async fn next_a2ui_stream_event(st: &mut A2uiSseState) -> Option<Event> {
     if st.terminated {
         return st.pending.pop_front();
     }
-    if let Some(policy_epoch) =
-        poll_a2ui_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch)
+    if let Some(ref mut watch) = st.evict_watch
+        && let Some(policy_epoch) =
+            poll_a2ui_eviction(watch, st.auth.principal_id, st.auth.policy_epoch)
     {
         st.pending.clear();
+        st.evict_watch = None;
         st.terminated = true;
         let (delete_ev, revoked_ev) = build_a2ui_revocation_events(&st.schema, policy_epoch);
         st.pending.push_back(revoked_ev);
         return Some(delete_ev);
     }
     if let Some(ev) = st.pending.pop_front() {
+        if st.pending.is_empty() {
+            st.evict_watch = None;
+        }
         return Some(ev);
     }
+    st.evict_watch = None;
 
     loop {
         match st.coalesced.next().await? {
@@ -625,7 +631,7 @@ async fn handle_a2ui_stream(
         schema: inputs.schema,
         list_contract_id,
         coalesced,
-        evict_watch,
+        evict_watch: Some(evict_watch),
         seen_seqs,
         pending: initial_events,
         terminated: false,

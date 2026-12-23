@@ -770,15 +770,18 @@ mod tests {
             latest_cursor: Some("2:0/2000:45".to_string()),
         };
         assert!(apply_sse_state_update(&mut state, &resync));
-        assert_eq!(state.last_event_id.as_deref(), Some("2:0/2000:45"));
+        // Cursor is committed only after refresh succeeds, but causal_token advances immediately.
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/1000:42"));
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(2));
         assert_eq!(state.sse_status, SseStatus::Reconnecting);
 
+        // Cursorless broadcast_lag resync does not tear down the live stream.
         let clear_resync = SseMessage::Resync {
             reason: "broadcast_lag".to_string(),
             server_tli: None,
             latest_cursor: None,
         };
-        assert!(apply_sse_state_update(&mut state, &clear_resync));
-        assert_eq!(state.last_event_id, None);
+        assert!(!apply_sse_state_update(&mut state, &clear_resync));
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/1000:42"));
     }
 }

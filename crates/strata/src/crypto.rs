@@ -325,8 +325,8 @@ impl KekRing {
             None => None,
         };
 
-        if let Some(ring_raw) = ring_env.map(str::trim).filter(|s| !s.is_empty()) {
-            return Self::parse_ring_str(ring_raw, active_override).map(Some);
+        if let Some(ring_raw) = ring_env {
+            return Self::parse_ring_str(ring_raw.trim(), active_override).map(Some);
         }
 
         if let Some(hex_raw) = hex_env.map(str::trim).filter(|s| !s.is_empty()) {
@@ -799,8 +799,10 @@ mod tests {
                 .contains("Invalid KEK ring configuration:")
         );
 
-        // Unset ring and hex yields Ok(None)
+        // Unset ring and hex yields Ok(None); explicit empty PGAAF_TENANT_KEK_RING fails closed
         assert!(KekRing::from_env_values(None, None, None).unwrap().is_none());
+        assert!(KekRing::from_env_values(Some(""), None, None).is_err());
+        assert!(KekRing::from_env_values(Some("   "), None, Some(v1_hex)).is_err());
 
         // Reject duplicate version, version < 1, empty ring, malformed hex, missing active
         for bad in [

@@ -660,14 +660,27 @@ async fn adr069_eviction_first_tli_lsn_sse_backfill_and_resync() {
             .join("20261223_m10_sse_backfill_and_kek_rotation.sql"),
     )
     .expect("read 20261223_m10_sse_backfill_and_kek_rotation.sql");
-    env.admin
-        .batch_execute(&mig_sql)
-        .await
-        .expect("first idempotent M10 migration apply");
-    env.admin
-        .batch_execute(&mig_sql)
-        .await
-        .expect("second idempotent M10 migration apply");
+    let (tx_sql, concurrent_sql) = mig_sql
+        .split_once("-- CONCURRENT_INDEXES")
+        .expect("M10 migration must separate concurrent statements with -- CONCURRENT_INDEXES");
+    for pass in ["first", "second"] {
+        env.admin
+            .batch_execute(tx_sql)
+            .await
+            .unwrap_or_else(|e| panic!("{pass} idempotent M10 migration tx block failed: {e}"));
+        for stmt in concurrent_sql.split(';') {
+            let trimmed = stmt.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            env.admin
+                .execute(trimmed, &[])
+                .await
+                .unwrap_or_else(|e| {
+                    panic!("{pass} idempotent M10 concurrent statement failed ({trimmed}): {e}")
+                });
+        }
+    }
 
     let tenant_a = Uuid::now_v7();
     let inst_a = Uuid::now_v7();

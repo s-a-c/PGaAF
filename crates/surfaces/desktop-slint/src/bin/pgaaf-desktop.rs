@@ -56,7 +56,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let mut should_break = false;
                         while let Some(msg) = rx.recv().await {
                             let msg_is_revoked = matches!(msg, SseMessage::Revoked { .. });
-                            let msg_is_resync = matches!(msg, SseMessage::Resync { .. });
+                            let resync_cursor = match &msg {
+                                SseMessage::Resync { latest_cursor, .. } => {
+                                    Some(latest_cursor.clone())
+                                }
+                                _ => None,
+                            };
                             let msg_is_disconnected = matches!(msg, SseMessage::Disconnected(_));
                             let should_refresh = match &msg {
                                 SseMessage::Delta { payload, .. } => {
@@ -72,15 +77,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             if let Ok(mut guard) = state.lock() {
                                 guard.apply_sse_message(&msg);
                             }
-                            if should_refresh {
-                                refresh_active_schema(&client, &state, None).await;
+                            let refreshed = if should_refresh {
+                                refresh_active_schema(&client, &state, None).await
+                            } else {
+                                false
+                            };
+                            if let Some(ref latest_cursor) = resync_cursor
+                                && refreshed
+                                && let Ok(mut guard) = state.lock()
+                            {
+                                guard.commit_resync_cursor(latest_cursor.clone());
                             }
                             sync_state_async(&state, &weak);
                             if msg_is_revoked {
                                 should_break = true;
                                 break;
                             }
-                            if msg_is_resync || msg_is_disconnected {
+                            let reconnect_for_resync =
+                                resync_cursor.as_ref().is_some_and(Option::is_some);
+                            if reconnect_for_resync || msg_is_disconnected {
                                 break;
                             }
                         }
@@ -401,10 +416,10 @@ async fn refresh_active_schema(
     client: &DesktopClient,
     state: &Arc<Mutex<DesktopState>>,
     after_token_override: Option<CausalToken>,
-) {
+) -> bool {
     let (target_schema, default_list, after_token) = {
         let Ok(guard) = state.lock() else {
-            return;
+            return false;
         };
         let schema = guard.active_schema.clone();
         let default_list = guard.envelope.default_list_query(&schema).cloned();
@@ -419,11 +434,20 @@ async fn refresh_active_schema(
         match result {
             Err(err) if matches!(err.status, 401 | 403) || err.is_policy_epoch_stale() => {
                 guard.apply_http_error(&err, None);
+                false
             }
-            _ if guard.active_schema != target_schema => {}
-            Ok(outcome) => guard.apply_refresh(outcome),
-            Err(err) => guard.apply_http_error(&err, None),
+            _ if guard.active_schema != target_schema => true,
+            Ok(outcome) => {
+                guard.apply_refresh(outcome);
+                true
+            }
+            Err(err) => {
+                guard.apply_http_error(&err, None);
+                false
+            }
         }
+    } else {
+        false
     }
 }
 
