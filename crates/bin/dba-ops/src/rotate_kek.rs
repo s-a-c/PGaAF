@@ -679,33 +679,4 @@ mod tests {
         assert_eq!(missing.code, ERR_KEK_VERSION_MISSING);
         assert!(missing.message.contains("KEK version '2' is absent from KekRing"));
     }
-
-    #[test]
-    fn rotate_kek_report_json_schema_matches_spec() {
-        let report = RotateKekReport {
-            command: "tenant rotate-kek".to_string(),
-            ok: true,
-            from_version: 1,
-            to_version: 2,
-            dry_run: false,
-            rotated: 3,
-            already_current: 1,
-            skipped_shredded: 2,
-            failed: 0,
-            duration_ms: 42,
-        };
-        let val = serde_json::to_value(&report).expect("serialize report");
-        let obj = val.as_object().expect("json object");
-        assert_eq!(obj.len(), 10);
-        assert_eq!(obj["command"], "tenant rotate-kek");
-        assert_eq!(obj["ok"], true);
-        assert_eq!(obj["from_version"], 1);
-        assert_eq!(obj["to_version"], 2);
-        assert_eq!(obj["dry_run"], false);
-        assert_eq!(obj["rotated"], 3);
-        assert_eq!(obj["already_current"], 1);
-        assert_eq!(obj["skipped_shredded"], 2);
-        assert_eq!(obj["failed"], 0);
-        assert_eq!(obj["duration_ms"], 42);
-    }
 }

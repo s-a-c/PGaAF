@@ -474,9 +474,8 @@ pub fn apply_sse_state_update(state: &mut TuiState, msg: &SseMessage) -> bool {
             if let Some(id) = event_id {
                 state.last_event_id = Some(id.clone());
             }
-            if let Some(tok) = causal_token {
-                state.causal_token = Some(*tok);
-            }
+            state.causal_token =
+                pgaaf_foundation::advance_causal_token(state.causal_token, *causal_token);
             false
         }
         SseMessage::Resync {
@@ -1120,7 +1119,6 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
             {
                 Ok(h) => {
                     state.sse_status = SseStatus::Connected;
-                    reconnect_attempt = 0;
                     sse_handle = Some(h);
                 }
                 Err(err) => {

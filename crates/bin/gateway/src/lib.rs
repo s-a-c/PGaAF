@@ -315,7 +315,18 @@ async fn verify_runtime_m10_compat(
                         AND p.prosecdef \
                  ) AS has_rotate_tenant_key, \
                  pg_catalog.has_function_privilege('pgaaf_kernel_exec', 'pg_catalog.pg_control_checkpoint()', 'EXECUTE') AS has_checkpoint_exec, \
-                 pg_catalog.has_function_privilege('pgaaf_kernel_exec', 'pg_catalog.pg_current_wal_lsn()', 'EXECUTE') AS has_wal_lsn_exec",
+                 pg_catalog.has_function_privilege('pgaaf_kernel_exec', 'pg_catalog.pg_current_wal_lsn()', 'EXECUTE') AS has_wal_lsn_exec, \
+                 NOT EXISTS ( \
+                     SELECT 1 \
+                       FROM pg_catalog.pg_proc p \
+                       JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace \
+                      WHERE n.nspname IN (SELECT sm.schema_name FROM runtime.schema_migrations sm) \
+                        AND p.prosecdef \
+                        AND ( \
+                            (p.prosrc LIKE '%INSERT INTO runtime.outbox%' AND p.prosrc NOT LIKE '%commit_tli%') \
+                            OR (p.prosrc LIKE '%ERRCODE = ''P0009''%' AND p.prosrc NOT LIKE '%DETAIL =%') \
+                        ) \
+                 ) AS has_m10_domain_routines",
             &[],
         )
         .await
@@ -329,6 +340,7 @@ async fn verify_runtime_m10_compat(
     let has_rotate_tenant_key: bool = row.get(5);
     let has_checkpoint_exec: bool = row.get(6);
     let has_wal_lsn_exec: bool = row.get(7);
+    let has_m10_domain_routines: bool = row.get(8);
 
     if !(has_outbox_cols
         && has_idx_backfill
@@ -337,15 +349,17 @@ async fn verify_runtime_m10_compat(
         && has_list_keys_rotation
         && has_rotate_tenant_key
         && has_checkpoint_exec
-        && has_wal_lsn_exec)
+        && has_wal_lsn_exec
+        && has_m10_domain_routines)
     {
         return Err(format!(
             "incompatible runtime schema for M10 gateway (outbox_cols={has_outbox_cols}, \
              idx_outbox_sse_backfill={has_idx_backfill}, idx_outbox_delivered_prune={has_idx_prune}, \
              read_sse_backfill={has_read_sse_backfill}, list_tenant_keys_for_rotation={has_list_keys_rotation}, \
              rotate_tenant_key={has_rotate_tenant_key}, pg_control_checkpoint_exec={has_checkpoint_exec}, \
-             pg_current_wal_lsn_exec={has_wal_lsn_exec}); \
-             apply sql/kernel/migrations/20261223_m10_sse_backfill_and_kek_rotation.sql before starting the gateway"
+             pg_current_wal_lsn_exec={has_wal_lsn_exec}, m10_domain_routines={has_m10_domain_routines}); \
+             apply sql/kernel/migrations/20261223_m10_sse_backfill_and_kek_rotation.sql and refresh \
+             installed domain routines via `dba-ops migrate apply ... --allow-upgrade` before starting the gateway"
         ));
     }
     Ok(())

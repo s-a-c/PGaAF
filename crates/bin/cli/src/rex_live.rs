@@ -289,10 +289,7 @@ async fn connect_rex_watch_stream(
     };
 
     match connect_res {
-        Ok(handle) => {
-            ctx.attempt = 0;
-            WatchConnectOutcome::Connected(handle, rx)
-        }
+        Ok(handle) => WatchConnectOutcome::Connected(handle, rx),
         Err(err) if err.is_policy_epoch_stale() => {
             emit_rex_7501(&Osc7501Frame::revoked(0), &mut ctx.osc7501_frames);
             WatchConnectOutcome::Exit(if ctx.smoke {
@@ -349,6 +346,42 @@ async fn recv_rex_watch_msg(
     }
 }
 
+fn build_rex_resume_argv(
+    gateway: &str,
+    profile: Option<&str>,
+    state_dir: Option<&str>,
+    schema: &str,
+    contract: &str,
+    last_event_id: Option<&str>,
+) -> Vec<String> {
+    let mut argv = vec!["pgaaf".to_string()];
+    if !gateway.trim().is_empty() {
+        argv.push("--gateway".to_string());
+        argv.push(gateway.to_string());
+    }
+    if let Some(p) = profile.filter(|s| !s.trim().is_empty()) {
+        argv.push("--profile".to_string());
+        argv.push(p.to_string());
+    }
+    if let Some(dir) = state_dir.filter(|s| !s.trim().is_empty()) {
+        argv.push("--state-dir".to_string());
+        argv.push(dir.to_string());
+    }
+    argv.extend([
+        "rex".to_string(),
+        "watch".to_string(),
+        "--schema".to_string(),
+        schema.to_string(),
+        "--contract".to_string(),
+        contract.to_string(),
+    ]);
+    if let Some(cid) = last_event_id.filter(|s| !s.trim().is_empty()) {
+        argv.push("--last-event-id".to_string());
+        argv.push(cid.to_string());
+    }
+    argv
+}
+
 fn emit_rex_osc7577_resume(ctx: &mut RexWatchCtx<'_>) {
     let Some(token) = ctx.rt.hygiene.osc7577_token() else {
         return;
@@ -356,19 +389,21 @@ fn emit_rex_osc7577_resume(ctx: &mut RexWatchCtx<'_>) {
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| ".".to_string());
-    let mut argv = vec![
-        "pgaaf".to_string(),
-        "rex".to_string(),
-        "watch".to_string(),
-        "--schema".to_string(),
-        ctx.schema.to_string(),
-        "--contract".to_string(),
-        ctx.contract.to_string(),
-    ];
-    if let Some(ref cid) = ctx.current_cursor {
-        argv.push("--last-event-id".to_string());
-        argv.push(cid.clone());
-    }
+    let profile = ctx
+        .rt
+        .globals
+        .profile
+        .as_deref()
+        .or_else(|| (!ctx.rt.profile.trim().is_empty()).then_some(ctx.rt.profile.as_str()));
+    let state_dir_str = ctx.rt.state_dir.to_string_lossy();
+    let argv = build_rex_resume_argv(
+        &ctx.rt.base,
+        profile,
+        Some(state_dir_str.as_ref()),
+        ctx.schema,
+        ctx.contract,
+        ctx.current_cursor.as_deref(),
+    );
     let resume = Osc7577ResumePayload {
         cwd,
         argv,
@@ -415,6 +450,7 @@ async fn handle_rex_watch_message(
             event_id,
             ..
         }) => {
+            ctx.attempt = 0;
             if !delta_matches_schema(ctx.contract, ctx.schema, &event_type, &payload) {
                 return WatchEventOutcome::Continue;
             }
@@ -676,5 +712,37 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rex_resume_argv_preserves_non_secret_connection_settings() {
+        let argv = build_rex_resume_argv(
+            "https://gw.internal:8443",
+            Some("ops"),
+            Some("/var/lib/pgaaf"),
+            "atelier",
+            "all",
+            Some("1:0/42:7"),
+        );
+        assert_eq!(
+            argv,
+            vec![
+                "pgaaf",
+                "--gateway",
+                "https://gw.internal:8443",
+                "--profile",
+                "ops",
+                "--state-dir",
+                "/var/lib/pgaaf",
+                "rex",
+                "watch",
+                "--schema",
+                "atelier",
+                "--contract",
+                "all",
+                "--last-event-id",
+                "1:0/42:7",
+            ]
+        );
     }
 }

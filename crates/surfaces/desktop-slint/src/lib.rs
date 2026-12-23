@@ -362,9 +362,8 @@ impl DesktopState {
                 if let Some(id) = event_id {
                     self.last_event_id = Some(id.clone());
                 }
-                if let Some(tok) = causal_token {
-                    self.causal_token = Some(*tok);
-                }
+                self.causal_token =
+                    pgaaf_foundation::advance_causal_token(self.causal_token, *causal_token);
                 self.status_message = format!("SSE {event_type} received");
             }
             SseMessage::Resync {

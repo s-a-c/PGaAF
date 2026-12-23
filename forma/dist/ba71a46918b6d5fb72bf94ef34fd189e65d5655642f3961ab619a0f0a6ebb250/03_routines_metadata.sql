@@ -476,7 +476,7 @@ BEGIN
     ) VALUES (
         v_tenant_id, v_app_instance_id, 'desk.work_item:' || v_public_id::text,
         'ledgerdesk.work_item.created', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('work_item_id', v_public_id, 'title', v_title, 'priority', p_priority),
+        pg_catalog.jsonb_build_object('work_item_id', v_public_id, 'title', v_title, 'priority', p_priority, 'ledger_seq', 1),
         v_commit_tli, v_commit_lsn, 'desk.event_work_item_created', 'pgaaf_work_item_created'
     )
     RETURNING outbox_seq INTO v_outbox_seq;

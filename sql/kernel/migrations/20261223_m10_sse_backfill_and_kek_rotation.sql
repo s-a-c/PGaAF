@@ -100,7 +100,8 @@ BEGIN
      WHERE o.tenant_id = v_tenant_id
        AND o.app_instance_id = v_app_instance_id
        AND o.contract_id <> ''
-       AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]));
+       AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+       AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours';
 
     v_latest_cursor := v_server_tli::text || ':' || v_now_lsn::text || ':' || COALESCE(v_max_seq, 0)::text;
 
@@ -135,6 +136,7 @@ BEGIN
              AND o.outbox_seq > p_after_seq
              AND o.contract_id <> ''
              AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+             AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours'
            ORDER BY o.outbox_seq ASC
            LIMIT v_limit + 1
       ) sub;
@@ -155,8 +157,8 @@ BEGIN
         o.outbox_seq,
         o.contract_id,
         o.channel,
-        o.commit_tli,
-        o.commit_lsn,
+        v_server_tli,
+        v_now_lsn,
         o.payload_json::jsonb
       FROM runtime.outbox o
      WHERE o.tenant_id = v_tenant_id
@@ -164,6 +166,7 @@ BEGIN
        AND o.outbox_seq > p_after_seq
        AND o.contract_id <> ''
        AND o.contract_id = ANY(COALESCE(p_allowed_contracts, '{}'::text[]))
+       AND o.created_at >= pg_catalog.clock_timestamp() - interval '24 hours'
      ORDER BY o.outbox_seq ASC
      LIMIT v_limit;
 END;

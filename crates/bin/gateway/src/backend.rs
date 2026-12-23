@@ -151,6 +151,7 @@ impl PgGatewayBackend {
 
         let mut domain_rx = coordinator.subscribe_domain_events();
         let event_tx_bg = event_tx.clone();
+        let router_bg = router.clone();
         tokio::spawn(async move {
             loop {
                 match domain_rx.recv().await {
@@ -184,21 +185,30 @@ impl PgGatewayBackend {
                             };
                             let outbox_seq =
                                 msg.payload.get("outbox_seq").and_then(Value::as_i64);
-                            let causal_token = match (
-                                msg.payload
-                                    .get("commit_tli")
-                                    .and_then(Value::as_i64)
-                                    .and_then(|v| u32::try_from(v).ok()),
-                                msg.payload
-                                    .get("commit_lsn")
-                                    .and_then(Value::as_str)
-                                    .and_then(|s| PgLsn::parse(s).ok()),
-                            ) {
-                                (Some(timeline_id), Some(lsn)) => {
+                            // PG delivers NOTIFY strictly after commit; sample a real post-commit
+                            // (timeline_id, pg_current_wal_lsn()) on the primary so standby
+                            // read-after-write fences never use a pre-commit LSN.
+                            let causal_token = tokio::time::timeout(
+                                Duration::from_millis(500),
+                                async {
+                                    let client = router_bg.primary_checked().await.ok()?;
+                                    let row = client
+                                        .query_one(
+                                            "SELECT (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
+                                                    pg_catalog.pg_current_wal_lsn()::text",
+                                            &[],
+                                        )
+                                        .await
+                                        .ok()?;
+                                    let tli_raw: i32 = row.get(0);
+                                    let lsn_raw: String = row.get(1);
+                                    let timeline_id = u32::try_from(tli_raw).ok()?;
+                                    let lsn = PgLsn::parse(&lsn_raw).ok()?;
                                     Some(CausalToken { timeline_id, lsn })
-                                }
-                                _ => None,
-                            };
+                                },
+                            )
+                            .await
+                            .unwrap_or_default();
                             let _ = event_tx_bg.send(EventNotification {
                                 channel: msg.channel,
                                 contract_id,

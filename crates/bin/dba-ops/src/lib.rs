@@ -830,10 +830,49 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
         tx1_resumable,
         parsed.allow_upgrade,
     )? {
-        Occupancy::AlreadyApplied => Ok(format!(
-            "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
-            pkg.manifest.schema, pkg.manifest.package_sha256
-        )),
+        Occupancy::AlreadyApplied => {
+            if !parsed.allow_upgrade {
+                return Ok(format!(
+                    "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
+                    pkg.manifest.schema, pkg.manifest.package_sha256
+                ));
+            }
+            let units = match core_units {
+                Some(u) => u,
+                None => atelier_core_units(&pkg)?,
+            };
+            let routines_unit = units
+                .iter()
+                .find(|(path, _, pre_tx)| !pre_tx && path.contains("03_routines_metadata"));
+            let Some((path, sql, _)) = routines_unit else {
+                return Ok(format!(
+                    "dba-ops migrate apply ok: schema={} sha256={} (already applied)",
+                    pkg.manifest.schema, pkg.manifest.package_sha256
+                ));
+            };
+            acquire_schema_migration_lock(&client, &pkg.manifest.schema).await?;
+            let refresh_res = async {
+                client
+                    .batch_execute("BEGIN;")
+                    .await
+                    .map_err(|e| format!("routine refresh BEGIN failed: {e}"))?;
+                if let Err(e) = client.batch_execute(sql).await {
+                    let _ = client.batch_execute("ROLLBACK;").await;
+                    return Err(format!("routine refresh {path} failed: {e}"));
+                }
+                client
+                    .batch_execute("COMMIT;")
+                    .await
+                    .map_err(|e| format!("routine refresh COMMIT failed: {e}"))?;
+                Ok(format!(
+                    "dba-ops migrate apply ok: schema={} sha256={} (routines refreshed)",
+                    pkg.manifest.schema, pkg.manifest.package_sha256
+                ))
+            }
+            .await;
+            release_schema_migration_lock(&client, &pkg.manifest.schema).await;
+            refresh_res
+        }
         Occupancy::Proceed => {
             let units = match core_units {
                 Some(u) => u,

@@ -782,9 +782,19 @@ async fn adr069_eviction_first_tli_lsn_sse_backfill_and_resync() {
             );
             latest_cursor_after_missed = eid;
             if f.data.contains("SSE Missed Write 2") {
+                assert!(
+                    f.data.contains("\"ledger_seq\":1"),
+                    "replayed work_item_created payload must include ledger_seq=1: {}",
+                    f.data
+                );
                 saw_missed_2 = true;
             }
             if f.data.contains("SSE Missed Write 3") {
+                assert!(
+                    f.data.contains("\"ledger_seq\":1"),
+                    "replayed work_item_created payload must include ledger_seq=1: {}",
+                    f.data
+                );
                 saw_missed_3 = true;
             }
         }
@@ -984,8 +994,34 @@ async fn adr069_eviction_first_tli_lsn_sse_backfill_and_resync() {
     assert_eq!(ret_frame.event, "resync");
     let ret_payload: Value = serde_json::from_str(&ret_frame.data).expect("retention_gap JSON");
     assert_eq!(ret_payload["reason"], "retention_gap");
+    let restart_cursor = ret_payload["latest_cursor"]
+        .as_str()
+        .expect("retention_gap resync must return latest_cursor")
+        .to_string();
     ret_handle.abort();
     drop(ret_rx);
+
+    // Reconnecting with the returned restart cursor must resume live delivery without looping
+    let ret_resume_resp = http
+        .get(format!("{base}/v3/events/all"))
+        .bearer_auth(&jwt_a)
+        .header("last-event-id", &restart_cursor)
+        .send()
+        .await
+        .expect("GET /v3/events/all with retention_gap restart cursor");
+    assert_eq!(ret_resume_resp.status().as_u16(), 200);
+    let (mut ret_resume_rx, ret_resume_handle) = spawn_sse_reader_with_id(ret_resume_resp);
+    create_item("SSE After Retention Resync").await;
+    let resume_frame = tokio::time::timeout(Duration::from_secs(5), ret_resume_rx.recv())
+        .await
+        .expect("timeout waiting for live event after retention_gap restart cursor")
+        .expect("live frame after retention_gap restart cursor");
+    assert_ne!(
+        resume_frame.event, "resync",
+        "restart cursor from retention_gap must not loop into another resync"
+    );
+    ret_resume_handle.abort();
+    drop(ret_resume_rx);
 
     // 2j. Live event: revoked on policy_epoch bump + immediate 409 Policy Epoch Stale before backfill
     let live_rev_resp = http

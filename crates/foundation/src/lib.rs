@@ -577,6 +577,28 @@ pub fn resolve_sqlstate(
         .unwrap_or_else(|| fallback_redacted_error(cid))
 }
 
+/// Merges an incoming [`CausalToken`] onto an existing barrier monotonically so a weaker or
+/// pre-commit token never downgrades a stronger post-commit read barrier (`ADR-069`).
+pub fn advance_causal_token(
+    current: Option<CausalToken>,
+    incoming: Option<CausalToken>,
+) -> Option<CausalToken> {
+    match (current, incoming) {
+        (Some(cur), Some(inc)) => {
+            if inc.timeline_id > cur.timeline_id
+                || (inc.timeline_id == cur.timeline_id && inc.lsn > cur.lsn)
+            {
+                Some(inc)
+            } else {
+                Some(cur)
+            }
+        }
+        (None, Some(inc)) => Some(inc),
+        (Some(cur), None) => Some(cur),
+        (None, None) => None,
+    }
+}
+
 /// Parses an HTTP/MCP causal token string formatted as `<timeline_id>:<HEX>/<HEX>` (e.g. `1:0/1A2B3C40`).
 pub fn parse_causal_token_header(raw: &str) -> Result<CausalToken, String> {
     let trimmed = raw.trim();
@@ -929,6 +951,18 @@ mod tests {
         assert!(parse_causal_token_header("0:0/10").is_err());
         assert!(parse_causal_token_header("bad").is_err());
         assert!(parse_causal_token_header("1:0/ZZZZ;DROP").is_err());
+
+        let low = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/100").unwrap(),
+        };
+        let high = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/200").unwrap(),
+        };
+        assert_eq!(advance_causal_token(Some(high), Some(low)), Some(high));
+        assert_eq!(advance_causal_token(Some(low), Some(high)), Some(high));
+        assert_eq!(advance_causal_token(None, Some(low)), Some(low));
     }
 
     #[test]
