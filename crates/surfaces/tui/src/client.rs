@@ -669,8 +669,10 @@ async fn handle_sse_message(
                 Some(format!("SSE resync ({reason}): refreshed")),
             )
             .await;
-            if refreshed {
-                state.last_event_id = latest_cursor;
+            if refreshed
+                && let Some(cursor) = latest_cursor
+            {
+                state.last_event_id = Some(cursor);
             }
             if needs_reconnect && state.revoked_notice.is_none() {
                 *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));

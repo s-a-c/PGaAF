@@ -352,7 +352,9 @@ impl DesktopState {
     }
 
     pub fn commit_resync_cursor(&mut self, latest_cursor: Option<String>) {
-        self.last_event_id = latest_cursor;
+        if let Some(cursor) = latest_cursor {
+            self.last_event_id = Some(cursor);
+        }
     }
 
     pub fn commit_delta_cursor(&mut self, event_id: Option<String>) {
@@ -1018,6 +1020,6 @@ mod tests {
         });
         assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
         state.commit_resync_cursor(None);
-        assert_eq!(state.last_event_id, None);
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
     }
 }
