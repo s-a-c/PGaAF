@@ -58,15 +58,10 @@ pub fn problem_response(problem: &ProblemDetails, public_base_url: &str) -> Resp
             resp.headers_mut().insert(header::WWW_AUTHENTICATE, val);
         }
     }
-    if let Some(secs) = problem.retry_after_secs {
-        if let Ok(val) = HeaderValue::from_str(&secs.max(1).to_string()) {
-            resp.headers_mut().insert(header::RETRY_AFTER, val);
-        }
-    } else if status == StatusCode::SERVICE_UNAVAILABLE
-        || status == StatusCode::TOO_MANY_REQUESTS
+    if let Some(secs) = problem.effective_retry_after_secs()
+        && let Ok(val) = HeaderValue::from_str(&secs.to_string())
     {
-        resp.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+        resp.headers_mut().insert(header::RETRY_AFTER, val);
     }
     resp
 }

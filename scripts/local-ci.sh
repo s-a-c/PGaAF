@@ -170,7 +170,7 @@ pg19_credentials_match() {
         return 0
     fi
 
-    if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx 'pgaaf-pg19-primary'; then
+    if command -v docker >/dev/null 2>&1 && grep -qx 'pgaaf-pg19-primary' <<< "$(docker ps --format '{{.Names}}' 2>/dev/null || true)"; then
         docker exec -e "PGPASSWORD=$pg_pw" pgaaf-pg19-primary \
             psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -Atc "SELECT 1" >/dev/null 2>&1 || return 1
         has_gateway="$(docker exec -e "PGPASSWORD=$pg_pw" pgaaf-pg19-primary \
@@ -236,6 +236,45 @@ run_static_lane() {
 
     echo ">>> [static] cargo deny --exclude pgaaf-surface-desktop-slint check"
     cargo deny --exclude pgaaf-surface-desktop-slint check
+
+    if command -v shellcheck >/dev/null 2>&1; then
+        echo ">>> [static] shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh"
+        shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh
+    elif [ "${CI:-}" = "true" ]; then
+        echo "error: shellcheck is required in CI" >&2
+        return 1
+    fi
+
+    echo ">>> [static] GitHub Actions workflow static guardrails"
+    if command -v actionlint >/dev/null 2>&1; then
+        actionlint
+    fi
+    python3 - <<'PY'
+import glob, re, sys
+bad = []
+for path in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml")):
+    in_job_env = False
+    env_indent = 0
+    with open(path, encoding="utf-8") as fh:
+        for lineno, line in enumerate(fh, 1):
+            raw = line.rstrip("\r\n")
+            stripped = raw.lstrip(" ")
+            indent = len(raw) - len(stripped)
+            if not stripped.strip() or stripped.startswith("#"):
+                continue
+            if re.match(r"^env:\s*$", stripped) and indent == 4:
+                in_job_env = True
+                env_indent = indent
+                continue
+            if in_job_env:
+                if indent <= env_indent:
+                    in_job_env = False
+                elif re.search(r"\$\{\{\s*runner\.", line):
+                    bad.append(f"{path}:{lineno}: runner.* context is invalid in job-level env:")
+if bad:
+    print("\n".join(bad), file=sys.stderr)
+    sys.exit(1)
+PY
 }
 
 run_archify_lane() {
