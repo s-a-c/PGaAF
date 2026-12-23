@@ -465,15 +465,8 @@ pub fn apply_tui_http_error(
 /// Returns `true` when the caller should schedule an SSE reconnect with jittered backoff.
 pub fn apply_sse_state_update(state: &mut TuiState, msg: &SseMessage) -> bool {
     match msg {
-        SseMessage::Delta {
-            causal_token,
-            event_id,
-            ..
-        } => {
+        SseMessage::Delta { causal_token, .. } => {
             state.sse_status = SseStatus::Connected;
-            if let Some(id) = event_id {
-                state.last_event_id = Some(id.clone());
-            }
             state.causal_token =
                 pgaaf_foundation::advance_causal_token(state.causal_token, *causal_token);
             false
@@ -639,17 +632,25 @@ async fn handle_sse_message(
         SseMessage::Delta {
             event_type,
             payload,
+            event_id,
             ..
         } => {
             *reconnect_attempt = 0;
             *next_reconnect_at = None;
-            if state.command_prompt.is_some()
-                || state.conflict_modal.is_some()
-                || sse_refresh_decision(&payload, &state.active_schema) == SseRefreshDecision::Skip
-            {
+            if state.command_prompt.is_some() || state.conflict_modal.is_some() {
                 return;
             }
-            sync_after_sse_delta(client, state, generic_view, &event_type).await;
+            if sse_refresh_decision(&payload, &state.active_schema) == SseRefreshDecision::Skip {
+                if let Some(id) = event_id {
+                    state.last_event_id = Some(id);
+                }
+                return;
+            }
+            if sync_after_sse_delta(client, state, generic_view, &event_type).await
+                && let Some(id) = event_id
+            {
+                state.last_event_id = Some(id);
+            }
         }
         SseMessage::Resync {
             reason,
@@ -698,16 +699,15 @@ async fn sync_after_sse_delta(
     state: &mut TuiState,
     generic_view: &mut Option<GenericAppView>,
     event_type: &str,
-) {
+) -> bool {
     if state.active_schema != "desk" {
-        load_active_schema(
+        return load_active_schema(
             client,
             state,
             generic_view,
             Some(format!("SSE {event_type} synced")),
         )
         .await;
-        return;
     }
     match client.list_work_items(state.causal_token).await {
         Ok(listed) => {
@@ -719,8 +719,12 @@ async fn sync_after_sse_delta(
                 state.policy_epoch = ep;
             }
             state.status_message = format!("SSE {event_type} synced");
+            true
         }
-        Err(err) => apply_tui_http_error(state, &err, None),
+        Err(err) => {
+            apply_tui_http_error(state, &err, None);
+            false
+        }
     }
 }
 

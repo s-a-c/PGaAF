@@ -16,7 +16,7 @@ const swap=(id,e)=>{const el=document.getElementById(id);if(el)el.innerHTML=e.da
 es.addEventListener('board',e=>swap('board-region',e));
 es.addEventListener('app',e=>swap('app-region',e));
 es.addEventListener('state',e=>swap('state-strip',e));
-es.addEventListener('resync',()=>location.reload());
+es.addEventListener('resync',e=>{const u=new URL(location.href);try{const c=JSON.parse(e.data).latest_cursor;if(c){const p=c.split(':');if(p.length===3)u.searchParams.set('after_token',p[0]+':'+p[1]);}}catch{}const n=u.toString();if(n!==location.href)location.replace(n);else location.reload();});
 es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});
 const f=document.getElementById('atelier-preview-form'),r=document.getElementById('atelier-preview-result');
 if(f&&r){let s=0;f.addEventListener('input',()=>{s++;r.textContent='';});f.addEventListener('submit',e=>{e.preventDefault();const n=++s;fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Requested-With':'fetch'}}).then(x=>x.text().then(t=>{if(n!==s)return;if(x.ok)r.innerHTML=t;else r.textContent=t;})).catch(()=>{if(n===s)f.submit();});});}"#;

@@ -355,17 +355,19 @@ impl DesktopState {
         self.last_event_id = latest_cursor;
     }
 
+    pub fn commit_delta_cursor(&mut self, event_id: Option<String>) {
+        if let Some(id) = event_id {
+            self.last_event_id = Some(id);
+        }
+    }
+
     pub fn apply_sse_message(&mut self, msg: &SseMessage) {
         match msg {
             SseMessage::Delta {
                 event_type,
                 causal_token,
-                event_id,
                 ..
             } => {
-                if let Some(id) = event_id {
-                    self.last_event_id = Some(id.clone());
-                }
                 self.causal_token =
                     pgaaf_foundation::advance_causal_token(self.causal_token, *causal_token);
                 self.status_message = format!("SSE {event_type} received");
@@ -986,9 +988,16 @@ mod tests {
         state.apply_sse_message(&SseMessage::Delta {
             event_type: "delta".to_string(),
             payload: json!({}),
-            causal_token: None,
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/4000").unwrap(),
+            }),
             event_id: Some("1:0/4000:12".to_string()),
         });
+        // Delta cursor is committed only after refresh succeeds; causal_token advances immediately.
+        assert_eq!(state.last_event_id, None);
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(1));
+        state.commit_delta_cursor(Some("1:0/4000:12".to_string()));
         assert_eq!(state.last_event_id.as_deref(), Some("1:0/4000:12"));
 
         state.apply_sse_message(&SseMessage::Resync {

@@ -42,6 +42,33 @@ BEGIN
 END;
 $$;
 
+GRANT USAGE ON SEQUENCE runtime.outbox_outbox_seq_seq TO pgaaf_kernel_exec;
+
+CREATE OR REPLACE FUNCTION runtime.trg_outbox_commit_order()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    -- Serialize per-(tenant_id, app_instance_id) outbox_seq assignment until COMMIT so
+    -- concurrent transactions cannot commit a lower outbox_seq after a higher one.
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(
+            'runtime.outbox:' || NEW.tenant_id::text || ':' || NEW.app_instance_id::text,
+            0
+        )
+    );
+    NEW.outbox_seq := pg_catalog.nextval('runtime.outbox_outbox_seq_seq'::regclass);
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_outbox_commit_order ON runtime.outbox;
+CREATE TRIGGER trg_outbox_commit_order
+    BEFORE INSERT ON runtime.outbox
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_outbox_commit_order();
+
 -- 3. Widen runtime.tenant_keys RLS policy for pgaaf_kernel_exec SECURITY DEFINER rotation routines (ADR-071)
 DROP POLICY IF EXISTS tenant_keys_isolation ON runtime.tenant_keys;
 CREATE POLICY tenant_keys_isolation ON runtime.tenant_keys

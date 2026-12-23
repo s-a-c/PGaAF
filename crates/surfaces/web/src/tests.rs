@@ -522,6 +522,7 @@ struct MultiSchemaBackend {
     event_tx: broadcast::Sender<EventNotification>,
     eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
     query_errors: Mutex<std::collections::VecDeque<Option<SurfaceError>>>,
+    recorded_query_tokens: Mutex<Vec<Option<CausalToken>>>,
 }
 
 impl MultiSchemaBackend {
@@ -539,6 +540,7 @@ impl MultiSchemaBackend {
             event_tx,
             eviction_tx,
             query_errors: Mutex::new(std::collections::VecDeque::new()),
+            recorded_query_tokens: Mutex::new(Vec::new()),
         }
     }
 
@@ -691,6 +693,10 @@ impl SurfaceBackend for MultiSchemaBackend {
         auth: &AuthContext,
         req: QueryRequest,
     ) -> Result<QueryResponse, SurfaceError> {
+        self.recorded_query_tokens
+            .lock()
+            .unwrap()
+            .push(req.causal_token);
         if let Some(maybe_err) = self.query_errors.lock().unwrap().pop_front()
             && let Some(err) = maybe_err
         {
@@ -1975,9 +1981,11 @@ async fn web_events_backfill_dedup_resync_invalid_cursor_and_evict_watch_wildcar
         verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
     });
 
-    // 0. INLINE_JS budget and resync listener
+    // 0. INLINE_JS budget and causally fenced resync reload listener
     assert!(INLINE_JS.len() <= INLINE_SCRIPT_MAX_BYTES);
-    assert!(INLINE_JS.contains("es.addEventListener('resync',()=>location.reload());"));
+    assert!(INLINE_JS.contains("es.addEventListener('resync',"));
+    assert!(INLINE_JS.contains("latest_cursor"));
+    assert!(INLINE_JS.contains("after_token"));
 
     // 1. Invalid Last-Event-ID -> 400 ProblemDetails
     let resp_bad = app
@@ -2171,4 +2179,47 @@ async fn web_events_does_not_treat_p0009_conflict_as_revocation() {
     .expect("stream must stay open after P0009");
     assert!(buf.contains("event: app"));
     assert!(!buf.contains("event: revoked"));
+}
+
+#[tokio::test]
+async fn web_index_and_app_pages_carry_after_token_query_param_into_query_fence() {
+    let auth = test_auth();
+    let backend = Arc::new(MultiSchemaBackend::new());
+    let app = build_web_router(WebSurfaceState {
+        backend: backend.clone(),
+        verifier: Arc::new(FakeVerifier { auth }),
+    });
+
+    let expected = Some(CausalToken {
+        timeline_id: 2,
+        lsn: PgLsn::parse("0/90").unwrap(),
+    });
+
+    let resp_index = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/web?after_token=2:0/90")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_index.status(), StatusCode::OK);
+
+    let resp_app = app
+        .oneshot(
+            Request::builder()
+                .uri("/web/apps/catalog?after_token=2:0/90")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_app.status(), StatusCode::OK);
+
+    let tokens = backend.recorded_query_tokens.lock().unwrap().clone();
+    assert_eq!(tokens, vec![expected, expected]);
 }

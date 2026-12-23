@@ -16,11 +16,11 @@ use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
-    AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CoalescedEvent,
-    CommandRequest, DiscoveredOperation, EventNotification, FormaPreviewRequest,
+    AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CausalToken,
+    CoalescedEvent, CommandRequest, DiscoveredOperation, EventNotification, FormaPreviewRequest,
     FormaPreviewResult, LAST_EVENT_ID_HEADER, ProblemDetails, QueryRequest, SseBackfillCursor,
-    SurfaceBackend, SurfaceError, TypeCatalog, coalesce_event_stream, format_causal_token_header,
-    json_to_generic_table, parse_causal_token_header,
+    SurfaceBackend, SurfaceError, TypeCatalog, advance_causal_token, coalesce_event_stream,
+    format_causal_token_header, json_to_generic_table, parse_causal_token_header,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -107,7 +107,28 @@ async fn authenticate_request(
     Ok((auth, source))
 }
 
-async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderMap) -> Response {
+#[derive(Debug, Default, Deserialize)]
+struct WebPageQuery {
+    after_token: Option<String>,
+}
+
+fn resolve_web_after_token(headers: &HeaderMap, query: &WebPageQuery) -> Option<CausalToken> {
+    let hdr_tok = headers
+        .get(AFTER_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| parse_causal_token_header(s).ok());
+    let qry_tok = query
+        .after_token
+        .as_deref()
+        .and_then(|s| parse_causal_token_header(s).ok());
+    advance_causal_token(hdr_tok, qry_tok)
+}
+
+async fn handle_web_index(
+    State(state): State<WebSurfaceState>,
+    Query(query): Query<WebPageQuery>,
+    headers: HeaderMap,
+) -> Response {
     let (auth, _) = match authenticate_request(&state, &headers).await {
         Ok(res) => res,
         Err(err) if err.problem.status == StatusCode::UNAUTHORIZED.as_u16() => {
@@ -122,10 +143,7 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
         Err(err) => return problem_response(&err.problem),
     };
 
-    let causal_token = headers
-        .get(AFTER_TOKEN_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| parse_causal_token_header(s).ok());
+    let causal_token = resolve_web_after_token(&headers, &query);
 
     let query_res = match state
         .backend
@@ -156,6 +174,7 @@ async fn render_app_page(
     backend: &dyn SurfaceBackend,
     auth: &AuthContext,
     schema: &str,
+    after_token: Option<CausalToken>,
     preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
 ) -> Response {
     let envelope = match backend.discover(auth, "web", 3, "all").await {
@@ -179,7 +198,7 @@ async fn render_app_page(
                 QueryRequest {
                     contract_id: op.contract_id.clone(),
                     params: json!({}),
-                    causal_token: None,
+                    causal_token: after_token,
                     resource_key: None,
                 },
             )
@@ -221,6 +240,7 @@ async fn render_app_page(
 async fn handle_web_app(
     State(state): State<WebSurfaceState>,
     Path(schema): Path<String>,
+    Query(query): Query<WebPageQuery>,
     headers: HeaderMap,
 ) -> Response {
     let (auth, _) = match authenticate_request(&state, &headers).await {
@@ -232,7 +252,8 @@ async fn handle_web_app(
         Err(err) => return problem_response(&err.problem),
     };
 
-    render_app_page(state.backend.as_ref(), &auth, &schema, None).await
+    let after_token = resolve_web_after_token(&headers, &query);
+    render_app_page(state.backend.as_ref(), &auth, &schema, after_token, None).await
 }
 
 async fn handle_atelier_preview(State(state): State<WebSurfaceState>, req: Request) -> Response {
@@ -288,6 +309,7 @@ async fn handle_atelier_preview(State(state): State<WebSurfaceState>, req: Reque
             state.backend.as_ref(),
             &auth,
             "atelier",
+            None,
             Some((&preview_req, &result)),
         )
         .await

@@ -31,100 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let client = client.clone();
         let state = Arc::clone(&state);
         let weak = window.as_weak();
-        rt.spawn(async move {
-            if let Ok(env) = client.discover().await
-                && let Ok(mut guard) = state.lock()
-            {
-                guard.apply_discovery(&env);
-            }
-            refresh_active_schema(&client, &state, None).await;
-            sync_state_async(&state, &weak);
-
-            let mut reconnect_attempt: u32 = 0;
-            loop {
-                let is_revoked = state.lock().ok().is_some_and(|g| g.revoked);
-                if is_revoked {
-                    break;
-                }
-                let cursor = state.lock().ok().and_then(|g| g.last_event_id.clone());
-                let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
-                match client
-                    .subscribe_events_with_cursor(DEFAULT_SSE_CONTRACT_ID, cursor.as_deref(), tx)
-                    .await
-                {
-                    Ok(sse_handle) => {
-                        let mut should_break = false;
-                        while let Some(msg) = rx.recv().await {
-                            let msg_is_revoked = matches!(msg, SseMessage::Revoked { .. });
-                            let resync_cursor = match &msg {
-                                SseMessage::Resync { latest_cursor, .. } => {
-                                    Some(latest_cursor.clone())
-                                }
-                                _ => None,
-                            };
-                            let msg_is_disconnected = matches!(msg, SseMessage::Disconnected(_));
-                            let should_refresh = match &msg {
-                                SseMessage::Delta { payload, .. } => {
-                                    reconnect_attempt = 0;
-                                    state
-                                        .lock()
-                                        .ok()
-                                        .is_some_and(|g| g.sse_matches_active_schema(payload))
-                                }
-                                SseMessage::Resync { .. } => true,
-                                _ => false,
-                            };
-                            if let Ok(mut guard) = state.lock() {
-                                guard.apply_sse_message(&msg);
-                            }
-                            let refreshed = if should_refresh {
-                                refresh_active_schema(&client, &state, None).await
-                            } else {
-                                false
-                            };
-                            if let Some(ref latest_cursor) = resync_cursor
-                                && refreshed
-                                && let Ok(mut guard) = state.lock()
-                            {
-                                guard.commit_resync_cursor(latest_cursor.clone());
-                            }
-                            sync_state_async(&state, &weak);
-                            if msg_is_revoked {
-                                should_break = true;
-                                break;
-                            }
-                            let reconnect_for_resync =
-                                resync_cursor.as_ref().is_some_and(Option::is_some);
-                            if reconnect_for_resync || msg_is_disconnected {
-                                break;
-                            }
-                        }
-                        sse_handle.abort();
-                        if should_break {
-                            break;
-                        }
-                    }
-                    Err(err) => {
-                        let revoked_err = err.is_policy_epoch_stale();
-                        if let Ok(mut guard) = state.lock() {
-                            guard.apply_http_error(&err, None);
-                        }
-                        sync_state_async(&state, &weak);
-                        if revoked_err {
-                            break;
-                        }
-                    }
-                }
-                let seed = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(0)
-                    ^ u64::from(reconnect_attempt);
-                let delay = sse_reconnect_backoff(reconnect_attempt, seed);
-                reconnect_attempt = reconnect_attempt.saturating_add(1);
-                tokio::time::sleep(delay).await;
-            }
-        });
+        rt.spawn(run_sse_loop(client, state, weak));
     }
 
     // Wire refresh callback.
@@ -459,5 +366,142 @@ fn sync_state_async(
         let _ = weak.upgrade_in_event_loop(move |w| {
             snapshot.sync_to_window(&w);
         });
+    }
+}
+
+enum SseLoopAction {
+    Continue,
+    Reconnect,
+    Stop,
+}
+
+async fn handle_desktop_sse_message(
+    client: &DesktopClient,
+    state: &Arc<Mutex<DesktopState>>,
+    weak: &slint::Weak<LedgerDeskWindow>,
+    reconnect_attempt: &mut u32,
+    msg: SseMessage,
+) -> SseLoopAction {
+    let msg_is_revoked = matches!(msg, SseMessage::Revoked { .. });
+    let msg_is_disconnected = matches!(msg, SseMessage::Disconnected(_));
+    let delta_event_id = match &msg {
+        SseMessage::Delta { event_id, .. } => Some(event_id.clone()),
+        _ => None,
+    };
+    let resync_cursor = match &msg {
+        SseMessage::Resync { latest_cursor, .. } => Some(latest_cursor.clone()),
+        _ => None,
+    };
+    let should_refresh = match &msg {
+        SseMessage::Delta { payload, .. } => {
+            *reconnect_attempt = 0;
+            state
+                .lock()
+                .ok()
+                .is_some_and(|g| g.sse_matches_active_schema(payload))
+        }
+        SseMessage::Resync { .. } => true,
+        _ => false,
+    };
+
+    if let Ok(mut guard) = state.lock() {
+        guard.apply_sse_message(&msg);
+    }
+    let refreshed = if should_refresh {
+        refresh_active_schema(client, state, None).await
+    } else {
+        false
+    };
+    if let Ok(mut guard) = state.lock() {
+        if let Some(event_id) = delta_event_id
+            && (!should_refresh || refreshed)
+        {
+            guard.commit_delta_cursor(event_id);
+        }
+        if let Some(ref latest_cursor) = resync_cursor
+            && refreshed
+        {
+            guard.commit_resync_cursor(latest_cursor.clone());
+        }
+    }
+    sync_state_async(state, weak);
+
+    if msg_is_revoked {
+        return SseLoopAction::Stop;
+    }
+    if resync_cursor.as_ref().is_some_and(Option::is_some) || msg_is_disconnected {
+        return SseLoopAction::Reconnect;
+    }
+    SseLoopAction::Continue
+}
+
+async fn run_sse_loop(
+    client: DesktopClient,
+    state: Arc<Mutex<DesktopState>>,
+    weak: slint::Weak<LedgerDeskWindow>,
+) {
+    if let Ok(env) = client.discover().await
+        && let Ok(mut guard) = state.lock()
+    {
+        guard.apply_discovery(&env);
+    }
+    refresh_active_schema(&client, &state, None).await;
+    sync_state_async(&state, &weak);
+
+    let mut reconnect_attempt: u32 = 0;
+    loop {
+        if state.lock().ok().is_some_and(|g| g.revoked) {
+            break;
+        }
+        let cursor = state.lock().ok().and_then(|g| g.last_event_id.clone());
+        let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
+        match client
+            .subscribe_events_with_cursor(DEFAULT_SSE_CONTRACT_ID, cursor.as_deref(), tx)
+            .await
+        {
+            Ok(sse_handle) => {
+                let mut should_stop = false;
+                while let Some(msg) = rx.recv().await {
+                    match handle_desktop_sse_message(
+                        &client,
+                        &state,
+                        &weak,
+                        &mut reconnect_attempt,
+                        msg,
+                    )
+                    .await
+                    {
+                        SseLoopAction::Continue => {}
+                        SseLoopAction::Reconnect => break,
+                        SseLoopAction::Stop => {
+                            should_stop = true;
+                            break;
+                        }
+                    }
+                }
+                sse_handle.abort();
+                if should_stop {
+                    break;
+                }
+            }
+            Err(err) => {
+                let revoked_err = err.is_policy_epoch_stale();
+                if let Ok(mut guard) = state.lock() {
+                    guard.apply_http_error(&err, None);
+                }
+                sync_state_async(&state, &weak);
+                if revoked_err {
+                    break;
+                }
+            }
+        }
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0)
+            ^ u64::from(reconnect_attempt);
+        let delay = sse_reconnect_backoff(reconnect_attempt, seed);
+        reconnect_attempt = reconnect_attempt.saturating_add(1);
+        tokio::time::sleep(delay).await;
     }
 }

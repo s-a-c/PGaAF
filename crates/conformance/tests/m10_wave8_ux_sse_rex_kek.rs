@@ -557,8 +557,9 @@ async fn adr068_conflict_ux_across_desk_atelier_b3zl_web_and_tui() {
         INLINE_SCRIPT_MAX_BYTES
     );
     assert!(
-        inline_js.contains("es.addEventListener('resync',()=>location.reload());"),
-        "INLINE_JS must register resync reload listener"
+        inline_js.contains("es.addEventListener('resync',")
+            && inline_js.contains("after_token"),
+        "INLINE_JS must register causally fenced resync reload listener"
     );
 
     let form_conflict_resp = http
@@ -690,6 +691,85 @@ async fn adr069_eviction_first_tli_lsn_sse_backfill_and_resync() {
     let prin_b = Uuid::now_v7();
     seed_tenant_principal(&env.admin, tenant_a, inst_a, prin_a, &["desk_operator"]).await;
     seed_tenant_principal(&env.admin, tenant_b, inst_b, prin_b, &["desk_operator"]).await;
+
+    // 2a-bis. Verify trg_outbox_commit_order enforces commit-ordered outbox_seq for concurrent TXs
+    let trig_exists: bool = env
+        .admin
+        .query_one(
+            "SELECT EXISTS ( \
+                SELECT 1 FROM pg_catalog.pg_trigger t \
+                JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
+                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                WHERE n.nspname = 'runtime' AND c.relname = 'outbox' \
+                  AND t.tgname = 'trg_outbox_commit_order' AND NOT t.tgisinternal \
+             )",
+            &[],
+        )
+        .await
+        .expect("check trg_outbox_commit_order")
+        .get(0);
+    assert!(
+        trig_exists,
+        "trg_outbox_commit_order must be installed on runtime.outbox"
+    );
+    {
+        let tenant_order = Uuid::now_v7();
+        let inst_order = Uuid::now_v7();
+        let mut c1 = connect(&dsn_for_db(&primary_dsn(), &env.db_name)).await;
+        let mut c2 = connect(&dsn_for_db(&primary_dsn(), &env.db_name)).await;
+        let tx1 = c1.transaction().await.expect("begin tx1");
+        let seq1: i64 = tx1
+            .query_one(
+                "INSERT INTO runtime.outbox \
+                    (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, \
+                     payload_json, commit_tli, commit_lsn, contract_id, channel) \
+                 VALUES ($1, $2, 'desk.work_item:order-1', 'work_item.created', \
+                     'strict_fifo'::runtime.outbox_ordering, \
+                     '{\"order\":1}'::jsonb::runtime.no_null_jsonb_object, \
+                     1, '0/1'::pg_lsn, 'desk.event_work_item_created', 'pgaaf_work_item_created') \
+                 RETURNING outbox_seq",
+                &[&tenant_order, &inst_order],
+            )
+            .await
+            .expect("tx1 outbox insert")
+            .get(0);
+
+        let tx2_handle = tokio::spawn(async move {
+            let tx2 = c2.transaction().await.expect("begin tx2");
+            let seq2: i64 = tx2
+                .query_one(
+                    "INSERT INTO runtime.outbox \
+                        (tenant_id, app_instance_id, aggregate_key, intent_type, ordering, \
+                         payload_json, commit_tli, commit_lsn, contract_id, channel) \
+                     VALUES ($1, $2, 'desk.work_item:order-2', 'work_item.created', \
+                         'strict_fifo'::runtime.outbox_ordering, \
+                         '{\"order\":2}'::jsonb::runtime.no_null_jsonb_object, \
+                         1, '0/1'::pg_lsn, 'desk.event_work_item_created', 'pgaaf_work_item_created') \
+                     RETURNING outbox_seq",
+                    &[&tenant_order, &inst_order],
+                )
+                .await
+                .expect("tx2 outbox insert")
+                .get(0);
+            tx2.commit().await.expect("commit tx2");
+            seq2
+        });
+
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert!(
+            !tx2_handle.is_finished(),
+            "tx2 must block on per-tenant outbox_seq lock until tx1 commits"
+        );
+        tx1.commit().await.expect("commit tx1");
+        let seq2 = tokio::time::timeout(Duration::from_secs(5), tx2_handle)
+            .await
+            .expect("tx2 completes after tx1 commit")
+            .expect("tx2 join");
+        assert!(
+            seq2 > seq1,
+            "commit-ordered trigger must assign seq2 ({seq2}) > seq1 ({seq1})"
+        );
+    }
 
     let jwt_a = env
         .idp

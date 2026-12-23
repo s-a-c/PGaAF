@@ -757,12 +757,18 @@ mod tests {
         let delta = SseMessage::Delta {
             event_type: "delta".to_string(),
             payload: serde_json::json!({}),
-            causal_token: None,
+            causal_token: Some(pgaaf_foundation::CausalToken {
+                timeline_id: 1,
+                lsn: pgaaf_foundation::PgLsn::parse("0/1000").unwrap(),
+            }),
             event_id: Some("1:0/1000:42".to_string()),
         };
         assert!(!apply_sse_state_update(&mut state, &delta));
-        assert_eq!(state.last_event_id.as_deref(), Some("1:0/1000:42"));
+        // Delta cursor is committed only after sync_after_sse_delta succeeds; causal_token advances immediately.
+        assert_eq!(state.last_event_id, None);
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(1));
         assert_eq!(state.sse_status, SseStatus::Connected);
+        state.last_event_id = Some("1:0/1000:42".to_string());
 
         let resync = SseMessage::Resync {
             reason: "tli_mismatch".to_string(),

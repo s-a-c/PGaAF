@@ -1034,6 +1034,32 @@ CREATE POLICY outbox_migration_owner ON runtime.outbox
 REVOKE ALL ON TABLE runtime.outbox FROM PUBLIC, pgaaf_outbox_worker, pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT SELECT, INSERT, UPDATE ON TABLE runtime.outbox TO pgaaf_kernel_exec;
 GRANT MAINTAIN ON TABLE runtime.outbox TO pgaaf_direct_operator;
+GRANT USAGE ON SEQUENCE runtime.outbox_outbox_seq_seq TO pgaaf_kernel_exec;
+
+CREATE OR REPLACE FUNCTION runtime.trg_outbox_commit_order()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $$
+BEGIN
+    -- Serialize per-(tenant_id, app_instance_id) outbox_seq assignment until COMMIT so
+    -- concurrent transactions cannot commit a lower outbox_seq after a higher one.
+    PERFORM pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended(
+            'runtime.outbox:' || NEW.tenant_id::text || ':' || NEW.app_instance_id::text,
+            0
+        )
+    );
+    NEW.outbox_seq := pg_catalog.nextval('runtime.outbox_outbox_seq_seq'::regclass);
+    RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_outbox_commit_order ON runtime.outbox;
+CREATE TRIGGER trg_outbox_commit_order
+    BEFORE INSERT ON runtime.outbox
+    FOR EACH ROW
+    EXECUTE FUNCTION runtime.trg_outbox_commit_order();
 
 -- ---------------------------------------------------------------------------
 -- 7. Append-only ledger guard & per-leaf partition helper (A3, 0508 §6.5)
