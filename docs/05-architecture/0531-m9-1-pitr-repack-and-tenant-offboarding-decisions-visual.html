@@ -1,0 +1,401 @@
+<!--
+type: architecture
+title: Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions
+description: Interactive Catppuccin Mocha architecture diagram for Milestone M9.1 (ADR-064 to ADR-067) covering PITR drills, REPACK (CONCURRENTLY), multi-tenant quotas, and A3 crypto-shredding.
+tags: [architecture, m9-1, pitr, repack, quotas, offboarding, crypto-shredding, visual]
+timestamp: 2026-12-22
+provenance: mixed
+status: ratified
+related: [docs/0531, docs/0530, docs/0502, docs/0324]
+Topic: M9.1: Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding
+Questions reflected (all 9 answered / settled — zero assumed regions):
+- q1 (answered, Option A): Dedicated docker-compose.pitr.yml overlay with archive_mode=on, shared WAL archive volume, native pg_basebackup/pg_verifybackup, and ephemeral restore-point recovery container
+- q2 (answered, Option A): Explicit table-level GRANT MAINTAIN to pgaaf_direct_operator over verified mTLS with mandatory lock_timeout and statement_timeout
+- q3 (answered, Option A): Hybrid quota split — PG 19 transactional entity/storage caps (A1) + Rust gateway write-rate token bucket (429 Retry-After)
+- q4 (answered, Option A): Pure-Rust AEAD per-tenant DEK/KEK envelope encryption in crates/strata wrapping fact.payload PII with wrapped DEKs in runtime.tenant_keys and KEK outside PG in Zeroizing<[u8; 32]>
+- q5 (answered, Option A): dba-ops pitr <backup|verify|drill> with RPO=0/RTO/amcheck proofs wired into --lane chaos plus standalone --lane pitr alias
+- q6 (answered, Option A): dba-ops repack <plan|run|status> with --from-bloat integration, automatic PK index lookup, --dry-run, partitioned leaf walk, and pg_stat_progress_repack
+- q7 (answered, Option A): runtime.tenant_quota_usage per (tenant_id, app_instance_id), canonical P0013 (429) with RFC 9457 dimensions, and bounded pgaaf_quota_rejections_total{dimension,layer}
+- q8 (answered, Option A): Atomic 4-step dba-ops tenant offboard — revoke principals + P0016 (410 Gone), zero wrapped DEK, scrub mutable heads with [SHREDDED], append receipt + OffboardingCertificate + RedactedPii tombstones
+- q9 (answered, Option A): ADR-064 to ADR-067 in 0531 + visual HTML + Linear Wayfinder Map, Spec, and 5 ordered ready-for-agent tickets under P-S-15 M9.1
+Assumed regions: None (all 9 questions settled).
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions</title>
+<style>
+  :root {
+    --base: #1e1e2e;
+    --mantle: #181825;
+    --crust: #11111b;
+    --surface0: #313244;
+    --surface1: #45475a;
+    --surface2: #585b70;
+    --subtext0: #a6adc8;
+    --subtext1: #bac2de;
+    --text: #cdd6f4;
+    --blue: #89b4fa;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --mauve: #cba6f7;
+    --red: #f38ba8;
+    --teal: #94e2d5;
+    --peach: #fab387;
+    --sapphire: #74c7ec;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--base);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 1380px; margin: 0 auto; padding: 24px 20px 48px; }
+  header {
+    border: 1px solid var(--surface1);
+    background: var(--mantle);
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+  }
+  h1 { margin: 0 0 8px; font-size: 22px; color: var(--text); }
+  .subtitle { color: var(--subtext1); margin: 0 0 14px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--surface2);
+    background: var(--surface0);
+    color: var(--text);
+  }
+  .badge.ok { border-color: var(--green); color: var(--green); }
+  .badge.adr { border-color: var(--blue); color: var(--blue); }
+  nav[aria-label="Table of contents"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  nav a, .tab-btn {
+    background: var(--surface0);
+    color: var(--text);
+    border: 1px solid var(--surface1);
+    border-radius: 8px;
+    padding: 8px 14px;
+    text-decoration: none;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  nav a:hover, .tab-btn:hover, .tab-btn[aria-pressed="true"] {
+    border-color: var(--blue);
+    background: var(--surface1);
+    color: var(--blue);
+  }
+  nav a:focus-visible, .tab-btn:focus-visible {
+    outline: 2px solid var(--sapphire);
+    outline-offset: 2px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  section.card {
+    background: var(--mantle);
+    border: 1px solid var(--surface1);
+    border-radius: 12px;
+    padding: 18px 20px;
+  }
+  section.card.highlight { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+  h2 { margin: 0 0 10px; font-size: 17px; color: var(--blue); }
+  h3 { margin: 14px 0 6px; font-size: 14px; color: var(--teal); }
+  .meta-line { font-family: var(--mono); font-size: 12px; color: var(--subtext0); margin-bottom: 10px; }
+  ul { margin: 8px 0; padding-left: 18px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--crust);
+    color: var(--peach);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .diagram-panel {
+    background: var(--mantle);
+    border: 1px solid var(--surface1);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 24px;
+    overflow-x: auto;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--subtext1);
+  }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--surface1);
+  }
+  th { color: var(--mauve); background: var(--surface0); }
+  footer {
+    color: var(--subtext0);
+    font-size: 12px;
+    margin-top: 24px;
+    border-top: 1px solid var(--surface1);
+    padding-top: 14px;
+  }
+  footer a { color: var(--sapphire); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions</h1>
+    <p class="subtitle">Ratified architecture visual companion to <code>0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md</code> (Project P-S-15, Milestone M9.1, ADR-064 through ADR-067).</p>
+    <div class="badges">
+      <span class="badge ok">9 / 9 Decisions Settled</span>
+      <span class="badge adr">ADR-064 PITR Drills</span>
+      <span class="badge adr">ADR-065 REPACK (MAINTAIN)</span>
+      <span class="badge adr">ADR-066 Hybrid Quotas</span>
+      <span class="badge adr">ADR-067 A3 Crypto-Shredding</span>
+    </div>
+  </header>
+
+  <nav aria-label="Table of contents">
+    <a href="#system-topology">1. System Topology</a>
+    <a href="#adr-064">2. ADR-064 PITR</a>
+    <a href="#adr-065">3. ADR-065 REPACK</a>
+    <a href="#adr-066">4. ADR-066 Quotas</a>
+    <a href="#adr-067">5. ADR-067 Offboarding</a>
+    <a href="#verification-matrix">6. Verification Matrix</a>
+  </nav>
+
+  <div style="margin-bottom:14px; display:flex; flex-wrap:wrap; gap:8px;" role="group" aria-label="Filter pillar highlight">
+    <button class="tab-btn" type="button" data-pillar="all" aria-pressed="true">Show All Pillars</button>
+    <button class="tab-btn" type="button" data-pillar="pitr" aria-pressed="false">Highlight PITR (ADR-064)</button>
+    <button class="tab-btn" type="button" data-pillar="repack" aria-pressed="false">Highlight REPACK (ADR-065)</button>
+    <button class="tab-btn" type="button" data-pillar="quota" aria-pressed="false">Highlight Quotas (ADR-066)</button>
+    <button class="tab-btn" type="button" data-pillar="shred" aria-pressed="false">Highlight Offboarding (ADR-067)</button>
+  </div>
+
+  <div class="diagram-panel" id="system-topology">
+    <h2>1. End-to-End M9.1 Operational &amp; Security Topology</h2>
+    <svg viewBox="0 0 1240 430" width="100%" role="img" aria-label="M9.1 architecture diagram connecting Gateway, Strata, PG 19 Primary, PITR Restore Container, and dba-ops">
+      <defs>
+        <marker id="arrow-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#74c7ec" />
+        </marker>
+        <marker id="arrow-mauve" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#cba6f7" />
+        </marker>
+        <marker id="arrow-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#a6e3a1" />
+        </marker>
+      </defs>
+
+      <!-- Gateway Box -->
+      <rect x="24" y="34" width="260" height="150" rx="10" fill="#313244" stroke="#89b4fa" stroke-width="2" />
+      <text x="40" y="62" fill="#89b4fa" font-weight="700" font-size="15">crates/bin/gateway</text>
+      <text x="40" y="86" fill="#cdd6f4" font-size="12">- Per-tenant write-rate bucket (429)</text>
+      <text x="40" y="106" fill="#cdd6f4" font-size="12">- KEK in Zeroizing&lt;[u8; 32]&gt;</text>
+      <text x="40" y="126" fill="#cdd6f4" font-size="12">- Rejects offboarded (P0016 / 410)</text>
+      <text x="40" y="146" fill="#cdd6f4" font-size="12">- /metrics: pgaaf_quota_rejections</text>
+      <text x="40" y="166" fill="#a6adc8" font-size="11">ADR-066 + ADR-067</text>
+
+      <!-- Strata Box -->
+      <rect x="344" y="34" width="260" height="150" rx="10" fill="#313244" stroke="#94e2d5" stroke-width="2" />
+      <text x="360" y="62" fill="#94e2d5" font-weight="700" font-size="15">crates/strata (Pure Rust)</text>
+      <text x="360" y="86" fill="#cdd6f4" font-size="12">- AEAD DEK/KEK envelope (aes-gcm)</text>
+      <text x="360" y="106" fill="#cdd6f4" font-size="12">- RedactedPii tombstone decoder</text>
+      <text x="360" y="126" fill="#cdd6f4" font-size="12">- TelemetrySink atomic counters</text>
+      <text x="360" y="146" fill="#cdd6f4" font-size="12">- #![forbid(unsafe_code)] + deny.toml</text>
+      <text x="360" y="166" fill="#a6adc8" font-size="11">Zero openssl-sys / zero pgcrypto</text>
+
+      <!-- PG 19 Primary Box -->
+      <rect x="670" y="24" width="540" height="186" rx="10" fill="#181825" stroke="#cba6f7" stroke-width="2" />
+      <text x="690" y="52" fill="#cba6f7" font-weight="700" font-size="15">PostgreSQL 19 Primary (A1-A8 + FORCE RLS)</text>
+      <rect x="690" y="66" width="244" height="58" rx="6" fill="#313244" stroke="#89b4fa" />
+      <text x="702" y="88" fill="#cdd6f4" font-weight="600" font-size="12">runtime.tenant_quota_usage</text>
+      <text x="702" y="108" fill="#a6adc8" font-size="11">Entity &amp; byte deltas -&gt; P0013 (429)</text>
+
+      <rect x="950" y="66" width="244" height="58" rx="6" fill="#313244" stroke="#f38ba8" />
+      <text x="962" y="88" fill="#cdd6f4" font-weight="600" font-size="12">runtime.tenant_keys + receipt</text>
+      <text x="962" y="108" fill="#a6adc8" font-size="11">Wrapped DEKs + shredded proof</text>
+
+      <rect x="690" y="136" width="504" height="58" rx="6" fill="#313244" stroke="#a6e3a1" />
+      <text x="702" y="158" fill="#a6e3a1" font-weight="600" font-size="12">desk / atelier / b3zl Tables &amp; A3 Fact Ledgers</text>
+      <text x="702" y="178" fill="#cdd6f4" font-size="11">GRANT MAINTAIN -&gt; pgaaf_direct_operator | Fact Ledgers 100% immutable (P0007)</text>
+
+      <!-- dba-ops Box -->
+      <rect x="24" y="256" width="380" height="148" rx="10" fill="#313244" stroke="#fab387" stroke-width="2" />
+      <text x="42" y="284" fill="#fab387" font-weight="700" font-size="15">crates/bin/dba-ops (Verified mTLS)</text>
+      <text x="42" y="308" fill="#cdd6f4" font-size="12">- pitr &lt;backup|verify|drill&gt; (RPO=0, RTO, amcheck)</text>
+      <text x="42" y="328" fill="#cdd6f4" font-size="12">- repack &lt;plan|run|status&gt; (pgaaf_direct_operator)</text>
+      <text x="42" y="348" fill="#cdd6f4" font-size="12">- tenant offboard --confirm-shred (OffboardingCertificate)</text>
+      <text x="42" y="368" fill="#cdd6f4" font-size="12">- Mandatory lock_timeout + statement_timeout + JSON</text>
+      <text x="42" y="388" fill="#a6adc8" font-size="11">0324 q7 least-privilege boundary</text>
+
+      <!-- PITR Compose Overlay Box -->
+      <rect x="670" y="256" width="540" height="148" rx="10" fill="#181825" stroke="#a6e3a1" stroke-width="2" />
+      <text x="690" y="284" fill="#a6e3a1" font-weight="700" font-size="15">docker-compose.pitr.yml (--lane chaos &amp; --lane pitr)</text>
+      <text x="690" y="308" fill="#cdd6f4" font-size="12">1. archive_mode=on -&gt; shared pg19_pitr_wal_archive volume</text>
+      <text x="690" y="328" fill="#cdd6f4" font-size="12">2. pg_basebackup --manifest-checksums=SHA256 + pg_verifybackup</text>
+      <text x="690" y="348" fill="#cdd6f4" font-size="12">3. Ephemeral recovery container -&gt; pg_create_restore_point() promote</text>
+      <text x="690" y="368" fill="#cdd6f4" font-size="12">4. Assert RPO=0 pre-target rows, post-target excluded, amcheck clean</text>
+      <text x="690" y="388" fill="#a6adc8" font-size="11">100% native PG 19 tools inside A8</text>
+
+      <!-- Edges -->
+      <line x1="284" y1="108" x2="340" y2="108" stroke="#74c7ec" stroke-width="2" marker-end="url(#arrow-blue)" />
+      <line x1="604" y1="108" x2="666" y2="108" stroke="#74c7ec" stroke-width="2" marker-end="url(#arrow-blue)" />
+      <line x1="404" y1="300" x2="666" y2="180" stroke="#cba6f7" stroke-width="2" marker-end="url(#arrow-mauve)" />
+      <text x="458" y="228" fill="#cba6f7" font-size="11">mTLS repack + offboard</text>
+      <line x1="404" y1="340" x2="666" y2="340" stroke="#a6e3a1" stroke-width="2" marker-end="url(#arrow-green)" />
+      <text x="478" y="332" fill="#a6e3a1" font-size="11">pitr drill orchestration</text>
+      <line x1="940" y1="210" x2="940" y2="252" stroke="#a6e3a1" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arrow-green)" />
+      <text x="950" y="236" fill="#a6e3a1" font-size="11">WAL archive + basebackup</text>
+    </svg>
+    <div class="legend">
+      <span><span class="dot" style="background:#74c7ec"></span>Runtime data &amp; AEAD path</span>
+      <span><span class="dot" style="background:#cba6f7"></span>mTLS operator maintenance &amp; offboarding</span>
+      <span><span class="dot" style="background:#a6e3a1"></span>Native PG 19 PITR archive &amp; restore verification</span>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="card" id="adr-064" data-pillar="pitr">
+      <h2>2. ADR-064 — Automated PITR Drills</h2>
+      <div class="meta-line">q1=A, q5=A | Native PG 19 | --lane chaos &amp; --lane pitr</div>
+      <ul>
+        <li>Dedicated <code>infra/pg19-harness/docker-compose.pitr.yml</code> with <code>archive_mode = on</code> and shared WAL volume.</li>
+        <li><code>dba-ops pitr &lt;backup|verify|drill&gt;</code> runs <code>pg_basebackup --manifest-checksums=SHA256</code> and <code>pg_verifybackup</code>.</li>
+        <li>Promotes ephemeral recovery container to a named <code>pg_create_restore_point()</code> target.</li>
+        <li>Asserts RPO=0 pre-target rows, post-target exclusion, <code>--max-rto-secs</code>, and <code>amcheck</code> <code>bt_index_check</code>.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="adr-065" data-pillar="repack">
+      <h2>3. ADR-065 — PG 19 REPACK Runbooks</h2>
+      <div class="meta-line">q2=A, q6=A | GRANT MAINTAIN | pgaaf_direct_operator</div>
+      <ul>
+        <li>Explicit table-level <code>GRANT MAINTAIN</code> on governed tables to <code>pgaaf_direct_operator</code> (never <code>pg_maintain</code>).</li>
+        <li><code>dba-ops repack &lt;plan|run|status&gt;</code> over verified mTLS with default <code>lock_timeout=5000ms</code> and <code>statement_timeout=300000ms</code>.</li>
+        <li><code>--from-bloat --min-dead-pct</code> consumes <code>OperatorIntrospector::inspect_bloat</code> and resolves PK/replica-identity indexes automatically.</li>
+        <li>Walks partitioned leaves (skipping <code>A3</code> Fact Ledgers unless <code>--include-ledgers</code>) and reads <code>pg_stat_progress_repack</code>.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="adr-066" data-pillar="quota">
+      <h2>4. ADR-066 — Multi-Tenant Quotas</h2>
+      <div class="meta-line">q3=A, q7=A | P0013 (429) | TelemetrySink</div>
+      <ul>
+        <li>PG 19 enforces durable <code>max_entities_per_instance</code> and <code>max_storage_bytes</code> via <code>runtime.tenant_quota_usage</code> (<code>FORCE RLS</code>, per <code>(tenant_id, app_instance_id)</code>).</li>
+        <li><code>Gateway</code> enforces transient <code>max_writes_per_minute</code> via per-tenant token buckets returning HTTP <code>429</code> + <code>Retry-After</code>.</li>
+        <li>All quota breaches map to canonical <code>P0013</code> with RFC 9457 <code>quota_dimension</code>, <code>limit</code>, and <code>current</code>.</li>
+        <li><code>TelemetrySink</code> records bounded <code>pgaaf_quota_rejections_total{dimension,layer}</code> (zero <code>tenant_id</code> label).</li>
+      </ul>
+    </section>
+
+    <section class="card" id="adr-067" data-pillar="shred">
+      <h2>5. ADR-067 — A3 Crypto-Shredding</h2>
+      <div class="meta-line">q4=A, q8=A | Pure Rust AEAD | P0016 (410 Gone)</div>
+      <ul>
+        <li><code>Strata</code> wraps PII inside <code>fact.payload</code> using AES-256-GCM per-tenant DEKs wrapped by external KEK in <code>Zeroizing&lt;[u8; 32]&gt;</code>.</li>
+        <li><code>dba-ops tenant offboard --confirm-shred</code> revokes <code>principal_bindings</code> (bumping <code>principal_policy_epoch</code>) and sets <code>offboarded</code> (<code>P0016</code> / <code>410</code>).</li>
+        <li>Zeroes <code>runtime.tenant_keys.wrapped_dek</code> and scrubs mutable heads with <code>[SHREDDED]</code> while leaving <code>A3</code> Fact Ledgers untouched.</li>
+        <li>Appends <code>runtime.tenant_offboarding_receipt</code>, emits <code>OffboardingCertificate</code>, and decodes audit reads as <code>RedactedPii</code>.</li>
+      </ul>
+    </section>
+  </div>
+
+  <section class="card" id="verification-matrix">
+    <h2>6. Verification &amp; Ticket Matrix (q9=A)</h2>
+    <table>
+      <thead>
+        <tr>
+          <th>Pillar</th>
+          <th>ADR</th>
+          <th>Primary Falsifier</th>
+          <th>CI Lane</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Automated PITR Drills</td>
+          <td><code>ADR-064</code></td>
+          <td><code>pg_verifybackup</code> + restore-point RPO=0/RTO + <code>amcheck</code></td>
+          <td><code>--lane chaos</code> &amp; <code>--lane pitr</code></td>
+        </tr>
+        <tr>
+          <td>PG 19 REPACK CLI &amp; Runbooks</td>
+          <td><code>ADR-065</code></td>
+          <td><code>GRANT MAINTAIN</code> + mTLS + bloat-driven compaction + negative role test</td>
+          <td><code>--lane pg19</code></td>
+        </tr>
+        <tr>
+          <td>Multi-Tenant Quotas</td>
+          <td><code>ADR-066</code></td>
+          <td>Direct SQL bypass <code>P0013</code> + gateway <code>429</code> + <code>/metrics</code> counter</td>
+          <td><code>--lane pg19</code></td>
+        </tr>
+        <tr>
+          <td>A3 Crypto-Shredding</td>
+          <td><code>ADR-067</code></td>
+          <td>DEK shred + <code>A3</code> ledger immutability + <code>P0016</code> (<code>410</code>) + <code>RedactedPii</code></td>
+          <td><code>--lane pg19</code> &amp; <code>--lane chaos</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer>
+    Companion Markdown specification: <a href="0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md">0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md</a> |
+    Contents: <a href="0501-contents.md">0501-contents.md</a> |
+    Index: <a href="0598-index.md">0598-index.md</a>
+  </footer>
+</div>
+<script>
+  const buttons = document.querySelectorAll(".tab-btn");
+  const cards = document.querySelectorAll("section.card[data-pillar]");
+  buttons.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.pillar;
+      buttons.forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+      cards.forEach((card) => {
+        if (target === "all") {
+          card.classList.remove("highlight");
+          card.style.opacity = "1";
+        } else {
+          const match = card.dataset.pillar === target;
+          card.classList.toggle("highlight", match);
+          card.style.opacity = match ? "1" : "0.45";
+        }
+      });
+    });
+  });
+</script>
+</body>
+</html>

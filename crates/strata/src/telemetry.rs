@@ -4,6 +4,7 @@
 //! a bounded allowlist so high-cardinality identifiers (`tenant_id`, `principal_id`,
 //! `lsn`, `trace_id`) cannot enter the Prometheus `0.0.4` registry.
 
+use crate::quota::{QuotaDimension, QuotaLayer};
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -229,6 +230,7 @@ pub struct TelemetrySink {
     allowed_app_dbs: Vec<String>,
     outbox_lag_seconds: Vec<[AtomicHistogram<9>; OutboxState::ALL.len()]>,
     otel_spans_dropped: AtomicU64,
+    quota_rejections: [[AtomicU64; QuotaLayer::ALL.len()]; QuotaDimension::ALL.len()],
 }
 
 impl Default for TelemetrySink {
@@ -276,6 +278,7 @@ impl TelemetrySink {
             allowed_app_dbs,
             outbox_lag_seconds,
             otel_spans_dropped: AtomicU64::new(0),
+            quota_rejections: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
         }
     }
 
@@ -341,6 +344,16 @@ impl TelemetrySink {
     /// Returns the current value of `pgaaf_otel_spans_dropped_total`.
     pub fn otel_spans_dropped(&self) -> u64 {
         self.otel_spans_dropped.load(Ordering::Relaxed)
+    }
+
+    /// Increments `pgaaf_quota_rejections_total{dimension,layer}` by 1 (`ADR-066`).
+    pub fn record_quota_rejection(&self, dimension: QuotaDimension, layer: QuotaLayer) {
+        self.quota_rejections[dimension as usize][layer as usize].fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Returns the current value of `pgaaf_quota_rejections_total{dimension,layer}`.
+    pub fn quota_rejections(&self, dimension: QuotaDimension, layer: QuotaLayer) -> u64 {
+        self.quota_rejections[dimension as usize][layer as usize].load(Ordering::Relaxed)
     }
 
     /// Renders all registered metrics in Prometheus text exposition format `0.0.4`.
@@ -422,6 +435,24 @@ impl TelemetrySink {
         let _ = writeln!(out, "# TYPE pgaaf_otel_spans_dropped_total counter");
         let dropped = self.otel_spans_dropped.load(Ordering::Relaxed);
         let _ = writeln!(out, "pgaaf_otel_spans_dropped_total {dropped}");
+
+        let _ = writeln!(
+            out,
+            "# HELP pgaaf_quota_rejections_total Multi-tenant quota rejections by dimension and enforcement layer."
+        );
+        let _ = writeln!(out, "# TYPE pgaaf_quota_rejections_total counter");
+        for dim in QuotaDimension::ALL {
+            for layer in QuotaLayer::ALL {
+                let val = self.quota_rejections[dim as usize][layer as usize]
+                    .load(Ordering::Relaxed);
+                let _ = writeln!(
+                    out,
+                    "pgaaf_quota_rejections_total{{dimension=\"{}\",layer=\"{}\"}} {val}",
+                    dim.as_str(),
+                    layer.as_str()
+                );
+            }
+        }
 
         out
     }

@@ -18,7 +18,7 @@ use pgaaf_core_axioms::PrincipalId;
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
 use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
 use pgaaf_strata::{
-    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, OtlpTracer, OutboxFifoWorker,
+    CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, MasterKek, OtlpTracer, OutboxFifoWorker,
     PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig, SchemaHashError,
     SchemaTypeEpochHandle, TelemetrySink, connect_checked, parse_dsn_list, verify_schema_hash,
 };
@@ -237,6 +237,51 @@ struct McpRouteState {
     public_base_url: String,
 }
 
+async fn verify_runtime_m9_1_compat(
+    client: &pgaaf_strata::tokio_postgres::Client,
+) -> Result<(), String> {
+    let row = client
+        .query_one(
+            "SELECT \
+                 (SELECT count(*) = 3 \
+                    FROM pg_catalog.pg_attribute a \
+                    JOIN pg_catalog.pg_class c ON c.oid = a.attrelid \
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                   WHERE n.nspname = 'runtime' \
+                     AND c.relname = 'tenant_entitlements' \
+                     AND a.attname IN ('max_storage_bytes', 'max_writes_per_minute', 'lifecycle_state') \
+                     AND NOT a.attisdropped) AS has_entitlement_cols, \
+                 pg_catalog.to_regclass('runtime.tenant_quota_usage') IS NOT NULL AS has_quota_usage, \
+                 pg_catalog.to_regclass('runtime.tenant_keys') IS NOT NULL AS has_tenant_keys, \
+                 pg_catalog.to_regclass('runtime.tenant_offboarding_receipt') IS NOT NULL AS has_offboard_receipt, \
+                 EXISTS (SELECT 1 FROM runtime.error_catalog WHERE sqlstate = 'P0016') AS has_p0016",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("failed to verify M9.1 runtime schema compatibility: {e}"))?;
+
+    let has_entitlement_cols: bool = row.get(0);
+    let has_quota_usage: bool = row.get(1);
+    let has_tenant_keys: bool = row.get(2);
+    let has_offboard_receipt: bool = row.get(3);
+    let has_p0016: bool = row.get(4);
+
+    if !(has_entitlement_cols
+        && has_quota_usage
+        && has_tenant_keys
+        && has_offboard_receipt
+        && has_p0016)
+    {
+        return Err(format!(
+            "incompatible runtime schema for M9.1 gateway (entitlement_cols={has_entitlement_cols}, \
+             tenant_quota_usage={has_quota_usage}, tenant_keys={has_tenant_keys}, \
+             tenant_offboarding_receipt={has_offboard_receipt}, p0016={has_p0016}); \
+             apply sql/kernel/migrations/20261223_m9_1_quotas_keys_offboarding.sql before starting the gateway"
+        ));
+    }
+    Ok(())
+}
+
 pub struct GatewayServer;
 
 impl GatewayServer {
@@ -254,6 +299,19 @@ impl GatewayServer {
     pub async fn start_with_required_schemas(
         cfg: GatewayConfig,
         required_schemas: Vec<String>,
+    ) -> Result<GatewayHandle, String> {
+        let master_kek = MasterKek::from_env()
+            .map_err(|e| format!("invalid PGAAF_TENANT_KEK_HEX: {e}"))?
+            .map(Arc::new);
+        Self::start_with_required_schemas_and_kek(cfg, required_schemas, master_kek).await
+    }
+
+    /// Starts the gateway server with an explicit optional `MasterKek` for `ADR-067` AEAD
+    /// crypto-shredding envelopes.
+    pub async fn start_with_required_schemas_and_kek(
+        cfg: GatewayConfig,
+        required_schemas: Vec<String>,
+        master_kek: Option<Arc<MasterKek>>,
     ) -> Result<GatewayHandle, String> {
         let registry = Arc::new(DomainRegistry::default_registry());
         for schema in &required_schemas {
@@ -282,6 +340,7 @@ impl GatewayServer {
                 Err(err) => return Err(err.to_string()),
             }
         }
+        verify_runtime_m9_1_compat(&verify_client).await?;
         let error_catalog = PgGatewayBackend::load_error_catalog(&verify_client).await?;
         drop(verify_client);
 
@@ -324,7 +383,8 @@ impl GatewayServer {
                 Arc::clone(&telemetry_sink),
                 otlp_tracer.clone(),
                 error_catalog,
-            ),
+            )
+            .with_master_kek(master_kek),
         );
         let jwks_auth = Arc::new(Ed25519JwksAuthenticator::new(
             cfg.jwks_url,

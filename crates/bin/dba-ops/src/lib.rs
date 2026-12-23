@@ -1,7 +1,10 @@
 #![forbid(unsafe_code)]
 
 pub mod inspect;
+pub mod offboard;
 pub mod partition;
+pub mod pitr;
+pub mod repack;
 mod upgrade;
 
 use pgaaf_forma::{FormaIR, FormaManifest, FormaPackage, plan_upgrade, sha256_hex};
@@ -14,7 +17,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use uuid::Uuid;
 
-const CLI_USAGE: &str = "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | partition <rollover|detach|status> --dsn DSN [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | repack --dsn DSN --table SCHEMA.TABLE --index IDX | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>";
+const CLI_USAGE: &str = "usage: dba-ops <inspect <statements|bloat|integrity> --dsn DSN [OPTIONS] | partition <rollover|detach|status> --dsn DSN [OPTIONS] | pitr <backup|verify|drill> [OPTIONS] | repack <plan|run|status> --dsn DSN [OPTIONS] | tenant offboard --dsn DSN --tenant-id UUID --confirm-shred [OPTIONS] | migrate apply --dsn DSN --package DIR | migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE] | migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE] | epoch-sync --dsn DSN | backfill --dsn DSN --script FILE | outbox replay|skip --dsn DSN --seq SEQ | idempotency ensure-partitions --dsn DSN [--days-ahead N]>";
 
 pub async fn run_cli() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -23,8 +26,11 @@ pub async fn run_cli() -> ExitCode {
     };
 
     match cmd.as_str() {
-        "inspect" => run_inspect_exit(rest).await,
-        "partition" => run_partition_exit(rest).await,
+        "inspect" => emit_operator_output(inspect::run_inspect_command(rest).await),
+        "partition" => emit_operator_output(partition::run_partition_command(rest).await),
+        "pitr" => emit_operator_output(pitr::run_pitr_command(rest).await),
+        "repack" => emit_operator_output(repack::run_repack_command(rest).await),
+        "tenant" => emit_operator_output(offboard::run_tenant_command(rest).await),
         _ => run_text_command(&args).await,
     }
 }
@@ -40,21 +46,10 @@ fn run_default_ready() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-async fn run_inspect_exit(rest: &[String]) -> ExitCode {
-    match inspect::run_inspect_command(rest).await {
-        Ok(out) => {
-            println!("{}", out.stdout);
-            ExitCode::from(out.exit_code)
-        }
-        Err(err) => {
-            eprintln!("{err}");
-            ExitCode::from(err.exit_code)
-        }
-    }
-}
-
-async fn run_partition_exit(rest: &[String]) -> ExitCode {
-    match partition::run_partition_command(rest).await {
+fn emit_operator_output(
+    res: Result<inspect::InspectOutput, inspect::OperatorError>,
+) -> ExitCode {
+    match res {
         Ok(out) => {
             println!("{}", out.stdout);
             ExitCode::from(out.exit_code)
@@ -124,7 +119,6 @@ async fn dispatch_idempotency(args: &[String]) -> Result<String, String> {
 async fn dispatch_ops(cmd: &str, rest: &[String]) -> Result<String, String> {
     match cmd {
         "backfill" => cmd_backfill(rest).await,
-        "repack" => cmd_repack(rest).await,
         "epoch-sync" => cmd_epoch_sync(rest).await,
         _ => Err(CLI_USAGE.to_string()),
     }
@@ -1054,27 +1048,6 @@ async fn cmd_backfill(args: &[String]) -> Result<String, String> {
         .await
         .map_err(|e| format!("commit failed: {e}"))?;
     Ok(format!("dba-ops backfill ok: script={}", script_path.display()))
-}
-
-async fn cmd_repack(args: &[String]) -> Result<String, String> {
-    let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
-    let table = flag_value(args, "--table").ok_or("missing --table")?;
-    let index = flag_value(args, "--index").ok_or("missing --index")?;
-
-    let (schema, rel) = table
-        .split_once('.')
-        .ok_or("table must be schema-qualified as <schema>.<table>")?;
-    if !is_safe_ident(schema) || !is_safe_ident(rel) || !is_safe_ident(&index) {
-        return Err("table and index names must be lowercase ASCII SQL identifiers".to_string());
-    }
-
-    let client = connect_checked(&dsn).await?;
-    let sql = format!("REPACK (CONCURRENTLY) {schema}.{rel} USING INDEX {index};");
-    client
-        .simple_query(&sql)
-        .await
-        .map_err(|e| format!("REPACK (CONCURRENTLY) failed: {e}"))?;
-    Ok(format!("dba-ops repack ok: table={schema}.{rel} index={index}"))
 }
 
 async fn cmd_outbox_op(args: &[String], func_name: &str) -> Result<String, String> {

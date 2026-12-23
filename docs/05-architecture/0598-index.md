@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-21
+timestamp: 2026-12-22
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529, docs/0530]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529, docs/0530, docs/0531]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -52,6 +52,7 @@ None
 - **Milestone M4 Wave 2 Implementation Seams (`q1`–`q5`)**: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md#4-locked-decisions)
 - **Milestone M5 Wave 3 Implementation Seams (`q1`–`q5`)**: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md#4-locked-decisions)
 - **Milestone M8.1 `Atelier` Self-Upgrade and Compatibility Reports (`S-1037`, `ADR-022`, `ADR-032`, `ADR-033`)**: [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#4-locked-decisions)
+- **Milestone M9.1 Automated PITR Drills, `REPACK (CONCURRENTLY)` Runbooks, Quotas, and Tenant Offboarding (`ADR-064`–`ADR-067`)**: [Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0515-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
@@ -85,6 +86,7 @@ None
 - **Contract Realization View**: The invoker-scoped read-only view `runtime.v_contract_realization` joining `runtime.contract_metadata` to `pg_catalog.pg_proc`, `runtime.contract_type_facets`, and live `pg_enum` labels ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **Contract-Seam Composite**: A PostgreSQL composite wrapped in a strict non-null domain (`runtime.strict_command_receipt_v1`) restricted to routine seams and banned from table storage ([Design](0526-pg19-custom-datatypes-architecture-design.md#72-contract-seam-composite-runtimecommand_receipt_v1-and-flat-idempotency)).
 - **Core MCP Tier**: The default subset of authorized operations exposed by `tools/list` within `<= 4,000` tokens, paired with `pgaaf_discover_tools` ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
+- **Crypto-Shredding Envelope**: Per-tenant pure-Rust AEAD DEK/KEK wrapping of PII payloads. Destroying the tenant DEK renders historical `A3` Fact Ledger PII unrecoverable without mutating ledger rows ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Derived AST Projection**: Normalized read-only projection table and invoker-scoped view derived atomically from a canonical `FormaIR` revision in `Atelier` with direct writes revoked ([Terms](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Derived Surface Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event` via `runtime.contract_task_bindings`) projected in the Surface Discovery Envelope ([Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
@@ -104,9 +106,11 @@ None
 - **Leaf Surface Crate**: A library crate under `crates/surfaces/*` depending only on `crates/foundation` with zero PG drivers ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Normative Baseline**: An early ratified specification (`0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) defining target invariants and wire contracts ([Terms](0520-drift-reconciliation-decisions.md#2-terms)).
 - **Null-Impossible Domain**: A domain attribute forbidding `NULL` at type and column level so absence projects through Rust `Option<T>` and `Result<T, E>` ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **OffboardingCertificate**: Machine-readable JSON proof emitted by `dba-ops tenant offboard` and recorded in `runtime.tenant_offboarding_receipt` capturing `shred_proof_sha256`, `fact_rows_retained`, `key_digest_before`, and `operator_principal` ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
 - **Outbox Lease**: A time-bounded ownership token granted to `pgaaf_outbox_worker` that expires automatically on worker crash ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **OutboxIntent**: A pure post-commit side-effect descriptor persisted atomically to `runtime.outbox` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Partition Rollover Seam**: The Core `dba-ops` interface that creates idempotency and `A3` Fact Ledger partitions with `ENABLE ALWAYS` leaf triggers and detaches them concurrently ([Terms](0530-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
+- **PITR Verification Drill**: Automated `pg_basebackup`, WAL archive, `pg_verifybackup`, restore-point recovery, and `amcheck` proof verifying RPO=0 and bounded RTO on live PostgreSQL 19 ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
 - **PreconditionProof**: The typed optimistic concurrency token pairing an aggregate key with its expected `ledger_seq` ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
 - **Principal Policy Epoch**: A monotonic `bigint` counter scoped per `(tenant_id, app_instance_id, principal_id)` in `runtime.principal_bindings` that triggers `pgaaf_policy_epoch` on revocation ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **Read-Only Projection**: A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth with direct writes revoked ([Terms](0528-glossary-and-adr-reconciliation-decisions.md#2-terms)).
@@ -118,5 +122,6 @@ None
 - **Sidecar Migration Table**: A temporary 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for mandatory backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Surface Discovery Envelope**: The versioned `jsonb` document (`3.3`) returned by `runtime.discover_surface()`. It contains operations, `types` for `TypeCatalog`, derived surface projections, and error mappings for all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **TelemetrySink**: The pure-Rust observability seam in `Strata` exposing admin `/metrics` Prometheus metrics and OTLP/HTTP JSON spans over `reqwest-rustls` ([Terms](0530-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
+- **Tenant Quota Gate**: Combined PostgreSQL 19 transactional row/storage enforcement and gateway write-rate limiting mapped to canonical `ErrorCatalog` codes and bounded `TelemetrySink` counters ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
 - **Temporal Link**: A temporal relationship table bounded by PostgreSQL 19 `WITHOUT OVERLAPS` and `FOREIGN KEY ... PERIOD` containment constraints ([Terms](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **WebSurfaceState**: Deep-module state struct passed to `crates/surfaces/web::build_web_router` containing a `SurfaceBackend` and bearer verifier ([Terms](0518-m4-wave2-implementation-decisions.md#2-terms)).

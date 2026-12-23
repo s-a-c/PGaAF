@@ -233,19 +233,44 @@ pub(crate) fn emit_entity_table(sql: &mut String, schema: &str, name: &str, enti
         .unwrap();
         writeln!(
             sql,
+            "GRANT MAINTAIN ON TABLE {schema}.{name} TO pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
             "GRANT SELECT, INSERT ON TABLE {schema}.{name} TO pgaaf_kernel_exec;\n"
         )
         .unwrap();
     } else if entity.temporal_key.is_some() {
         writeln!(
             sql,
-            "GRANT SELECT, INSERT ON TABLE {schema}.{name} TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;\n"
+            "GRANT SELECT, INSERT ON TABLE {schema}.{name} TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "GRANT MAINTAIN ON TABLE {schema}.{name} TO pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "DROP TRIGGER IF EXISTS trg_{name}_enforce_quota ON {schema}.{name};"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "CREATE TRIGGER trg_{name}_enforce_quota\n    BEFORE INSERT ON {schema}.{name}\n    FOR EACH ROW\n    EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota();\n"
         )
         .unwrap();
     } else {
         writeln!(
             sql,
             "GRANT SELECT ON TABLE {schema}.{name} TO pgaaf_gateway_role, pgaaf_direct_operator;"
+        )
+        .unwrap();
+        writeln!(
+            sql,
+            "GRANT MAINTAIN ON TABLE {schema}.{name} TO pgaaf_direct_operator;"
         )
         .unwrap();
         writeln!(
@@ -295,6 +320,11 @@ pub(crate) fn emit_optional_extension_table(
     .unwrap();
     writeln!(
         sql,
+        "GRANT MAINTAIN ON TABLE {tbl} TO pgaaf_direct_operator;"
+    )
+    .unwrap();
+    writeln!(
+        sql,
         "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE {tbl} TO pgaaf_kernel_exec;\n"
     )
     .unwrap();
@@ -333,6 +363,11 @@ pub(crate) fn emit_live_sidecar_table(sql: &mut String, schema: &str, entity_nam
     writeln!(
         sql,
         "GRANT SELECT ON TABLE {tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;"
+    )
+    .unwrap();
+    writeln!(
+        sql,
+        "GRANT MAINTAIN ON TABLE {tbl} TO pgaaf_direct_operator;"
     )
     .unwrap();
     writeln!(
@@ -393,6 +428,11 @@ pub(crate) fn emit_ledger_table(
     writeln!(
         sql,
         "GRANT SELECT ON TABLE {tbl} TO pgaaf_gateway_role, pgaaf_direct_operator;"
+    )
+    .unwrap();
+    writeln!(
+        sql,
+        "GRANT MAINTAIN ON TABLE {tbl} TO pgaaf_direct_operator;"
     )
     .unwrap();
     writeln!(

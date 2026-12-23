@@ -351,6 +351,9 @@ DECLARE
     v_internal_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
+    v_extra_bytes bigint;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.create_project'
@@ -430,16 +433,25 @@ BEGIN
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_slug, p_title, p_target_schema, 1, v_principal_id
     )
-    RETURNING id INTO v_internal_id;
+    RETURNING id, pg_catalog.pg_column_size(model_project)::bigint INTO v_internal_id, v_row_bytes;
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'slug', p_slug, 'title', p_title, 'target_schema', p_target_schema)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
     INSERT INTO atelier.model_project_fact (
         tenant_id, app_instance_id, model_project_id, model_project_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, v_public_id,
         1, 'model_project.create_project',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'slug', p_slug, 'title', p_title, 'target_schema', p_target_schema)
-    );
+        v_fact_payload::runtime.no_null_jsonb_object
+    )
+    RETURNING pg_catalog.pg_column_size(model_project_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -638,6 +650,8 @@ DECLARE
     v_ext_parent_id bigint;
     v_public_id uuid;
     v_detail jsonb;
+    v_row_bytes bigint;
+    v_extra_bytes bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.register_revision'
@@ -715,7 +729,8 @@ BEGIN
         tenant_id, app_instance_id, public_id, project_id, version_label, manifest_toml, models_toml, forma_ir_sha256
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_public_id, p_project_id, p_version_label, p_manifest_toml, p_models_toml, p_forma_ir_sha256
-    );
+    )
+    RETURNING pg_catalog.pg_column_size(model_revision)::bigint INTO v_row_bytes;
 
     SELECT p.id
       INTO v_ext_parent_id
@@ -734,8 +749,12 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_ext_parent_id, p_forma_ir_sha256
     )
     ON CONFLICT (tenant_id, app_instance_id, id)
-    DO UPDATE SET latest_ir_sha256 = EXCLUDED.latest_ir_sha256;
+    DO UPDATE SET latest_ir_sha256 = EXCLUDED.latest_ir_sha256
+    RETURNING pg_catalog.pg_column_size(model_project_latest_revision)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
 
+
+    PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
     INSERT INTO runtime.outbox (
         tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
@@ -797,6 +816,9 @@ DECLARE
     v_current_seq bigint;
     v_next_seq bigint;
     v_detail jsonb;
+    v_row_bytes bigint := 0;
+    v_extra_bytes bigint := 0;
+    v_fact_payload jsonb;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.update_project_status'
@@ -899,14 +921,22 @@ BEGIN
        AND app_instance_id = v_app_instance_id
        AND id = v_internal_id;
 
+    v_fact_payload := COALESCE(
+        NULLIF(pg_catalog.current_setting('app.fact_payload_override', true), '')::jsonb,
+        pg_catalog.jsonb_build_object('actor', v_principal_id, 'status', p_status)
+    );
+    PERFORM pg_catalog.set_config('app.fact_payload_override', '', true);
     INSERT INTO atelier.model_project_fact (
         tenant_id, app_instance_id, model_project_id, model_project_public_id,
         ledger_seq, event_type, payload
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_internal_id, p_model_project_id,
         v_next_seq, 'model_project.update_project_status',
-        pg_catalog.jsonb_build_object('actor', v_principal_id, 'status', p_status)
-    );
+        v_fact_payload::runtime.no_null_jsonb_object
+    )
+    RETURNING pg_catalog.pg_column_size(model_project_fact)::bigint INTO v_extra_bytes;
+    v_row_bytes := v_row_bytes + COALESCE(v_extra_bytes, 0::bigint);
+    PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
     INSERT INTO runtime.outbox (

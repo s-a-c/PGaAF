@@ -13,13 +13,13 @@
     {
       "order": 2,
       "path": "02_tables_rls.sql",
-      "sha256": "d50765e38132ac2304fe3c5e051965a23343f54593bfc99ab6a8e94f70501539",
+      "sha256": "127b2c895cf8a3ad73064469ab96a826bb21764768a1dcff67fe01bcc4ba2185",
       "pre_commit_tx": false
     },
     {
       "order": 3,
       "path": "03_routines_metadata.sql",
-      "sha256": "d6cee537f9d31d825af859a8dc773a819423b4382933b2ccfe1c2aa7a8204f8d",
+      "sha256": "6a0116a19ca3c8bdafeb9542888c1acb25894063a386fa5171e83962b26b1f39",
       "pre_commit_tx": false
     }
   ],
