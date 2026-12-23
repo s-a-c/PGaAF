@@ -1514,7 +1514,7 @@ AS $$
 BEGIN
     IF runtime.current_tenant_id() IS NULL OR runtime.current_app_instance_id() IS NULL THEN
         IF pg_catalog.current_setting('is_superuser', true) = 'on'
-           OR pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER') THEN
+           OR current_user = 'pgaaf_migration_owner' THEN
             RETURN NEW;
         END IF;
     END IF;

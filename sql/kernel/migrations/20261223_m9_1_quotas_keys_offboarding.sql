@@ -254,7 +254,7 @@ AS $$
 BEGIN
     IF runtime.current_tenant_id() IS NULL OR runtime.current_app_instance_id() IS NULL THEN
         IF pg_catalog.current_setting('is_superuser', true) = 'on'
-           OR pg_catalog.pg_has_role(current_user, 'pgaaf_migration_owner', 'MEMBER') THEN
+           OR current_user = 'pgaaf_migration_owner' THEN
             RETURN NEW;
         END IF;
     END IF;
@@ -356,5 +356,35 @@ GRANT EXECUTE ON FUNCTION runtime.ensure_tenant_key(uuid, smallint, bytea, text)
 
 RESET ROLE;
 REVOKE CREATE ON SCHEMA runtime FROM pgaaf_kernel_exec;
+
+-- 8. Attach temporal quota/lifecycle triggers on existing app temporal tables (ADR-066/067)
+SET LOCAL ROLE pgaaf_migration_owner;
+
+DO $$
+DECLARE
+    v_item text[];
+    v_tbl  text;
+    v_trg  text;
+BEGIN
+    FOREACH v_item SLICE 1 IN ARRAY ARRAY[
+        ARRAY['desk.resource_reservation', 'trg_resource_reservation_enforce_quota'],
+        ARRAY['atelier.release_window',    'trg_release_window_enforce_quota'],
+        ARRAY['b3zl.warp_link',            'trg_warp_link_enforce_quota'],
+        ARRAY['b3zl.warp_window',          'trg_warp_window_enforce_quota']
+    ]
+    LOOP
+        v_tbl := v_item[1];
+        v_trg := v_item[2];
+        IF pg_catalog.to_regclass(v_tbl) IS NOT NULL THEN
+            EXECUTE pg_catalog.format('DROP TRIGGER IF EXISTS %I ON %s', v_trg, v_tbl);
+            EXECUTE pg_catalog.format(
+                'CREATE TRIGGER %I BEFORE INSERT ON %s FOR EACH ROW EXECUTE FUNCTION runtime.trg_enforce_temporal_insert_quota()',
+                v_trg,
+                v_tbl
+            );
+        END IF;
+    END LOOP;
+END;
+$$;
 
 COMMIT;

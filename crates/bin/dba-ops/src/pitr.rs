@@ -429,6 +429,23 @@ fn prepare_docker_dsn_and_cert_mounts(
     Ok((tokens.join(" "), mounts))
 }
 
+fn host_uid_gid_for_docker() -> Option<String> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let uid = Command::new("id").arg("-u").output().ok()?;
+    let gid = Command::new("id").arg("-g").output().ok()?;
+    if !uid.status.success() || !gid.status.success() {
+        return None;
+    }
+    let u = String::from_utf8_lossy(&uid.stdout).trim().to_string();
+    let g = String::from_utf8_lossy(&gid.stdout).trim().to_string();
+    if u.is_empty() || g.is_empty() {
+        return None;
+    }
+    Some(format!("{u}:{g}"))
+}
+
 fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<(), OperatorError> {
     validate_operator_dsn_mtls(dsn)?;
     let abs_out = canonicalize_or_abs(out_dir)?;
@@ -470,6 +487,9 @@ fn run_pg_basebackup(dsn: &str, out_dir: &Path, docker_image: &str) -> Result<()
         let (docker_dsn, cert_mounts) = prepare_docker_dsn_and_cert_mounts(dsn)?;
         let mut cmd = Command::new("docker");
         cmd.arg("run").arg("--rm");
+        if let Some(uid_gid) = host_uid_gid_for_docker() {
+            cmd.arg("--user").arg(uid_gid);
+        }
         if cfg!(target_os = "linux") {
             cmd.arg("--network").arg("host");
         } else {

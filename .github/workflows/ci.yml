@@ -161,7 +161,7 @@ jobs:
 
       - name: Start PG 19 PITR Overlay (ADR-064)
         run: |
-          PGAAF_PITR_ARCHIVE_DIR="${RUNNER_TEMP}/pitr-wal-archive"
+          export PGAAF_PITR_ARCHIVE_DIR="${RUNNER_TEMP}/pitr-wal-archive"
           echo "PGAAF_PITR_ARCHIVE_DIR=${PGAAF_PITR_ARCHIVE_DIR}" >> "${GITHUB_ENV}"
           mkdir -p "${PGAAF_PITR_ARCHIVE_DIR}"
           chmod 0777 "${PGAAF_PITR_ARCHIVE_DIR}"
