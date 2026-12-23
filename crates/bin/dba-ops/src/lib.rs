@@ -852,6 +852,13 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
             };
             acquire_schema_migration_lock(&client, &pkg.manifest.schema).await?;
             let refresh_res = async {
+                verify_schema_hash(
+                    &client,
+                    &pkg.manifest.schema,
+                    &pkg.manifest.package_sha256,
+                )
+                .await
+                .map_err(|e| format!("schema hash changed while acquiring refresh lock: {e}"))?;
                 client
                     .batch_execute("BEGIN;")
                     .await

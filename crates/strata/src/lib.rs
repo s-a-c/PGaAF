@@ -687,6 +687,40 @@ impl CausalReadRouter {
         self.primary_checked().await.map_err(Into::into)
     }
 
+    /// Samples the primary's current `(timeline_id, pg_current_wal_lsn())` within `timeout`,
+    /// discarding the pooled connection via `managed::Object::take` if the query times out
+    /// (`CODING_STANDARDS.md` §1).
+    pub async fn sample_primary_causal_token(&self, timeout: Duration) -> Option<CausalToken> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let primary = tokio::time::timeout_at(deadline, self.primary_checked())
+            .await
+            .ok()?
+            .ok()?;
+        match tokio::time::timeout_at(
+            deadline,
+            primary.query_one(
+                "SELECT (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
+                        pg_catalog.pg_current_wal_lsn()::text",
+                &[],
+            ),
+        )
+        .await
+        {
+            Ok(Ok(row)) => {
+                let tli_raw: i32 = row.get(0);
+                let lsn_raw: String = row.get(1);
+                let timeline_id = u32::try_from(tli_raw).ok()?;
+                let lsn = PgLsn::parse(&lsn_raw).ok()?;
+                Some(CausalToken { timeline_id, lsn })
+            }
+            Ok(Err(_)) => None,
+            Err(_) => {
+                let _ = managed::Object::take(primary);
+                None
+            }
+        }
+    }
+
     /// Executes `op` against the active primary (with failover cutover + bounded semaphore +
     /// single retry on stale type/plan cache errors and in-flight primary demotion `25006`).
     pub async fn execute_on_primary_with_retry<T, E, F>(

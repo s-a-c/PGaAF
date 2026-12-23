@@ -4,8 +4,8 @@ mod backend_sse;
 use crate::registry::{DomainRegistry, preview_atelier_revision_forma, roles_allow};
 use async_trait::async_trait;
 use pgaaf_core_axioms::{
-    AppInstanceId, CausalToken, DecisionContext, IdempotencyKey, PgLsn, PrincipalId, TenantId,
-    Uuid, validate_jsonb_payload,
+    AppInstanceId, DecisionContext, IdempotencyKey, PrincipalId, TenantId, Uuid,
+    validate_jsonb_payload,
 };
 use pgaaf_foundation::{
     AuthContext, CommandRequest, CommandResponse, ConflictContext, DiscoveryEnvelope,
@@ -188,27 +188,9 @@ impl PgGatewayBackend {
                             // PG delivers NOTIFY strictly after commit; sample a real post-commit
                             // (timeline_id, pg_current_wal_lsn()) on the primary so standby
                             // read-after-write fences never use a pre-commit LSN.
-                            let causal_token = tokio::time::timeout(
-                                Duration::from_millis(500),
-                                async {
-                                    let client = router_bg.primary_checked().await.ok()?;
-                                    let row = client
-                                        .query_one(
-                                            "SELECT (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
-                                                    pg_catalog.pg_current_wal_lsn()::text",
-                                            &[],
-                                        )
-                                        .await
-                                        .ok()?;
-                                    let tli_raw: i32 = row.get(0);
-                                    let lsn_raw: String = row.get(1);
-                                    let timeline_id = u32::try_from(tli_raw).ok()?;
-                                    let lsn = PgLsn::parse(&lsn_raw).ok()?;
-                                    Some(CausalToken { timeline_id, lsn })
-                                },
-                            )
-                            .await
-                            .unwrap_or_default();
+                            let causal_token = router_bg
+                                .sample_primary_causal_token(Duration::from_millis(500))
+                                .await;
                             let _ = event_tx_bg.send(EventNotification {
                                 channel: msg.channel,
                                 contract_id,
