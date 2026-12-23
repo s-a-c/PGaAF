@@ -1145,6 +1145,7 @@ mod tests {
         inner: FakeBackend,
         backfill_result: Mutex<Option<Result<pgaaf_foundation::SseBackfillResult, SurfaceError>>>,
         verify_epoch_result: Mutex<Result<(), SurfaceError>>,
+        recorded_query_tokens: Mutex<Vec<Option<CausalToken>>>,
     }
 
     impl BackfillA2uiBackend {
@@ -1153,6 +1154,7 @@ mod tests {
                 inner: FakeBackend::new(),
                 backfill_result: Mutex::new(None),
                 verify_epoch_result: Mutex::new(Ok(())),
+                recorded_query_tokens: Mutex::new(Vec::new()),
             }
         }
     }
@@ -1182,6 +1184,10 @@ mod tests {
             auth: &AuthContext,
             req: QueryRequest,
         ) -> Result<QueryResponse, SurfaceError> {
+            self.recorded_query_tokens
+                .lock()
+                .unwrap()
+                .push(req.causal_token);
             self.inner.execute_query(auth, req).await
         }
 
@@ -1378,5 +1384,19 @@ mod tests {
         .expect("timed out waiting for resync + 3 bootstrap frames");
         assert!(rs_buf.contains("cap_exceeded"), "got: {rs_buf}");
         assert!(rs_buf.contains("id: 2:0/90:300"), "got: {rs_buf}");
+        assert_eq!(
+            backend
+                .recorded_query_tokens
+                .lock()
+                .unwrap()
+                .last()
+                .copied()
+                .flatten(),
+            Some(CausalToken {
+                timeline_id: 2,
+                lsn: PgLsn::parse("0/90").unwrap(),
+            }),
+            "resync bootstrap query must be causally fenced by latest_cursor"
+        );
     }
 }

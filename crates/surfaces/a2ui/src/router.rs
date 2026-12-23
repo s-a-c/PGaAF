@@ -15,8 +15,8 @@ use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CausalToken,
     CoalescedEvent, CommandRequest, DiscoveryEnvelope, EventNotification, IDEMPOTENCY_KEY_HEADER,
     LAST_EVENT_ID_HEADER, POLICY_EPOCH_HEADER, PrincipalId, ProblemDetails, QueryRequest,
-    SseBackfillCursor, SseBackfillResult, SurfaceBackend, SurfaceError, coalesce_event_stream,
-    format_causal_token_header, parse_causal_token_header,
+    SseBackfillCursor, SseBackfillResult, SurfaceBackend, SurfaceError, advance_causal_token,
+    coalesce_event_stream, format_causal_token_header, parse_causal_token_header,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -248,6 +248,19 @@ fn serialize_a2ui_frame(
     })
 }
 
+fn cursor_causal_token(raw: &str) -> Option<CausalToken> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let cur = SseBackfillCursor::parse(trimmed).ok()?;
+    let timeline_id = u32::try_from(cur.timeline_id).ok()?;
+    Some(CausalToken {
+        timeline_id,
+        lsn: cur.lsn,
+    })
+}
+
 async fn prepare_a2ui_backfill_frame(
     backend: &dyn SurfaceBackend,
     auth: &AuthContext,
@@ -280,11 +293,14 @@ async fn prepare_a2ui_backfill_frame(
         return Ok(None);
     }
 
-    let after_token = matched
-        .iter()
-        .rev()
-        .find_map(|e| e.causal_token)
-        .or(initial_after_token);
+    let batch_event_id = batch_max_event_id(&matched);
+    let mut after_token = initial_after_token;
+    for ev in &matched {
+        after_token = advance_causal_token(after_token, ev.causal_token);
+    }
+    if batch_event_id.is_none() {
+        after_token = advance_causal_token(after_token, cursor_causal_token(&bf.latest_cursor));
+    }
     let query_res = backend
         .execute_query(
             auth,
@@ -305,8 +321,8 @@ async fn prepare_a2ui_backfill_frame(
     )?;
     let data = serialize_a2ui_frame(&data_frame)?;
     let mut ev = Event::default().event("a2ui").data(data);
-    let event_id = batch_max_event_id(&matched)
-        .or_else(|| (!bf.latest_cursor.is_empty()).then(|| bf.latest_cursor.clone()));
+    let event_id =
+        batch_event_id.or_else(|| (!bf.latest_cursor.is_empty()).then(|| bf.latest_cursor.clone()));
     if let Some(id) = event_id {
         ev = ev.id(id);
     }
@@ -334,6 +350,9 @@ async fn prepare_a2ui_bootstrap_frames(
         initial_events.push_back(Event::default().event("resync").data(resync_data.to_string()));
     }
 
+    let resync_fence = backfill.and_then(|bf| cursor_causal_token(&bf.latest_cursor));
+    let bootstrap_after_token = advance_causal_token(initial_after_token, resync_fence);
+
     let (query_payload, query_token, query_policy_epoch) = if let Some(cid) = list_contract_id {
         let res = backend
             .execute_query(
@@ -341,7 +360,7 @@ async fn prepare_a2ui_bootstrap_frames(
                 QueryRequest {
                     contract_id: cid.to_string(),
                     params: json!({}),
-                    causal_token: initial_after_token,
+                    causal_token: bootstrap_after_token,
                     resource_key: None,
                 },
             )
@@ -366,7 +385,7 @@ async fn prepare_a2ui_bootstrap_frames(
     let data_frame = project_a2ui_data_frame(
         schema,
         &query_payload,
-        query_token.or(initial_after_token),
+        query_token.or(bootstrap_after_token),
         query_policy_epoch,
     )?;
 
