@@ -58,6 +58,22 @@ jobs:
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/atelier/forma.toml --out forma/dist --rust-out crates/decisions/atelier/src/generated/mod.rs --sql-bundle-out sql/kernel/04_atelier_app.sql
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/b3zl/forma.toml --out forma/dist --rust-out crates/decisions/b3zl/src/generated/mod.rs --sql-bundle-out sql/kernel/05_b3zl_app.sql
           cargo test --package pgaaf-conformance --test static_dag_and_purity
+          shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh
+          python3 -c '
+          import glob, re, sys
+          bad = []
+          for p in sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/workflows/*.yaml")):
+              in_env, ei = False, 0
+              for n, l in enumerate(open(p, encoding="utf-8"), 1):
+                  s = l.lstrip(" ")
+                  i = len(l) - len(s)
+                  if not s or s.startswith("#"): continue
+                  if re.match(r"^env:\s*$", s) and i == 4: in_env, ei = True, i; continue
+                  if in_env:
+                      if i <= ei: in_env = False
+                      elif re.search(r"\$\{\{\s*runner\.", l): bad.append(f"{p}:{n}: runner.* invalid in job env:")
+          if bad: print("\n".join(bad), file=sys.stderr); sys.exit(1)
+          '
 
       - name: Supply-chain and License Audit (cargo-deny headless)
         uses: EmbarkStudios/cargo-deny-action@v2

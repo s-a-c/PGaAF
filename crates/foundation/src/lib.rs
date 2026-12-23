@@ -66,6 +66,19 @@ pub struct ProblemDetails {
     pub retry_after_secs: Option<u64>,
 }
 
+impl ProblemDetails {
+    /// Returns the `Retry-After` delay in seconds for HTTP 429/503 responses, if applicable.
+    pub fn effective_retry_after_secs(&self) -> Option<u64> {
+        if let Some(secs) = self.retry_after_secs {
+            Some(secs.max(1))
+        } else if self.status == 429 || self.status == 503 {
+            Some(1)
+        } else {
+            None
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ErrorCatalogEntry {
     pub sqlstate: String,
@@ -1443,5 +1456,34 @@ mod tests {
         let (h4, r4) = json_to_generic_table(&json!([]));
         assert!(h4.is_empty());
         assert!(r4.is_empty());
+    }
+
+    #[test]
+    fn problem_details_effective_retry_after_secs_covers_429_503_and_overrides() {
+        let mut p = ProblemDetails {
+            r#type: "urn:pgaaf:error:quota-exceeded".into(),
+            title: "Quota Exceeded".into(),
+            status: 429,
+            instance: "c1".into(),
+            cli_exit_code: 75,
+            mcp_is_error: true,
+            retryable: true,
+            detail: "limit".into(),
+            correlation_id: "c1".into(),
+            quota_dimension: None,
+            limit: None,
+            current: None,
+            retry_after_secs: None,
+        };
+        assert_eq!(p.effective_retry_after_secs(), Some(1));
+        p.retry_after_secs = Some(7);
+        assert_eq!(p.effective_retry_after_secs(), Some(7));
+        p.retry_after_secs = Some(0);
+        assert_eq!(p.effective_retry_after_secs(), Some(1));
+        p.retry_after_secs = None;
+        p.status = 503;
+        assert_eq!(p.effective_retry_after_secs(), Some(1));
+        p.status = 400;
+        assert_eq!(p.effective_retry_after_secs(), None);
     }
 }
