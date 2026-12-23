@@ -8,7 +8,8 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<-E
 EOSQL
 
 mkdir -p /var/lib/postgresql/wal_archive
-chmod 0777 /var/lib/postgresql/wal_archive
+chmod 0777 /var/lib/postgresql/wal_archive 2>/dev/null || true
+[ -w /var/lib/postgresql/wal_archive ] || { echo "wal_archive is not writable by $(id)" >&2; exit 1; }
 
 cat >> "$PGDATA/postgresql.conf" <<'EOF'
 wal_level = replica

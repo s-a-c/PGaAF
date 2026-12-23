@@ -165,7 +165,7 @@ jobs:
           echo "PGAAF_PITR_ARCHIVE_DIR=${PGAAF_PITR_ARCHIVE_DIR}" >> "${GITHUB_ENV}"
           mkdir -p "${PGAAF_PITR_ARCHIVE_DIR}"
           chmod 0777 "${PGAAF_PITR_ARCHIVE_DIR}"
-          docker compose -f infra/pg19-harness/docker-compose.pitr.yml up -d --wait
+          docker compose -f infra/pg19-harness/docker-compose.pitr.yml up -d --wait || { docker logs pgaaf-pitr-pg19-primary || true; exit 1; }
 
       - name: Build dba-ops and Run 7-Surface Failover & M9.1 PITR/REPACK/Quota/Offboard Suites
         run: |
