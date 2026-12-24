@@ -814,28 +814,193 @@ fn multi_bin_workspace_packages_declare_default_run() {
         .expect("every multi-bin workspace package must declare a valid default-run");
 }
 
-fn check_kernel_migration_lock_safety(sql: &str) -> Vec<String> {
-    let mut violations = Vec::new();
-    let mut in_tx = false;
-    let mut saw_lock_timeout_in_tx = false;
-    let mut tx_start_line = 0usize;
-
-    for (idx, raw_line) in sql.lines().enumerate() {
-        let line_no = idx + 1;
-        let line = raw_line.split("--").next().unwrap_or("").trim();
-        if line.is_empty() {
+fn strip_sql_comments(sql: &str) -> String {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0usize;
+    let mut in_single = false;
+    while i < bytes.len() {
+        if !in_single && i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
             continue;
         }
-        let upper = line.to_ascii_uppercase();
+        if !in_single && i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                if bytes[i] == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            i = (i + 2).min(bytes.len());
+            continue;
+        }
+        let ch = sql[i..].chars().next().unwrap();
+        if ch == '\'' {
+            in_single = !in_single;
+        }
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
 
-        if upper == "BEGIN;" {
+fn split_top_level_sql(cleaned: &str, base_line: usize) -> Vec<(usize, String)> {
+    let mut stmts = Vec::new();
+    let mut cur = String::new();
+    let mut line = base_line;
+    let mut stmt_line = base_line;
+    let mut in_single = false;
+    let mut in_dollar = false;
+    let bytes = cleaned.as_bytes();
+    let mut i = 0usize;
+
+    while i < bytes.len() {
+        if !in_single && i + 1 < bytes.len() && bytes[i] == b'$' && bytes[i + 1] == b'$' {
+            in_dollar = !in_dollar;
+            cur.push_str("$$");
+            i += 2;
+            continue;
+        }
+        let ch = cleaned[i..].chars().next().unwrap();
+        if ch == '\n' {
+            line += 1;
+        }
+        if !in_dollar && ch == '\'' {
+            in_single = !in_single;
+        }
+        if !in_single && !in_dollar && ch == ';' {
+            let trimmed = cur.trim();
+            if !trimmed.is_empty() {
+                stmts.push((stmt_line, trimmed.to_string()));
+            }
+            cur.clear();
+            stmt_line = line;
+        } else {
+            if cur.trim().is_empty() && !ch.is_whitespace() {
+                stmt_line = line;
+            }
+            cur.push(ch);
+        }
+        i += ch.len_utf8();
+    }
+    let trimmed = cur.trim();
+    if !trimmed.is_empty() {
+        stmts.push((stmt_line, trimmed.to_string()));
+    }
+    stmts
+}
+
+fn normalize_sql(stmt: &str) -> String {
+    stmt.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_ascii_uppercase()
+}
+
+fn extract_after_keyword(norm: &str, keyword: &str) -> Option<String> {
+    let pos = norm.find(keyword)?;
+    let rest = &norm[pos + keyword.len()..];
+    let ident = rest
+        .split_whitespace()
+        .next()?
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.');
+    if ident.is_empty() {
+        None
+    } else {
+        Some(ident.to_string())
+    }
+}
+
+fn expand_do_block_statements(line_no: usize, raw: &str) -> Vec<(usize, String)> {
+    let norm = normalize_sql(raw);
+    if !norm.starts_with("DO ") && !norm.starts_with("DO$$") {
+        return vec![(line_no, raw.to_string())];
+    }
+    let Some(first) = raw.find("$$") else {
+        return vec![(line_no, raw.to_string())];
+    };
+    let rest = &raw[first + 2..];
+    let Some(second) = rest.rfind("$$") else {
+        return vec![(line_no, raw.to_string())];
+    };
+    let body = &rest[..second];
+    let inner_base = line_no + raw[..first].matches('\n').count();
+    split_top_level_sql(body, inner_base)
+}
+
+fn check_single_migration_statement(
+    line_no: usize,
+    norm: &str,
+    in_tx: bool,
+    pending_validations: &mut Vec<(usize, String)>,
+    validated_post_commit: &mut std::collections::HashSet<String>,
+    violations: &mut Vec<String>,
+) {
+    let is_create_idx =
+        norm.starts_with("CREATE INDEX ") || norm.starts_with("CREATE UNIQUE INDEX ");
+    if is_create_idx && norm.contains(" ON RUNTIME.") {
+        if !norm.contains(" CONCURRENTLY ") {
+            violations.push(format!(
+                "line {line_no}: CREATE [UNIQUE] INDEX on runtime.* must use CONCURRENTLY"
+            ));
+        } else if in_tx {
+            violations.push(format!(
+                "line {line_no}: CREATE [UNIQUE] INDEX CONCURRENTLY must appear outside BEGIN;..COMMIT;"
+            ));
+        }
+    }
+
+    if !norm.contains("ALTER TABLE ") {
+        return;
+    }
+    if norm.contains("ADD COLUMN ") && (norm.contains("CHECK (") || norm.contains("CHECK(")) {
+        violations.push(format!(
+            "line {line_no}: ADD COLUMN must not use inline CHECK (...); use ADD CONSTRAINT ... NOT VALID + post-commit VALIDATE CONSTRAINT"
+        ));
+    }
+    if let Some(cname) = extract_after_keyword(norm, "ADD CONSTRAINT ") {
+        if !norm.contains(" NOT VALID") {
+            violations.push(format!(
+                "line {line_no}: ADD CONSTRAINT {cname} must include NOT VALID"
+            ));
+        }
+        pending_validations.push((line_no, cname));
+    }
+    if let Some(cname) = extract_after_keyword(norm, "VALIDATE CONSTRAINT ") {
+        if in_tx {
+            violations.push(format!(
+                "line {line_no}: VALIDATE CONSTRAINT {cname} must appear strictly after COMMIT;"
+            ));
+        } else {
+            validated_post_commit.insert(cname);
+        }
+    }
+}
+
+fn check_kernel_migration_lock_safety(sql: &str) -> Vec<String> {
+    let cleaned = strip_sql_comments(sql);
+    let top_stmts = split_top_level_sql(&cleaned, 1);
+    let mut violations = Vec::new();
+    let mut in_tx = false;
+    let mut saw_lock_timeout = false;
+    let mut tx_start_line = 0usize;
+    let mut pending_validations: Vec<(usize, String)> = Vec::new();
+    let mut validated_post_commit: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
+
+    for (line_no, raw) in top_stmts {
+        let top_norm = normalize_sql(&raw);
+        if top_norm == "BEGIN" {
             in_tx = true;
-            saw_lock_timeout_in_tx = false;
+            saw_lock_timeout = false;
             tx_start_line = line_no;
             continue;
         }
-        if upper == "COMMIT;" {
-            if in_tx && !saw_lock_timeout_in_tx {
+        if top_norm == "COMMIT" {
+            if in_tx && !saw_lock_timeout {
                 violations.push(format!(
                     "line {tx_start_line}: BEGIN;..COMMIT; block missing `SET LOCAL lock_timeout`"
                 ));
@@ -843,33 +1008,33 @@ fn check_kernel_migration_lock_safety(sql: &str) -> Vec<String> {
             in_tx = false;
             continue;
         }
-
-        if in_tx && upper.contains("SET LOCAL LOCK_TIMEOUT") {
-            saw_lock_timeout_in_tx = true;
+        if in_tx && top_norm.starts_with("SET LOCAL LOCK_TIMEOUT") {
+            saw_lock_timeout = true;
+            continue;
         }
-
-        if upper.contains("CREATE INDEX")
-            && !upper.contains("CONCURRENTLY")
-            && (upper.contains("RUNTIME.")
-                || sql
-                    .lines()
-                    .nth(idx + 1)
-                    .is_some_and(|next| next.to_ascii_uppercase().contains("ON RUNTIME.")))
+        if top_norm.starts_with("CREATE FUNCTION ")
+            || top_norm.starts_with("CREATE OR REPLACE FUNCTION ")
         {
-            violations.push(format!(
-                "line {line_no}: CREATE INDEX on runtime.* must use CONCURRENTLY"
-            ));
+            continue;
         }
 
-        if upper.contains("CREATE INDEX CONCURRENTLY") && in_tx {
-            violations.push(format!(
-                "line {line_no}: CREATE INDEX CONCURRENTLY must appear outside BEGIN;..COMMIT;"
-            ));
+        for (sub_line, sub_raw) in expand_do_block_statements(line_no, &raw) {
+            let sub_norm = normalize_sql(&sub_raw);
+            check_single_migration_statement(
+                sub_line,
+                &sub_norm,
+                in_tx,
+                &mut pending_validations,
+                &mut validated_post_commit,
+                &mut violations,
+            );
         }
+    }
 
-        if upper.contains("ADD COLUMN") && upper.contains("CHECK (") {
+    for (line_no, cname) in pending_validations {
+        if !validated_post_commit.contains(&cname) {
             violations.push(format!(
-                "line {line_no}: ADD COLUMN must not use inline CHECK (...); use NOT VALID + post-commit VALIDATE CONSTRAINT"
+                "line {line_no}: constraint {cname} added NOT VALID without matching post-commit VALIDATE CONSTRAINT"
             ));
         }
     }
@@ -882,28 +1047,58 @@ fn kernel_migrations_enforce_lock_safety_rules() {
     let bad_sql = "\
 BEGIN;
 ALTER TABLE runtime.outbox
-    ADD COLUMN IF NOT EXISTS foo integer NOT NULL DEFAULT 1 CHECK (foo >= 1);
-CREATE INDEX IF NOT EXISTS idx_bad ON runtime.outbox (foo);
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_in_tx ON runtime.outbox (foo);
+    ADD COLUMN IF NOT EXISTS foo integer NOT NULL DEFAULT 1
+    CHECK (foo >= 1);
+ALTER TABLE runtime.outbox
+    ADD CONSTRAINT bad_valid_chk CHECK (foo >= 0);
+ALTER TABLE runtime.outbox
+    ADD CONSTRAINT bad_unvalidated_chk CHECK (foo >= 0) NOT VALID;
+ALTER TABLE runtime.outbox
+    VALIDATE CONSTRAINT bad_in_tx_chk;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_uniq_bad
+    ON runtime.outbox (foo);
+CREATE INDEX IF NOT EXISTS idx_multiline_bad
+    ON runtime.outbox (foo);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_in_tx
+    ON runtime.outbox (foo);
 COMMIT;
 ";
     let neg = check_kernel_migration_lock_safety(bad_sql);
-    assert!(
-        neg.len() >= 4,
-        "negative control must catch missing lock_timeout, inline CHECK, non-concurrent index, and in-tx CONCURRENTLY; got {neg:?}"
-    );
+    for expected in [
+        "missing `SET LOCAL lock_timeout`",
+        "inline CHECK",
+        "must include NOT VALID",
+        "without matching post-commit VALIDATE CONSTRAINT",
+        "VALIDATE CONSTRAINT BAD_IN_TX_CHK must appear strictly after COMMIT",
+        "CREATE [UNIQUE] INDEX on runtime.* must use CONCURRENTLY",
+        "CREATE [UNIQUE] INDEX CONCURRENTLY must appear outside",
+    ] {
+        assert!(
+            neg.iter().any(|v| v.contains(expected)),
+            "negative control missing `{expected}`; got {neg:?}"
+        );
+    }
 
     let good_sql = "\
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 ALTER TABLE runtime.outbox
     ADD COLUMN IF NOT EXISTS foo integer NOT NULL DEFAULT 1;
+DO $$
+BEGIN
+    ALTER TABLE runtime.outbox
+        ADD CONSTRAINT good_foo_chk CHECK (foo >= 1) NOT VALID;
+END;
+$$;
 COMMIT;
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_good ON runtime.outbox (foo);
+ALTER TABLE runtime.outbox VALIDATE CONSTRAINT good_foo_chk;
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS idx_good_uniq
+    ON runtime.outbox (foo);
 ";
+    let good_res = check_kernel_migration_lock_safety(good_sql);
     assert!(
-        check_kernel_migration_lock_safety(good_sql).is_empty(),
-        "valid migration must pass"
+        good_res.is_empty(),
+        "valid migration must pass, got {good_res:?}"
     );
 
     const LEGACY_PRE_M10: &[&str] = &[
