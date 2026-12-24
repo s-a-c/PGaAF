@@ -10,8 +10,9 @@ pub mod tls;
 pub mod wire;
 
 pub use crypto::{
-    CryptoError, DecodedField, EnvelopeAad, MasterKek, PGAAF_TENANT_KEK_HEX_ENV, TenantDek,
-    decode_payload_fields, decrypt_field, encrypt_field, is_encrypted_envelope,
+    CryptoError, DecodedField, ERR_KEK_RING_INVALID, EnvelopeAad, KekProvider, KekRing, MasterKek,
+    PGAAF_TENANT_KEK_ACTIVE_VERSION_ENV, PGAAF_TENANT_KEK_HEX_ENV, PGAAF_TENANT_KEK_RING_ENV,
+    TenantDek, decode_payload_fields, decrypt_field, encrypt_field, is_encrypted_envelope,
     unwrap_pii_fields_in_payload, wrap_pii_fields_in_payload,
 };
 pub use deadpool_postgres;
@@ -684,6 +685,40 @@ impl CausalReadRouter {
 
     pub async fn primary(&self) -> Result<StrataObject, String> {
         self.primary_checked().await.map_err(Into::into)
+    }
+
+    /// Samples the primary's current `(timeline_id, pg_current_wal_lsn())` within `timeout`,
+    /// discarding the pooled connection via `managed::Object::take` if the query times out
+    /// (`CODING_STANDARDS.md` §1).
+    pub async fn sample_primary_causal_token(&self, timeout: Duration) -> Option<CausalToken> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        let primary = tokio::time::timeout_at(deadline, self.primary_checked())
+            .await
+            .ok()?
+            .ok()?;
+        match tokio::time::timeout_at(
+            deadline,
+            primary.query_one(
+                "SELECT (SELECT timeline_id FROM pg_catalog.pg_control_checkpoint()), \
+                        pg_catalog.pg_current_wal_lsn()::text",
+                &[],
+            ),
+        )
+        .await
+        {
+            Ok(Ok(row)) => {
+                let tli_raw: i32 = row.get(0);
+                let lsn_raw: String = row.get(1);
+                let timeline_id = u32::try_from(tli_raw).ok()?;
+                let lsn = PgLsn::parse(&lsn_raw).ok()?;
+                Some(CausalToken { timeline_id, lsn })
+            }
+            Ok(Err(_)) => None,
+            Err(_) => {
+                let _ = managed::Object::take(primary);
+                None
+            }
+        }
     }
 
     /// Executes `op` against the active primary (with failover cutover + bounded semaphore +

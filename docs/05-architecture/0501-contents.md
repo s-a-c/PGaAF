@@ -3,10 +3,10 @@ type: contents
 title: Architecture Documentation Contents
 description: Structural contents page and reading order for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, contents]
-timestamp: 2026-12-22
+timestamp: 2026-12-23
 provenance: agent
 status: stable
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529, docs/0530, docs/0531, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0520, docs/0521, docs/0522, docs/0523, docs/0524, docs/0526, docs/0527, docs/0528, docs/0529, docs/0530, docs/0531, docs/0532, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -54,4 +54,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 21. [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions (ADR-022, ADR-032, ADR-033)](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md) — Locked `M8.1` (`S-1037`) diff-driven expand/contract upgrades and pure-Rust `pgaaf_forma::compat` gates. Covers append-only `migration_action` rollback ledger, guarded `Atelier` self-upgrades, and dry-run verification reports.
 22. [Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)](0530-wave7-production-ops-failover-and-telemetry-decisions.md) — Locked `M9` (`S-1028`, `ADR-059`–`ADR-063`) decisions for `TelemetrySink`, `dba-ops inspect`, 3-node chaos failover, Core partition rollover, and `Strata` `BoundedManager`.
 23. [Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md) — Locked `M9.1` (`ADR-064`–`ADR-067`) decisions for PITR drills, `REPACK (CONCURRENTLY)` runbooks, hybrid quotas, and `A3` crypto-shredding. Companion visual: [0531-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html).
-24. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+24. [Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md). Locked `M10` (`ADR-068`–`ADR-071`) decisions for `P0009` conflict UX, SSE backfill, live Rex panes, and KEK rotation. Companion visual: [0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions-visual.html](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions-visual.html).
+25. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

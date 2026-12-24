@@ -313,6 +313,9 @@ DECLARE
     v_row_bytes bigint := 0;
     v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
+    v_outbox_seq bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.assign_work_item'
@@ -410,7 +413,12 @@ BEGIN
 
     IF v_current_seq <> p_expected_ledger_seq THEN
         RAISE EXCEPTION 'Precondition conflict: expected ledger_seq %, found %', p_expected_ledger_seq, v_current_seq
-            USING ERRCODE = 'P0009';
+            USING ERRCODE = 'P0009',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'entity_key', v_aggregate_key,
+                      'expected_ledger_seq', p_expected_ledger_seq,
+                      'actual_ledger_seq', v_current_seq
+                  )::text;
     END IF;
 
     -- Step 3: Mutate projection, upsert optional extension, append immutable fact
@@ -451,13 +459,19 @@ BEGIN
     PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         'ledgerdesk.work_item.assigned', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('work_item_id', p_work_item_id, 'assignee', v_assignee, 'ledger_seq', v_next_seq)
-    );
+        pg_catalog.jsonb_build_object('work_item_id', p_work_item_id, 'assignee', v_assignee, 'ledger_seq', v_next_seq),
+        v_commit_tli, v_commit_lsn, 'desk.event_work_item_assigned', 'pgaaf_work_item_assigned'
+    )
+    RETURNING outbox_seq INTO v_outbox_seq;
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
     PERFORM pg_catalog.pg_notify(
@@ -465,9 +479,13 @@ BEGIN
         pg_catalog.jsonb_build_object(
             'tenant_id', v_tenant_id,
             'app_instance_id', v_app_instance_id,
+            'contract_id', 'desk.event_work_item_assigned',
             'work_item_id', p_work_item_id,
             'assignee', v_assignee,
-            'ledger_seq', v_next_seq
+            'ledger_seq', v_next_seq,
+            'outbox_seq', v_outbox_seq,
+            'commit_tli', v_commit_tli,
+            'commit_lsn', v_commit_lsn::text
         )::text
     );
 
@@ -514,6 +532,9 @@ DECLARE
     v_row_bytes bigint;
     v_extra_bytes bigint;
     v_fact_payload jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
+    v_outbox_seq bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.create_work_item'
@@ -623,13 +644,19 @@ BEGIN
 
     PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, 'desk.work_item:' || v_public_id::text,
         'ledgerdesk.work_item.created', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('work_item_id', v_public_id, 'title', v_title, 'priority', p_priority)
-    );
+        pg_catalog.jsonb_build_object('work_item_id', v_public_id, 'title', v_title, 'priority', p_priority, 'ledger_seq', 1),
+        v_commit_tli, v_commit_lsn, 'desk.event_work_item_created', 'pgaaf_work_item_created'
+    )
+    RETURNING outbox_seq INTO v_outbox_seq;
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
     PERFORM pg_catalog.pg_notify(
@@ -641,7 +668,10 @@ BEGIN
             'work_item_id', v_public_id,
             'title', v_title,
             'priority', p_priority,
-            'ledger_seq', 1
+            'ledger_seq', 1,
+            'outbox_seq', v_outbox_seq,
+            'commit_tli', v_commit_tli,
+            'commit_lsn', v_commit_lsn::text
         )::text
     );
 
@@ -684,6 +714,8 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.reserve_slot'
@@ -768,12 +800,17 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_public_id, p_resource_id, p_valid_during, v_holder
     );
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         'ledgerdesk.slot.reserved', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('reservation_id', v_public_id, 'resource_id', p_resource_id, 'holder', v_holder)
+        pg_catalog.jsonb_build_object('reservation_id', v_public_id, 'resource_id', p_resource_id, 'holder', v_holder),
+        v_commit_tli, v_commit_lsn, '', ''
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
@@ -821,6 +858,8 @@ DECLARE
     v_row_bytes bigint := 0;
     v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke desk.unassign_work_item'
@@ -912,7 +951,12 @@ BEGIN
 
     IF v_current_seq <> p_expected_ledger_seq THEN
         RAISE EXCEPTION 'Precondition conflict: expected ledger_seq %, found %', p_expected_ledger_seq, v_current_seq
-            USING ERRCODE = 'P0009';
+            USING ERRCODE = 'P0009',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'entity_key', v_aggregate_key,
+                      'expected_ledger_seq', p_expected_ledger_seq,
+                      'actual_ledger_seq', v_current_seq
+                  )::text;
     END IF;
 
     -- Step 3: Mutate projection, apply extension mutation, append immutable fact
@@ -947,12 +991,17 @@ BEGIN
     PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         'ledgerdesk.work_item.unassigned', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('work_item_id', p_work_item_id, 'public_id', p_work_item_id, 'ledger_seq', v_next_seq)
+        pg_catalog.jsonb_build_object('work_item_id', p_work_item_id, 'public_id', p_work_item_id, 'ledger_seq', v_next_seq),
+        v_commit_tli, v_commit_lsn, '', ''
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);

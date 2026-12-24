@@ -42,7 +42,7 @@ pub(crate) fn format_domain_event_notify(
 ) -> String {
     match task_event {
         Some(ev) => format!(
-            "\n    PERFORM pg_catalog.pg_notify(\n        'pgaaf_domain_event',\n        pg_catalog.jsonb_build_object(\n            'tenant_id', v_tenant_id,\n            'app_instance_id', v_app_instance_id,\n            'contract_id', '{schema}.event_{ev}',\n            'public_id', {public_id_expr}\n        )::text\n    );\n"
+            "\n    PERFORM pg_catalog.pg_notify(\n        'pgaaf_domain_event',\n        pg_catalog.jsonb_build_object(\n            'tenant_id', v_tenant_id,\n            'app_instance_id', v_app_instance_id,\n            'contract_id', '{schema}.event_{ev}',\n            'public_id', {public_id_expr},\n            'outbox_seq', v_outbox_seq,\n            'commit_tli', v_commit_tli,\n            'commit_lsn', v_commit_lsn::text\n        )::text\n    );\n"
         ),
         None => String::new(),
     }

@@ -645,6 +645,7 @@ mod tests {
             app_instance_id: AppInstanceId(Uuid::now_v7()),
             payload: json!({ "title": "Other tenant secret" }),
             causal_token: None,
+            outbox_seq: None,
         };
         let _ = backend.event_tx.send(other_tenant);
         let unexpected =
@@ -666,6 +667,7 @@ mod tests {
                 timeline_id: 1,
                 lsn: PgLsn::parse("0/016B3790").unwrap(),
             }),
+            outbox_seq: None,
         };
         let _ = backend.event_tx.send(own_notif.clone());
         let _ = backend.event_tx.send(own_notif);
@@ -1083,6 +1085,7 @@ mod tests {
                     limit: Some(2),
                     current: Some(2),
                     retry_after_secs: Some(7),
+                    conflict: None,
                 };
                 Err(SurfaceError::from_problem(problem))
             }
@@ -1108,7 +1111,8 @@ mod tests {
                 _auth: &AuthContext,
                 _contract_id: &str,
             ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
-                Err(SurfaceError::service_unavailable("unused", "a2ui-429"))
+                let (_tx, rx) = broadcast::channel(1);
+                Ok(rx)
             }
 
             fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
@@ -1135,5 +1139,264 @@ mod tests {
             .unwrap();
         assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "7");
+    }
+
+    struct BackfillA2uiBackend {
+        inner: FakeBackend,
+        backfill_result: Mutex<Option<Result<pgaaf_foundation::SseBackfillResult, SurfaceError>>>,
+        verify_epoch_result: Mutex<Result<(), SurfaceError>>,
+        recorded_query_tokens: Mutex<Vec<Option<CausalToken>>>,
+    }
+
+    impl BackfillA2uiBackend {
+        fn new() -> Self {
+            Self {
+                inner: FakeBackend::new(),
+                backfill_result: Mutex::new(None),
+                verify_epoch_result: Mutex::new(Ok(())),
+                recorded_query_tokens: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for BackfillA2uiBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            surface: &str,
+            major_version: i32,
+            tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            self.inner.discover(auth, surface, major_version, tier).await
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            self.inner.execute_command(auth, req).await
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            self.recorded_query_tokens
+                .lock()
+                .unwrap()
+                .push(req.causal_token);
+            self.inner.execute_query(auth, req).await
+        }
+
+        async fn subscribe_events(
+            &self,
+            auth: &AuthContext,
+            contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            self.inner.subscribe_events(auth, contract_id).await
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.inner.subscribe_policy_evictions()
+        }
+
+        async fn read_sse_backfill(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+            cursor: &pgaaf_foundation::SseBackfillCursor,
+            _max_events: u32,
+        ) -> Result<pgaaf_foundation::SseBackfillResult, SurfaceError> {
+            if let Some(res) = self.backfill_result.lock().unwrap().clone() {
+                return res;
+            }
+            Ok(pgaaf_foundation::SseBackfillResult {
+                resync_required: false,
+                resync_reason: None,
+                server_tli: cursor.timeline_id,
+                latest_cursor: cursor.to_string(),
+                events: vec![],
+            })
+        }
+
+        async fn verify_policy_epoch(&self, _auth: &AuthContext) -> Result<(), SurfaceError> {
+            self.verify_epoch_result.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a2ui_stream_backfill_skips_bootstrap_dedups_and_handles_resync_and_errors() {
+        let auth = test_auth();
+        let backend = Arc::new(BackfillA2uiBackend::new());
+        let app = build_a2ui_router(A2uiSurfaceState {
+            backend: backend.clone(),
+            verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
+        });
+
+        // 1. Invalid Last-Event-ID -> 400
+        let resp_bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "invalid")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
+
+        // 2. Stale policy_epoch -> 409
+        *backend.verify_epoch_result.lock().unwrap() =
+            Err(SurfaceError::policy_epoch_stale("epoch stale", "a2ui-sse"));
+        let resp_409 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_409.status(), StatusCode::CONFLICT);
+        *backend.verify_epoch_result.lock().unwrap() = Ok(());
+
+        // 3. Valid Last-Event-ID backfill -> skips createSurface/updateComponents, emits 1 updateDataModel with id:, dedups seq=21
+        let bf_ev = EventNotification {
+            channel: "pgaaf_desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({ "seq": 21 }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/70").unwrap(),
+            }),
+            outbox_seq: Some(21),
+        };
+        *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+            resync_required: false,
+            resync_reason: None,
+            server_tli: 1,
+            latest_cursor: "1:0/70:21".to_string(),
+            events: vec![bf_ev.clone()],
+        }));
+
+        let resp_bf = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/60:20")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_bf.status(), StatusCode::OK);
+        let mut bf_stream = resp_bf.into_body().into_data_stream();
+
+        let first_chunk = tokio::time::timeout(Duration::from_secs(2), StreamExt::next(&mut bf_stream))
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let first_text = String::from_utf8_lossy(&first_chunk);
+        assert!(first_text.contains("updateDataModel"), "got: {first_text}");
+        assert!(first_text.contains("id: 1:0/70:21"), "got: {first_text}");
+        assert!(!first_text.contains("createSurface"));
+        assert!(!first_text.contains("updateComponents"));
+
+        // Duplicate seq=21 over live broadcast must be skipped
+        let _ = backend.inner.event_tx.send(bf_ev);
+        let dup =
+            tokio::time::timeout(Duration::from_millis(120), StreamExt::next(&mut bf_stream)).await;
+        assert!(dup.is_err(), "duplicate outbox_seq 21 must be skipped");
+
+        // New live seq=22 must be emitted with id: 1:0/80:22
+        let _ = backend.inner.event_tx.send(EventNotification {
+            channel: "pgaaf_desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({ "seq": 22 }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/80").unwrap(),
+            }),
+            outbox_seq: Some(22),
+        });
+        let live_chunk =
+            tokio::time::timeout(Duration::from_secs(2), StreamExt::next(&mut bf_stream))
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+        let live_text = String::from_utf8_lossy(&live_chunk);
+        assert!(live_text.contains("updateDataModel"), "got: {live_text}");
+        assert!(live_text.contains("id: 1:0/80:22"), "got: {live_text}");
+
+        // 4. resync_required: true -> emits event: resync followed by 3 bootstrap frames with id: <latest_cursor> on final updateDataModel
+        *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+            resync_required: true,
+            resync_reason: Some("cap_exceeded".to_string()),
+            server_tli: 2,
+            latest_cursor: "2:0/90:300".to_string(),
+            events: vec![],
+        }));
+        let resp_resync = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream")
+                    .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/60:20")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_resync.status(), StatusCode::OK);
+        let mut rs_stream = resp_resync.into_body().into_data_stream();
+
+        let mut rs_buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(&mut rs_stream).await {
+                let chunk: Bytes = chunk;
+                rs_buf.push_str(&String::from_utf8_lossy(&chunk));
+                if rs_buf.contains("event: resync")
+                    && rs_buf.contains("createSurface")
+                    && rs_buf.contains("updateComponents")
+                    && rs_buf.contains("updateDataModel")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for resync + 3 bootstrap frames");
+        assert!(rs_buf.contains("cap_exceeded"), "got: {rs_buf}");
+        assert!(rs_buf.contains("id: 2:0/90:300"), "got: {rs_buf}");
+        assert_eq!(
+            backend
+                .recorded_query_tokens
+                .lock()
+                .unwrap()
+                .last()
+                .copied()
+                .flatten(),
+            Some(CausalToken {
+                timeline_id: 2,
+                lsn: PgLsn::parse("0/90").unwrap(),
+            }),
+            "resync bootstrap query must be causally fenced by latest_cursor"
+        );
     }
 }

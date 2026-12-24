@@ -7,7 +7,7 @@ license.workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
-pgaaf-foundation = { path = "../../foundation" }
+pgaaf-foundation = { path = "../../foundation", features = ["http-client"] }
 pgaaf-surface-cli = { path = "../../surfaces/cli" }
 pgaaf-surface-rex = { path = "../../surfaces/rex" }
 pgaaf-surface-tui = { path = "../../surfaces/tui" }

@@ -17,6 +17,7 @@ serde_json = "1"
 skia-safe = { version = "0.89", default-features = false, features = ["textlayout"] }
 slint = { version = "~1.14.1", default-features = false, features = ["std", "backend-winit", "renderer-skia", "renderer-software", "accessibility", "compat-1-2"] }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+uuid = { version = "1", features = ["v7"] }
 
 [build-dependencies]
 slint-build = "~1.14.1"
@@ -24,4 +25,3 @@ slint-build = "~1.14.1"
 [dev-dependencies]
 i-slint-backend-testing = "~1.14.1"
 tokio = { version = "1", features = ["net", "io-util"] }
-uuid = { version = "1", features = ["v7"] }

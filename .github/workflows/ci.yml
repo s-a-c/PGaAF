@@ -136,6 +136,11 @@ jobs:
           cargo test --package pgaaf-conformance --test wave7_dba_ops_partition -- --test-threads=1 --nocapture
           cargo test --package pgaaf-conformance --test wave7_pool_and_breaker -- --test-threads=1 --nocapture
 
+      - name: Run Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and Online KEK Rotation Conformance (0532)
+        run: |
+          cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
+          cargo test --package pgaaf-conformance --test m10_wave8_ux_sse_rex_kek -- --test-threads=1 --nocapture
+
       - name: Tear down PG 19 Harness
         if: always()
         run: |

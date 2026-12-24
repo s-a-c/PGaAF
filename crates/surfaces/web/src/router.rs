@@ -1,8 +1,10 @@
 use crate::auth::{AuthSource, build_session_cookie_header, extract_token, verify_same_origin};
 use crate::views::{
-    WorkItemRow, render_app_region, render_atelier_preview_fragment, render_board,
-    render_generic_app_page, render_login_page, render_revoked_fragment,
+    ConflictDialogProps, WorkItemRow, render_app_region, render_atelier_preview_fragment,
+    render_board, render_conflict_dialog, render_generic_app_page,
+    render_generic_app_page_with_conflict, render_login_page, render_revoked_fragment,
     render_session_lost_fragment, render_state_strip, render_variant_a_page,
+    render_variant_a_page_with_conflict,
 };
 use axum::Router;
 use axum::extract::rejection::{BytesRejection, FailedToBufferBody, FormRejection};
@@ -14,14 +16,15 @@ use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
-    AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CoalescedEvent,
-    CommandRequest, DiscoveredOperation, FormaPreviewRequest, FormaPreviewResult, ProblemDetails,
-    QueryRequest, SurfaceBackend, SurfaceError, TypeCatalog, coalesce_event_stream,
+    AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CausalToken,
+    CoalescedEvent, CommandRequest, DiscoveredOperation, EventNotification, FormaPreviewRequest,
+    FormaPreviewResult, LAST_EVENT_ID_HEADER, ProblemDetails, QueryRequest, SseBackfillCursor,
+    SurfaceBackend, SurfaceError, TypeCatalog, advance_causal_token, coalesce_event_stream,
     format_causal_token_header, json_to_generic_table, parse_causal_token_header,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -32,6 +35,9 @@ const COALESCE_WINDOW: Duration = Duration::from_millis(50);
 const DEFAULT_EVENTS_CONTRACT: &str = "all";
 const LIST_WORK_ITEMS_CONTRACT: &str = "desk.list_work_items";
 const ATELIER_PREVIEW_MAX_BODY_BYTES: usize = 256 * 1024;
+const MAX_SSE_BACKFILL_EVENTS: u32 = 256;
+const PRECONDITION_CONFLICT_TYPE: &str = "urn:pgaaf:error:precondition-conflict";
+const POLICY_EPOCH_STALE_TYPE: &str = "urn:pgaaf:error:policy-epoch-stale";
 
 /// Deep-module state for `crates/surfaces/web` (`0518` q4).
 #[derive(Clone)]
@@ -101,7 +107,28 @@ async fn authenticate_request(
     Ok((auth, source))
 }
 
-async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderMap) -> Response {
+#[derive(Debug, Default, Deserialize)]
+struct WebPageQuery {
+    after_token: Option<String>,
+}
+
+fn resolve_web_after_token(headers: &HeaderMap, query: &WebPageQuery) -> Option<CausalToken> {
+    let hdr_tok = headers
+        .get(AFTER_TOKEN_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| parse_causal_token_header(s).ok());
+    let qry_tok = query
+        .after_token
+        .as_deref()
+        .and_then(|s| parse_causal_token_header(s).ok());
+    advance_causal_token(hdr_tok, qry_tok)
+}
+
+async fn handle_web_index(
+    State(state): State<WebSurfaceState>,
+    Query(query): Query<WebPageQuery>,
+    headers: HeaderMap,
+) -> Response {
     let (auth, _) = match authenticate_request(&state, &headers).await {
         Ok(res) => res,
         Err(err) if err.problem.status == StatusCode::UNAUTHORIZED.as_u16() => {
@@ -116,10 +143,7 @@ async fn handle_web_index(State(state): State<WebSurfaceState>, headers: HeaderM
         Err(err) => return problem_response(&err.problem),
     };
 
-    let causal_token = headers
-        .get(AFTER_TOKEN_HEADER)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| parse_causal_token_header(s).ok());
+    let causal_token = resolve_web_after_token(&headers, &query);
 
     let query_res = match state
         .backend
@@ -150,6 +174,7 @@ async fn render_app_page(
     backend: &dyn SurfaceBackend,
     auth: &AuthContext,
     schema: &str,
+    after_token: Option<CausalToken>,
     preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
 ) -> Response {
     let envelope = match backend.discover(auth, "web", 3, "all").await {
@@ -173,7 +198,7 @@ async fn render_app_page(
                 QueryRequest {
                     contract_id: op.contract_id.clone(),
                     params: json!({}),
-                    causal_token: None,
+                    causal_token: after_token,
                     resource_key: None,
                 },
             )
@@ -215,6 +240,7 @@ async fn render_app_page(
 async fn handle_web_app(
     State(state): State<WebSurfaceState>,
     Path(schema): Path<String>,
+    Query(query): Query<WebPageQuery>,
     headers: HeaderMap,
 ) -> Response {
     let (auth, _) = match authenticate_request(&state, &headers).await {
@@ -226,7 +252,8 @@ async fn handle_web_app(
         Err(err) => return problem_response(&err.problem),
     };
 
-    render_app_page(state.backend.as_ref(), &auth, &schema, None).await
+    let after_token = resolve_web_after_token(&headers, &query);
+    render_app_page(state.backend.as_ref(), &auth, &schema, after_token, None).await
 }
 
 async fn handle_atelier_preview(State(state): State<WebSurfaceState>, req: Request) -> Response {
@@ -282,6 +309,7 @@ async fn handle_atelier_preview(State(state): State<WebSurfaceState>, req: Reque
             state.backend.as_ref(),
             &auth,
             "atelier",
+            None,
             Some((&preview_req, &result)),
         )
         .await
@@ -369,6 +397,15 @@ async fn handle_web_command(
         .and_then(|v| v.to_str().ok())
         .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/json"));
 
+    let accepts_json = is_json
+        || headers
+            .get(header::ACCEPT)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|a| a.to_ascii_lowercase().contains("application/json"));
+
+    let mut submitted_form: Option<HashMap<String, String>> = None;
+    let mut idempotency_key: Option<String> = None;
+
     let payload = if is_json {
         match Json::<Value>::from_request(req, &state).await {
             Ok(Json(v)) => v,
@@ -381,7 +418,7 @@ async fn handle_web_command(
             }
         }
     } else {
-        let form = match Form::<HashMap<String, String>>::from_request(req, &state).await {
+        let mut form = match Form::<HashMap<String, String>>::from_request(req, &state).await {
             Ok(Form(f)) => f,
             Err(rej) => {
                 let err = SurfaceError::bad_request(
@@ -391,6 +428,12 @@ async fn handle_web_command(
                 return problem_response(&err.problem);
             }
         };
+        idempotency_key = form
+            .remove("idempotency_key")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        submitted_form = Some(form.clone());
+
         let discovered_env = if matches!(
             contract_id.as_str(),
             "desk.create_work_item" | "desk.assign_work_item"
@@ -426,8 +469,10 @@ async fn handle_web_command(
     };
 
     let cmd_req = CommandRequest {
-        contract_id,
-        idempotency_key: IdempotencyKey(Uuid::now_v7().to_string()),
+        contract_id: contract_id.clone(),
+        idempotency_key: IdempotencyKey(
+            idempotency_key.unwrap_or_else(|| Uuid::now_v7().to_string()),
+        ),
         payload,
     };
 
@@ -444,8 +489,172 @@ async fn handle_web_command(
             }
             resp
         }
+        Err(err)
+            if !accepts_json
+                && err.problem.status == StatusCode::CONFLICT.as_u16()
+                && err.problem.r#type == PRECONDITION_CONFLICT_TYPE =>
+        {
+            render_conflict_page_response(
+                state.backend.as_ref(),
+                &auth,
+                &contract_id,
+                &redirect_target,
+                &err.problem,
+                submitted_form.as_ref(),
+            )
+            .await
+        }
         Err(err) => problem_response(&err.problem),
     }
+}
+
+fn command_takes_expected_ledger_seq(
+    contract_id: &str,
+    discovered_op: Option<&DiscoveredOperation>,
+) -> bool {
+    if contract_id == "desk.assign_work_item" {
+        return true;
+    }
+    if contract_id == "desk.create_work_item" {
+        return false;
+    }
+    discovered_op.is_some_and(|op| {
+        op.arg_specs
+            .iter()
+            .any(|spec| spec.name == "expected_ledger_seq")
+            || op.args.contains("expected_ledger_seq")
+    })
+}
+
+async fn render_conflict_page_response(
+    backend: &dyn SurfaceBackend,
+    auth: &AuthContext,
+    contract_id: &str,
+    reload_href: &str,
+    problem: &ProblemDetails,
+    submitted_form: Option<&HashMap<String, String>>,
+) -> Response {
+    let envelope = match backend.discover(auth, "web", 3, "all").await {
+        Ok(env) => env,
+        Err(_) => return problem_response(problem),
+    };
+
+    let schema = contract_id
+        .split_once('.')
+        .map(|(s, _)| s)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("desk");
+
+    let discovered_op = envelope
+        .operations
+        .iter()
+        .find(|op| op.contract_id == contract_id);
+
+    let conflict = problem.conflict.as_ref();
+    let can_reapply = conflict.and_then(|c| c.server_head.as_ref()).is_some()
+        && command_takes_expected_ledger_seq(contract_id, discovered_op);
+
+    let mut reapply_fields: Vec<(String, String)> = Vec::new();
+    if can_reapply
+        && let Some(c) = conflict
+    {
+        if let Some(form) = submitted_form {
+            let mut entries: Vec<(&String, &String)> = form
+                .iter()
+                .filter(|(k, _)| k.as_str() != "idempotency_key" && k.as_str() != "expected_ledger_seq")
+                .collect();
+            entries.sort_by_key(|(a, _)| *a);
+            for (k, v) in entries {
+                reapply_fields.push((k.clone(), v.clone()));
+            }
+        }
+        reapply_fields.push((
+            "expected_ledger_seq".to_string(),
+            c.actual_ledger_seq.to_string(),
+        ));
+    }
+
+    let fresh_idempotency_key = Uuid::now_v7().to_string();
+    let dialog = render_conflict_dialog(&ConflictDialogProps {
+        contract_id,
+        reload_href,
+        detail: &problem.detail,
+        conflict,
+        can_reapply,
+        reapply_fields: &reapply_fields,
+        fresh_idempotency_key: &fresh_idempotency_key,
+    });
+
+    if schema == "desk" {
+        let query_res = match backend
+            .execute_query(
+                auth,
+                QueryRequest {
+                    contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                    params: json!({}),
+                    causal_token: None,
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(res) => res,
+            Err(_) => return problem_response(problem),
+        };
+        let items = WorkItemRow::from_json_list(&query_res.payload);
+        return (
+            StatusCode::CONFLICT,
+            render_variant_a_page_with_conflict(&envelope, &items, query_res.causal_token, Some(dialog)),
+        )
+            .into_response();
+    }
+
+    let list_op = envelope.default_list_query(schema);
+    let (list_contract_id, payload, causal_token, query_error) = if let Some(op) = list_op {
+        match backend
+            .execute_query(
+                auth,
+                QueryRequest {
+                    contract_id: op.contract_id.clone(),
+                    params: json!({}),
+                    causal_token: None,
+                    resource_key: None,
+                },
+            )
+            .await
+        {
+            Ok(res) => (
+                Some(op.contract_id.as_str()),
+                res.payload,
+                res.causal_token,
+                None,
+            ),
+            Err(err) if err.problem.status == StatusCode::NOT_FOUND.as_u16() => (
+                Some(op.contract_id.as_str()),
+                json!([]),
+                None,
+                Some(err.problem.detail),
+            ),
+            Err(_) => return problem_response(problem),
+        }
+    } else {
+        (None, json!([]), None, None)
+    };
+
+    (
+        StatusCode::CONFLICT,
+        render_generic_app_page_with_conflict(
+            &envelope,
+            schema,
+            list_contract_id,
+            &payload,
+            causal_token,
+            query_error.as_deref(),
+            None,
+            Some(dialog),
+        ),
+    )
+        .into_response()
 }
 
 fn coerce_form_value(
@@ -560,12 +769,21 @@ struct EventsQuery {
     schema: Option<String>,
 }
 
+fn batch_max_event_id(events: &[EventNotification]) -> Option<String> {
+    events
+        .iter()
+        .filter_map(|ev| Some((ev.outbox_seq?, ev.causal_token?)))
+        .max_by_key(|(seq, _)| *seq)
+        .map(|(seq, tok)| format!("{}:{}:{}", tok.timeline_id, tok.lsn, seq))
+}
+
 struct WebSseState {
     backend: Arc<dyn SurfaceBackend>,
     auth: AuthContext,
     schema: String,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
     evict_watch: tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
+    seen_seqs: HashSet<i64>,
     pending: VecDeque<Event>,
     terminated: bool,
 }
@@ -577,8 +795,12 @@ fn poll_pending_eviction(
 ) -> Option<i64> {
     loop {
         match rx.try_recv() {
+            Ok((pid, _)) if pid.0.is_nil() => return Some(auth_epoch + 1),
             Ok((pid, epoch)) if pid == principal_id && epoch > auth_epoch => return Some(epoch),
-            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => continue,
+            Ok(_) => continue,
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                return Some(auth_epoch + 1);
+            }
             Err(_) => return None,
         }
     }
@@ -591,8 +813,10 @@ async fn next_matching_eviction(
 ) -> i64 {
     loop {
         match rx.recv().await {
+            Ok((pid, _)) if pid.0.is_nil() => return auth_epoch + 1,
             Ok((pid, epoch)) if pid == principal_id && epoch > auth_epoch => return epoch,
-            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Ok(_) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => return auth_epoch + 1,
             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                 std::future::pending::<()>().await;
             }
@@ -607,13 +831,91 @@ fn sse_terminal_error_event(st: &mut WebSseState, err: &SurfaceError) -> Option<
             let html = render_session_lost_fragment(&err.problem.title).into_string();
             Some(Event::default().event("revoked").data(html))
         }
-        409 => {
+        409 if err.problem.r#type == POLICY_EPOCH_STALE_TYPE => {
             st.terminated = true;
             let html = render_revoked_fragment(st.auth.policy_epoch).into_string();
             Some(Event::default().event("revoked").data(html))
         }
         _ => None,
     }
+}
+
+async fn render_web_sse_refresh(
+    backend: &dyn SurfaceBackend,
+    auth: &AuthContext,
+    schema: &str,
+    after_token: Option<pgaaf_foundation::CausalToken>,
+    summary: &str,
+    event_id: Option<&str>,
+) -> Result<Option<(Event, Event)>, Box<SurfaceError>> {
+    let envelope = backend
+        .discover(auth, "web", 3, "all")
+        .await
+        .map_err(Box::new)?;
+    let (mut primary_ev, mut state_ev) = if schema == "desk" {
+        let query_res = backend
+            .execute_query(
+                auth,
+                QueryRequest {
+                    contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
+                    params: json!({}),
+                    causal_token: after_token,
+                    resource_key: None,
+                },
+            )
+            .await
+            .map_err(Box::new)?;
+        let items = WorkItemRow::from_json_list(&query_res.payload);
+        let board_html = render_board(&items).into_string();
+        let strip_html = render_state_strip(
+            &envelope,
+            items.len(),
+            query_res.causal_token.or(after_token),
+            summary,
+        )
+        .into_string();
+        (
+            Event::default().event("board").data(board_html),
+            Event::default().event("state").data(strip_html),
+        )
+    } else {
+        let Some(list_op) = envelope.default_list_query(schema) else {
+            return Ok(None);
+        };
+        let query_res = backend
+            .execute_query(
+                auth,
+                QueryRequest {
+                    contract_id: list_op.contract_id.clone(),
+                    params: json!({}),
+                    causal_token: after_token,
+                    resource_key: None,
+                },
+            )
+            .await
+            .map_err(Box::new)?;
+        let (_, rows) = json_to_generic_table(&query_res.payload);
+        let app_html =
+            render_app_region(&envelope, schema, &list_op.contract_id, &query_res.payload)
+                .into_string();
+        let strip_html = render_state_strip(
+            &envelope,
+            rows.len(),
+            query_res.causal_token.or(after_token),
+            summary,
+        )
+        .into_string();
+        (
+            Event::default().event("app").data(app_html),
+            Event::default().event("state").data(strip_html),
+        )
+    };
+
+    if let Some(id) = event_id {
+        primary_ev = primary_ev.id(id);
+        state_ev = state_ev.id(id);
+    }
+    Ok(Some((primary_ev, state_ev)))
 }
 
 async fn handle_web_events(
@@ -626,6 +928,20 @@ async fn handle_web_events(
         Err(err) => return problem_response(&err.problem),
     };
 
+    let cursor = match headers.get(LAST_EVENT_ID_HEADER) {
+        Some(raw_hdr) => {
+            let raw = raw_hdr.to_str().unwrap_or("");
+            match SseBackfillCursor::parse(raw) {
+                Ok(c) => Some(c),
+                Err(msg) => {
+                    let err = SurfaceError::bad_request(msg, "web-events");
+                    return problem_response(&err.problem);
+                }
+            }
+        }
+        None => None,
+    };
+
     let schema = params
         .schema
         .as_deref()
@@ -633,6 +949,34 @@ async fn handle_web_events(
         .filter(|s| !s.is_empty())
         .unwrap_or("desk")
         .to_string();
+
+    // Eviction-first, subscribe-before-query handoff (`ADR-069`).
+    let evictions_rx = state.backend.subscribe_policy_evictions();
+    let evict_watch = state.backend.subscribe_policy_evictions();
+    let events_rx = match state
+        .backend
+        .subscribe_events(&auth, DEFAULT_EVENTS_CONTRACT)
+        .await
+    {
+        Ok(rx) => rx,
+        Err(err) => return problem_response(&err.problem),
+    };
+
+    let backfill = if let Some(ref cur) = cursor {
+        match state
+            .backend
+            .read_sse_backfill(&auth, DEFAULT_EVENTS_CONTRACT, cur, MAX_SSE_BACKFILL_EVENTS)
+            .await
+        {
+            Ok(res) => Some(res),
+            Err(err) => return problem_response(&err.problem),
+        }
+    } else {
+        if let Err(err) = state.backend.verify_policy_epoch(&auth).await {
+            return problem_response(&err.problem);
+        }
+        None
+    };
 
     let envelope = match state.backend.discover(&auth, "web", 3, "all").await {
         Ok(env) => env,
@@ -646,16 +990,66 @@ async fn handle_web_events(
         return problem_response(&err.problem);
     }
 
-    let events_rx = match state
-        .backend
-        .subscribe_events(&auth, DEFAULT_EVENTS_CONTRACT)
-        .await
-    {
-        Ok(rx) => rx,
-        Err(err) => return problem_response(&err.problem),
-    };
-    let evictions_rx = state.backend.subscribe_policy_evictions();
-    let evict_watch = state.backend.subscribe_policy_evictions();
+    let mut pending = VecDeque::new();
+    let mut seen_seqs = HashSet::new();
+    let schema_prefix = format!("{schema}.");
+
+    if let Some(bf) = backfill {
+        if bf.resync_required {
+            let data = json!({
+                "reason": bf.resync_reason.as_deref().unwrap_or("resync_required"),
+                "server_tli": bf.server_tli,
+                "latest_cursor": bf.latest_cursor,
+            });
+            pending.push_back(Event::default().event("resync").data(data.to_string()));
+        } else {
+            for ev in &bf.events {
+                if let Some(seq) = ev.outbox_seq {
+                    seen_seqs.insert(seq);
+                }
+            }
+            let matched: Vec<EventNotification> = bf
+                .events
+                .into_iter()
+                .filter(|ev| {
+                    ev.tenant_id == auth.tenant_id
+                        && ev.app_instance_id == auth.app_instance_id
+                        && ev.contract_id.starts_with(&schema_prefix)
+                })
+                .collect();
+            if !matched.is_empty() {
+                let after_token = matched.iter().rev().find_map(|e| e.causal_token);
+                let event_id = batch_max_event_id(&matched).or_else(|| {
+                    (!bf.latest_cursor.is_empty()).then(|| bf.latest_cursor.clone())
+                });
+                let summary = format!(
+                    "Backfilled {} event(s): {}",
+                    matched.len(),
+                    matched
+                        .last()
+                        .map(|e| e.contract_id.as_str())
+                        .unwrap_or("update")
+                );
+                match render_web_sse_refresh(
+                    state.backend.as_ref(),
+                    &auth,
+                    &schema,
+                    after_token,
+                    &summary,
+                    event_id.as_deref(),
+                )
+                .await
+                {
+                    Ok(Some((primary_ev, state_ev))) => {
+                        pending.push_back(primary_ev);
+                        pending.push_back(state_ev);
+                    }
+                    Ok(None) => {}
+                    Err(err) => return problem_response(&err.problem),
+                }
+            }
+        }
+    }
 
     let coalesced = Box::pin(coalesce_event_stream(
         auth.principal_id,
@@ -671,7 +1065,8 @@ async fn handle_web_events(
         schema,
         coalesced,
         evict_watch,
-        pending: VecDeque::new(),
+        seen_seqs,
+        pending,
         terminated: false,
     };
 
@@ -694,12 +1089,33 @@ async fn handle_web_events(
         let schema_prefix = format!("{}.", st.schema);
 
         loop {
-            match st.coalesced.next().await {
+            let next_item = tokio::select! {
+                biased;
+                policy_epoch = next_matching_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch) => {
+                    st.pending.clear();
+                    st.terminated = true;
+                    let html = render_revoked_fragment(policy_epoch).into_string();
+                    return Some((Ok(Event::default().event("revoked").data(html)), st));
+                }
+                item = st.coalesced.next() => item,
+            };
+            match next_item {
                 Some(CoalescedEvent::Revoked { policy_epoch }) => {
                     st.terminated = true;
                     let html = render_revoked_fragment(policy_epoch).into_string();
                     let ev = Event::default().event("revoked").data(html);
                     return Some((Ok(ev), st));
+                }
+                Some(CoalescedEvent::Resync { reason }) => {
+                    let data = json!({
+                        "reason": reason,
+                        "server_tli": Value::Null,
+                        "latest_cursor": Value::Null,
+                    });
+                    return Some((
+                        Ok(Event::default().event("resync").data(data.to_string())),
+                        st,
+                    ));
                 }
                 Some(CoalescedEvent::Delta(batch)) => {
                     let matched: Vec<_> = batch
@@ -708,12 +1124,14 @@ async fn handle_web_events(
                             ev.tenant_id == st.auth.tenant_id
                                 && ev.app_instance_id == st.auth.app_instance_id
                                 && ev.contract_id.starts_with(&schema_prefix)
+                                && ev.outbox_seq.is_none_or(|seq| !st.seen_seqs.contains(&seq))
                         })
                         .collect();
                     if matched.is_empty() {
                         continue;
                     }
 
+                    let event_id = batch_max_event_id(&matched);
                     let after_token = matched.iter().rev().find_map(|e| e.causal_token);
                     let summary = format!(
                         "Coalesced {} event(s): {}",
@@ -724,71 +1142,14 @@ async fn handle_web_events(
                             .unwrap_or("update")
                     );
 
-                    let refresh_fut = async {
-                        let envelope = st.backend.discover(&st.auth, "web", 3, "all").await?;
-                        if st.schema == "desk" {
-                            let query_res = st
-                                .backend
-                                .execute_query(
-                                    &st.auth,
-                                    QueryRequest {
-                                        contract_id: LIST_WORK_ITEMS_CONTRACT.to_string(),
-                                        params: json!({}),
-                                        causal_token: after_token,
-                                        resource_key: None,
-                                    },
-                                )
-                                .await?;
-                            let items = WorkItemRow::from_json_list(&query_res.payload);
-                            let board_html = render_board(&items).into_string();
-                            let strip_html = render_state_strip(
-                                &envelope,
-                                items.len(),
-                                query_res.causal_token.or(after_token),
-                                &summary,
-                            )
-                            .into_string();
-                            return Ok::<Option<(Event, Event)>, SurfaceError>(Some((
-                                Event::default().event("board").data(board_html),
-                                Event::default().event("state").data(strip_html),
-                            )));
-                        }
-
-                        let Some(list_op) = envelope.default_list_query(&st.schema) else {
-                            return Ok(None);
-                        };
-                        let query_res = st
-                            .backend
-                            .execute_query(
-                                &st.auth,
-                                QueryRequest {
-                                    contract_id: list_op.contract_id.clone(),
-                                    params: json!({}),
-                                    causal_token: after_token,
-                                    resource_key: None,
-                                },
-                            )
-                            .await?;
-                        let (_, rows) = json_to_generic_table(&query_res.payload);
-                        let app_html = render_app_region(
-                            &envelope,
-                            &st.schema,
-                            &list_op.contract_id,
-                            &query_res.payload,
-                        )
-                        .into_string();
-                        let strip_html = render_state_strip(
-                            &envelope,
-                            rows.len(),
-                            query_res.causal_token.or(after_token),
-                            &summary,
-                        )
-                        .into_string();
-                        Ok(Some((
-                            Event::default().event("app").data(app_html),
-                            Event::default().event("state").data(strip_html),
-                        )))
-                    };
+                    let refresh_fut = render_web_sse_refresh(
+                        st.backend.as_ref(),
+                        &st.auth,
+                        &st.schema,
+                        after_token,
+                        &summary,
+                        event_id.as_deref(),
+                    );
 
                     let evict_result = tokio::select! {
                         biased;
@@ -888,5 +1249,33 @@ mod router_tests {
         .expect("unassign form payload must coerce cleanly");
         assert_eq!(payload["work_item_id"], json!(id));
         assert_eq!(payload["expected_ledger_seq"], json!(2));
+    }
+
+    #[tokio::test]
+    async fn evict_watch_treats_wildcard_and_lagged_as_fail_closed_revocation() {
+        let principal = pgaaf_foundation::PrincipalId(Uuid::now_v7());
+        let other = pgaaf_foundation::PrincipalId(Uuid::now_v7());
+
+        // 1. poll_pending_eviction: wildcard nil UUID -> auth_epoch + 1
+        let (tx, mut rx) = tokio::sync::broadcast::channel(4);
+        let _ = tx.send((pgaaf_foundation::PrincipalId(Uuid::nil()), i64::MAX));
+        assert_eq!(poll_pending_eviction(&mut rx, principal, 5), Some(6));
+
+        // 2. poll_pending_eviction: Lagged -> auth_epoch + 1
+        let (tx_lag, mut rx_lag) = tokio::sync::broadcast::channel(1);
+        let _ = tx_lag.send((other, 1));
+        let _ = tx_lag.send((other, 2));
+        assert_eq!(poll_pending_eviction(&mut rx_lag, principal, 5), Some(6));
+
+        // 3. next_matching_eviction: wildcard nil UUID -> auth_epoch + 1
+        let (tx2, mut rx2) = tokio::sync::broadcast::channel(4);
+        let _ = tx2.send((pgaaf_foundation::PrincipalId(Uuid::nil()), i64::MAX));
+        assert_eq!(next_matching_eviction(&mut rx2, principal, 7).await, 8);
+
+        // 4. next_matching_eviction: Lagged -> auth_epoch + 1
+        let (tx_lag2, mut rx_lag2) = tokio::sync::broadcast::channel(1);
+        let _ = tx_lag2.send((other, 1));
+        let _ = tx_lag2.send((other, 2));
+        assert_eq!(next_matching_eviction(&mut rx_lag2, principal, 9).await, 10);
     }
 }

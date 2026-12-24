@@ -1,7 +1,7 @@
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 use pgaaf_foundation::{
-    CausalToken, DiscoveredOperation, DiscoveryEnvelope, FormaPreviewRequest, FormaPreviewResult,
-    format_causal_token_header, json_to_generic_table,
+    CausalToken, ConflictContext, DiscoveredOperation, DiscoveryEnvelope, FormaPreviewRequest,
+    FormaPreviewResult, format_causal_token_header, json_to_generic_table,
 };
 use serde_json::Value;
 
@@ -16,6 +16,7 @@ const swap=(id,e)=>{const el=document.getElementById(id);if(el)el.innerHTML=e.da
 es.addEventListener('board',e=>swap('board-region',e));
 es.addEventListener('app',e=>swap('app-region',e));
 es.addEventListener('state',e=>swap('state-strip',e));
+es.addEventListener('resync',e=>{const u=new URL(location.href);try{const c=JSON.parse(e.data).latest_cursor;if(c){const p=c.split(':');if(p.length===3)u.searchParams.set('after_token',p[0]+':'+p[1]);}}catch{}const n=u.toString();if(n!==location.href)location.replace(n);else location.reload();});
 es.addEventListener('revoked',e=>{const b=document.getElementById('revoked-banner');if(b){b.innerHTML=e.data;b.hidden=false;}es.close();});
 const f=document.getElementById('atelier-preview-form'),r=document.getElementById('atelier-preview-result');
 if(f&&r){let s=0;f.addEventListener('input',()=>{s++;r.textContent='';});f.addEventListener('submit',e=>{e.preventDefault();const n=++s;fetch(f.action,{method:'POST',body:new URLSearchParams(new FormData(f)),headers:{'X-Requested-With':'fetch'}}).then(x=>x.text().then(t=>{if(n!==s)return;if(x.ok)r.innerHTML=t;else r.textContent=t;})).catch(()=>{if(n===s)f.submit();});});}"#;
@@ -188,10 +189,108 @@ pub fn render_atelier_preview_fragment(res: &FormaPreviewResult) -> Markup {
     }
 }
 
+/// Pure server-side `<dialog open id="conflict-dialog">` rendered on HTTP `409` `P0009` (`ADR-068`).
+pub struct ConflictDialogProps<'a> {
+    pub contract_id: &'a str,
+    pub reload_href: &'a str,
+    pub detail: &'a str,
+    pub conflict: Option<&'a ConflictContext>,
+    pub can_reapply: bool,
+    pub reapply_fields: &'a [(String, String)],
+    pub fresh_idempotency_key: &'a str,
+}
+
+fn sorted_head_entries(head: &Value) -> Option<Vec<(String, String)>> {
+    let obj = head.as_object()?;
+    let mut entries: Vec<(String, String)> = obj
+        .iter()
+        .map(|(k, v)| {
+            let formatted = match v {
+                Value::String(s) => s.clone(),
+                other => other.to_string(),
+            };
+            (k.clone(), formatted)
+        })
+        .collect();
+    entries.sort_by(|(a, _), (b, _)| a.cmp(b));
+    Some(entries)
+}
+
+pub fn render_conflict_dialog(props: &ConflictDialogProps<'_>) -> Markup {
+    let action_url = format!("/web/commands/{}", props.contract_id);
+    let head_entries = props
+        .conflict
+        .and_then(|c| c.server_head.as_ref())
+        .and_then(sorted_head_entries);
+    html! {
+        dialog open id="conflict-dialog" aria-labelledby="conflict-dialog-title" {
+            h2 id="conflict-dialog-title" { "Precondition Conflict" }
+            p class="sub" { (props.detail) }
+            @if let Some(conflict) = props.conflict {
+                dl class="kv" {
+                    dt { "entity_key" } dd { code { (conflict.entity_key) } }
+                    dt { "expected_ledger_seq" } dd { code { (conflict.expected_ledger_seq) } }
+                    dt { "actual_ledger_seq" } dd { code { (conflict.actual_ledger_seq) } }
+                }
+                @if props.can_reapply {
+                    @if let Some(head) = conflict.server_head.as_ref() {
+                        h3 { "Current Server Head" }
+                        @if let Some(ref entries) = head_entries {
+                            dl class="kv" {
+                                @for (key, val) in entries {
+                                    dt { (key) }
+                                    dd { code { (val) } }
+                                }
+                            }
+                        } @else {
+                            pre { (head.to_string()) }
+                        }
+                    }
+                    div class="modal-actions" {
+                        a class="btn" href=(props.reload_href) { "Reload" }
+                        form method="post" action=(action_url) class="conflict-reapply-form" {
+                            @for (k, v) in props.reapply_fields {
+                                input type="hidden" name=(k) value=(v);
+                            }
+                            input type="hidden" name="idempotency_key" value=(props.fresh_idempotency_key);
+                            button type="submit" class="btn primary" { "Reapply" }
+                        }
+                    }
+                } @else {
+                    div class="error-banner" role="alert" {
+                        strong { "Reload required: " }
+                        "Server head snapshot is unavailable or this command cannot be safely reapplied."
+                    }
+                    div class="modal-actions" {
+                        a class="btn primary" href=(props.reload_href) { "Reload" }
+                    }
+                }
+            } @else {
+                div class="error-banner" role="alert" {
+                    strong { "Reload required: " }
+                    "Reload the page to fetch the latest server state."
+                }
+                div class="modal-actions" {
+                    a class="btn primary" href=(props.reload_href) { "Reload" }
+                }
+            }
+        }
+    }
+}
+
 pub fn render_variant_a_page(
     envelope: &DiscoveryEnvelope,
     items: &[WorkItemRow],
     causal_token: Option<CausalToken>,
+) -> Markup {
+    render_variant_a_page_with_conflict(envelope, items, causal_token, None)
+}
+
+pub fn render_variant_a_page_with_conflict(
+    envelope: &DiscoveryEnvelope,
+    items: &[WorkItemRow],
+    causal_token: Option<CausalToken>,
+    conflict_dialog: Option<Markup>,
 ) -> Markup {
     let token_str = causal_token
         .map(format_causal_token_header)
@@ -263,6 +362,10 @@ pub fn render_variant_a_page(
                             button type="submit" class="btn primary" { "Commit Command" }
                         }
                     }
+                }
+
+                @if let Some(dialog) = conflict_dialog {
+                    (dialog)
                 }
 
                 script type="module" { (PreEscaped(INLINE_JS)) }
@@ -389,6 +492,29 @@ pub fn render_generic_app_page(
     causal_token: Option<CausalToken>,
     query_error: Option<&str>,
     preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
+) -> Markup {
+    render_generic_app_page_with_conflict(
+        envelope,
+        schema,
+        list_contract_id,
+        payload,
+        causal_token,
+        query_error,
+        preview,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_generic_app_page_with_conflict(
+    envelope: &DiscoveryEnvelope,
+    schema: &str,
+    list_contract_id: Option<&str>,
+    payload: &Value,
+    causal_token: Option<CausalToken>,
+    query_error: Option<&str>,
+    preview: Option<(&FormaPreviewRequest, &FormaPreviewResult)>,
+    conflict_dialog: Option<Markup>,
 ) -> Markup {
     let token_str = causal_token
         .map(format_causal_token_header)
@@ -532,6 +658,10 @@ pub fn render_generic_app_page(
                             }
                         }
                     }
+                }
+
+                @if let Some(dialog) = conflict_dialog {
+                    (dialog)
                 }
 
                 script type="module" { (PreEscaped(INLINE_JS)) }

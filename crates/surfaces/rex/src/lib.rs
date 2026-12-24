@@ -93,7 +93,10 @@ mod tests {
     }
 
     #[test]
-    fn osc_7501_formats_all_five_states_kind_auth_base64_msg_and_st() {
+    fn osc_7501_formats_all_six_states_conflict_revoked_base64_msg_and_st() {
+        let idle = Osc7501Frame::idle().encode().expect("idle frame");
+        assert_eq!(idle, "\x1b]7501;state=idle:app=pgaaf\x1b\\");
+
         let working = Osc7501Frame::working("desk.create_work_item")
             .encode()
             .expect("working frame");
@@ -102,6 +105,26 @@ mod tests {
             format!(
                 "\x1b]7501;state=working:app=pgaaf:msg={}\x1b\\",
                 BASE64_STANDARD.encode("desk.create_work_item")
+            )
+        );
+
+        let conflict = Osc7501Frame::conflict("desk.work_item:01900000-0000-7000-8000-000000000001")
+            .encode()
+            .expect("conflict frame");
+        assert_eq!(
+            conflict,
+            format!(
+                "\x1b]7501;state=blocked:kind=question:app=pgaaf:msg={}\x1b\\",
+                BASE64_STANDARD.encode("conflict:desk.work_item:01900000-0000-7000-8000-000000000001")
+            )
+        );
+
+        let revoked = Osc7501Frame::revoked(7).encode().expect("revoked frame");
+        assert_eq!(
+            revoked,
+            format!(
+                "\x1b]7501;state=blocked:kind=auth:app=pgaaf:msg={}\x1b\\",
+                BASE64_STANDARD.encode("revoked:epoch=7")
             )
         );
 
@@ -164,6 +187,8 @@ mod tests {
                 "desk.list_work_items".to_string(),
             ],
             intent: "resume".to_string(),
+            schema: Some("desk".to_string()),
+            last_event_id: Some("1:0/16B3748:42".to_string()),
         };
 
         let frame = encode_osc7577_resume(&resume, token).expect("signed OSC 7577 frame");
@@ -172,6 +197,24 @@ mod tests {
 
         let verified = verify_osc7577_resume(&frame, token).expect("valid MAC");
         assert_eq!(verified, resume);
+
+        // Optional fields omit cleanly when None and round-trip identically.
+        let minimal_resume = Osc7577ResumePayload {
+            cwd: "/workspace/ledgerdesk".to_string(),
+            argv: vec!["pgaaf".to_string(), "rex".to_string(), "watch".to_string()],
+            intent: "rex-live-pane".to_string(),
+            schema: None,
+            last_event_id: None,
+        };
+        let minimal_json = serde_json::to_string(&minimal_resume).expect("serialize minimal");
+        assert!(!minimal_json.contains("schema"));
+        assert!(!minimal_json.contains("last_event_id"));
+        let minimal_frame =
+            encode_osc7577_resume(&minimal_resume, token).expect("signed minimal frame");
+        assert_eq!(
+            verify_osc7577_resume(&minimal_frame, token).expect("verify minimal"),
+            minimal_resume
+        );
 
         // Wrong token must fail with InvalidMac.
         assert_eq!(
@@ -266,13 +309,28 @@ mod tests {
             "    [\"desk.create_work_item\"] = { kind = \"command\", argv = { \"pgaaf\", \"run\", \"desk.create_work_item\", \"--format\", \"json\" } },\n",
             "    [\"desk.list_work_items\"] = { kind = \"query\", argv = { \"pgaaf\", \"run\", \"desk.list_work_items\", \"--format\", \"json\" } },\n",
             "  },\n",
+            "  live_pane = {\n",
+            "    hooks = {\n",
+            "      program_status_changed = \"pgaaf_live_pane_status\",\n",
+            "    },\n",
+            "    states = {\n",
+            "      conflict = { badge = \"CONFLICT\", kind = \"question\", osc7501 = \"blocked\" },\n",
+            "      done = { badge = \"DONE\", osc7501 = \"done\" },\n",
+            "      error = { badge = \"ERROR\", osc7501 = \"error\" },\n",
+            "      idle = { badge = \"IDLE\", osc7501 = \"idle\" },\n",
+            "      revoked = { badge = \"REVOKED\", kind = \"auth\", osc7501 = \"blocked\" },\n",
+            "      working = { badge = \"WORKING\", osc7501 = \"working\" },\n",
+            "    },\n",
+            "    status_argv = { \"pgaaf\", \"rex\", \"status\", \"--format\", \"json\" },\n",
+            "    watch_argv = { \"pgaaf\", \"rex\", \"watch\", \"--contract\", \"all\" },\n",
+            "  },\n",
             "}\n",
             "return pgaaf\n",
         );
         assert_eq!(lua1, expected_lua);
         assert_eq!(
             sha1,
-            "dae06532861911060ccee1048b916b3dc1f8b7bdd57f6c0d3400f47c9feb961a"
+            "06accf3d31410764b3ea73def9a89b60e722a949c636e3393ee28f6f7beca304"
         );
 
         // Pure-Rust Lua AST syntax check (zero C Lua / mlua).

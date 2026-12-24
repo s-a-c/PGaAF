@@ -83,9 +83,70 @@ pub fn emit_lua(envelope: &DiscoveryEnvelope) -> Result<String, RexError> {
     }
 
     out.push_str("  },\n");
+    write_live_pane_table(&mut out);
     out.push_str("}\n");
     out.push_str("return pgaaf\n");
     Ok(out)
+}
+
+fn write_live_pane_table(out: &mut String) {
+    let states: [(&str, &str, Option<&str>, &str); 6] = [
+        ("conflict", "CONFLICT", Some("question"), "blocked"),
+        ("done", "DONE", None, "done"),
+        ("error", "ERROR", None, "error"),
+        ("idle", "IDLE", None, "idle"),
+        ("revoked", "REVOKED", Some("auth"), "blocked"),
+        ("working", "WORKING", None, "working"),
+    ];
+
+    out.push_str("  live_pane = {\n");
+    out.push_str("    hooks = {\n");
+    let _ = writeln!(
+        out,
+        "      program_status_changed = {},",
+        escape_lua_string("pgaaf_live_pane_status")
+    );
+    out.push_str("    },\n");
+    out.push_str("    states = {\n");
+    for (name, badge, kind, osc7501) in states {
+        let escaped_badge = escape_lua_string(badge);
+        let escaped_osc = escape_lua_string(osc7501);
+        match kind {
+            Some(k) => {
+                let escaped_kind = escape_lua_string(k);
+                let _ = writeln!(
+                    out,
+                    "      {name} = {{ badge = {escaped_badge}, kind = {escaped_kind}, osc7501 = {escaped_osc} }},"
+                );
+            }
+            None => {
+                let _ = writeln!(
+                    out,
+                    "      {name} = {{ badge = {escaped_badge}, osc7501 = {escaped_osc} }},"
+                );
+            }
+        }
+    }
+    out.push_str("    },\n");
+    let _ = writeln!(
+        out,
+        "    status_argv = {{ {}, {}, {}, {}, {} }},",
+        escape_lua_string("pgaaf"),
+        escape_lua_string("rex"),
+        escape_lua_string("status"),
+        escape_lua_string("--format"),
+        escape_lua_string("json"),
+    );
+    let _ = writeln!(
+        out,
+        "    watch_argv = {{ {}, {}, {}, {}, {} }},",
+        escape_lua_string("pgaaf"),
+        escape_lua_string("rex"),
+        escape_lua_string("watch"),
+        escape_lua_string("--contract"),
+        escape_lua_string("all"),
+    );
+    out.push_str("  },\n");
 }
 
 /// Emits deterministic `init.lua` along with its lowercase hex SHA-256 digest (`0322` §4.2).

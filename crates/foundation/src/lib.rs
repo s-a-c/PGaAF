@@ -1,16 +1,17 @@
 #![forbid(unsafe_code)]
 
 pub mod gateway_client;
+pub mod sse;
 
 #[cfg(feature = "http-client")]
 pub use gateway_client::GatewayHttpClient;
 pub use gateway_client::{
     CommandCallResult, DEFAULT_SSE_CONTRACT_ID, HttpError, RawQueryResult, SseLineParser,
-    SseMessage,
+    SseMessage, sse_reconnect_backoff,
 };
+pub use sse::*;
 
 use async_trait::async_trait;
-use futures_util::Stream;
 pub use pgaaf_core_axioms::{
     AppInstanceId, CausalToken, IdempotencyKey, LsnError, PgLsn, PgTstzRange, PrincipalId,
     ReadRoute, Sha256Digest, TenantId, Uuid,
@@ -21,7 +22,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
-use std::time::Duration;
 
 pub const COMMIT_TOKEN_HEADER: &str = "x-pg-commit-token";
 pub const AFTER_TOKEN_HEADER: &str = "x-pg-after-token";
@@ -29,7 +29,18 @@ pub const OBSERVED_TOKEN_HEADER: &str = "x-pg-observed-token";
 pub const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 pub const MCP_SESSION_ID_HEADER: &str = "mcp-session-id";
 pub const POLICY_EPOCH_HEADER: &str = "x-pg-policy-epoch";
+pub const LAST_EVENT_ID_HEADER: &str = "last-event-id";
 pub const READ_ROUTE_HEADER: &str = "x-pgaaf-read-route";
+
+/// Typed RFC 9457 extension payload emitted on `P0009` optimistic-concurrency mismatches (`ADR-068`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictContext {
+    pub entity_key: String,
+    pub expected_ledger_seq: i64,
+    pub actual_ledger_seq: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_head: Option<serde_json::Value>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SurfaceEnvelope {
@@ -64,6 +75,8 @@ pub struct ProblemDetails {
     pub current: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_secs: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conflict: Option<ConflictContext>,
 }
 
 impl ProblemDetails {
@@ -108,6 +121,7 @@ impl ErrorCatalogEntry {
             limit: None,
             current: None,
             retry_after_secs: None,
+            conflict: None,
         }
     }
 }
@@ -544,6 +558,7 @@ pub fn fallback_redacted_error(correlation_id: impl Into<String>) -> ProblemDeta
         limit: None,
         current: None,
         retry_after_secs: None,
+        conflict: None,
     }
 }
 
@@ -560,6 +575,28 @@ pub fn resolve_sqlstate(
         .find(|entry| entry.sqlstate == sqlstate)
         .map(|entry| entry.to_problem_details(cid.clone()))
         .unwrap_or_else(|| fallback_redacted_error(cid))
+}
+
+/// Merges an incoming [`CausalToken`] onto an existing barrier monotonically so a weaker or
+/// pre-commit token never downgrades a stronger post-commit read barrier (`ADR-069`).
+pub fn advance_causal_token(
+    current: Option<CausalToken>,
+    incoming: Option<CausalToken>,
+) -> Option<CausalToken> {
+    match (current, incoming) {
+        (Some(cur), Some(inc)) => {
+            if inc.timeline_id > cur.timeline_id
+                || (inc.timeline_id == cur.timeline_id && inc.lsn > cur.lsn)
+            {
+                Some(inc)
+            } else {
+                Some(cur)
+            }
+        }
+        (None, Some(inc)) => Some(inc),
+        (Some(cur), None) => Some(cur),
+        (None, None) => None,
+    }
 }
 
 /// Parses an HTTP/MCP causal token string formatted as `<timeline_id>:<HEX>/<HEX>` (e.g. `1:0/1A2B3C40`).
@@ -633,16 +670,6 @@ pub struct QueryResponse {
     pub read_route: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EventNotification {
-    pub channel: String,
-    pub contract_id: String,
-    pub tenant_id: TenantId,
-    pub app_instance_id: AppInstanceId,
-    pub payload: Value,
-    pub causal_token: Option<CausalToken>,
-}
-
 /// Request DTO for in-memory Forma IR validation and 3VL lint preview (`0523` q3).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FormaPreviewRequest {
@@ -688,6 +715,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -709,6 +737,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -730,6 +759,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -751,6 +781,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -772,6 +803,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -796,6 +828,7 @@ impl SurfaceError {
                 limit: None,
                 current: None,
                 retry_after_secs: None,
+                conflict: None,
             },
         }
     }
@@ -849,6 +882,28 @@ pub trait SurfaceBackend: Send + Sync {
         rx
     }
 
+    /// Reads missed SSE outbox events after `cursor` under `FORCE RLS` (`ADR-069`).
+    async fn read_sse_backfill(
+        &self,
+        _auth: &AuthContext,
+        _contract_id: &str,
+        cursor: &SseBackfillCursor,
+        _max_events: u32,
+    ) -> Result<SseBackfillResult, SurfaceError> {
+        Ok(SseBackfillResult {
+            resync_required: false,
+            resync_reason: None,
+            server_tli: cursor.timeline_id,
+            latest_cursor: cursor.to_string(),
+            events: Vec::new(),
+        })
+    }
+
+    /// Verifies that `auth.policy_epoch` is still current on the primary (`ADR-069`).
+    async fn verify_policy_epoch(&self, _auth: &AuthContext) -> Result<(), SurfaceError> {
+        Ok(())
+    }
+
     /// RFC 9728 OAuth 2.0 Protected Resource Metadata document.
     fn protected_resource_metadata(&self, resource_url: &str) -> Value {
         json!({
@@ -883,140 +938,9 @@ pub trait BearerTokenVerifier: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<AuthContext, SurfaceError>> + Send + 'a>>;
 }
 
-/// Output item yielded by [`coalesce_event_stream`] (`0518` q3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CoalescedEvent {
-    Delta(Vec<EventNotification>),
-    Revoked { policy_epoch: i64 },
-}
-
-struct CoalesceStreamState {
-    principal_id: PrincipalId,
-    initial_policy_epoch: i64,
-    events: tokio::sync::broadcast::Receiver<EventNotification>,
-    evictions: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
-    evictions_closed: bool,
-    window: Duration,
-    terminated: bool,
-}
-
-/// Shared coalesced SSE and instant revocation stream (`0518` q3).
-///
-/// Buffers burst `EventNotification` wakeups for `window` (50ms in production) and yields
-/// [`CoalescedEvent::Delta`]. On receiving a `policy_epoch` eviction for `principal_id` with
-/// `new_epoch > initial_policy_epoch`, immediately short-circuits any pending coalescing timer,
-/// drops buffered deltas, yields [`CoalescedEvent::Revoked`], and terminates the stream.
-pub fn coalesce_event_stream(
-    principal_id: PrincipalId,
-    initial_policy_epoch: i64,
-    events: tokio::sync::broadcast::Receiver<EventNotification>,
-    evictions: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
-    window: Duration,
-) -> impl Stream<Item = CoalescedEvent> + Send + 'static {
-    let state = CoalesceStreamState {
-        principal_id,
-        initial_policy_epoch,
-        events,
-        evictions,
-        evictions_closed: false,
-        window,
-        terminated: false,
-    };
-
-    futures_util::stream::unfold(state, |mut state| async move {
-        if state.terminated {
-            return None;
-        }
-
-        // Phase 1: wait for the first domain notification or a policy eviction.
-        let mut batch = loop {
-            tokio::select! {
-                biased;
-                ev = state.evictions.recv(), if !state.evictions_closed => {
-                    match ev {
-                        Ok((ev_principal, new_epoch))
-                            if ev_principal == state.principal_id
-                                && new_epoch > state.initial_policy_epoch =>
-                        {
-                            state.terminated = true;
-                            return Some((CoalescedEvent::Revoked { policy_epoch: new_epoch }, state));
-                        }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            state.evictions_closed = true;
-                        }
-                    }
-                }
-                msg = state.events.recv() => {
-                    match msg {
-                        Ok(notification) => break vec![notification],
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            return None;
-                        }
-                    }
-                }
-            }
-        };
-
-        // Phase 2: buffer burst wakeups for `window`, short-circuiting immediately on revocation.
-        let deadline = tokio::time::Instant::now() + state.window;
-        let sleep = tokio::time::sleep_until(deadline);
-        tokio::pin!(sleep);
-
-        loop {
-            tokio::select! {
-                biased;
-                ev = state.evictions.recv(), if !state.evictions_closed => {
-                    match ev {
-                        Ok((ev_principal, new_epoch))
-                            if ev_principal == state.principal_id
-                                && new_epoch > state.initial_policy_epoch =>
-                        {
-                            state.terminated = true;
-                            return Some((CoalescedEvent::Revoked { policy_epoch: new_epoch }, state));
-                        }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            state.evictions_closed = true;
-                        }
-                    }
-                }
-                () = &mut sleep => {
-                    return Some((CoalescedEvent::Delta(batch), state));
-                }
-                msg = state.events.recv() => {
-                    match msg {
-                        Ok(notification) => batch.push(notification),
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                            state.terminated = true;
-                            return Some((CoalescedEvent::Delta(batch), state));
-                        }
-                    }
-                }
-            }
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures_util::StreamExt;
-
-    fn sample_notification(seq: u64) -> EventNotification {
-        EventNotification {
-            channel: "pgaaf_work_item_created".to_string(),
-            contract_id: "desk.create_work_item".to_string(),
-            tenant_id: TenantId(pgaaf_core_axioms::Uuid::from_u128(1)),
-            app_instance_id: AppInstanceId(pgaaf_core_axioms::Uuid::from_u128(2)),
-            payload: json!({ "seq": seq }),
-            causal_token: None,
-        }
-    }
 
     #[test]
     fn causal_token_header_round_trips_and_rejects_malformed() {
@@ -1027,6 +951,18 @@ mod tests {
         assert!(parse_causal_token_header("0:0/10").is_err());
         assert!(parse_causal_token_header("bad").is_err());
         assert!(parse_causal_token_header("1:0/ZZZZ;DROP").is_err());
+
+        let low = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/100").unwrap(),
+        };
+        let high = CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/200").unwrap(),
+        };
+        assert_eq!(advance_causal_token(Some(high), Some(low)), Some(high));
+        assert_eq!(advance_causal_token(Some(low), Some(high)), Some(high));
+        assert_eq!(advance_causal_token(None, Some(low)), Some(low));
     }
 
     #[test]
@@ -1043,119 +979,6 @@ mod tests {
         assert_eq!(problem.cli_exit_code, 70);
         assert_eq!(problem.r#type, "urn:pgaaf:error:internal");
         assert_eq!(problem.correlation_id, "corr-1");
-    }
-
-    #[tokio::test]
-    async fn coalesce_event_stream_batches_burst_within_50ms_window() {
-        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(16);
-        let (_rev_tx, rev_rx) = tokio::sync::broadcast::channel(16);
-        let principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(10));
-
-        let stream = coalesce_event_stream(principal, 1, ev_rx, rev_rx, Duration::from_millis(50));
-        tokio::pin!(stream);
-
-        let start = tokio::time::Instant::now();
-        ev_tx.send(sample_notification(1)).unwrap();
-        ev_tx.send(sample_notification(2)).unwrap();
-        ev_tx.send(sample_notification(3)).unwrap();
-
-        let item = stream.next().await.expect("coalesced delta");
-        let elapsed = start.elapsed();
-
-        match item {
-            CoalescedEvent::Delta(batch) => {
-                assert_eq!(batch.len(), 3);
-                assert_eq!(batch[0].payload["seq"], 1);
-                assert_eq!(batch[1].payload["seq"], 2);
-                assert_eq!(batch[2].payload["seq"], 3);
-            }
-            other => panic!("expected CoalescedEvent::Delta, got {other:?}"),
-        }
-        assert!(
-            elapsed >= Duration::from_millis(40),
-            "expected ~50ms coalescing window, elapsed={elapsed:?}"
-        );
-    }
-
-    #[tokio::test]
-    async fn coalesce_event_stream_short_circuits_pending_window_on_revocation() {
-        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(16);
-        let (rev_tx, rev_rx) = tokio::sync::broadcast::channel(16);
-        let principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(10));
-        let other_principal = PrincipalId(pgaaf_core_axioms::Uuid::from_u128(11));
-
-        // Long 5s window proves revocation short-circuits the pending timer immediately.
-        let stream = coalesce_event_stream(
-            principal,
-            2,
-            ev_rx,
-            rev_rx,
-            Duration::from_secs(5),
-        );
-        tokio::pin!(stream);
-
-        let start = tokio::time::Instant::now();
-        ev_tx.send(sample_notification(1)).unwrap();
-        // Unrelated principal and stale epoch must be ignored.
-        rev_tx.send((other_principal, 99)).unwrap();
-        rev_tx.send((principal, 2)).unwrap();
-        // Spawn revocation shortly after the first event enters the coalescing window.
-        let rev_tx_clone = rev_tx.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
-            let _ = rev_tx_clone.send((principal, 3));
-        });
-
-        let first = stream.next().await.expect("revoked event");
-        let elapsed = start.elapsed();
-        assert_eq!(first, CoalescedEvent::Revoked { policy_epoch: 3 });
-        assert!(
-            elapsed < Duration::from_millis(500),
-            "revocation must short-circuit 5s window immediately, elapsed={elapsed:?}"
-        );
-        // Stream must terminate right after Revoked.
-        assert!(stream.next().await.is_none());
-    }
-
-    #[tokio::test]
-    async fn coalesce_event_stream_ignores_non_increasing_epoch_and_other_principals() {
-        let (ev_tx, ev_rx) = tokio::sync::broadcast::channel(8);
-        let (evict_tx, evict_rx) = tokio::sync::broadcast::channel(8);
-        let principal = PrincipalId(Uuid::from_u128(10));
-        let other_principal = PrincipalId(Uuid::from_u128(11));
-
-        let mut stream = Box::pin(coalesce_event_stream(
-            principal,
-            5,
-            ev_rx,
-            evict_rx,
-            Duration::from_millis(20),
-        ));
-
-        // Same or lower epoch for this principal, and higher epoch for a different principal,
-        // must NOT evict the stream.
-        let _ = evict_tx.send((principal, 5));
-        let _ = evict_tx.send((principal, 4));
-        let _ = evict_tx.send((other_principal, 99));
-        let _ = ev_tx.send(EventNotification {
-            channel: "desk".to_string(),
-            contract_id: "desk.event_work_item_created".to_string(),
-            tenant_id: TenantId(Uuid::from_u128(1)),
-            app_instance_id: AppInstanceId(Uuid::from_u128(2)),
-            payload: json!({ "ok": true }),
-            causal_token: None,
-        });
-
-        let first = stream.next().await.expect("delta should arrive");
-        assert!(matches!(first, CoalescedEvent::Delta(ref batch) if batch.len() == 1));
-
-        // Strictly higher epoch for this principal immediately revokes and closes the stream.
-        let _ = evict_tx.send((principal, 6));
-        assert_eq!(
-            stream.next().await,
-            Some(CoalescedEvent::Revoked { policy_epoch: 6 })
-        );
-        assert!(stream.next().await.is_none());
     }
 
     #[test]
@@ -1474,6 +1297,7 @@ mod tests {
             limit: None,
             current: None,
             retry_after_secs: None,
+            conflict: None,
         };
         assert_eq!(p.effective_retry_after_secs(), Some(1));
         p.retry_after_secs = Some(7);

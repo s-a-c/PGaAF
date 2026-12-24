@@ -1,5 +1,6 @@
 use crate::ui::{
-    GenericAppView, PromptAction, SseStatus, TuiState, WorkItemRow, render, render_generic_app,
+    ConflictAction, GenericAppView, PromptAction, SseStatus, TuiState, WorkItemRow, render,
+    render_generic_app,
 };
 use crossterm::{
     event::{self, Event, KeyCode},
@@ -8,18 +9,20 @@ use crossterm::{
 };
 use pgaaf_foundation::{
     CausalToken, DiscoveryEnvelope, GatewayHttpClient, format_causal_token_header,
-    sse_payload_matches_schema,
+    sse_payload_matches_schema, sse_reconnect_backoff,
 };
 pub use pgaaf_foundation::{
-    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, RawQueryResult, SseLineParser, SseMessage,
+    CommandCallResult, ConflictContext, DEFAULT_SSE_CONTRACT_ID, HttpError, RawQueryResult,
+    SseLineParser, SseMessage,
 };
 use ratatui::{Terminal, backend::CrosstermBackend};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::io;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 
 /// Configuration for running `pgaaf tui` (interactive or `--smoke`).
 #[derive(Debug, Clone)]
@@ -126,6 +129,7 @@ pub struct TuiClient {
     inner: GatewayHttpClient,
 }
 
+#[allow(clippy::result_large_err)]
 impl TuiClient {
     pub fn new(base_url: impl Into<String>, bearer_token: Option<String>) -> Self {
         Self {
@@ -134,22 +138,27 @@ impl TuiClient {
     }
 
     /// Calls `GET /v3/surface?surface=tui&tier=all`.
-    pub async fn discover(&self) -> Result<DiscoveryEnvelope, String> {
-        self.inner
-            .discover()
-            .await
-            .map_err(|e| e.format_status_prefixed())
+    pub async fn discover(&self) -> Result<DiscoveryEnvelope, HttpError> {
+        self.inner.discover().await
     }
 
     /// Calls `GET /v3/queries/desk.list_work_items` with optional `X-Pg-After-Token`.
     pub async fn list_work_items(
         &self,
         after_token: Option<CausalToken>,
-    ) -> Result<WorkItemListResult, String> {
+    ) -> Result<WorkItemListResult, HttpError> {
         let res = self
-            .execute_query_raw("desk.list_work_items", after_token)
+            .execute_query_http("desk.list_work_items", after_token)
             .await?;
-        let items = parse_work_item_rows(&res.payload)?;
+        let items = parse_work_item_rows(&res.payload).map_err(|detail| HttpError {
+            status: 0,
+            problem_type: String::new(),
+            title: String::new(),
+            detail,
+            retryable: false,
+            retry_after_secs: None,
+            conflict: None,
+        })?;
         Ok(WorkItemListResult {
             items,
             observed_token: res.observed_token,
@@ -163,10 +172,18 @@ impl TuiClient {
         contract_id: &str,
         after_token: Option<CausalToken>,
     ) -> Result<RawQueryResult, String> {
-        self.inner
-            .execute_query_raw(contract_id, after_token)
+        self.execute_query_http(contract_id, after_token)
             .await
             .map_err(|e| e.format_status_prefixed())
+    }
+
+    /// Calls `GET /v3/queries/{contract_id}` preserving structured [`HttpError`].
+    pub async fn execute_query_http(
+        &self,
+        contract_id: &str,
+        after_token: Option<CausalToken>,
+    ) -> Result<RawQueryResult, HttpError> {
+        self.inner.execute_query_raw(contract_id, after_token).await
     }
 
     /// Calls `POST /v3/commands/{contract_id}` with UUIDv7 `Idempotency-Key` and an arbitrary JSON payload.
@@ -174,11 +191,20 @@ impl TuiClient {
         &self,
         contract_id: &str,
         payload: &Value,
-    ) -> Result<CommandCallResult, String> {
+    ) -> Result<CommandCallResult, HttpError> {
+        self.inner.execute_command_raw(contract_id, payload).await
+    }
+
+    /// Calls `POST /v3/commands/{contract_id}` with an explicit or auto-generated UUIDv7 `Idempotency-Key`.
+    pub async fn execute_command_raw_with_idempotency_key(
+        &self,
+        contract_id: &str,
+        payload: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<CommandCallResult, HttpError> {
         self.inner
-            .execute_command_raw(contract_id, payload)
+            .execute_command_raw_with_idempotency_key(contract_id, payload, idempotency_key)
             .await
-            .map_err(|e| e.format_status_prefixed())
     }
 
     /// Calls `POST /v3/commands/desk.create_work_item` with UUIDv7 `Idempotency-Key`.
@@ -186,7 +212,7 @@ impl TuiClient {
         &self,
         title: &str,
         priority: i16,
-    ) -> Result<CommandCallResult, String> {
+    ) -> Result<CommandCallResult, HttpError> {
         self.execute_command_raw(
             "desk.create_work_item",
             &json!({
@@ -203,7 +229,7 @@ impl TuiClient {
         work_item_id: &str,
         assignee: &str,
         expected_ledger_seq: i64,
-    ) -> Result<CommandCallResult, String> {
+    ) -> Result<CommandCallResult, HttpError> {
         self.execute_command_raw(
             "desk.assign_work_item",
             &json!({
@@ -222,11 +248,22 @@ impl TuiClient {
         &self,
         contract_id: &str,
         tx: mpsc::UnboundedSender<SseMessage>,
-    ) -> Result<JoinHandle<()>, String> {
-        self.inner
-            .subscribe_events(contract_id, tx, "delta")
+    ) -> Result<JoinHandle<()>, HttpError> {
+        self.subscribe_events_with_cursor(contract_id, None, tx)
             .await
-            .map_err(|e| e.format_status_prefixed())
+    }
+
+    /// Opens `GET /v3/events/{contract_id}` with an optional `Last-Event-ID` cursor (`ADR-069`),
+    /// awaits HTTP response headers, and spawns a background task forwarding `SseMessage` frames.
+    pub async fn subscribe_events_with_cursor(
+        &self,
+        contract_id: &str,
+        last_event_id: Option<&str>,
+        tx: mpsc::UnboundedSender<SseMessage>,
+    ) -> Result<JoinHandle<()>, HttpError> {
+        self.inner
+            .subscribe_events_with_cursor(contract_id, last_event_id, tx, "delta")
+            .await
     }
 }
 
@@ -257,7 +294,10 @@ fn parse_work_item_rows(value: &Value) -> Result<Vec<WorkItemRow>, String> {
 pub async fn run_smoke(config: TuiConfig) -> Result<SmokeReport, String> {
     let client = TuiClient::new(&config.gateway_url, config.bearer_token.clone());
 
-    let envelope = client.discover().await?;
+    let envelope = client
+        .discover()
+        .await
+        .map_err(|e| e.format_status_prefixed())?;
     if envelope.operations.is_empty() {
         return Err("discover returned zero operations".to_string());
     }
@@ -285,7 +325,8 @@ pub async fn run_smoke(config: TuiConfig) -> Result<SmokeReport, String> {
         let (tx, _rx) = mpsc::unbounded_channel();
         let sse_handle = client
             .subscribe_events(&config.sse_contract_id, tx)
-            .await?;
+            .await
+            .map_err(|e| e.format_status_prefixed())?;
         sse_handle.abort();
 
         let report = SmokeReport {
@@ -312,12 +353,16 @@ pub async fn run_smoke(config: TuiConfig) -> Result<SmokeReport, String> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let sse_handle = client
         .subscribe_events(&config.sse_contract_id, tx)
-        .await?;
+        .await
+        .map_err(|e| e.format_status_prefixed())?;
 
     let title = config
         .smoke_title
         .unwrap_or_else(|| "PGaAF TUI smoke work item".to_string());
-    let created = client.create_work_item(&title, 2).await?;
+    let created = client
+        .create_work_item(&title, 2)
+        .await
+        .map_err(|e| e.format_status_prefixed())?;
     let created_id = created
         .payload
         .get("work_item_id")
@@ -325,24 +370,37 @@ pub async fn run_smoke(config: TuiConfig) -> Result<SmokeReport, String> {
         .map(String::from);
 
     let after_token = created.commit_token.or(config.initial_causal_token);
-    let listed = client.list_work_items(after_token).await?;
-
-    let sse_msg = tokio::time::timeout(Duration::from_secs(3), rx.recv())
+    let listed = client
+        .list_work_items(after_token)
         .await
-        .map_err(|_| "timed out waiting for SSE delta event".to_string())?
-        .ok_or_else(|| "SSE channel closed before receiving delta".to_string())?;
+        .map_err(|e| e.format_status_prefixed())?;
 
-    sse_handle.abort();
-
-    let sse_event_type = match sse_msg {
-        SseMessage::Delta { event_type, .. } => event_type,
-        SseMessage::Revoked { reason, .. } => {
-            return Err(format!("SSE stream revoked during smoke run: {reason}"));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let sse_event_type = loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            sse_handle.abort();
+            return Err("timed out waiting for SSE delta event".to_string());
         }
-        SseMessage::Disconnected(reason) => {
-            return Err(format!("SSE stream disconnected during smoke run: {reason}"));
+        let sse_msg = tokio::time::timeout(remaining, rx.recv())
+            .await
+            .map_err(|_| "timed out waiting for SSE delta event".to_string())?
+            .ok_or_else(|| "SSE channel closed before receiving delta".to_string())?;
+        match sse_msg {
+            SseMessage::Delta { event_type, .. } => break event_type,
+            SseMessage::Resync { .. } => continue,
+            SseMessage::Revoked { reason, .. } => {
+                sse_handle.abort();
+                return Err(format!("SSE stream revoked during smoke run: {reason}"));
+            }
+            SseMessage::Disconnected(reason) => {
+                sse_handle.abort();
+                return Err(format!("SSE stream disconnected during smoke run: {reason}"));
+            }
         }
     };
+
+    sse_handle.abort();
 
     let report = SmokeReport {
         marker: "PGAAF_TUI_SMOKE_OK".to_string(),
@@ -378,11 +436,96 @@ impl Drop for TerminalGuard {
     }
 }
 
-fn is_policy_epoch_stale_error(err: &str) -> bool {
-    let lower = err.to_ascii_lowercase();
-    err.starts_with("HTTP 409 Policy Epoch Stale")
-        || (lower.contains("409")
-            && (lower.contains("policy_epoch") || lower.contains("policy epoch")))
+/// Strict `409` disambiguation for TUI HTTP errors (`ADR-068`):
+/// - `urn:pgaaf:error:policy-epoch-stale` -> revocation
+/// - `urn:pgaaf:error:precondition-conflict` -> conflict modal (when context + command payload present) or status message, NEVER revocation
+/// - all other errors -> status message
+pub fn apply_tui_http_error(
+    state: &mut TuiState,
+    err: &HttpError,
+    command_ctx: Option<(&str, &Value)>,
+) {
+    if err.is_policy_epoch_stale() {
+        state.command_prompt = None;
+        state.apply_revocation(err.format_status_prefixed());
+        return;
+    }
+    if err.is_precondition_conflict() {
+        if let (Some((contract_id, payload)), Some(conflict)) = (command_ctx, err.conflict.clone()) {
+            state.open_conflict_modal(contract_id, payload.clone(), conflict, err.detail.clone());
+        } else {
+            state.status_message = err.format_status_prefixed();
+        }
+        return;
+    }
+    state.status_message = err.format_status_prefixed();
+}
+
+/// Applies cursor/status transitions from an incoming [`SseMessage`] onto [`TuiState`] (`ADR-069`).
+/// Returns `true` when the caller should schedule an SSE reconnect with jittered backoff.
+pub fn apply_sse_state_update(state: &mut TuiState, msg: &SseMessage) -> bool {
+    match msg {
+        SseMessage::Delta { causal_token, .. } => {
+            state.sse_status = SseStatus::Connected;
+            state.causal_token =
+                pgaaf_foundation::advance_causal_token(state.causal_token, *causal_token);
+            false
+        }
+        SseMessage::Resync {
+            reason,
+            latest_cursor,
+            ..
+        } => {
+            if let Some(tok) = latest_cursor
+                .as_deref()
+                .and_then(|c| pgaaf_foundation::SseBackfillCursor::parse(c).ok())
+                .and_then(|c| {
+                    u32::try_from(c.timeline_id)
+                        .ok()
+                        .map(|timeline_id| pgaaf_foundation::CausalToken {
+                            timeline_id,
+                            lsn: c.lsn,
+                        })
+                })
+            {
+                state.causal_token =
+                    pgaaf_foundation::advance_causal_token(state.causal_token, Some(tok));
+            }
+            state.status_message = format!("SSE resync ({reason}): refreshing");
+            if latest_cursor.is_some() {
+                state.sse_status = SseStatus::Reconnecting;
+                true
+            } else {
+                false
+            }
+        }
+        SseMessage::Revoked {
+            policy_epoch,
+            reason,
+        } => {
+            if let Some(ep) = policy_epoch {
+                state.policy_epoch = *ep;
+            }
+            state.apply_revocation(reason.clone());
+            false
+        }
+        SseMessage::Disconnected(reason) => {
+            state.sse_status = SseStatus::Reconnecting;
+            state.status_message = reason.clone();
+            true
+        }
+    }
+}
+
+fn next_reconnect_instant(attempt: &mut u32) -> Instant {
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ u64::from(*attempt);
+    let delay = sse_reconnect_backoff(*attempt, seed);
+    *attempt = attempt.saturating_add(1);
+    Instant::now() + delay
 }
 
 async fn load_active_schema(
@@ -390,7 +533,7 @@ async fn load_active_schema(
     state: &mut TuiState,
     generic_view: &mut Option<GenericAppView>,
     success_status: Option<String>,
-) {
+) -> bool {
     if state.active_schema == "desk" {
         *generic_view = None;
         match client.list_work_items(state.causal_token).await {
@@ -405,13 +548,11 @@ async fn load_active_schema(
                 if let Some(msg) = success_status {
                     state.status_message = msg;
                 }
+                true
             }
             Err(err) => {
-                if is_policy_epoch_stale_error(&err) {
-                    state.apply_revocation(err);
-                } else {
-                    state.status_message = err;
-                }
+                apply_tui_http_error(state, &err, None);
+                false
             }
         }
     } else {
@@ -431,9 +572,13 @@ async fn load_active_schema(
                 if let Some(msg) = success_status {
                     state.status_message = msg;
                 }
+                true
             }
             Some(contract_id) => {
-                match client.execute_query_raw(&contract_id, state.causal_token).await {
+                match client
+                    .execute_query_http(&contract_id, state.causal_token)
+                    .await
+                {
                     Ok(raw) => {
                         let mut view = GenericAppView::from_json_array(
                             state.active_schema.clone(),
@@ -451,11 +596,10 @@ async fn load_active_schema(
                         if let Some(msg) = success_status {
                             state.status_message = msg;
                         }
+                        true
                     }
                     Err(err) => {
-                        if is_policy_epoch_stale_error(&err) {
-                            state.apply_revocation(err);
-                        } else {
+                        if !err.is_policy_epoch_stale() {
                             let mut view = GenericAppView::from_json_array(
                                 state.active_schema.clone(),
                                 &contract_id,
@@ -463,8 +607,9 @@ async fn load_active_schema(
                             );
                             view.apply_envelope(&state.envelope);
                             *generic_view = Some(view);
-                            state.status_message = err;
                         }
+                        apply_tui_http_error(state, &err, None);
+                        false
                     }
                 }
             }
@@ -472,40 +617,84 @@ async fn load_active_schema(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_sse_message(
     client: &TuiClient,
     state: &mut TuiState,
     generic_view: &mut Option<GenericAppView>,
+    sse_handle: &mut Option<JoinHandle<()>>,
+    reconnect_attempt: &mut u32,
+    next_reconnect_at: &mut Option<Instant>,
     msg: SseMessage,
 ) {
+    if sse_handle.is_none() {
+        return;
+    }
+    let needs_reconnect = apply_sse_state_update(state, &msg);
     match msg {
         SseMessage::Delta {
             event_type,
             payload,
-            causal_token,
+            event_id,
+            ..
         } => {
-            state.sse_status = SseStatus::Connected;
-            if let Some(tok) = causal_token {
-                state.causal_token = Some(tok);
-            }
-            if state.command_prompt.is_some()
-                || sse_refresh_decision(&payload, &state.active_schema) == SseRefreshDecision::Skip
-            {
+            *reconnect_attempt = 0;
+            *next_reconnect_at = None;
+            if state.command_prompt.is_some() || state.conflict_modal.is_some() {
                 return;
             }
-            sync_after_sse_delta(client, state, generic_view, &event_type).await;
-        }
-        SseMessage::Revoked {
-            policy_epoch,
-            reason,
-        } => {
-            if let Some(ep) = policy_epoch {
-                state.policy_epoch = ep;
+            if sse_refresh_decision(&payload, &state.active_schema) == SseRefreshDecision::Skip {
+                if let Some(id) = event_id {
+                    state.last_event_id = Some(id);
+                }
+                return;
             }
-            state.apply_revocation(reason);
+            if sync_after_sse_delta(client, state, generic_view, &event_type).await
+                && let Some(id) = event_id
+            {
+                state.last_event_id = Some(id);
+            }
+        }
+        SseMessage::Resync {
+            reason,
+            latest_cursor,
+            ..
+        } => {
+            if needs_reconnect
+                && let Some(h) = sse_handle.take()
+            {
+                h.abort();
+            }
+            let refreshed = load_active_schema(
+                client,
+                state,
+                generic_view,
+                Some(format!("SSE resync ({reason}): refreshed")),
+            )
+            .await;
+            if refreshed
+                && let Some(cursor) = latest_cursor
+            {
+                state.last_event_id = Some(cursor);
+            }
+            if needs_reconnect && state.revoked_notice.is_none() {
+                *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+            }
+        }
+        SseMessage::Revoked { .. } => {
+            if let Some(h) = sse_handle.take() {
+                h.abort();
+            }
+            *next_reconnect_at = None;
         }
         SseMessage::Disconnected(reason) => {
+            if let Some(h) = sse_handle.take() {
+                h.abort();
+            }
             handle_sse_disconnect(client, state, reason).await;
+            if needs_reconnect && state.revoked_notice.is_none() {
+                *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+            }
         }
     }
 }
@@ -515,16 +704,15 @@ async fn sync_after_sse_delta(
     state: &mut TuiState,
     generic_view: &mut Option<GenericAppView>,
     event_type: &str,
-) {
+) -> bool {
     if state.active_schema != "desk" {
-        load_active_schema(
+        return load_active_schema(
             client,
             state,
             generic_view,
             Some(format!("SSE {event_type} synced")),
         )
         .await;
-        return;
     }
     match client.list_work_items(state.causal_token).await {
         Ok(listed) => {
@@ -536,8 +724,12 @@ async fn sync_after_sse_delta(
                 state.policy_epoch = ep;
             }
             state.status_message = format!("SSE {event_type} synced");
+            true
         }
-        Err(err) => apply_error_or_revocation(state, err, false),
+        Err(err) => {
+            apply_tui_http_error(state, &err, None);
+            false
+        }
     }
 }
 
@@ -547,8 +739,8 @@ async fn handle_sse_disconnect(client: &TuiClient, state: &mut TuiState, reason:
             state.policy_epoch = env.policy_epoch;
             state.apply_revocation(format!("policy_epoch advanced to {}", env.policy_epoch));
         }
-        Err(err) if err.contains("409") => {
-            state.apply_revocation(err);
+        Err(err) if err.is_policy_epoch_stale() => {
+            state.apply_revocation(err.format_status_prefixed());
         }
         _ => {
             state.sse_status = SseStatus::Reconnecting;
@@ -557,17 +749,66 @@ async fn handle_sse_disconnect(client: &TuiClient, state: &mut TuiState, reason:
     }
 }
 
-fn apply_error_or_revocation(state: &mut TuiState, err: String, check_epoch_text: bool) {
-    let revoked = if check_epoch_text {
-        is_policy_epoch_stale_error(&err)
-    } else {
-        err.contains("409")
+async fn handle_conflict_key_event(
+    client: &TuiClient,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    code: KeyCode,
+) -> bool {
+    let Some(action) = state.conflict_modal.as_ref().map(|m| m.handle_key(code)) else {
+        return false;
     };
-    if revoked {
-        state.apply_revocation(err);
-    } else {
-        state.status_message = err;
+    match action {
+        ConflictAction::Continue => {}
+        ConflictAction::Cancel => {
+            state.close_conflict_modal();
+            load_active_schema(
+                client,
+                state,
+                generic_view,
+                Some("Conflict dismissed".to_string()),
+            )
+            .await;
+        }
+        ConflictAction::Reload => {
+            state.close_conflict_modal();
+            load_active_schema(
+                client,
+                state,
+                generic_view,
+                Some("Reloaded after conflict".to_string()),
+            )
+            .await;
+        }
+        ConflictAction::Reapply {
+            contract_id,
+            payload,
+        } => {
+            state.close_conflict_modal();
+            // `execute_command_raw` mints a fresh UUIDv7 `Idempotency-Key` header.
+            match client.execute_command_raw(&contract_id, &payload).await {
+                Ok(res) => {
+                    if let Some(tok) = res.commit_token {
+                        state.causal_token = Some(tok);
+                    }
+                    if let Some(ep) = res.policy_epoch {
+                        state.policy_epoch = ep;
+                    }
+                    load_active_schema(
+                        client,
+                        state,
+                        generic_view,
+                        Some(format!("Reapplied {contract_id}")),
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    apply_tui_http_error(state, &err, Some((&contract_id, &payload)));
+                }
+            }
+        }
     }
+    true
 }
 
 async fn handle_prompt_key_event(
@@ -619,11 +860,17 @@ async fn submit_prompt_command(
             .await;
         }
         Err(err) => {
-            if is_policy_epoch_stale_error(&err) {
+            if err.is_policy_epoch_stale() {
                 state.command_prompt = None;
-                state.apply_revocation(err);
+                state.apply_revocation(err.format_status_prefixed());
+            } else if err.is_precondition_conflict() {
+                if let Some(conflict) = err.conflict.clone() {
+                    state.open_conflict_modal(contract_id, payload.clone(), conflict, err.detail);
+                } else if let Some(active_prompt) = state.command_prompt.as_mut() {
+                    active_prompt.set_error(err.format_status_prefixed());
+                }
             } else if let Some(active_prompt) = state.command_prompt.as_mut() {
-                active_prompt.set_error(err);
+                active_prompt.set_error(err.format_status_prefixed());
             }
         }
     }
@@ -636,11 +883,18 @@ async fn create_tui_work_item(
 ) {
     let title = format!("TUI work item #{created_counter}");
     *created_counter += 1;
-    match client.create_work_item(&title, 2).await {
+    let payload = json!({
+        "title": title,
+        "priority": 2,
+    });
+    match client
+        .execute_command_raw("desk.create_work_item", &payload)
+        .await
+    {
         Ok(res) => {
             apply_desk_command_result(client, state, res, format!("Created '{title}'")).await;
         }
-        Err(err) => apply_error_or_revocation(state, err, true),
+        Err(err) => apply_tui_http_error(state, &err, Some(("desk.create_work_item", &payload))),
     }
 }
 
@@ -648,15 +902,20 @@ async fn assign_tui_work_item(client: &TuiClient, state: &mut TuiState) {
     let Some(item) = state.selected_item().cloned() else {
         return;
     };
+    let payload = json!({
+        "work_item_id": item.work_item_id,
+        "assignee": "tui-operator",
+        "expected_ledger_seq": item.ledger_seq,
+    });
     match client
-        .assign_work_item(&item.work_item_id, "tui-operator", item.ledger_seq)
+        .execute_command_raw("desk.assign_work_item", &payload)
         .await
     {
         Ok(res) => {
             let msg = format!("Assigned '{}' -> tui-operator", item.title);
             apply_desk_command_result(client, state, res, msg).await;
         }
-        Err(err) => apply_error_or_revocation(state, err, false),
+        Err(err) => apply_tui_http_error(state, &err, Some(("desk.assign_work_item", &payload))),
     }
 }
 
@@ -696,7 +955,11 @@ async fn reconnect_and_rediscover(
     let fallback_notice = refresh_discovered_schemas(client, state).await?;
     load_active_schema(client, state, generic_view, None).await;
     match client
-        .subscribe_events(&config.sse_contract_id, tx.clone())
+        .subscribe_events_with_cursor(
+            &config.sse_contract_id,
+            state.last_event_id.as_deref(),
+            tx.clone(),
+        )
         .await
     {
         Ok(h) => {
@@ -706,8 +969,12 @@ async fn reconnect_and_rediscover(
             *sse_handle = Some(h);
         }
         Err(err) => {
-            state.sse_status = SseStatus::Reconnecting;
-            state.status_message = err;
+            if err.is_policy_epoch_stale() {
+                state.apply_revocation(err.format_status_prefixed());
+            } else {
+                state.sse_status = SseStatus::Reconnecting;
+                state.status_message = err.format_status_prefixed();
+            }
         }
     }
     Ok(())
@@ -720,7 +987,7 @@ async fn refresh_discovered_schemas(
     let env = match client.discover().await {
         Ok(env) => env,
         Err(err) => {
-            state.status_message = err;
+            apply_tui_http_error(state, &err, None);
             return Ok(None);
         }
     };
@@ -813,7 +1080,10 @@ async fn poll_terminal_event() -> Result<Option<Event>, String> {
 pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
     let client = TuiClient::new(&config.gateway_url, config.bearer_token.clone());
 
-    let envelope = client.discover().await?;
+    let envelope = client
+        .discover()
+        .await
+        .map_err(|e| e.format_status_prefixed())?;
     let active_schema =
         resolve_initial_schema(&envelope.discovered_schemas(), config.schema.as_deref())?;
     let ops_count = envelope.operations.len();
@@ -833,22 +1103,31 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
     .await;
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut sse_handle: Option<JoinHandle<()>> =
-        match client.subscribe_events(&config.sse_contract_id, tx.clone()).await {
-            Ok(h) => {
-                state.sse_status = SseStatus::Connected;
-                Some(h)
+    let mut reconnect_attempt: u32 = 0;
+    let mut next_reconnect_at: Option<Instant> = None;
+    let mut sse_handle: Option<JoinHandle<()>> = match client
+        .subscribe_events_with_cursor(
+            &config.sse_contract_id,
+            state.last_event_id.as_deref(),
+            tx.clone(),
+        )
+        .await
+    {
+        Ok(h) => {
+            state.sse_status = SseStatus::Connected;
+            Some(h)
+        }
+        Err(err) => {
+            if err.is_policy_epoch_stale() {
+                state.apply_revocation(err.format_status_prefixed());
+            } else {
+                state.sse_status = SseStatus::Reconnecting;
+                state.status_message = err.format_status_prefixed();
+                next_reconnect_at = Some(next_reconnect_instant(&mut reconnect_attempt));
             }
-            Err(err) => {
-                if err.contains("409") || err.to_lowercase().contains("epoch") {
-                    state.apply_revocation(err);
-                } else {
-                    state.sse_status = SseStatus::Reconnecting;
-                    state.status_message = err;
-                }
-                None
-            }
-        };
+            None
+        }
+    };
 
     enable_raw_mode().map_err(|e| format!("failed to enable raw mode: {e}"))?;
     let mut stdout = io::stdout();
@@ -862,7 +1141,35 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
 
     loop {
         while let Ok(msg) = rx.try_recv() {
-            handle_sse_message(&client, &mut state, &mut generic_view, msg).await;
+            handle_sse_message(
+                &client,
+                &mut state,
+                &mut generic_view,
+                &mut sse_handle,
+                &mut reconnect_attempt,
+                &mut next_reconnect_at,
+                msg,
+            )
+            .await;
+        }
+
+        if let Some(due) = next_reconnect_at
+            && state.revoked_notice.is_none()
+            && Instant::now() >= due
+        {
+            next_reconnect_at = None;
+            while rx.try_recv().is_ok() {}
+            try_reconnect_sse(
+                &client,
+                &config.sse_contract_id,
+                &tx,
+                &mut state,
+                &mut generic_view,
+                &mut sse_handle,
+                &mut reconnect_attempt,
+                &mut next_reconnect_at,
+            )
+            .await;
         }
 
         terminal
@@ -878,6 +1185,9 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
             .map_err(|e| format!("terminal draw failed: {e}"))?;
 
         if let Some(Event::Key(key)) = poll_terminal_event().await? {
+            if handle_conflict_key_event(&client, &mut state, &mut generic_view, key.code).await {
+                continue;
+            }
             if handle_prompt_key_event(&client, &mut state, &mut generic_view, key.code).await {
                 continue;
             }
@@ -903,4 +1213,52 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
     }
     let _ = terminal.show_cursor();
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_reconnect_sse(
+    client: &TuiClient,
+    sse_contract_id: &str,
+    tx: &mpsc::UnboundedSender<SseMessage>,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    sse_handle: &mut Option<JoinHandle<()>>,
+    reconnect_attempt: &mut u32,
+    next_reconnect_at: &mut Option<Instant>,
+) {
+    match client
+        .subscribe_events_with_cursor(sse_contract_id, state.last_event_id.as_deref(), tx.clone())
+        .await
+    {
+        Ok(h) => {
+            state.sse_status = SseStatus::Connected;
+            *sse_handle = Some(h);
+            if state.last_event_id.is_none()
+                && !load_active_schema(
+                    client,
+                    state,
+                    generic_view,
+                    Some("SSE reconnected: refreshed".to_string()),
+                )
+                .await
+            {
+                if let Some(old) = sse_handle.take() {
+                    old.abort();
+                }
+                if state.revoked_notice.is_none() {
+                    state.sse_status = SseStatus::Reconnecting;
+                    *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+                }
+            }
+        }
+        Err(err) => {
+            if err.is_policy_epoch_stale() {
+                state.apply_revocation(err.format_status_prefixed());
+            } else {
+                state.sse_status = SseStatus::Reconnecting;
+                state.status_message = err.format_status_prefixed();
+                *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+            }
+        }
+    }
 }

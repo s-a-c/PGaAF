@@ -3,11 +3,12 @@
 use pgaaf_foundation::{CausalToken, DiscoveredOperation};
 use pgaaf_surface_desktop_slint::{
     DEFAULT_SSE_CONTRACT_ID, DesktopClient, DesktopState, HttpError, LedgerDeskWindow,
-    RefreshOutcome, SseMessage, WorkItemListResult, parse_work_item_rows,
+    RefreshOutcome, SseMessage, WorkItemListResult, parse_work_item_rows, sse_reconnect_backoff,
 };
 use serde_json::{Value, json};
 use slint::{ComponentHandle, SharedString};
 use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -30,43 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let client = client.clone();
         let state = Arc::clone(&state);
         let weak = window.as_weak();
-        rt.spawn(async move {
-            if let Ok(env) = client.discover().await
-                && let Ok(mut guard) = state.lock()
-            {
-                guard.apply_discovery(&env);
-            }
-            refresh_active_schema(&client, &state, None).await;
-            sync_state_async(&state, &weak);
-
-            let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
-            if client
-                .subscribe_events(DEFAULT_SSE_CONTRACT_ID, tx)
-                .await
-                .is_ok()
-            {
-                while let Some(msg) = rx.recv().await {
-                    let is_revoked = matches!(msg, SseMessage::Revoked { .. });
-                    let should_refresh = match &msg {
-                        SseMessage::Delta { payload, .. } => state
-                            .lock()
-                            .ok()
-                            .is_some_and(|g| g.sse_matches_active_schema(payload)),
-                        _ => false,
-                    };
-                    if let Ok(mut guard) = state.lock() {
-                        guard.apply_sse_message(&msg);
-                    }
-                    if should_refresh {
-                        refresh_active_schema(&client, &state, None).await;
-                    }
-                    sync_state_async(&state, &weak);
-                    if is_revoked {
-                        break;
-                    }
-                }
-            }
-        });
+        rt.spawn(run_sse_loop(client, state, weak));
     }
 
     // Wire refresh callback.
@@ -175,7 +140,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Err(err) => {
                         if let Ok(mut guard) = state.lock() {
-                            apply_http_error(&mut guard, &err);
+                            guard.apply_http_error(&err, Some((&contract, &payload)));
                         }
                     }
                 }
@@ -199,7 +164,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let state = Arc::clone(&state);
             let weak = weak.clone();
             handle.spawn(async move {
-                match client.create_work_item(&title_str, priority as i16).await {
+                let payload = json!({
+                    "title": title_str,
+                    "priority": priority as i16,
+                });
+                match client
+                    .execute_command_raw("desk.create_work_item", &payload)
+                    .await
+                {
                     Ok(cmd) => {
                         let tok = cmd.commit_token;
                         if let Ok(mut guard) = state.lock() {
@@ -212,7 +184,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     Err(err) => {
                         if let Ok(mut guard) = state.lock() {
-                            guard.status_message = err;
+                            guard.apply_http_error(&err, Some(("desk.create_work_item", &payload)));
                         }
                     }
                 }
@@ -221,10 +193,95 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
+    // Wire conflict dialog callbacks (ADR-068).
+    {
+        let client = client.clone();
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        let handle = rt.handle().clone();
+        window.on_reload_after_conflict(move || {
+            if let Ok(mut guard) = state.lock() {
+                guard.dismiss_conflict();
+            }
+            let client = client.clone();
+            let state = Arc::clone(&state);
+            let weak = weak.clone();
+            handle.spawn(async move {
+                refresh_active_schema(&client, &state, None).await;
+                sync_state_async(&state, &weak);
+            });
+        });
+    }
+
+    {
+        let client = client.clone();
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        let handle = rt.handle().clone();
+        window.on_reapply_conflict(move || {
+            let req = state
+                .lock()
+                .ok()
+                .and_then(|mut guard| {
+                    let built = guard
+                        .pending_conflict
+                        .as_ref()
+                        .and_then(|p| p.build_reapply_request());
+                    guard.dismiss_conflict();
+                    built
+                });
+            let Some((contract_id, payload, idempotency_key)) = req else {
+                sync_state_async(&state, &weak);
+                return;
+            };
+            let client = client.clone();
+            let state = Arc::clone(&state);
+            let weak = weak.clone();
+            handle.spawn(async move {
+                match client
+                    .execute_command_raw_with_idempotency_key(
+                        &contract_id,
+                        &payload,
+                        Some(&idempotency_key),
+                    )
+                    .await
+                {
+                    Ok(cmd) => {
+                        let tok = cmd.commit_token;
+                        if let Ok(mut guard) = state.lock() {
+                            guard.apply_command_result(&cmd);
+                        }
+                        refresh_active_schema(&client, &state, tok).await;
+                    }
+                    Err(err) => {
+                        if let Ok(mut guard) = state.lock() {
+                            guard.apply_http_error(&err, Some((&contract_id, &payload)));
+                        }
+                    }
+                }
+                sync_state_async(&state, &weak);
+            });
+        });
+    }
+
+    {
+        let state = Arc::clone(&state);
+        let weak = window.as_weak();
+        window.on_dismiss_conflict(move || {
+            if let Ok(mut guard) = state.lock() {
+                guard.dismiss_conflict();
+                if let Some(w) = weak.upgrade() {
+                    guard.sync_to_window(&w);
+                }
+            }
+        });
+    }
+
     window.run()?;
     Ok(())
 }
 
+#[allow(clippy::result_large_err)]
 async fn fetch_active_schema(
     client: &DesktopClient,
     active_schema: &str,
@@ -242,6 +299,7 @@ async fn fetch_active_schema(
             detail,
             retryable: false,
             retry_after_secs: None,
+            conflict: None,
         })?;
         return Ok(RefreshOutcome::WorkItems(WorkItemListResult {
             items,
@@ -265,10 +323,10 @@ async fn refresh_active_schema(
     client: &DesktopClient,
     state: &Arc<Mutex<DesktopState>>,
     after_token_override: Option<CausalToken>,
-) {
+) -> bool {
     let (target_schema, default_list, after_token) = {
         let Ok(guard) = state.lock() else {
-            return;
+            return false;
         };
         let schema = guard.active_schema.clone();
         let default_list = guard.envelope.default_list_query(&schema).cloned();
@@ -282,33 +340,21 @@ async fn refresh_active_schema(
     if let Ok(mut guard) = state.lock() {
         match result {
             Err(err) if matches!(err.status, 401 | 403) || err.is_policy_epoch_stale() => {
-                apply_http_error(&mut guard, &err);
+                guard.apply_http_error(&err, None);
+                false
             }
-            _ if guard.active_schema != target_schema => {}
-            Ok(outcome) => guard.apply_refresh(outcome),
-            Err(err) => apply_http_error(&mut guard, &err),
+            _ if guard.active_schema != target_schema => true,
+            Ok(outcome) => {
+                guard.apply_refresh(outcome);
+                true
+            }
+            Err(err) => {
+                guard.apply_http_error(&err, None);
+                false
+            }
         }
-    }
-}
-
-fn apply_http_error(state: &mut DesktopState, err: &HttpError) {
-    if err.is_policy_epoch_stale() {
-        state.revoked = true;
-        state.revoked_reason = Some(err.to_string());
-        state.status_message = err.to_string();
-        return;
-    }
-    match err.status {
-        404 => {
-            state.status_message = err.detail.clone();
-        }
-        401 | 403 => {
-            state.status_message = err.to_string();
-            state.revoked = true;
-        }
-        _ => {
-            state.status_message = err.to_string();
-        }
+    } else {
+        false
     }
 }
 
@@ -320,5 +366,160 @@ fn sync_state_async(
         let _ = weak.upgrade_in_event_loop(move |w| {
             snapshot.sync_to_window(&w);
         });
+    }
+}
+
+enum SseLoopAction {
+    Continue,
+    Reconnect,
+    Stop,
+}
+
+async fn handle_desktop_sse_message(
+    client: &DesktopClient,
+    state: &Arc<Mutex<DesktopState>>,
+    weak: &slint::Weak<LedgerDeskWindow>,
+    reconnect_attempt: &mut u32,
+    msg: SseMessage,
+) -> SseLoopAction {
+    let msg_is_revoked = matches!(msg, SseMessage::Revoked { .. });
+    let msg_is_disconnected = matches!(msg, SseMessage::Disconnected(_));
+    let delta_event_id = match &msg {
+        SseMessage::Delta { event_id, .. } => Some(event_id.clone()),
+        _ => None,
+    };
+    let resync_cursor = match &msg {
+        SseMessage::Resync { latest_cursor, .. } => Some(latest_cursor.clone()),
+        _ => None,
+    };
+    let should_refresh = match &msg {
+        SseMessage::Delta { payload, .. } => {
+            *reconnect_attempt = 0;
+            state
+                .lock()
+                .ok()
+                .is_some_and(|g| g.sse_matches_active_schema(payload))
+        }
+        SseMessage::Resync { .. } => true,
+        _ => false,
+    };
+
+    if let Ok(mut guard) = state.lock() {
+        guard.apply_sse_message(&msg);
+    }
+    let refreshed = if should_refresh {
+        refresh_active_schema(client, state, None).await
+    } else {
+        false
+    };
+    if let Ok(mut guard) = state.lock() {
+        if let Some(event_id) = delta_event_id
+            && (!should_refresh || refreshed)
+        {
+            guard.commit_delta_cursor(event_id);
+        }
+        if let Some(ref latest_cursor) = resync_cursor
+            && refreshed
+        {
+            guard.commit_resync_cursor(latest_cursor.clone());
+        }
+    }
+    sync_state_async(state, weak);
+
+    if msg_is_revoked {
+        return SseLoopAction::Stop;
+    }
+    if resync_cursor.as_ref().is_some_and(Option::is_some) || msg_is_disconnected {
+        return SseLoopAction::Reconnect;
+    }
+    SseLoopAction::Continue
+}
+
+fn next_desktop_backoff(attempt: &mut u32) -> std::time::Duration {
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ u64::from(*attempt);
+    let delay = sse_reconnect_backoff(*attempt, seed);
+    *attempt = attempt.saturating_add(1);
+    delay
+}
+
+async fn run_sse_loop(
+    client: DesktopClient,
+    state: Arc<Mutex<DesktopState>>,
+    weak: slint::Weak<LedgerDeskWindow>,
+) {
+    if let Ok(env) = client.discover().await
+        && let Ok(mut guard) = state.lock()
+    {
+        guard.apply_discovery(&env);
+    }
+    refresh_active_schema(&client, &state, None).await;
+    sync_state_async(&state, &weak);
+
+    let mut reconnect_attempt: u32 = 0;
+    let mut is_reconnect = false;
+    loop {
+        if state.lock().ok().is_some_and(|g| g.revoked) {
+            break;
+        }
+        let cursor = state.lock().ok().and_then(|g| g.last_event_id.clone());
+        let (tx, mut rx) = mpsc::unbounded_channel::<SseMessage>();
+        match client
+            .subscribe_events_with_cursor(DEFAULT_SSE_CONTRACT_ID, cursor.as_deref(), tx)
+            .await
+        {
+            Ok(sse_handle) => {
+                if is_reconnect && cursor.is_none() {
+                    let refreshed = refresh_active_schema(&client, &state, None).await;
+                    sync_state_async(&state, &weak);
+                    if !refreshed {
+                        sse_handle.abort();
+                        if state.lock().ok().is_some_and(|g| g.revoked) {
+                            break;
+                        }
+                        tokio::time::sleep(next_desktop_backoff(&mut reconnect_attempt)).await;
+                        continue;
+                    }
+                }
+                let mut should_stop = false;
+                while let Some(msg) = rx.recv().await {
+                    match handle_desktop_sse_message(
+                        &client,
+                        &state,
+                        &weak,
+                        &mut reconnect_attempt,
+                        msg,
+                    )
+                    .await
+                    {
+                        SseLoopAction::Continue => {}
+                        SseLoopAction::Reconnect => break,
+                        SseLoopAction::Stop => {
+                            should_stop = true;
+                            break;
+                        }
+                    }
+                }
+                sse_handle.abort();
+                if should_stop {
+                    break;
+                }
+            }
+            Err(err) => {
+                let revoked_err = err.is_policy_epoch_stale();
+                if let Ok(mut guard) = state.lock() {
+                    guard.apply_http_error(&err, None);
+                }
+                sync_state_async(&state, &weak);
+                if revoked_err {
+                    break;
+                }
+            }
+        }
+        is_reconnect = true;
+        tokio::time::sleep(next_desktop_backoff(&mut reconnect_attempt)).await;
     }
 }

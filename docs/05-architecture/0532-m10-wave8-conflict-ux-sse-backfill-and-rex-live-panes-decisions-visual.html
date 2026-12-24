@@ -1,0 +1,413 @@
+<!--
+type: architecture
+title: Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions
+description: Interactive Catppuccin Mocha and Latte architecture companion for Milestone M10 (ADR-068 to ADR-071) covering P0009 conflict UX, eviction-first (TLI, LSN) SSE backfill, live Rex OSC 7501/7577 panes, and online KEK rotation.
+tags: [architecture, m10, wave8, conflict-ux, sse, backfill, rex, osc, kek-rotation, visual]
+timestamp: 2026-12-23
+provenance: mixed
+status: ratified
+related: [docs/0322, docs/0324, docs/0501, docs/0502, docs/0504, docs/0513, docs/0518, docs/0519, docs/0523, docs/0528, docs/0530, docs/0531, docs/0598]
+Topic: M10 Wave 8: Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation
+Questions reflected (all 6 answered + ADR-071 pre-decided — zero assumed regions):
+- q1 (answered, Option D — Hybrid A+B): Full ConflictContext (entity_key, expected_ledger_seq, actual_ledger_seq, optional server_head under FORCE RLS) + uniform fail-fast 409 on all commands
+- q2 (answered, Option D — Hybrid A+B): Extend runtime.outbox with commit_tli, commit_lsn, contract_id, and channel + SECURITY DEFINER runtime.read_sse_backfill(...) owned by pgaaf_kernel_exec (zero new tables)
+- q3 (answered, Option D — Hybrid A+B): pgaaf rex watch/status + strict upstream OSC 7501 wire states with structured Base64 msg tokens + first-class conflict/revoked in emit_lua and JSON
+- q4 (answered, A+B): Strict 409 disambiguation by ProblemDetails.type + Reload and Reapply dialogs across Web (<dialog open>, <=2KB JS), TUI (modal + 60x20 + --smoke), and Desktop-Slint (GUI lane) with Reload-only fallback
+- q5 (answered, Option A): Eviction-first + subscribe-before-query handoff across /v3/events/{contract_id}, /web/events, and /v3/a2ui/stream + Last-Event-ID client cursor persistence
+- q6 (answered, Option A): Additive emit_lua live_pane table with luaparse-rs AST + golden sha256 + pgaaf rex watch --smoke secret hygiene proof
+- ADR-071 (pre-decided): Pure-Rust KekRing in Strata, Gateway dual-version unwrap, and online zero-ledger-rewrite dba-ops tenant rotate-kek as pgaaf_direct_operator over verified mTLS
+Assumed regions: None.
+-->
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="dark light" />
+<title>Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions</title>
+<style>
+  :root, :root[data-theme="dark"] {
+    --base: #1e1e2e;
+    --mantle: #181825;
+    --crust: #11111b;
+    --surface0: #313244;
+    --surface1: #45475a;
+    --surface2: #585b70;
+    --subtext0: #a6adc8;
+    --subtext1: #bac2de;
+    --text: #cdd6f4;
+    --blue: #89b4fa;
+    --green: #a6e3a1;
+    --yellow: #f9e2af;
+    --mauve: #cba6f7;
+    --red: #f38ba8;
+    --teal: #94e2d5;
+    --peach: #fab387;
+    --sapphire: #74c7ec;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+    --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+  :root[data-theme="light"] {
+    --base: #eff1f5;
+    --mantle: #e6e9ef;
+    --crust: #dce0e8;
+    --surface0: #ccd0da;
+    --surface1: #bcc0cc;
+    --surface2: #acb0be;
+    --subtext0: #5c5f77;
+    --subtext1: #4c4f69;
+    --text: #4c4f69;
+    --blue: #1e66f5;
+    --green: #40a02b;
+    --yellow: #df8e1d;
+    --mauve: #8839ef;
+    --red: #d20f39;
+    --teal: #179299;
+    --peach: #fe640b;
+    --sapphire: #209fb5;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--base);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1380px; margin: 0 auto; padding: 24px 20px 48px; }
+  header {
+    border: 1px solid var(--surface1);
+    background: var(--mantle);
+    border-radius: 12px;
+    padding: 20px 24px;
+    margin-bottom: 20px;
+  }
+  .header-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  h1 { margin: 0 0 8px; font-size: 22px; color: var(--text); }
+  .subtitle { color: var(--subtext1); margin: 0 0 14px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font-family: var(--mono);
+    font-size: 12px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid var(--surface2);
+    background: var(--surface0);
+    color: var(--text);
+  }
+  .badge.ok { border-color: var(--green); color: var(--green); }
+  .badge.adr { border-color: var(--blue); color: var(--blue); }
+  .badge.pre { border-color: var(--mauve); color: var(--mauve); }
+  nav[aria-label="Table of contents"],
+  nav[aria-label="ADR Navigation"] {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  nav a, .tab-btn, .theme-btn {
+    background: var(--surface0);
+    color: var(--text);
+    border: 1px solid var(--surface1);
+    border-radius: 8px;
+    padding: 8px 14px;
+    text-decoration: none;
+    font-weight: 600;
+    cursor: pointer;
+    font-size: 13px;
+  }
+  nav a:hover, .tab-btn:hover, .tab-btn[aria-pressed="true"], .theme-btn:hover {
+    border-color: var(--blue);
+    background: var(--surface1);
+    color: var(--blue);
+  }
+  nav a:focus-visible, .tab-btn:focus-visible, .theme-btn:focus-visible {
+    outline: 2px solid var(--sapphire);
+    outline-offset: 2px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  section.card {
+    background: var(--mantle);
+    border: 1px solid var(--surface1);
+    border-radius: 12px;
+    padding: 18px 20px;
+  }
+  section.card.highlight { border-color: var(--blue); box-shadow: 0 0 0 1px var(--blue); }
+  h2 { margin: 0 0 10px; font-size: 17px; color: var(--blue); }
+  h3 { margin: 14px 0 6px; font-size: 14px; color: var(--teal); }
+  .meta-line { font-family: var(--mono); font-size: 12px; color: var(--subtext0); margin-bottom: 10px; }
+  ul { margin: 8px 0; padding-left: 18px; }
+  li { margin-bottom: 6px; }
+  code {
+    font-family: var(--mono);
+    font-size: 12px;
+    background: var(--crust);
+    color: var(--peach);
+    padding: 1px 5px;
+    border-radius: 4px;
+  }
+  .diagram-panel {
+    background: var(--mantle);
+    border: 1px solid var(--surface1);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 24px;
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--surface1);
+  }
+  th { color: var(--blue); background: var(--surface0); }
+  footer {
+    border-top: 1px solid var(--surface1);
+    padding-top: 14px;
+    font-size: 12px;
+    color: var(--subtext0);
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  footer a { color: var(--sapphire); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="header-top">
+      <div>
+        <h1>Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions</h1>
+        <p class="subtitle">Visual companion to <code>docs/05-architecture/0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md</code> (Project <code>P-S-15</code> Final Milestone).</p>
+      </div>
+      <button type="button" class="theme-btn" id="theme-toggle" aria-label="Toggle Catppuccin Mocha and Latte theme">Switch to Latte (Light)</button>
+    </div>
+    <div class="badges">
+      <span class="badge ok">Status: Ratified</span>
+      <span class="badge adr">ADR-068: P0009 Conflict UX</span>
+      <span class="badge adr">ADR-069: (TLI, LSN) SSE Backfill</span>
+      <span class="badge adr">ADR-070: Rex Live Panes</span>
+      <span class="badge pre">ADR-071: Online KEK Rotation</span>
+    </div>
+  </header>
+
+  <nav aria-label="Table of contents">
+    <a href="#architecture-flow">1. Architecture Flow</a>
+    <a href="#adr-068">2. ADR-068 Conflict UX</a>
+    <a href="#adr-069">3. ADR-069 SSE Backfill</a>
+    <a href="#adr-070">4. ADR-070 Rex Panes</a>
+    <a href="#adr-071">5. ADR-071 KEK Rotation</a>
+    <a href="#verification-conformance">6. Verification &amp; Conformance</a>
+  </nav>
+
+  <nav aria-label="ADR Navigation">
+    <button type="button" class="tab-btn" data-target="all" aria-pressed="true">All Pillars</button>
+    <button type="button" class="tab-btn" data-target="adr-068" aria-pressed="false">ADR-068 Conflict UX</button>
+    <button type="button" class="tab-btn" data-target="adr-069" aria-pressed="false">ADR-069 SSE Backfill</button>
+    <button type="button" class="tab-btn" data-target="adr-070" aria-pressed="false">ADR-070 Rex Panes</button>
+    <button type="button" class="tab-btn" data-target="adr-071" aria-pressed="false">ADR-071 KEK Rotation</button>
+    <a href="0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md">Markdown Spec (0532)</a>
+  </nav>
+
+  <main>
+    <div class="diagram-panel" id="architecture-flow" aria-label="M10 Architecture Flow">
+      <h2>1. M10 End-to-End Architecture Flow</h2>
+      <svg viewBox="0 0 1240 310" width="100%" height="auto" role="img" aria-label="M10 Wave 8 Architecture Diagram showing Surfaces, Foundation, Gateway, PostgreSQL 19, and dba-ops">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--sapphire)" />
+          </marker>
+        </defs>
+        <rect x="16" y="16" width="260" height="58" rx="8" fill="var(--surface0)" stroke="var(--blue)" stroke-width="1.5"/>
+        <text x="146" y="40" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">Web (&lt;dialog&gt; + &lt;=2KB JS)</text>
+        <text x="146" y="59" text-anchor="middle" fill="var(--subtext0)" font-size="11">/web/events + EventSource Last-Event-ID</text>
+
+        <rect x="16" y="88" width="260" height="58" rx="8" fill="var(--surface0)" stroke="var(--blue)" stroke-width="1.5"/>
+        <text x="146" y="112" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">TUI (ratatui Modal + --smoke)</text>
+        <text x="146" y="131" text-anchor="middle" fill="var(--subtext0)" font-size="11">[r] Reload / [a] Reapply / Strict 409</text>
+
+        <rect x="16" y="160" width="260" height="58" rx="8" fill="var(--surface0)" stroke="var(--mauve)" stroke-width="1.5"/>
+        <text x="146" y="184" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">Desktop-Slint (GUI Lane A8)</text>
+        <text x="146" y="203" text-anchor="middle" fill="var(--subtext0)" font-size="11">ConflictDialogState + Last-Event-ID</text>
+
+        <rect x="16" y="232" width="260" height="58" rx="8" fill="var(--surface0)" stroke="var(--teal)" stroke-width="1.5"/>
+        <text x="146" y="256" text-anchor="middle" fill="var(--text)" font-size="13" font-weight="600">Rex CLI (pgaaf rex watch/status)</text>
+        <text x="146" y="275" text-anchor="middle" fill="var(--subtext0)" font-size="11">OSC 7501/7577 + init.lua live_pane</text>
+
+        <rect x="336" y="96" width="240" height="118" rx="10" fill="var(--surface0)" stroke="var(--sapphire)" stroke-width="1.8"/>
+        <text x="456" y="128" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">crates/foundation</text>
+        <text x="456" y="150" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">ConflictContext &amp; 409 Predicates</text>
+        <text x="456" y="170" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">SseBackfillCursor &amp; SseMessage::Resync</text>
+        <text x="456" y="190" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">GatewayHttpClient (Last-Event-ID)</text>
+
+        <rect x="636" y="72" width="265" height="166" rx="10" fill="var(--surface0)" stroke="var(--green)" stroke-width="1.8"/>
+        <text x="768" y="102" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">crates/bin/gateway + Strata</text>
+        <text x="768" y="126" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">Fail-Fast 409 + server_head (FORCE RLS)</text>
+        <text x="768" y="148" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">Eviction-First Subscribe-Before-Query SSE</text>
+        <text x="768" y="170" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">KekRing (Zeroizing Multi-Version Unwrap)</text>
+        <text x="768" y="192" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">verify_runtime_m10_compat Startup Gate</text>
+        <text x="768" y="214" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">pgaaf_kek_rotations_total{outcome}</text>
+
+        <rect x="960" y="34" width="264" height="130" rx="10" fill="var(--surface0)" stroke="var(--yellow)" stroke-width="1.8"/>
+        <text x="1092" y="64" text-anchor="middle" fill="var(--text)" font-size="14" font-weight="700">PostgreSQL 19 Primary</text>
+        <text x="1092" y="88" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">P0009 DETAIL JSON (Forma Codegen)</text>
+        <text x="1092" y="110" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">runtime.outbox + read_sse_backfill()</text>
+        <text x="1092" y="132" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">runtime.tenant_keys (Zero Ledger Writes)</text>
+        <text x="1092" y="152" text-anchor="middle" fill="var(--subtext0)" font-size="11">A3 Fact Ledgers Strictly Immutable</text>
+
+        <rect x="960" y="192" width="264" height="98" rx="10" fill="var(--surface0)" stroke="var(--peach)" stroke-width="1.8"/>
+        <text x="1092" y="220" text-anchor="middle" fill="var(--text)" font-size="13.5" font-weight="700">dba-ops tenant rotate-kek</text>
+        <text x="1092" y="242" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">pgaaf_direct_operator + Verified mTLS</text>
+        <text x="1092" y="262" text-anchor="middle" fill="var(--subtext1)" font-size="11.5">pgaaf:tenant_lifecycle Advisory Lock</text>
+        <text x="1092" y="280" text-anchor="middle" fill="var(--subtext0)" font-size="11">Skip shredded + Digest Check + Idempotent</text>
+
+        <line x1="276" y1="45" x2="334" y2="122" stroke="var(--sapphire)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="276" y1="117" x2="334" y2="142" stroke="var(--sapphire)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="276" y1="189" x2="334" y2="165" stroke="var(--sapphire)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="276" y1="261" x2="334" y2="188" stroke="var(--sapphire)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <line x1="576" y1="155" x2="634" y2="155" stroke="var(--sapphire)" stroke-width="1.8" marker-end="url(#arrow)"/>
+        <line x1="901" y1="120" x2="958" y2="100" stroke="var(--sapphire)" stroke-width="1.8" marker-end="url(#arrow)"/>
+        <line x1="1092" y1="192" x2="1092" y2="166" stroke="var(--peach)" stroke-width="1.8" marker-end="url(#arrow)"/>
+      </svg>
+    </div>
+
+    <div class="grid">
+      <section class="card" id="adr-068">
+        <h2>2. ADR-068 — Interactive P0009 Conflict UX</h2>
+        <div class="meta-line">q1: Option D (Hybrid A+B) | q4: Combined A+B</div>
+        <ul>
+          <li><code>ProblemDetails.conflict</code> carries <code>entity_key</code>, <code>expected_ledger_seq</code>, <code>actual_ledger_seq</code>, and optional <code>server_head</code> under <code>FORCE RLS</code>.</li>
+          <li>Uniform fail-fast HTTP <code>409</code> on all commands (no silent gateway retries).</li>
+          <li>Strict <code>409</code> disambiguation: <code>urn:pgaaf:error:precondition-conflict</code> vs <code>urn:pgaaf:error:policy-epoch-stale</code>.</li>
+          <li><strong>Web:</strong> Server-rendered <code>&lt;dialog open id="conflict-dialog"&gt;</code> with Reload + Reapply (fresh <code>idempotency_key</code>) + Reload-only fallback inside <code>INLINE_JS &lt;= 2,048</code> B; <code>server_head</code> capped at <code>8 KiB</code>.</li>
+          <li><strong>TUI &amp; Desktop-Slint:</strong> Conflict modals with Reload / Reapply / Cancel tested via <code>60x20</code> + <code>--smoke</code> and <code>gui-slint-lane</code>.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="adr-069">
+        <h2>3. ADR-069 — (TLI, LSN) SSE Reconnect Backfill</h2>
+        <div class="meta-line">q2: Option D (Hybrid A+B) | q5: Option A</div>
+        <ul>
+          <li>Extends <code>runtime.outbox</code> with <code>commit_tli</code>, <code>commit_lsn</code>, <code>contract_id</code>, and <code>channel</code> (zero new tables) + <code>idx_outbox_sse_backfill</code> + partial <code>idx_outbox_delivered_prune</code>.</li>
+          <li><code>SECURITY DEFINER</code> <code>runtime.read_sse_backfill(...)</code> owned by <code>pgaaf_kernel_exec</code> enforces tenant/instance isolation in SQL and filters by authorized contracts.</li>
+          <li>Canonical cursor <code>&lt;tli&gt;:&lt;lsn&gt;:&lt;outbox_seq&gt;</code> across <code>/v3/events/{contract_id}</code>, <code>/web/events</code>, and <code>/v3/a2ui/stream</code>.</li>
+          <li>Eviction-first + subscribe-before-query handoff with exact <code>HashSet</code> dedup and <code>event: resync</code> on stale <code>TLI</code>, gap, <code>&gt; 256</code> cap, or <code>broadcast_lag</code>.</li>
+          <li>Paired idempotent migration + fail-closed <code>verify_runtime_m10_compat</code> startup check.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="adr-070">
+        <h2>4. ADR-070 — Live Rex Status Panes (OSC 7501/7577)</h2>
+        <div class="meta-line">q3: Option D (Hybrid A+B) | q6: Option A</div>
+        <ul>
+          <li>Adds <code>pgaaf rex watch [--smoke]</code> and one-shot <code>pgaaf rex status</code> over <code>GatewayHttpClient</code> SSE with <code>Last-Event-ID</code>.</li>
+          <li>Strict upstream OSC <code>7501</code> wire states: <code>conflict</code> &rarr; <code>blocked:kind=question</code> + Base64 <code>conflict:&lt;entity_key&gt;</code>; <code>revoked</code> &rarr; <code>blocked:kind=auth</code> + Base64 <code>revoked:epoch=&lt;N&gt;</code>.</li>
+          <li>SHA-256 MAC OSC <code>7577</code> resume frames carry <code>schema</code> + <code>last_event_id</code> with zero secrets.</li>
+          <li>Additive <code>emit_lua</code> <code>live_pane</code> table tested with golden <code>sha256</code> and pure-Rust <code>luaparse-rs</code> AST (zero Lua in <code>A8</code> CI).</li>
+          <li>Preserves isolated pre-runtime <code>RexSecretHygiene::capture_and_scrub()</code> + <code>Zeroizing&lt;String&gt;</code> + <code>Command::env_remove</code> + atomic per-profile/per-schema cursor files.</li>
+        </ul>
+      </section>
+
+      <section class="card" id="adr-071">
+        <h2>5. ADR-071 — Online KEK Rotation &amp; KekRing</h2>
+        <div class="meta-line">Pre-Decided Scope (Closes 0531 §8)</div>
+        <ul>
+          <li>Pure-Rust <code>KekRing</code> + <code>KekProvider</code> in <code>crates/strata/src/crypto.rs</code> (<code>BTreeMap&lt;i16, MasterKek&gt;</code>, <code>Zeroizing</code>, redacted <code>Debug</code>).</li>
+          <li>Loads <code>PGAAF_TENANT_KEK_RING</code> + <code>PGAAF_TENANT_KEK_ACTIVE_VERSION</code> with full <code>PGAAF_TENANT_KEK_HEX</code> (v1) compatibility; fails closed on malformed input.</li>
+          <li><code>Gateway</code> unwraps by <code>row.kek_version</code> via <code>KekRing::get(version)</code> and wraps new DEKs under <code>KekRing::active()</code>.</li>
+          <li><code>dba-ops tenant rotate-kek</code> runs as <code>pgaaf_direct_operator</code> over mTLS, acquires shared <code>pgaaf:tenant_lifecycle:&lt;tenant_id&gt;</code> + exclusive <code>runtime.tenant_keys:&lt;tenant_id&gt;</code> locks, skips <code>shredded</code>, verifies SHA-256 digest, and re-wraps only <code>runtime.tenant_keys</code> (zero <code>A3</code> ledger writes).</li>
+          <li>Emits JSON/table report + bounded <code>pgaaf_kek_rotations_total{outcome}</code> counter.</li>
+        </ul>
+      </section>
+    </div>
+
+    <section class="card" id="verification-conformance">
+      <h2>6. Verification &amp; Conformance Summary</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>ADR</th>
+            <th>Core Invariant</th>
+            <th>Primary Falsifier</th>
+            <th>CI Lane</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>ADR-068</code></td>
+            <td>Structured <code>ConflictContext</code> + strict <code>409</code> disambiguation</td>
+            <td><code>m10_wave8_ux_sse_rex_kek</code> + Web <code>&lt;= 2,048</code> B JS + TUI <code>60x20</code>/<code>--smoke</code> + Slint GUI</td>
+            <td><code>static</code>, <code>pg19</code>, <code>gui-slint-lane</code></td>
+          </tr>
+          <tr>
+            <td><code>ADR-069</code></td>
+            <td>Eviction-first <code>(TLI, LSN)</code> backfill + zero duplicates + <code>resync</code></td>
+            <td>Reconnect across HTTP/Web/A2UI + stale <code>TLI</code> + cap <code>&gt; 256</code> + mid-backfill eviction</td>
+            <td><code>pg19</code>, <code>chaos</code></td>
+          </tr>
+          <tr>
+            <td><code>ADR-070</code></td>
+            <td><code>OSC 7501</code>/<code>7577</code> wire parity + <code>luaparse-rs</code> AST + secret scrubbing</td>
+            <td><code>pgaaf rex watch --smoke</code> + golden <code>sha256</code> + child-env scrub assertions</td>
+            <td><code>static</code>, <code>pg19</code></td>
+          </tr>
+          <tr>
+            <td><code>ADR-071</code></td>
+            <td>Online <code>V1 &rarr; V2</code> KEK rotation with zero <code>A3</code> Fact Ledger writes</td>
+            <td>Dual-version read + idempotent rerun + <code>shredded</code> skip + post-<code>V1</code> retirement read</td>
+            <td><code>pg19</code>, <code>chaos</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer>
+    <span>PGaAF v3 — Project <code>P-S-15</code> Final Milestone <code>M10</code> (Wave 8)</span>
+    <span><a href="0501-contents.md">Architecture Contents (0501)</a> &middot; <a href="0598-index.md">Index (0598)</a></span>
+  </footer>
+</div>
+
+<script>
+  const root = document.documentElement;
+  const themeBtn = document.getElementById('theme-toggle');
+  themeBtn.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    themeBtn.textContent = next === 'dark' ? 'Switch to Latte (Light)' : 'Switch to Mocha (Dark)';
+  });
+  const tabs = document.querySelectorAll('.tab-btn');
+  const cards = document.querySelectorAll('section.card[id^="adr-"]');
+  tabs.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.target;
+      tabs.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+      cards.forEach((c) => {
+        if (target === 'all') {
+          c.hidden = false;
+          c.classList.remove('highlight');
+        } else {
+          const match = c.id === target;
+          c.hidden = !match;
+          c.classList.toggle('highlight', match);
+        }
+      });
+    });
+  });
+</script>
+</body>
+</html>

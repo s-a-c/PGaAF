@@ -250,4 +250,273 @@ mod tests {
         );
         assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "1");
     }
+
+    struct BackfillHttpBackend {
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+        backfill_result: std::sync::Mutex<Option<Result<pgaaf_foundation::SseBackfillResult, SurfaceError>>>,
+        verify_epoch_result: std::sync::Mutex<Result<(), SurfaceError>>,
+    }
+
+    impl BackfillHttpBackend {
+        fn new() -> Self {
+            let (event_tx, _) = broadcast::channel(32);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                event_tx,
+                eviction_tx,
+                backfill_result: std::sync::Mutex::new(None),
+                verify_epoch_result: std::sync::Mutex::new(Ok(())),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for BackfillHttpBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            surface: &str,
+            major: i32,
+            tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            MockBackend.discover(auth, surface, major, tier).await
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            MockBackend.execute_command(auth, req).await
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            MockBackend.execute_query(auth, req).await
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+
+        async fn read_sse_backfill(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+            cursor: &pgaaf_foundation::SseBackfillCursor,
+            _max_events: u32,
+        ) -> Result<pgaaf_foundation::SseBackfillResult, SurfaceError> {
+            if let Some(res) = self.backfill_result.lock().unwrap().clone() {
+                return res;
+            }
+            Ok(pgaaf_foundation::SseBackfillResult {
+                resync_required: false,
+                resync_reason: None,
+                server_tli: cursor.timeline_id,
+                latest_cursor: cursor.to_string(),
+                events: vec![],
+            })
+        }
+
+        async fn verify_policy_epoch(&self, _auth: &AuthContext) -> Result<(), SurfaceError> {
+            self.verify_epoch_result.lock().unwrap().clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn http_events_rejects_invalid_last_event_id_and_stale_epoch() {
+        let backend = Arc::new(BackfillHttpBackend::new());
+        let app = build_http_router(HttpSurfaceState {
+            backend: backend.clone(),
+            authenticator: Arc::new(MockAuth),
+            public_base_url: "http://127.0.0.1:8080".into(),
+        });
+
+        // 1. Malformed Last-Event-ID -> 400 ProblemDetails
+        let resp_bad = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/events/all")
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "bad-cursor")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
+        let bytes = axum::body::to_bytes(resp_bad.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body["detail"],
+            "Invalid Last-Event-ID cursor 'bad-cursor'. Expected <tli>:<lsn>:<seq>."
+        );
+
+        // 2. Stale policy_epoch without cursor -> 409 Policy Epoch Stale
+        *backend.verify_epoch_result.lock().unwrap() =
+            Err(SurfaceError::policy_epoch_stale("epoch stale", "http-sse"));
+        let resp_409 = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/events/all")
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_409.status(), StatusCode::CONFLICT);
+
+        // 3. Stale policy_epoch with cursor -> 409 Policy Epoch Stale from read_sse_backfill
+        *backend.backfill_result.lock().unwrap() =
+            Some(Err(SurfaceError::policy_epoch_stale("epoch stale", "http-sse")));
+        let resp_409_bf = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/events/all")
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/10:5")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_409_bf.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn http_events_backfills_deduplicates_and_emits_resync() {
+        use futures_util::StreamExt;
+        use std::time::Duration;
+
+        let backend = Arc::new(BackfillHttpBackend::new());
+        let tenant_id = TenantId(Uuid::from_u128(1));
+        let instance_id = AppInstanceId(Uuid::from_u128(2));
+
+        let bf_event = EventNotification {
+            channel: "pgaaf_desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id,
+            app_instance_id: instance_id,
+            payload: json!({ "seq": 10 }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/20").unwrap(),
+            }),
+            outbox_seq: Some(10),
+        };
+        *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+            resync_required: false,
+            resync_reason: None,
+            server_tli: 1,
+            latest_cursor: "1:0/20:10".to_string(),
+            events: vec![bf_event.clone()],
+        }));
+
+        let app = build_http_router(HttpSurfaceState {
+            backend: backend.clone(),
+            authenticator: Arc::new(MockAuth),
+            public_base_url: "http://127.0.0.1:8080".into(),
+        });
+
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/events/all")
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/10:5")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body_stream = resp.into_body().into_data_stream();
+
+        // First frame must be backfilled delta with id: 1:0/20:10
+        let first_chunk = tokio::time::timeout(Duration::from_secs(2), body_stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let first_text = String::from_utf8_lossy(&first_chunk);
+        assert!(first_text.contains("event: delta"), "got: {first_text}");
+        assert!(first_text.contains("id: 1:0/20:10"), "got: {first_text}");
+
+        // Send duplicate seq=10 -> must be skipped by HashSet dedup
+        let _ = backend.event_tx.send(bf_event);
+        let skipped =
+            tokio::time::timeout(Duration::from_millis(120), body_stream.next()).await;
+        assert!(skipped.is_err(), "duplicate outbox_seq 10 must be skipped");
+
+        // Send new seq=11 -> must be emitted with id: 1:0/30:11
+        let _ = backend.event_tx.send(EventNotification {
+            channel: "pgaaf_desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id,
+            app_instance_id: instance_id,
+            payload: json!({ "seq": 11 }),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/30").unwrap(),
+            }),
+            outbox_seq: Some(11),
+        });
+        let next_chunk = tokio::time::timeout(Duration::from_secs(2), body_stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let next_text = String::from_utf8_lossy(&next_chunk);
+        assert!(next_text.contains("event: delta"), "got: {next_text}");
+        assert!(next_text.contains("id: 1:0/30:11"), "got: {next_text}");
+
+        // Resync case
+        *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+            resync_required: true,
+            resync_reason: Some("tli_mismatch".to_string()),
+            server_tli: 2,
+            latest_cursor: "2:0/40:12".to_string(),
+            events: vec![],
+        }));
+        let resp_resync = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/events/all")
+                    .header(header::AUTHORIZATION, "Bearer test-token")
+                    .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/20:10")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp_resync.status(), StatusCode::OK);
+        let mut resync_stream = resp_resync.into_body().into_data_stream();
+        let resync_chunk = tokio::time::timeout(Duration::from_secs(2), resync_stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let resync_text = String::from_utf8_lossy(&resync_chunk);
+        assert!(resync_text.contains("event: resync"), "got: {resync_text}");
+        assert!(resync_text.contains("tli_mismatch"), "got: {resync_text}");
+        assert!(resync_text.contains("2:0/40:12"), "got: {resync_text}");
+    }
 }

@@ -396,6 +396,7 @@ async fn web_events_emits_coalesced_board_and_revoked_then_closes() {
             timeline_id: 1,
             lsn: PgLsn::parse("0/016B3790").unwrap(),
         }),
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(notif.clone());
     let _ = backend.event_tx.send(notif);
@@ -471,6 +472,7 @@ async fn web_events_ignores_cross_tenant_notifications() {
         app_instance_id: AppInstanceId(Uuid::now_v7()),
         payload: json!({ "title": "Other tenant secret" }),
         causal_token: None,
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(other_tenant_notif);
 
@@ -491,6 +493,7 @@ async fn web_events_ignores_cross_tenant_notifications() {
         app_instance_id: auth.app_instance_id,
         payload: json!({ "title": "Own tenant item" }),
         causal_token: None,
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(same_tenant_notif);
 
@@ -519,6 +522,7 @@ struct MultiSchemaBackend {
     event_tx: broadcast::Sender<EventNotification>,
     eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
     query_errors: Mutex<std::collections::VecDeque<Option<SurfaceError>>>,
+    recorded_query_tokens: Mutex<Vec<Option<CausalToken>>>,
 }
 
 impl MultiSchemaBackend {
@@ -536,6 +540,7 @@ impl MultiSchemaBackend {
             event_tx,
             eviction_tx,
             query_errors: Mutex::new(std::collections::VecDeque::new()),
+            recorded_query_tokens: Mutex::new(Vec::new()),
         }
     }
 
@@ -688,6 +693,10 @@ impl SurfaceBackend for MultiSchemaBackend {
         auth: &AuthContext,
         req: QueryRequest,
     ) -> Result<QueryResponse, SurfaceError> {
+        self.recorded_query_tokens
+            .lock()
+            .unwrap()
+            .push(req.causal_token);
         if let Some(maybe_err) = self.query_errors.lock().unwrap().pop_front()
             && let Some(err) = maybe_err
         {
@@ -1003,6 +1012,7 @@ async fn web_events_schema_param_streams_app_fragment_ignores_other_schemas_and_
         app_instance_id: auth.app_instance_id,
         payload: json!({ "title": "Unrelated desk item" }),
         causal_token: None,
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(desk_notif);
 
@@ -1025,6 +1035,7 @@ async fn web_events_schema_param_streams_app_fragment_ignores_other_schemas_and_
             timeline_id: 1,
             lsn: PgLsn::parse("0/016B3900").unwrap(),
         }),
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(catalog_notif);
 
@@ -1397,6 +1408,7 @@ async fn web_events_terminates_with_revoked_on_401_and_409() {
             app_instance_id: auth.app_instance_id,
             payload: json!({}),
             causal_token: None,
+            outbox_seq: None,
         });
 
         let mut buf = String::new();
@@ -1457,6 +1469,7 @@ async fn web_events_terminates_with_revoked_on_401_and_409() {
         app_instance_id: auth.app_instance_id,
         payload: json!({}),
         causal_token: None,
+        outbox_seq: None,
     };
     let _ = backend.event_tx.send(notif.clone());
 
@@ -1584,6 +1597,7 @@ async fn web_surface_emits_429_with_computed_retry_after_header() {
                 limit: Some(2),
                 current: Some(2),
                 retry_after_secs: Some(7),
+                conflict: None,
             };
             Err(SurfaceError::from_problem(problem))
         }
@@ -1636,4 +1650,576 @@ async fn web_surface_emits_429_with_computed_retry_after_header() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(resp.headers().get(header::RETRY_AFTER).unwrap(), "7");
+}
+
+struct ConflictAndBackfillBackend {
+    items: Mutex<Vec<serde_json::Value>>,
+    commands: Mutex<Vec<CommandRequest>>,
+    command_error: Mutex<Option<SurfaceError>>,
+    backfill_result: Mutex<Option<Result<pgaaf_foundation::SseBackfillResult, SurfaceError>>>,
+    verify_epoch_result: Mutex<Result<(), SurfaceError>>,
+    event_tx: broadcast::Sender<EventNotification>,
+    eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+}
+
+impl ConflictAndBackfillBackend {
+    fn new() -> Self {
+        let (event_tx, _) = broadcast::channel(32);
+        let (eviction_tx, _) = broadcast::channel(4);
+        Self {
+            items: Mutex::new(vec![json!({
+                "work_item_id": "01950000-0000-7000-8000-000000000001",
+                "title": "Resolve conflict",
+                "status": "assigned",
+                "assignee": "alice",
+                "priority": 1,
+                "ledger_seq": 3
+            })]),
+            commands: Mutex::new(Vec::new()),
+            command_error: Mutex::new(None),
+            backfill_result: Mutex::new(None),
+            verify_epoch_result: Mutex::new(Ok(())),
+            event_tx,
+            eviction_tx,
+        }
+    }
+}
+
+#[async_trait]
+impl SurfaceBackend for ConflictAndBackfillBackend {
+    async fn discover(
+        &self,
+        auth: &AuthContext,
+        surface: &str,
+        _major_version: i32,
+        _tier: &str,
+    ) -> Result<DiscoveryEnvelope, SurfaceError> {
+        Ok(DiscoveryEnvelope {
+            schema_version: "3.3".to_string(),
+            surface: surface.to_string(),
+            policy_epoch: auth.policy_epoch,
+            operations: vec![
+                DiscoveredOperation {
+                    contract_id: "desk.create_work_item".to_string(),
+                    schema: "desk".to_string(),
+                    proc: "create_work_item".to_string(),
+                    primitive: "command".to_string(),
+                    summary: "Create a work item".to_string(),
+                    args: "(title text, priority smallint)".to_string(),
+                    arg_specs: vec![],
+                    returns: "jsonb".to_string(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: false,
+                    mcp_tier: "core".to_string(),
+                },
+                DiscoveredOperation {
+                    contract_id: "desk.assign_work_item".to_string(),
+                    schema: "desk".to_string(),
+                    proc: "assign_work_item".to_string(),
+                    primitive: "command".to_string(),
+                    summary: "Assign a work item".to_string(),
+                    args: "(work_item_id uuid, assignee text, expected_ledger_seq bigint)"
+                        .to_string(),
+                    arg_specs: vec![
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "work_item_id".into(),
+                            type_ref: "uuid".into(),
+                            required: true,
+                        },
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "assignee".into(),
+                            type_ref: "text".into(),
+                            required: true,
+                        },
+                        pgaaf_foundation::OperationArgSpec {
+                            name: "expected_ledger_seq".into(),
+                            type_ref: "bigint".into(),
+                            required: true,
+                        },
+                    ],
+                    returns: "jsonb".to_string(),
+                    idempotent: true,
+                    read_only: false,
+                    is_resource: false,
+                    resource_key_columns: vec![],
+                    is_task: false,
+                    mcp_tier: "core".to_string(),
+                },
+            ],
+            type_catalog: pgaaf_foundation::TypeCatalog::default(),
+            error_catalog: vec![],
+        })
+    }
+
+    async fn execute_command(
+        &self,
+        auth: &AuthContext,
+        req: CommandRequest,
+    ) -> Result<CommandResponse, SurfaceError> {
+        self.commands.lock().unwrap().push(req);
+        if let Some(err) = self.command_error.lock().unwrap().take() {
+            return Err(err);
+        }
+        Ok(CommandResponse {
+            payload: json!({ "status": "ok" }),
+            causal_token: CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/016B3748").unwrap(),
+            },
+            replayed: false,
+            policy_epoch: auth.policy_epoch,
+        })
+    }
+
+    async fn execute_query(
+        &self,
+        auth: &AuthContext,
+        _req: QueryRequest,
+    ) -> Result<QueryResponse, SurfaceError> {
+        Ok(QueryResponse {
+            payload: serde_json::Value::Array(self.items.lock().unwrap().clone()),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/016B3748").unwrap(),
+            }),
+            policy_epoch: auth.policy_epoch,
+            read_route: "primary".to_string(),
+        })
+    }
+
+    async fn subscribe_events(
+        &self,
+        _auth: &AuthContext,
+        _contract_id: &str,
+    ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+        Ok(self.event_tx.subscribe())
+    }
+
+    fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+        self.eviction_tx.subscribe()
+    }
+
+    async fn read_sse_backfill(
+        &self,
+        _auth: &AuthContext,
+        _contract_id: &str,
+        cursor: &pgaaf_foundation::SseBackfillCursor,
+        _max_events: u32,
+    ) -> Result<pgaaf_foundation::SseBackfillResult, SurfaceError> {
+        if let Some(res) = self.backfill_result.lock().unwrap().clone() {
+            return res;
+        }
+        Ok(pgaaf_foundation::SseBackfillResult {
+            resync_required: false,
+            resync_reason: None,
+            server_tli: cursor.timeline_id,
+            latest_cursor: cursor.to_string(),
+            events: vec![],
+        })
+    }
+
+    async fn verify_policy_epoch(&self, _auth: &AuthContext) -> Result<(), SurfaceError> {
+        self.verify_epoch_result.lock().unwrap().clone()
+    }
+}
+
+fn make_p0009_error(server_head: Option<serde_json::Value>) -> SurfaceError {
+    SurfaceError::from_problem(pgaaf_foundation::ProblemDetails {
+        r#type: "urn:pgaaf:error:precondition-conflict".to_string(),
+        title: "Precondition Conflict".to_string(),
+        status: 409,
+        instance: "cid-p0009".to_string(),
+        cli_exit_code: 75,
+        mcp_is_error: true,
+        retryable: true,
+        detail: "Precondition conflict: expected ledger_seq 2, found 3".to_string(),
+        correlation_id: "cid-p0009".to_string(),
+        quota_dimension: None,
+        limit: None,
+        current: None,
+        retry_after_secs: None,
+        conflict: Some(pgaaf_foundation::ConflictContext {
+            entity_key: "desk.work_item:01950000-0000-7000-8000-000000000001".to_string(),
+            expected_ledger_seq: 2,
+            actual_ledger_seq: 3,
+            server_head,
+        }),
+    })
+}
+
+#[tokio::test]
+async fn web_command_p0009_renders_conflict_dialog_with_reapply_and_reload_only_fallback() {
+    let auth = test_auth();
+    let backend = Arc::new(ConflictAndBackfillBackend::new());
+    let app = build_web_router(WebSurfaceState {
+        backend: backend.clone(),
+        verifier: Arc::new(FakeVerifier { auth }),
+    });
+
+    // 1. With server_head + expected_ledger_seq -> 409 text/html with <dialog open id="conflict-dialog"> and Reapply form
+    let orig_idem = Uuid::now_v7().to_string();
+    *backend.command_error.lock().unwrap() = Some(make_p0009_error(Some(json!({
+        "work_item_id": "01950000-0000-7000-8000-000000000001",
+        "status": "assigned",
+        "assignee": "alice",
+        "ledger_seq": 3
+    }))));
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/web/commands/desk.assign_work_item")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "work_item_id=01950000-0000-7000-8000-000000000001&assignee=bob&expected_ledger_seq=2&idempotency_key={orig_idem}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::CONFLICT);
+    let ct = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(ct.contains("text/html"), "expected text/html, got {ct}");
+
+    // Verify submitted idempotency_key was used on CommandRequest and stripped from payload
+    {
+        let cmds = backend.commands.lock().unwrap();
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].idempotency_key.0, orig_idem);
+        assert!(cmds[0].payload.get("idempotency_key").is_none());
+    }
+
+    let html = String::from_utf8(
+        to_bytes(resp.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(r#"<dialog open id="conflict-dialog""#));
+    assert!(html.contains("alice"));
+    assert!(html.contains(r#"href="/web""#));
+    assert!(html.contains(r#"action="/web/commands/desk.assign_work_item""#));
+    assert!(html.contains(r#"name="expected_ledger_seq" value="3""#));
+    assert!(html.contains(r#"name="assignee" value="bob""#));
+    assert!(html.contains(r#"name="idempotency_key" value=""#));
+    assert!(
+        !html.contains(&orig_idem),
+        "reapply form must mint a fresh idempotency_key"
+    );
+
+    // 2. With server_head: None -> 409 text/html Reload-only dialog (no Reapply form)
+    *backend.command_error.lock().unwrap() = Some(make_p0009_error(None));
+    let resp_reload_only = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/web/commands/desk.assign_work_item")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "work_item_id=01950000-0000-7000-8000-000000000001&assignee=bob&expected_ledger_seq=2",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_reload_only.status(), StatusCode::CONFLICT);
+    let html_ro = String::from_utf8(
+        to_bytes(resp_reload_only.into_body(), 1024 * 1024)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html_ro.contains(r#"<dialog open id="conflict-dialog""#));
+    assert!(html_ro.contains(r#"href="/web""#));
+    assert!(!html_ro.contains("conflict-reapply-form"));
+
+    // 3. With Accept: application/json -> 409 application/problem+json
+    *backend.command_error.lock().unwrap() = Some(make_p0009_error(None));
+    let resp_json = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/web/commands/desk.assign_work_item")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(header::ACCEPT, "application/json")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "work_item_id=01950000-0000-7000-8000-000000000001&assignee=bob&expected_ledger_seq=2",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_json.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        resp_json.headers().get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
+    );
+}
+
+#[tokio::test]
+async fn web_events_backfill_dedup_resync_invalid_cursor_and_evict_watch_wildcard_lag() {
+    let auth = test_auth();
+    let backend = Arc::new(ConflictAndBackfillBackend::new());
+    let app = build_web_router(WebSurfaceState {
+        backend: backend.clone(),
+        verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
+    });
+
+    // 0. INLINE_JS budget and causally fenced resync reload listener
+    assert!(INLINE_JS.len() <= INLINE_SCRIPT_MAX_BYTES);
+    assert!(INLINE_JS.contains("es.addEventListener('resync',"));
+    assert!(INLINE_JS.contains("latest_cursor"));
+    assert!(INLINE_JS.contains("after_token"));
+
+    // 1. Invalid Last-Event-ID -> 400 ProblemDetails
+    let resp_bad = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/web/events")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "not-a-cursor")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
+
+    // 2. Stale policy_epoch -> 409
+    *backend.verify_epoch_result.lock().unwrap() =
+        Err(SurfaceError::policy_epoch_stale("epoch stale", "web-sse"));
+    let resp_409 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/web/events")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_409.status(), StatusCode::CONFLICT);
+    *backend.verify_epoch_result.lock().unwrap() = Ok(());
+
+    // 3. Valid Last-Event-ID backfill -> coalesced board+state with id: + dedup of seq=7
+    let bf_ev = EventNotification {
+        channel: "pgaaf_desk".to_string(),
+        contract_id: "desk.event_work_item_assigned".to_string(),
+        tenant_id: auth.tenant_id,
+        app_instance_id: auth.app_instance_id,
+        payload: json!({ "seq": 7 }),
+        causal_token: Some(CausalToken {
+            timeline_id: 1,
+            lsn: PgLsn::parse("0/50").unwrap(),
+        }),
+        outbox_seq: Some(7),
+    };
+    *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+        resync_required: false,
+        resync_reason: None,
+        server_tli: 1,
+        latest_cursor: "1:0/50:7".to_string(),
+        events: vec![bf_ev.clone()],
+    }));
+
+    let resp_bf = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/web/events")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/10:5")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_bf.status(), StatusCode::OK);
+    let mut bf_stream = resp_bf.into_body().into_data_stream();
+
+    let mut bf_buf = String::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(Ok(chunk)) = StreamExt::next(&mut bf_stream).await {
+            let chunk: Bytes = chunk;
+            bf_buf.push_str(&String::from_utf8_lossy(&chunk));
+            if bf_buf.contains("event: board") && bf_buf.contains("event: state") {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("backfill board + state");
+    assert!(bf_buf.contains("id: 1:0/50:7"), "got: {bf_buf}");
+
+    // Duplicate seq=7 over live broadcast must be skipped
+    let _ = backend.event_tx.send(bf_ev);
+    let dup = tokio::time::timeout(Duration::from_millis(120), StreamExt::next(&mut bf_stream))
+        .await;
+    assert!(dup.is_err(), "duplicate outbox_seq 7 must be skipped");
+
+    // Wildcard eviction sentinel (PrincipalId(Uuid::nil())) must revoke and close
+    let _ = backend.eviction_tx.send((PrincipalId(Uuid::nil()), i64::MAX));
+    let mut rev_buf = String::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(chunk) = StreamExt::next(&mut bf_stream).await {
+            match chunk {
+                Ok(bytes) => {
+                    let bytes: Bytes = bytes;
+                    rev_buf.push_str(&String::from_utf8_lossy(&bytes));
+                }
+                Err(_) => break,
+            }
+        }
+    })
+    .await
+    .expect("wildcard eviction must revoke and close stream");
+    assert!(rev_buf.contains("event: revoked"), "got: {rev_buf}");
+
+    // 4. Resync on backfill resync_required
+    *backend.backfill_result.lock().unwrap() = Some(Ok(pgaaf_foundation::SseBackfillResult {
+        resync_required: true,
+        resync_reason: Some("retention_gap".to_string()),
+        server_tli: 1,
+        latest_cursor: "1:0/60:8".to_string(),
+        events: vec![],
+    }));
+    let resp_resync = app
+        .oneshot(
+            Request::builder()
+                .uri("/web/events")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .header(pgaaf_foundation::LAST_EVENT_ID_HEADER, "1:0/10:1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_resync.status(), StatusCode::OK);
+    let mut rs_stream = resp_resync.into_body().into_data_stream();
+    let rs_chunk = tokio::time::timeout(Duration::from_secs(2), StreamExt::next(&mut rs_stream))
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let rs_text = String::from_utf8_lossy(&rs_chunk);
+    assert!(rs_text.contains("event: resync"), "got: {rs_text}");
+    assert!(rs_text.contains("retention_gap"), "got: {rs_text}");
+}
+
+#[tokio::test]
+async fn web_events_does_not_treat_p0009_conflict_as_revocation() {
+    let auth = test_auth();
+    let backend = Arc::new(MultiSchemaBackend::new());
+    backend.push_query_error(Some(make_p0009_error(None)));
+    let app = build_web_router(WebSurfaceState {
+        backend: backend.clone(),
+        verifier: Arc::new(FakeVerifier { auth: auth.clone() }),
+    });
+
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/web/events?schema=catalog")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let mut body_stream = resp.into_body().into_data_stream();
+
+    let notif = EventNotification {
+        channel: "pgaaf_catalog_item_created".to_string(),
+        contract_id: "catalog.event_item_created".to_string(),
+        tenant_id: auth.tenant_id,
+        app_instance_id: auth.app_instance_id,
+        payload: json!({}),
+        causal_token: None,
+        outbox_seq: None,
+    };
+    let _ = backend.event_tx.send(notif.clone());
+
+    // P0009 409 must NOT emit event: revoked or close the stream
+    let skipped =
+        tokio::time::timeout(Duration::from_millis(150), StreamExt::next(&mut body_stream)).await;
+    assert!(skipped.is_err(), "P0009 409 must not revoke /web/events");
+
+    // Subsequent tick succeeds and emits event: app
+    let _ = backend.event_tx.send(notif);
+    let mut buf = String::new();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(Ok(chunk)) = StreamExt::next(&mut body_stream).await {
+            let chunk: Bytes = chunk;
+            buf.push_str(&String::from_utf8_lossy(&chunk));
+            if buf.contains("event: app") {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("stream must stay open after P0009");
+    assert!(buf.contains("event: app"));
+    assert!(!buf.contains("event: revoked"));
+}
+
+#[tokio::test]
+async fn web_index_and_app_pages_carry_after_token_query_param_into_query_fence() {
+    let auth = test_auth();
+    let backend = Arc::new(MultiSchemaBackend::new());
+    let app = build_web_router(WebSurfaceState {
+        backend: backend.clone(),
+        verifier: Arc::new(FakeVerifier { auth }),
+    });
+
+    let expected = Some(CausalToken {
+        timeline_id: 2,
+        lsn: PgLsn::parse("0/90").unwrap(),
+    });
+
+    let resp_index = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/web?after_token=2:0/90")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_index.status(), StatusCode::OK);
+
+    let resp_app = app
+        .oneshot(
+            Request::builder()
+                .uri("/web/apps/catalog?after_token=2:0/90")
+                .header(header::AUTHORIZATION, format!("Bearer {VALID_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp_app.status(), StatusCode::OK);
+
+    let tokens = backend.recorded_query_tokens.lock().unwrap().clone();
+    assert_eq!(tokens, vec![expected, expected]);
 }

@@ -6,19 +6,23 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, COMMIT_TOKEN_HEADER, CoalescedEvent, CommandRequest,
-    IDEMPOTENCY_KEY_HEADER, OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails,
-    QueryRequest, READ_ROUTE_HEADER, SurfaceBackend, SurfaceError, coalesce_event_stream,
-    format_causal_token_header, parse_causal_token_header,
+    EventNotification, IDEMPOTENCY_KEY_HEADER, LAST_EVENT_ID_HEADER, OBSERVED_TOKEN_HEADER,
+    POLICY_EPOCH_HEADER, ProblemDetails, QueryRequest, READ_ROUTE_HEADER, SseBackfillCursor,
+    SurfaceBackend, SurfaceError, coalesce_event_stream, format_causal_token_header,
+    parse_causal_token_header,
 };
 use serde_json::{Map, Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
+
+const MAX_SSE_BACKFILL_EVENTS: u32 = 256;
 
 /// Authenticates incoming HTTP headers into a verified `AuthContext`.
 #[async_trait]
@@ -269,6 +273,51 @@ async fn execute_query_inner(
     }
 }
 
+fn batch_max_event_id(events: &[EventNotification]) -> Option<String> {
+    events
+        .iter()
+        .filter_map(|ev| Some((ev.outbox_seq?, ev.causal_token?)))
+        .max_by_key(|(seq, _)| *seq)
+        .map(|(seq, tok)| format!("{}:{}:{}", tok.timeline_id, tok.lsn, seq))
+}
+
+struct HttpSseState {
+    contract_id: String,
+    tenant_id: pgaaf_foundation::TenantId,
+    instance_id: pgaaf_foundation::AppInstanceId,
+    principal_id: pgaaf_foundation::PrincipalId,
+    initial_epoch: i64,
+    coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
+    evict_watch: Option<tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>>,
+    seen_seqs: HashSet<i64>,
+    pending: VecDeque<Event>,
+    terminated: bool,
+}
+
+fn poll_http_eviction(
+    rx: &mut tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
+    principal_id: pgaaf_foundation::PrincipalId,
+    initial_epoch: i64,
+) -> Option<i64> {
+    loop {
+        match rx.try_recv() {
+            Ok((ev_principal, _)) if ev_principal.0.is_nil() => {
+                return Some(initial_epoch.saturating_add(1));
+            }
+            Ok((ev_principal, new_epoch))
+                if ev_principal == principal_id && new_epoch > initial_epoch =>
+            {
+                return Some(new_epoch);
+            }
+            Ok(_) => continue,
+            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
+                return Some(initial_epoch.saturating_add(1));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 async fn handle_events(
     State(state): State<HttpSurfaceState>,
     Path(contract_id): Path<String>,
@@ -278,38 +327,161 @@ async fn handle_events(
         Ok(a) => a,
         Err(err) => return problem_response(&err.problem, &state.public_base_url),
     };
+
+    let cursor = match headers.get(LAST_EVENT_ID_HEADER) {
+        Some(raw_hdr) => {
+            let raw = raw_hdr.to_str().unwrap_or("");
+            match SseBackfillCursor::parse(raw) {
+                Ok(c) => Some(c),
+                Err(msg) => {
+                    let err = SurfaceError::bad_request(msg, "http-events");
+                    return problem_response(&err.problem, &state.public_base_url);
+                }
+            }
+        }
+        None => None,
+    };
+
+    // Eviction-first, subscribe-before-query handoff (`ADR-069`).
+    let evict_rx = state.backend.subscribe_policy_evictions();
+    let evict_watch = state.backend.subscribe_policy_evictions();
     let rx = match state.backend.subscribe_events(&auth, &contract_id).await {
         Ok(rx) => rx,
         Err(err) => return problem_response(&err.problem, &state.public_base_url),
     };
-    let evict_rx = state.backend.subscribe_policy_evictions();
+
+    let backfill = if let Some(ref cur) = cursor {
+        match state
+            .backend
+            .read_sse_backfill(&auth, &contract_id, cur, MAX_SSE_BACKFILL_EVENTS)
+            .await
+        {
+            Ok(res) => Some(res),
+            Err(err) => return problem_response(&err.problem, &state.public_base_url),
+        }
+    } else {
+        if let Err(err) = state.backend.verify_policy_epoch(&auth).await {
+            return problem_response(&err.problem, &state.public_base_url);
+        }
+        None
+    };
+
     let tenant_id = auth.tenant_id;
     let instance_id = auth.app_instance_id;
     let principal_id = auth.principal_id;
     let auth_epoch = auth.policy_epoch;
 
-    let coalesced = coalesce_event_stream(
+    let mut pending = VecDeque::new();
+    let mut seen_seqs = HashSet::new();
+
+    if let Some(bf) = backfill {
+        if bf.resync_required {
+            let data = json!({
+                "reason": bf.resync_reason.as_deref().unwrap_or("resync_required"),
+                "server_tli": bf.server_tli,
+                "latest_cursor": bf.latest_cursor,
+            });
+            pending.push_back(Event::default().event("resync").data(data.to_string()));
+        } else {
+            for ev in bf.events {
+                if ev.tenant_id != tenant_id
+                    || ev.app_instance_id != instance_id
+                    || (contract_id != "all"
+                        && ev.contract_id != contract_id
+                        && ev.channel != contract_id)
+                {
+                    continue;
+                }
+                if let Some(seq) = ev.outbox_seq {
+                    seen_seqs.insert(seq);
+                }
+                let event_id = ev.sse_event_id();
+                let item_json = json!({
+                    "channel": ev.channel,
+                    "contract_id": ev.contract_id,
+                    "payload": ev.payload,
+                    "causal_token": ev.causal_token.map(format_causal_token_header),
+                });
+                let data = json!({
+                    "contract_id": contract_id,
+                    "count": 1,
+                    "events": [item_json],
+                });
+                let mut sse_ev = Event::default().event("delta").data(data.to_string());
+                if let Some(id) = event_id {
+                    sse_ev = sse_ev.id(id);
+                }
+                pending.push_back(sse_ev);
+            }
+        }
+    }
+
+    let coalesced = Box::pin(coalesce_event_stream(
         principal_id,
         auth_epoch,
         rx,
         evict_rx,
         Duration::from_millis(50),
-    );
+    ));
 
-    let stream = coalesced.filter_map(move |item| {
-        let contract_id = contract_id.clone();
-        async move {
-            match item {
-                CoalescedEvent::Delta(batch) => {
-                    let matched: Vec<Value> = batch
+    let init = HttpSseState {
+        contract_id,
+        tenant_id,
+        instance_id,
+        principal_id,
+        initial_epoch: auth_epoch,
+        coalesced,
+        evict_watch: Some(evict_watch),
+        seen_seqs,
+        pending,
+        terminated: false,
+    };
+
+    let sse_stream = stream::unfold(init, |mut st| async move {
+        if st.terminated {
+            return None;
+        }
+        if let Some(ref mut watch) = st.evict_watch
+            && let Some(policy_epoch) =
+                poll_http_eviction(watch, st.principal_id, st.initial_epoch)
+        {
+            st.pending.clear();
+            st.evict_watch = None;
+            st.terminated = true;
+            let data = json!({ "policy_epoch": policy_epoch });
+            return Some((
+                Ok::<Event, Infallible>(Event::default().event("revoked").data(data.to_string())),
+                st,
+            ));
+        }
+        if let Some(ev) = st.pending.pop_front() {
+            if st.pending.is_empty() {
+                st.evict_watch = None;
+            }
+            return Some((Ok::<Event, Infallible>(ev), st));
+        }
+        st.evict_watch = None;
+
+        loop {
+            match st.coalesced.next().await {
+                Some(CoalescedEvent::Delta(batch)) => {
+                    let matched_events: Vec<EventNotification> = batch
                         .into_iter()
                         .filter(|ev| {
-                            ev.tenant_id == tenant_id
-                                && ev.app_instance_id == instance_id
-                                && (contract_id == "all"
-                                    || ev.contract_id == contract_id
-                                    || ev.channel == contract_id)
+                            ev.tenant_id == st.tenant_id
+                                && ev.app_instance_id == st.instance_id
+                                && (st.contract_id == "all"
+                                    || ev.contract_id == st.contract_id
+                                    || ev.channel == st.contract_id)
+                                && ev.outbox_seq.is_none_or(|seq| !st.seen_seqs.contains(&seq))
                         })
+                        .collect();
+                    if matched_events.is_empty() {
+                        continue;
+                    }
+                    let event_id = batch_max_event_id(&matched_events);
+                    let matched: Vec<Value> = matched_events
+                        .into_iter()
                         .map(|ev| {
                             json!({
                                 "channel": ev.channel,
@@ -319,28 +491,42 @@ async fn handle_events(
                             })
                         })
                         .collect();
-                    if matched.is_empty() {
-                        return None;
-                    }
                     let data = json!({
-                        "contract_id": contract_id,
+                        "contract_id": st.contract_id,
                         "count": matched.len(),
                         "events": matched,
                     });
-                    Some(Ok::<Event, Infallible>(
-                        Event::default().event("delta").data(data.to_string()),
-                    ))
+                    let mut sse_ev = Event::default().event("delta").data(data.to_string());
+                    if let Some(id) = event_id {
+                        sse_ev = sse_ev.id(id);
+                    }
+                    return Some((Ok(sse_ev), st));
                 }
-                CoalescedEvent::Revoked { policy_epoch } => {
+                Some(CoalescedEvent::Resync { reason }) => {
+                    let data = json!({
+                        "reason": reason,
+                        "server_tli": Value::Null,
+                        "latest_cursor": Value::Null,
+                    });
+                    return Some((
+                        Ok(Event::default().event("resync").data(data.to_string())),
+                        st,
+                    ));
+                }
+                Some(CoalescedEvent::Revoked { policy_epoch }) => {
+                    st.terminated = true;
                     let data = json!({ "policy_epoch": policy_epoch });
-                    Some(Ok::<Event, Infallible>(
-                        Event::default().event("revoked").data(data.to_string()),
-                    ))
+                    return Some((
+                        Ok(Event::default().event("revoked").data(data.to_string())),
+                        st,
+                    ));
                 }
+                None => return None,
             }
         }
     });
-    Sse::new(stream)
+
+    Sse::new(sse_stream)
         .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
         .into_response()
 }

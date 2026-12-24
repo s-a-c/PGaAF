@@ -13,18 +13,98 @@ mod slint_generated {
 }
 
 pub use client::{
-    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, DesktopClient, DesktopWorkItem, HttpError,
-    RawQueryResult, SseLineParser, SseMessage, WorkItemListResult, parse_work_item_rows,
+    CommandCallResult, ConflictContext, DEFAULT_SSE_CONTRACT_ID, DesktopClient, DesktopWorkItem,
+    HttpError, RawQueryResult, SseLineParser, SseMessage, WorkItemListResult,
+    parse_work_item_rows, sse_reconnect_backoff,
 };
-pub use slint_generated::{GenericRowView, LedgerDeskWindow, WorkItemView};
+pub use slint_generated::{ConflictDialogState, GenericRowView, LedgerDeskWindow, WorkItemView};
 
 use pgaaf_foundation::{
     CausalToken, DiscoveryEnvelope, SurfaceEnvelope, TypeCatalog, format_causal_token_header,
     json_to_generic_table, sse_payload_matches_schema,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 use slint::{Model, ModelRc, SharedString, VecModel};
 use std::rc::Rc;
+use uuid::Uuid;
+
+/// Pending `P0009` conflict state held by [`DesktopState`] for interactive resolution (`ADR-068`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingConflict {
+    pub contract_id: String,
+    pub original_payload: Value,
+    pub conflict: ConflictContext,
+    pub detail: String,
+}
+
+impl PendingConflict {
+    /// Reapply is enabled only when `server_head` is present and the submitted payload
+    /// carries `expected_ledger_seq`.
+    pub fn can_reapply(&self) -> bool {
+        self.conflict.server_head.is_some()
+            && self
+                .original_payload
+                .as_object()
+                .is_some_and(|obj| obj.contains_key("expected_ledger_seq"))
+    }
+
+    /// Formats a compact human-readable summary of `server_head` (empty when absent).
+    pub fn server_head_summary(&self) -> String {
+        let Some(head) = self.conflict.server_head.as_ref() else {
+            return String::new();
+        };
+        let rendered = match head {
+            Value::Object(map) => {
+                let mut pairs: Vec<(&String, &Value)> = map.iter().collect();
+                pairs.sort_by_key(|(a, _)| *a);
+                pairs
+                    .into_iter()
+                    .map(|(k, v)| match v {
+                        Value::String(s) => format!("{k}={s}"),
+                        other => format!("{k}={other}"),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
+            other => other.to_string(),
+        };
+        const MAX_CHARS: usize = 200;
+        if rendered.chars().count() > MAX_CHARS {
+            let truncated: String = rendered.chars().take(MAX_CHARS - 3).collect();
+            format!("{truncated}...")
+        } else {
+            rendered
+        }
+    }
+
+    /// Builds `(contract_id, updated_payload, fresh_uuidv7_idempotency_key)` for Reapply.
+    pub fn build_reapply_request(&self) -> Option<(String, Value, String)> {
+        if !self.can_reapply() {
+            return None;
+        }
+        let mut updated = self.original_payload.clone();
+        if let Some(obj) = updated.as_object_mut() {
+            obj.insert(
+                "expected_ledger_seq".to_string(),
+                json!(self.conflict.actual_ledger_seq),
+            );
+        }
+        Some((self.contract_id.clone(), updated, Uuid::now_v7().to_string()))
+    }
+
+    /// Projects this pending conflict into the Slint [`ConflictDialogState`] struct.
+    pub fn to_slint_state(&self) -> ConflictDialogState {
+        ConflictDialogState {
+            visible: true,
+            entity_key: SharedString::from(self.conflict.entity_key.as_str()),
+            expected_seq: self.conflict.expected_ledger_seq as i32,
+            actual_seq: self.conflict.actual_ledger_seq as i32,
+            server_head_summary: SharedString::from(self.server_head_summary()),
+            can_reapply: self.can_reapply(),
+            detail: SharedString::from(self.detail.as_str()),
+        }
+    }
+}
 
 /// Outcome of refreshing the currently active schema.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,9 +128,11 @@ pub struct DesktopState {
     pub schema_version: String,
     pub policy_epoch: i64,
     pub causal_token: Option<CausalToken>,
+    pub last_event_id: Option<String>,
     pub status_message: String,
     pub revoked: bool,
     pub revoked_reason: Option<String>,
+    pub pending_conflict: Option<PendingConflict>,
     pub work_items: Vec<DesktopWorkItem>,
     pub operations_count: usize,
     pub active_schema: String,
@@ -69,9 +151,11 @@ impl Default for DesktopState {
             schema_version: "3.2".to_string(),
             policy_epoch: 0,
             causal_token: None,
+            last_event_id: None,
             status_message: "Ready".to_string(),
             revoked: false,
             revoked_reason: None,
+            pending_conflict: None,
             work_items: Vec::new(),
             operations_count: 0,
             active_schema: "desk".to_string(),
@@ -212,6 +296,73 @@ impl DesktopState {
         self.status_message = "Command committed".to_string();
     }
 
+    /// Applies an [`HttpError`] with strict `409` disambiguation (`ADR-068`):
+    /// - `urn:pgaaf:error:policy-epoch-stale` -> revoked banner (clears any pending conflict)
+    /// - `urn:pgaaf:error:precondition-conflict` -> opens conflict dialog (when context & command payload exist), NEVER sets `revoked`
+    /// - `401 | 403` -> revoked
+    /// - `404` -> detail status message
+    pub fn apply_http_error(
+        &mut self,
+        err: &HttpError,
+        command_ctx: Option<(&str, &Value)>,
+    ) {
+        if err.is_policy_epoch_stale() {
+            self.revoked = true;
+            self.revoked_reason = Some(err.to_string());
+            self.pending_conflict = None;
+            self.status_message = err.to_string();
+            return;
+        }
+        if err.is_precondition_conflict() {
+            if let (Some((contract_id, payload)), Some(conflict)) =
+                (command_ctx, err.conflict.clone())
+            {
+                self.status_message = format!(
+                    "Conflict on {} (expected {}, actual {})",
+                    conflict.entity_key, conflict.expected_ledger_seq, conflict.actual_ledger_seq
+                );
+                self.pending_conflict = Some(PendingConflict {
+                    contract_id: contract_id.to_string(),
+                    original_payload: payload.clone(),
+                    conflict,
+                    detail: err.detail.clone(),
+                });
+            } else {
+                self.status_message = err.to_string();
+            }
+            return;
+        }
+        match err.status {
+            404 => {
+                self.status_message = err.detail.clone();
+            }
+            401 | 403 => {
+                self.status_message = err.to_string();
+                self.revoked = true;
+                self.pending_conflict = None;
+            }
+            _ => {
+                self.status_message = err.to_string();
+            }
+        }
+    }
+
+    pub fn dismiss_conflict(&mut self) {
+        self.pending_conflict = None;
+    }
+
+    pub fn commit_resync_cursor(&mut self, latest_cursor: Option<String>) {
+        if let Some(cursor) = latest_cursor {
+            self.last_event_id = Some(cursor);
+        }
+    }
+
+    pub fn commit_delta_cursor(&mut self, event_id: Option<String>) {
+        if let Some(id) = event_id {
+            self.last_event_id = Some(id);
+        }
+    }
+
     pub fn apply_sse_message(&mut self, msg: &SseMessage) {
         match msg {
             SseMessage::Delta {
@@ -219,16 +370,38 @@ impl DesktopState {
                 causal_token,
                 ..
             } => {
-                if let Some(tok) = causal_token {
-                    self.causal_token = Some(*tok);
-                }
+                self.causal_token =
+                    pgaaf_foundation::advance_causal_token(self.causal_token, *causal_token);
                 self.status_message = format!("SSE {event_type} received");
+            }
+            SseMessage::Resync {
+                reason,
+                latest_cursor,
+                ..
+            } => {
+                if let Some(tok) = latest_cursor
+                    .as_deref()
+                    .and_then(|c| pgaaf_foundation::SseBackfillCursor::parse(c).ok())
+                    .and_then(|c| {
+                        u32::try_from(c.timeline_id)
+                            .ok()
+                            .map(|timeline_id| CausalToken {
+                                timeline_id,
+                                lsn: c.lsn,
+                            })
+                    })
+                {
+                    self.causal_token =
+                        pgaaf_foundation::advance_causal_token(self.causal_token, Some(tok));
+                }
+                self.status_message = format!("SSE resync ({reason}) — refreshing");
             }
             SseMessage::Revoked {
                 policy_epoch,
                 reason,
             } => {
                 self.revoked = true;
+                self.pending_conflict = None;
                 if let Some(epoch) = policy_epoch {
                     self.policy_epoch = *epoch;
                 }
@@ -255,6 +428,20 @@ impl DesktopState {
         window.set_revoked_banner_text(SharedString::from(
             self.revoked_reason.as_deref().unwrap_or_default(),
         ));
+        let conflict_dialog = self
+            .pending_conflict
+            .as_ref()
+            .map(PendingConflict::to_slint_state)
+            .unwrap_or_else(|| ConflictDialogState {
+                visible: false,
+                entity_key: SharedString::default(),
+                expected_seq: 0,
+                actual_seq: 0,
+                server_head_summary: SharedString::default(),
+                can_reapply: false,
+                detail: SharedString::default(),
+            });
+        window.set_conflict_dialog(conflict_dialog);
 
         let rows: Vec<WorkItemView> = self
             .work_items
@@ -674,5 +861,165 @@ mod tests {
 
         assert!(!state.sse_matches_active_schema(&desk_delta));
         assert!(state.sse_matches_active_schema(&catalog_delta));
+    }
+
+    #[test]
+    fn slint_conflict_dialog_supports_reload_reapply_and_reload_only_fallback() {
+        init_testing_backend();
+
+        let window = LedgerDeskWindow::new().expect("create LedgerDeskWindow under testing backend");
+        let mut state = DesktopState::default();
+
+        let conflict_err = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:precondition-conflict".to_string(),
+            title: "Precondition Conflict".to_string(),
+            detail: "expected ledger_seq 2, found 5".to_string(),
+            retryable: true,
+            retry_after_secs: None,
+            conflict: Some(ConflictContext {
+                entity_key: "desk.work_item:wi-42".to_string(),
+                expected_ledger_seq: 2,
+                actual_ledger_seq: 5,
+                server_head: Some(json!({
+                    "status": "assigned",
+                    "assignee": "bob",
+                    "ledger_seq": 5
+                })),
+            }),
+        };
+        let payload = json!({
+            "work_item_id": "wi-42",
+            "assignee": "alice",
+            "expected_ledger_seq": 2
+        });
+
+        state.apply_http_error(&conflict_err, Some(("desk.assign_work_item", &payload)));
+        assert!(
+            !state.revoked,
+            "P0009 precondition conflict must NEVER set revoked=true"
+        );
+        state.sync_to_window(&window);
+
+        let dlg = window.get_conflict_dialog();
+        assert!(dlg.visible);
+        assert_eq!(dlg.entity_key.as_str(), "desk.work_item:wi-42");
+        assert_eq!(dlg.expected_seq, 2);
+        assert_eq!(dlg.actual_seq, 5);
+        assert!(dlg.can_reapply);
+        assert!(dlg.server_head_summary.as_str().contains("status=assigned"));
+
+        // Verify build_reapply_request updates expected_ledger_seq and mints fresh UUIDv7 keys.
+        let pending = state.pending_conflict.as_ref().expect("pending conflict");
+        let (c1, p1, k1) = pending.build_reapply_request().expect("reapply request 1");
+        let (_, _, k2) = pending.build_reapply_request().expect("reapply request 2");
+        assert_eq!(c1, "desk.assign_work_item");
+        assert_eq!(p1["expected_ledger_seq"], json!(5));
+        assert_ne!(k1, k2, "each reapply must mint a fresh UUIDv7 idempotency_key");
+        let u1 = Uuid::parse_str(&k1).expect("uuid v7");
+        assert_eq!(u1.get_version_num(), 7);
+
+        // Verify Slint callbacks fire cleanly.
+        let reloads = Rc::new(RefCell::new(0usize));
+        let reapplies = Rc::new(RefCell::new(0usize));
+        let dismissals = Rc::new(RefCell::new(0usize));
+        {
+            let r = Rc::clone(&reloads);
+            window.on_reload_after_conflict(move || *r.borrow_mut() += 1);
+            let a = Rc::clone(&reapplies);
+            window.on_reapply_conflict(move || *a.borrow_mut() += 1);
+            let d = Rc::clone(&dismissals);
+            window.on_dismiss_conflict(move || *d.borrow_mut() += 1);
+        }
+        window.invoke_reload_after_conflict();
+        window.invoke_reapply_conflict();
+        window.invoke_dismiss_conflict();
+        assert_eq!(*reloads.borrow(), 1);
+        assert_eq!(*reapplies.borrow(), 1);
+        assert_eq!(*dismissals.borrow(), 1);
+
+        // Reload-only fallback when server_head is None.
+        let fallback_err = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:precondition-conflict".to_string(),
+            title: "Precondition Conflict".to_string(),
+            detail: "head lookup unavailable".to_string(),
+            retryable: true,
+            retry_after_secs: None,
+            conflict: Some(ConflictContext {
+                entity_key: "desk.work_item:wi-99".to_string(),
+                expected_ledger_seq: 1,
+                actual_ledger_seq: 4,
+                server_head: None,
+            }),
+        };
+        state.apply_http_error(&fallback_err, Some(("desk.assign_work_item", &payload)));
+        assert!(!state.revoked);
+        assert_eq!(
+            state
+                .pending_conflict
+                .as_ref()
+                .and_then(PendingConflict::build_reapply_request),
+            None
+        );
+        state.sync_to_window(&window);
+        let fallback_dlg = window.get_conflict_dialog();
+        assert!(fallback_dlg.visible);
+        assert!(!fallback_dlg.can_reapply);
+        assert_eq!(fallback_dlg.server_head_summary.as_str(), "");
+
+        // 409 Policy Epoch Stale MUST set revoked=true and clear pending_conflict.
+        let stale_err = HttpError {
+            status: 409,
+            problem_type: "urn:pgaaf:error:policy-epoch-stale".to_string(),
+            title: "Policy Epoch Stale".to_string(),
+            detail: "epoch advanced".to_string(),
+            retryable: false,
+            retry_after_secs: None,
+            conflict: None,
+        };
+        state.apply_http_error(&stale_err, None);
+        state.sync_to_window(&window);
+        assert!(window.get_revoked());
+        assert!(!window.get_conflict_dialog().visible);
+    }
+
+    #[test]
+    fn desktop_state_persists_last_event_id_across_delta_and_resync() {
+        let mut state = DesktopState::default();
+        state.apply_sse_message(&SseMessage::Delta {
+            event_type: "delta".to_string(),
+            payload: json!({}),
+            causal_token: Some(CausalToken {
+                timeline_id: 1,
+                lsn: PgLsn::parse("0/4000").unwrap(),
+            }),
+            event_id: Some("1:0/4000:12".to_string()),
+        });
+        // Delta cursor is committed only after refresh succeeds; causal_token advances immediately.
+        assert_eq!(state.last_event_id, None);
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(1));
+        state.commit_delta_cursor(Some("1:0/4000:12".to_string()));
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/4000:12"));
+
+        state.apply_sse_message(&SseMessage::Resync {
+            reason: "tli_mismatch".to_string(),
+            server_tli: Some(2),
+            latest_cursor: Some("2:0/5000:15".to_string()),
+        });
+        // Cursor is committed only after refresh succeeds, but causal_token advances immediately.
+        assert_eq!(state.last_event_id.as_deref(), Some("1:0/4000:12"));
+        assert_eq!(state.causal_token.map(|t| t.timeline_id), Some(2));
+        state.commit_resync_cursor(Some("2:0/5000:15".to_string()));
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
+
+        state.apply_sse_message(&SseMessage::Resync {
+            reason: "broadcast_lag".to_string(),
+            server_tli: None,
+            latest_cursor: None,
+        });
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
+        state.commit_resync_cursor(None);
+        assert_eq!(state.last_event_id.as_deref(), Some("2:0/5000:15"));
     }
 }

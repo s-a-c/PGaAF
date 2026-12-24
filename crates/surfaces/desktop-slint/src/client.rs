@@ -1,7 +1,7 @@
 use pgaaf_foundation::{CausalToken, DiscoveryEnvelope, GatewayHttpClient};
 pub use pgaaf_foundation::{
-    CommandCallResult, DEFAULT_SSE_CONTRACT_ID, HttpError, RawQueryResult, SseLineParser,
-    SseMessage,
+    CommandCallResult, ConflictContext, DEFAULT_SSE_CONTRACT_ID, HttpError, RawQueryResult,
+    SseLineParser, SseMessage, sse_reconnect_backoff,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,6 +36,7 @@ pub struct DesktopClient {
     inner: GatewayHttpClient,
 }
 
+#[allow(clippy::result_large_err)]
 impl DesktopClient {
     pub fn new(base_url: impl Into<String>, bearer_token: Option<String>) -> Self {
         Self {
@@ -48,20 +49,27 @@ impl DesktopClient {
     }
 
     /// Calls `GET /v3/surface?surface=desktop-slint&tier=all`.
-    pub async fn discover(&self) -> Result<DiscoveryEnvelope, String> {
-        self.inner.discover().await.map_err(|e| e.to_string())
+    pub async fn discover(&self) -> Result<DiscoveryEnvelope, HttpError> {
+        self.inner.discover().await
     }
 
     /// Calls `GET /v3/queries/desk.list_work_items` with optional `X-Pg-After-Token`.
     pub async fn list_work_items(
         &self,
         after_token: Option<CausalToken>,
-    ) -> Result<WorkItemListResult, String> {
+    ) -> Result<WorkItemListResult, HttpError> {
         let res = self
             .execute_query_raw("desk.list_work_items", after_token)
-            .await
-            .map_err(|e| e.to_string())?;
-        let items = parse_work_item_rows(&res.payload)?;
+            .await?;
+        let items = parse_work_item_rows(&res.payload).map_err(|detail| HttpError {
+            status: 0,
+            problem_type: String::new(),
+            title: String::new(),
+            detail,
+            retryable: false,
+            retry_after_secs: None,
+            conflict: None,
+        })?;
         Ok(WorkItemListResult {
             items,
             observed_token: res.observed_token,
@@ -74,7 +82,7 @@ impl DesktopClient {
         &self,
         title: &str,
         priority: i16,
-    ) -> Result<CommandCallResult, String> {
+    ) -> Result<CommandCallResult, HttpError> {
         self.execute_command_raw(
             "desk.create_work_item",
             &json!({
@@ -83,7 +91,6 @@ impl DesktopClient {
             }),
         )
         .await
-        .map_err(|e| e.to_string())
     }
 
     /// Calls `GET /v3/queries/{contract_id}` with optional `X-Pg-After-Token`.
@@ -104,17 +111,40 @@ impl DesktopClient {
         self.inner.execute_command_raw(contract_id, payload).await
     }
 
+    /// Calls `POST /v3/commands/{contract_id}` with an explicit or auto-generated UUIDv7 `Idempotency-Key`.
+    pub async fn execute_command_raw_with_idempotency_key(
+        &self,
+        contract_id: &str,
+        payload: &Value,
+        idempotency_key: Option<&str>,
+    ) -> Result<CommandCallResult, HttpError> {
+        self.inner
+            .execute_command_raw_with_idempotency_key(contract_id, payload, idempotency_key)
+            .await
+    }
+
     /// Opens `GET /v3/events/{contract_id}`, awaits the HTTP response headers, and spawns
     /// a background task forwarding parsed `SseMessage` frames into `tx`.
     pub async fn subscribe_events(
         &self,
         contract_id: &str,
         tx: mpsc::UnboundedSender<SseMessage>,
-    ) -> Result<JoinHandle<()>, String> {
-        self.inner
-            .subscribe_events(contract_id, tx, "message")
+    ) -> Result<JoinHandle<()>, HttpError> {
+        self.subscribe_events_with_cursor(contract_id, None, tx)
             .await
-            .map_err(|e| e.to_string())
+    }
+
+    /// Opens `GET /v3/events/{contract_id}` with an optional `Last-Event-ID` cursor (`ADR-069`),
+    /// awaits HTTP response headers, and spawns a background task forwarding `SseMessage` frames.
+    pub async fn subscribe_events_with_cursor(
+        &self,
+        contract_id: &str,
+        last_event_id: Option<&str>,
+        tx: mpsc::UnboundedSender<SseMessage>,
+    ) -> Result<JoinHandle<()>, HttpError> {
+        self.inner
+            .subscribe_events_with_cursor(contract_id, last_event_id, tx, "message")
+            .await
     }
 }
 
@@ -320,13 +350,46 @@ mod tests {
                             problem
                         );
                         let _ = socket.write_all(resp.as_bytes()).await;
-                    } else if first_line.starts_with("GET /v3/events/all ") {
-                        let sse_body = concat!(
-                            "event: delta\n",
-                            "data: {\"causal_token\":\"1:0/2010\",\"events\":[]}\n\n",
-                            "event: revoked\n",
-                            "data: {\"policy_epoch\":8}\n\n"
+                    } else if first_line.starts_with("POST /v3/commands/desk.assign_work_item ") {
+                        let problem = json!({
+                            "type": "urn:pgaaf:error:precondition-conflict",
+                            "title": "Precondition Conflict",
+                            "status": 409,
+                            "instance": "req-409",
+                            "cli_exit_code": 75,
+                            "mcp_is_error": true,
+                            "retryable": true,
+                            "detail": "expected ledger_seq 1, found 3",
+                            "correlation_id": "req-409",
+                            "conflict": {
+                                "entity_key": "desk.work_item:wi-100",
+                                "expected_ledger_seq": 1,
+                                "actual_ledger_seq": 3,
+                                "server_head": { "status": "assigned", "ledger_seq": 3 }
+                            }
+                        })
+                        .to_string();
+                        let resp = format!(
+                            "HTTP/1.1 409 Conflict\r\nContent-Type: application/problem+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                            problem.len(),
+                            problem
                         );
+                        let _ = socket.write_all(resp.as_bytes()).await;
+                    } else if first_line.starts_with("GET /v3/events/all ") {
+                        let sse_body = if lower.contains("last-event-id: 1:0/2010:5") {
+                            concat!(
+                                "event: resync\n",
+                                "data: {\"reason\":\"tli_mismatch\",\"server_tli\":2,\"latest_cursor\":\"2:0/3000:9\"}\n\n"
+                            )
+                        } else {
+                            concat!(
+                                "id: 1:0/2010:5\n",
+                                "event: delta\n",
+                                "data: {\"causal_token\":\"1:0/2010\",\"events\":[]}\n\n",
+                                "event: revoked\n",
+                                "data: {\"policy_epoch\":8}\n\n"
+                            )
+                        };
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n{}",
                             sse_body
@@ -430,9 +493,11 @@ mod tests {
             SseMessage::Delta {
                 event_type,
                 causal_token,
+                event_id,
                 ..
             } => {
                 assert_eq!(event_type, "delta");
+                assert_eq!(event_id.as_deref(), Some("1:0/2010:5"));
                 assert_eq!(
                     causal_token.map(format_causal_token_header).as_deref(),
                     Some("1:0/2010")
@@ -450,5 +515,41 @@ mod tests {
         }
 
         let _ = handle.await;
+
+        // Verify 409 ConflictContext preservation and disambiguation.
+        let conflict_err = client
+            .execute_command_raw(
+                "desk.assign_work_item",
+                &json!({"work_item_id": "wi-100", "expected_ledger_seq": 1}),
+            )
+            .await
+            .expect_err("409 precondition conflict must return HttpError");
+        assert!(conflict_err.is_precondition_conflict());
+        assert!(!conflict_err.is_policy_epoch_stale());
+        let ctx = conflict_err.conflict.expect("ConflictContext present");
+        assert_eq!(ctx.entity_key, "desk.work_item:wi-100");
+        assert_eq!(ctx.expected_ledger_seq, 1);
+        assert_eq!(ctx.actual_ledger_seq, 3);
+        assert!(ctx.server_head.is_some());
+
+        // Verify subscribe_events_with_cursor forwards Last-Event-ID and parses Resync.
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let handle2 = client
+            .subscribe_events_with_cursor(DEFAULT_SSE_CONTRACT_ID, Some("1:0/2010:5"), tx2)
+            .await
+            .expect("subscribe_events_with_cursor");
+        match rx2.recv().await.expect("resync message") {
+            SseMessage::Resync {
+                reason,
+                server_tli,
+                latest_cursor,
+            } => {
+                assert_eq!(reason, "tli_mismatch");
+                assert_eq!(server_tli, Some(2));
+                assert_eq!(latest_cursor.as_deref(), Some("2:0/3000:9"));
+            }
+            other => panic!("expected Resync, got {other:?}"),
+        }
+        let _ = handle2.await;
     }
 }

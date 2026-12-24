@@ -825,6 +825,9 @@ DECLARE
     v_row_bytes bigint;
     v_extra_bytes bigint;
     v_fact_payload jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
+    v_outbox_seq bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.create_project'
@@ -924,13 +927,19 @@ BEGIN
 
     PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, 'atelier.model_project:' || v_public_id::text,
         'atelier.project.created', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('model_project_id', v_public_id, 'public_id', v_public_id, 'ledger_seq', 1)
-    );
+        pg_catalog.jsonb_build_object('model_project_id', v_public_id, 'public_id', v_public_id, 'ledger_seq', 1),
+        v_commit_tli, v_commit_lsn, 'atelier.event_project_created', 'pgaaf_domain_event'
+    )
+    RETURNING outbox_seq INTO v_outbox_seq;
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
     PERFORM pg_catalog.pg_notify(
@@ -939,7 +948,10 @@ BEGIN
             'tenant_id', v_tenant_id,
             'app_instance_id', v_app_instance_id,
             'contract_id', 'atelier.event_project_created',
-            'public_id', v_public_id
+            'public_id', v_public_id,
+            'outbox_seq', v_outbox_seq,
+            'commit_tli', v_commit_tli,
+            'commit_lsn', v_commit_lsn::text
         )::text
     );
 
@@ -982,6 +994,9 @@ DECLARE
     v_existing_detail jsonb;
     v_public_id uuid;
     v_detail jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
+    v_outbox_seq bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.publish_release'
@@ -1061,13 +1076,19 @@ BEGIN
         v_tenant_id, v_app_instance_id, v_public_id, p_project_id, p_revision_id, p_active_during, p_channel
     );
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         'atelier.release.published', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('release_window_id', v_public_id, 'public_id', v_public_id)
-    );
+        pg_catalog.jsonb_build_object('release_window_id', v_public_id, 'public_id', v_public_id),
+        v_commit_tli, v_commit_lsn, 'atelier.event_release_published', 'pgaaf_domain_event'
+    )
+    RETURNING outbox_seq INTO v_outbox_seq;
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
     PERFORM pg_catalog.pg_notify(
@@ -1076,7 +1097,10 @@ BEGIN
             'tenant_id', v_tenant_id,
             'app_instance_id', v_app_instance_id,
             'contract_id', 'atelier.event_release_published',
-            'public_id', v_public_id
+            'public_id', v_public_id,
+            'outbox_seq', v_outbox_seq,
+            'commit_tli', v_commit_tli,
+            'commit_lsn', v_commit_lsn::text
         )::text
     );
 
@@ -1123,6 +1147,9 @@ DECLARE
     v_detail jsonb;
     v_row_bytes bigint;
     v_extra_bytes bigint;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
+    v_outbox_seq bigint;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.register_revision'
@@ -1227,13 +1254,19 @@ BEGIN
 
     PERFORM runtime.enforce_tenant_quota(1::bigint, v_row_bytes);
 
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, 'atelier.model_revision:' || v_public_id::text,
         'atelier.revision.registered', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('model_revision_id', v_public_id, 'public_id', v_public_id)
-    );
+        pg_catalog.jsonb_build_object('model_revision_id', v_public_id, 'public_id', v_public_id),
+        v_commit_tli, v_commit_lsn, 'atelier.event_revision_registered', 'pgaaf_domain_event'
+    )
+    RETURNING outbox_seq INTO v_outbox_seq;
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);
     PERFORM pg_catalog.pg_notify(
@@ -1242,7 +1275,10 @@ BEGIN
             'tenant_id', v_tenant_id,
             'app_instance_id', v_app_instance_id,
             'contract_id', 'atelier.event_revision_registered',
-            'public_id', v_public_id
+            'public_id', v_public_id,
+            'outbox_seq', v_outbox_seq,
+            'commit_tli', v_commit_tli,
+            'commit_lsn', v_commit_lsn::text
         )::text
     );
 
@@ -1290,6 +1326,8 @@ DECLARE
     v_row_bytes bigint := 0;
     v_extra_bytes bigint := 0;
     v_fact_payload jsonb;
+    v_commit_tli integer;
+    v_commit_lsn pg_lsn;
 BEGIN
     IF NOT runtime.is_trusted_pooled_session() THEN
         RAISE EXCEPTION 'Untrusted session cannot invoke atelier.update_project_status'
@@ -1381,7 +1419,12 @@ BEGIN
 
     IF v_current_seq <> p_expected_ledger_seq THEN
         RAISE EXCEPTION 'Precondition conflict: expected ledger_seq %, found %', p_expected_ledger_seq, v_current_seq
-            USING ERRCODE = 'P0009';
+            USING ERRCODE = 'P0009',
+                  DETAIL = pg_catalog.jsonb_build_object(
+                      'entity_key', v_aggregate_key,
+                      'expected_ledger_seq', p_expected_ledger_seq,
+                      'actual_ledger_seq', v_current_seq
+                  )::text;
     END IF;
 
     -- Step 3: Mutate projection, apply extension mutation, append immutable fact
@@ -1410,12 +1453,17 @@ BEGIN
     PERFORM runtime.enforce_tenant_quota(0::bigint, v_row_bytes);
 
     -- Step 4: Atomic outbox enqueue
+    SELECT c.timeline_id INTO v_commit_tli FROM pg_catalog.pg_control_checkpoint() c;
+    v_commit_lsn := pg_catalog.pg_current_wal_lsn();
+
     INSERT INTO runtime.outbox (
-        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json
+        tenant_id, app_instance_id, aggregate_key, intent_type, ordering, payload_json,
+        commit_tli, commit_lsn, contract_id, channel
     ) VALUES (
         v_tenant_id, v_app_instance_id, v_aggregate_key,
         'atelier.project.updated', 'strict_fifo'::runtime.outbox_ordering,
-        pg_catalog.jsonb_build_object('model_project_id', p_model_project_id, 'public_id', p_model_project_id, 'ledger_seq', v_next_seq)
+        pg_catalog.jsonb_build_object('model_project_id', p_model_project_id, 'public_id', p_model_project_id, 'ledger_seq', v_next_seq),
+        v_commit_tli, v_commit_lsn, '', ''
     );
 
     PERFORM pg_catalog.pg_notify('pgaaf_outbox_ready', v_tenant_id::text);

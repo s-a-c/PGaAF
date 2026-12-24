@@ -221,6 +221,14 @@ fn format_prom_float(value: f64) -> String {
     }
 }
 
+/// Closed outcome labels for `pgaaf_kek_rotations_total` (`ADR-071`).
+pub const KEK_ROTATION_OUTCOMES: [&str; 4] = [
+    "rotated",
+    "already_current",
+    "skipped_shredded",
+    "failed",
+];
+
 /// Lock-free, bounded-cardinality Prometheus `0.0.4` telemetry registry (`ADR-059`).
 #[derive(Debug)]
 pub struct TelemetrySink {
@@ -231,6 +239,7 @@ pub struct TelemetrySink {
     outbox_lag_seconds: Vec<[AtomicHistogram<9>; OutboxState::ALL.len()]>,
     otel_spans_dropped: AtomicU64,
     quota_rejections: [[AtomicU64; QuotaLayer::ALL.len()]; QuotaDimension::ALL.len()],
+    kek_rotations: [AtomicU64; KEK_ROTATION_OUTCOMES.len()],
 }
 
 impl Default for TelemetrySink {
@@ -279,6 +288,7 @@ impl TelemetrySink {
             outbox_lag_seconds,
             otel_spans_dropped: AtomicU64::new(0),
             quota_rejections: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU64::new(0))),
+            kek_rotations: std::array::from_fn(|_| AtomicU64::new(0)),
         }
     }
 
@@ -354,6 +364,22 @@ impl TelemetrySink {
     /// Returns the current value of `pgaaf_quota_rejections_total{dimension,layer}`.
     pub fn quota_rejections(&self, dimension: QuotaDimension, layer: QuotaLayer) -> u64 {
         self.quota_rejections[dimension as usize][layer as usize].load(Ordering::Relaxed)
+    }
+
+    /// Increments `pgaaf_kek_rotations_total{outcome}` by 1 for closed outcomes (`ADR-071`).
+    /// Unregistered outcome strings are silently ignored to preserve bounded cardinality.
+    pub fn record_kek_rotation(&self, outcome: &str) {
+        if let Some(idx) = KEK_ROTATION_OUTCOMES.iter().position(|&v| v == outcome) {
+            self.kek_rotations[idx].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// Returns the current value of `pgaaf_kek_rotations_total{outcome}`.
+    pub fn kek_rotations(&self, outcome: &str) -> u64 {
+        KEK_ROTATION_OUTCOMES
+            .iter()
+            .position(|&v| v == outcome)
+            .map_or(0, |idx| self.kek_rotations[idx].load(Ordering::Relaxed))
     }
 
     /// Renders all registered metrics in Prometheus text exposition format `0.0.4`.
@@ -452,6 +478,19 @@ impl TelemetrySink {
                     layer.as_str()
                 );
             }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP pgaaf_kek_rotations_total Online tenant KEK rotation outcomes."
+        );
+        let _ = writeln!(out, "# TYPE pgaaf_kek_rotations_total counter");
+        for (idx, outcome) in KEK_ROTATION_OUTCOMES.iter().enumerate() {
+            let val = self.kek_rotations[idx].load(Ordering::Relaxed);
+            let _ = writeln!(
+                out,
+                "pgaaf_kek_rotations_total{{outcome=\"{outcome}\"}} {val}"
+            );
         }
 
         out
@@ -1012,6 +1051,31 @@ mod tests {
         // OTel drop counter
         assert!(rendered.contains("# TYPE pgaaf_otel_spans_dropped_total counter\n"));
         assert!(rendered.contains("pgaaf_otel_spans_dropped_total 3\n"));
+    }
+
+    #[test]
+    fn kek_rotation_counter_enforces_closed_outcomes_and_renders_prometheus() {
+        let sink = TelemetrySink::new();
+        sink.record_kek_rotation("rotated");
+        sink.record_kek_rotation("rotated");
+        sink.record_kek_rotation("already_current");
+        sink.record_kek_rotation("skipped_shredded");
+        sink.record_kek_rotation("failed");
+        sink.record_kek_rotation("tenant_12345_unbounded");
+
+        assert_eq!(sink.kek_rotations("rotated"), 2);
+        assert_eq!(sink.kek_rotations("already_current"), 1);
+        assert_eq!(sink.kek_rotations("skipped_shredded"), 1);
+        assert_eq!(sink.kek_rotations("failed"), 1);
+        assert_eq!(sink.kek_rotations("tenant_12345_unbounded"), 0);
+
+        let rendered = sink.render_prometheus();
+        assert!(rendered.contains("# TYPE pgaaf_kek_rotations_total counter\n"));
+        assert!(rendered.contains("pgaaf_kek_rotations_total{outcome=\"rotated\"} 2\n"));
+        assert!(rendered.contains("pgaaf_kek_rotations_total{outcome=\"already_current\"} 1\n"));
+        assert!(rendered.contains("pgaaf_kek_rotations_total{outcome=\"skipped_shredded\"} 1\n"));
+        assert!(rendered.contains("pgaaf_kek_rotations_total{outcome=\"failed\"} 1\n"));
+        assert!(!rendered.contains("tenant_12345_unbounded"));
     }
 
     #[test]
