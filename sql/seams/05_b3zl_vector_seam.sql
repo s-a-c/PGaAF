@@ -1,5 +1,5 @@
 -- PGaAF Wave 6 Optional Adapter Seam: B3ZL bead pgvector semantic search under A2 FORCE RLS (S-1027, 0527 q4, 0324 q6)
--- Isolated strictly in seam_vector schema; dropping seam_vector + vector leaves b3zl and A1-A6 untouched (Gate 5).
+-- Isolated strictly in seam_vector schema; dropping seam_vector + vector leaves b3zl and A1-A8 untouched (Gate 5).
 
 CREATE TABLE IF NOT EXISTS seam_vector.b3zl_bead_embedding (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

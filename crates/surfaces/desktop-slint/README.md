@@ -8,7 +8,7 @@ Native desktop GUI surface crate (`pgaaf-surface-desktop-slint`) built on Slint 
 - Package artifacts (`Cargo.toml`): library crate `pgaaf_surface_desktop_slint` and binary target `pgaaf-desktop` (`src/bin/pgaaf-desktop.rs`).
 - Subdirectories:
   - [src](./src/README.md) — `DesktopClient`, `DesktopState`, work-item row parsing, Slint binding re-exports, and the `pgaaf-desktop` binary.
-  - [ui](./ui/README.md) — Declarative Slint `LedgerDeskWindow`, `WorkItemView`, and `GenericRowView` definitions (`app.slint`).
+  - [ui](./ui/README.md) — Declarative Slint `LedgerDeskWindow`, `WorkItemView`, `GenericRowView`, and `ConflictDialogState` definitions (`app.slint`).
 
 ## Invariants
 - `build.rs` enforces `#![forbid(unsafe_code)]` and panics the build if `ui/app.slint` fails to compile.
@@ -20,3 +20,4 @@ Native desktop GUI surface crate (`pgaaf-surface-desktop-slint`) built on Slint 
 
 ## Verification
 - Run: `cargo test -p pgaaf-surface-desktop-slint`
+- GUI lane: `./scripts/local-ci.sh --lane gui-slint`

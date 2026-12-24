@@ -1,36 +1,45 @@
 # DBA Operations Binary (`pgaaf-bin-dba-ops/src`)
 
 ## Overview
-PostgreSQL 19 migration, schema deployment, expand/contract upgrade/rollback, maintenance, and operator recovery CLI (`main.rs`, `upgrade.rs`). Executes compiled Forma packages from disk or directly from Atelier revisions, enforces contract-realization and `plpgsql_check` gates, manages `runtime.schema_type_epoch` notifications, runs transactional backfills, invokes `REPACK (CONCURRENTLY)`, replays/skips dead-letter outbox items, and provisions daily UTC idempotency partitions.
+Implements the PostgreSQL 19 DBA operations library and CLI across `lib.rs`, `main.rs`, `inspect.rs`, `offboard.rs`, `partition.rs`, `pitr.rs`, `repack.rs`, `rotate_kek.rs`, and `upgrade.rs`.
+It executes migrations, Atelier deployments, expand-contract upgrades, Direct Operator Introspection, partition rollover, PITR Verification Drills, `REPACK (CONCURRENTLY)`, tenant offboarding, and KekRing rotation.
 
 ## Interface
-- Binary entrypoint (`main.rs`) subcommands:
-  - `(no args)` — Prints readiness banner with `pgaaf_forma::COMPILER_VERSION`.
-  - `migrate apply --dsn DSN --package DIR` — Verifies unit SHA-256 checksums against `manifest.json` and applies core SQL units in two transactions.
-  - `migrate apply-atelier --dsn DSN --atelier-dsn OPERATOR_DSN --project UUID (--revision UUID | --channel CHANNEL) [--allow-upgrade] [--allow-self-upgrade] [--from-manifest FILE] [--contract] [--report-out FILE]` — Reads an Atelier revision under `SYSTEM_USER` FORCE RLS, compiles and verifies `forma_ir_sha256` in memory, and deploys core SQL units or executes a diff-driven expand/contract upgrade.
-  - `migrate upgrade|rollback|verify-upgrade --dsn DSN --from-manifest FILE --to-manifest FILE [--allow-self-upgrade] [--contract] [--dry-run] [--allow-tx1-dry-run] [--report-out FILE]` — Executes expand/contract upgrades, append-only rollbacks (`runtime.migration_action`), and forward/rollback verification proofs emitting `RollbackVerificationReport` JSON (`upgrade.rs`).
-  - `epoch-sync --dsn DSN` — Bumps `runtime.schema_type_epoch` with current checkpoint timeline/LSN and emits `NOTIFY pgaaf_schema_type_epoch`.
-  - `backfill --dsn DSN --script FILE` — Executes a SQL backfill script inside a transaction as `pgaaf_migration_owner`.
-  - `repack --dsn DSN --table SCHEMA.TABLE --index IDX` — Runs `REPACK (CONCURRENTLY) <schema>.<table> USING INDEX <index>`.
-  - `outbox replay|skip --dsn DSN --seq SEQ` — Invokes `runtime.outbox_operator_replay($1)` or `runtime.outbox_operator_skip($1)` as `pgaaf_migration_owner`.
-  - `idempotency ensure-partitions --dsn DSN [--days-ahead N]` — Calls `runtime.ensure_idempotency_partition` for UTC day offsets `0..=N` (default `14`, bounds `0..=365`).
-- Public types (`main.rs`): `RevisionSelector` (`Revision(Uuid) | Channel(String)`), `ApplyAtelierArgs`.
-- Public upgrade/rollback verification API (`upgrade.rs`): `ROLLBACK_REPORT_SCHEMA_VERSION`, `EntityRowParity`, `PhaseProof` (`PhaseProof::passed`), `RollbackVerificationReport`, `UpgradeOutcome`, `RollbackOutcome`, `verify_live_gates`, `execute_upgrade`, `execute_rollback`, `execute_verify_upgrade`.
+- `bin`: [./bin/README.md](./bin/README.md) - Default executable entrypoint `dba-ops` delegating to `pgaaf_bin_dba_ops::run_cli`.
+- Binary dispatch [`lib.rs:run_cli`, `main.rs:main`]: accepts `inspect`, `partition`, `pitr`, `repack`, `tenant`, `migrate`, `epoch-sync`, `backfill`, `outbox`, `idempotency`, or zero args.
+- Migration commands [`lib.rs:dispatch_migrate`]: `migrate apply`, `migrate apply-atelier`, `migrate upgrade`, `migrate rollback`, and `migrate verify-upgrade`.
+- Ops commands [`lib.rs:dispatch_ops`, `lib.rs:dispatch_outbox`, `lib.rs:dispatch_idempotency`]: `epoch-sync`, `backfill`, `outbox replay|skip`, and `idempotency ensure-partitions`.
+- Migration public API [`lib.rs`, `upgrade.rs`]: `RevisionSelector`, `ApplyAtelierArgs`, `ROLLBACK_REPORT_SCHEMA_VERSION`, `EntityRowParity`, `PhaseProof`, `RollbackVerificationReport`, `UpgradeOutcome`, `RollbackOutcome`, `verify_live_gates`, `execute_upgrade`, `execute_rollback`, `execute_verify_upgrade`.
+- Introspection module [`inspect.rs`]: `inspect statements|bloat|integrity`, `OperatorIntrospector`, `OperatorError`, `SessionTimeouts`, `OutputFormat`, `validate_operator_dsn_mtls`, `verify_post_connect_mtls`, `verify_direct_operator_preflight`, `apply_operator_session_timeouts`, `format_json_envelope`, `render_ascii_table`.
+- Partition module [`partition.rs`]: `partition rollover|detach|status`, `PartitionRollover`, `UtcDate`, `PartitionInterval`, `ParsedPartitionBound`, `PlannedLedgerPartition`, `RolloverRow`, `DetachRow`, `PartitionStatusRow`, `PartmanMaintenanceMode`.
+- PITR module [`pitr.rs`]: `pitr backup|verify|drill`, `PitrBackupOptions`, `PitrVerifyOptions`, `PitrDrillOptions`, `PitrBackupReport`, `PitrVerifyReport`, `PitrDrillReport`, `run_pitr_command`.
+- Repack module [`repack.rs`]: `repack plan|run|status`, `RepackTarget`, `RepackPlanRow`, `RepackRunRow`, `RepackStatusRow`, `run_repack_command`.
+- Tenant offboarding module [`offboard.rs`]: `tenant offboard|rotate-kek`, `TenantOffboardOptions`, `OffboardingCertificate`, `compute_shred_proof_sha256`, `run_tenant_command`.
+- KEK rotation module [`rotate_kek.rs`]: `TenantRotateKekOptions`, `RotateKekReport`, `parse_rotate_kek_args`, `run_rotate_kek`, `run_rotate_kek_with_telemetry`.
 
 ## Invariants
-- `#![forbid(unsafe_code)]` is enforced crate-wide (`main.rs`).
-- Two-transaction migration split (`apply_compiled_sql_units`): `pre_commit_tx` units (e.g. `01_types.sql`) commit in Tx 1 (stamping `COMMENT ON SCHEMA ... 'pgaaf:tx1_pending:<sha>'`) to avoid SQLSTATE `55P04`; Tx 2 applies remaining units atomically, enforces zero-orphan `runtime.contract_metadata` vs `runtime.v_contract_realization` and zero-error `plpgsql_check_function`, records `runtime.schema_migrations`, stamps `'pgaaf:deployed:<sha>'`, and then bumps `runtime.schema_type_epoch` post-commit.
-- Migration concurrency control: acquires a session-scoped per-schema advisory lock (`pg_advisory_lock(hashtextextended('pgaaf:migrate:' || schema, 0))`) with `SET SESSION lock_timeout = '30s'`, releasing it and resetting `lock_timeout` on exit.
-- `migrate apply-atelier` role separation & fail-closed checks:
-  - `--atelier-dsn` must be non-superuser, non-bypassrls, not a member of `pgaaf_migration_owner` or `pgaaf_gateway_role`, and have non-null `SYSTEM_USER`; reads run in `REPEATABLE READ READ ONLY`.
-  - `--dsn` must be non-superuser, non-bypassrls, `INHERIT`, hold database `CREATE`, and belong to both `pgaaf_migration_owner` and `pgaaf_kernel_exec`.
-  - Rejects permanently blocked target schemas (`runtime`, `desk`, `public`, `migration_staging`, `information_schema`, `pg_*`), non-snake_case identifiers, digest mismatches, sidecar `04_migrations/*` units, ambiguous/missing channel release windows, and untracked schemas. Targeting `"atelier"` is rejected unless `--allow-self-upgrade` is passed (`check_target_schema_allowed`), and `SchemaHashError::HashMismatch` on an existing schema is rejected unless `--allow-upgrade` is passed (`occupancy_outcome_with_upgrade`).
-- `repack` validates schema, table, and index names against lowercase ASCII SQL identifier rules (`is_safe_ident`) before interpolating SQL.
+- Enforces `#![forbid(unsafe_code)]` crate-wide [`lib.rs`, `main.rs`, `inspect.rs`, `offboard.rs`, `partition.rs`, `pitr.rs`, `repack.rs`, `rotate_kek.rs`].
+- Two-Transaction Type Upgrade commits `pre_commit_tx` units in Tx 1, then applies remaining units atomically in Tx 2 [`lib.rs:apply_compiled_sql_units`, `upgrade.rs:execute_upgrade_locked`].
+- Migration gates enforce zero orphans in `runtime.v_contract_realization` and zero errors from `plpgsql_check_function` excluding trigger functions [`lib.rs:apply_compiled_sql_units`, `upgrade.rs:verify_live_gates`].
+- Migration locking acquires a session advisory lock on `pgaaf:migrate:<schema>` with `lock_timeout = '30s'` and releases it on exit [`lib.rs:acquire_schema_migration_lock`, `lib.rs:release_schema_migration_lock`].
+- `migrate apply-atelier` enforces role separation on `--atelier-dsn` and `--dsn`, blocks reserved schemas unless `--allow-self-upgrade` allows `atelier`, and requires `--allow-upgrade` on hash mismatch [`lib.rs:cmd_migrate_apply_atelier`, `lib.rs:check_target_schema_allowed`, `lib.rs:occupancy_outcome_with_upgrade`].
+- `execute_verify_upgrade` rejects `--dry-run` on Tx 1 enum additions unless `--allow-tx1-dry-run` is set [`upgrade.rs:execute_verify_upgrade`].
+- Non-loopback operator DSNs require `sslmode=verify-full`, client certificates, and active `pg_stat_ssl` peer certificates, while loopback DSNs skip TLS checks [`inspect.rs:validate_operator_dsn_mtls`, `inspect.rs:verify_post_connect_mtls`].
+- `verify_direct_operator_preflight` requires both `current_user` and `session_user` to equal `pgaaf_direct_operator` [`inspect.rs:verify_direct_operator_preflight`].
+- `inspect integrity` exits 2 on corruption SQLSTATEs (`XX002`, `XX001`, `XX000`), and `DEFAULT_APP_SCHEMAS` defaults to `desk`, `atelier`, and `b3zl` [`inspect.rs:EXIT_CORRUPTION_DETECTED`, `inspect.rs:is_corruption_sqlstate`, `inspect.rs:DEFAULT_APP_SCHEMAS`].
+- `partition detach` requires no DEFAULT partition, independent A3 `ENABLE ALWAYS` leaf triggers (`tgparentid = 0`, `tgenabled = 'A'`), and expired upper bounds unless `--finalize` is passed [`partition.rs:PartitionRollover::detach_inner`].
+- `partition rollover` fails closed when `--partman-adapter` is set without `seam_partman` [`partition.rs:PartitionRollover::rollover_inner`].
+- `repack` checks `MAINTAIN` privilege, skips A3 Fact Ledgers unless `--include-ledgers` is set, validates SQL identifiers, and resolves PK or replica identity B-tree indexes [`repack.rs:execute_run`].
+- `tenant offboard` requires `--confirm-shred`, takes an exclusive `pgaaf:tenant_lifecycle:<tenant_id>` lock, rejects offboarded tenants, and rejects plaintext PII in Fact Ledgers [`offboard.rs:execute_offboard`].
+- `tenant rotate-kek` runs as `pgaaf_direct_operator`, requires distinct versions >= 1 present in `KekRing`, verifies unwrapped DEK digests, and skips shredded keys [`rotate_kek.rs:resolve_kek_ring`, `rotate_kek.rs:process_rotation_row`].
+- `pitr drill` runs `pg_verifybackup` before booting a temporary Docker container and verifies RPO=0, post-target exclusion, RTO limit, and `bt_index_check` [`pitr.rs:execute_drill`].
 
 ## Side Effects
-- Connects to PostgreSQL 19 via `pgaaf_strata::connect_checked` and executes DDL, DML, role switches (`SET LOCAL ROLE pgaaf_migration_owner`), advisory locks, `REPACK (CONCURRENTLY)`, and `pg_notify('pgaaf_schema_type_epoch', ...)`.
-- Reads local filesystem manifests, SQL units (`--package`), and backfill scripts (`--script`), and writes JSON compatibility/rollback/verification reports to disk when `--report-out FILE` is supplied.
-- Writes status messages to stdout and error diagnostics to stderr.
+- Connects to PostgreSQL 19 via `pgaaf_strata::connect_checked` and executes DDL, DML, role switches, advisory locks, `REPACK (CONCURRENTLY)`, `DETACH PARTITION CONCURRENTLY`, and `pg_notify` [`lib.rs`, `partition.rs`, `repack.rs`, `offboard.rs`, `rotate_kek.rs`, `upgrade.rs`].
+- Reads package manifests, SQL units, and backfill scripts, and writes JSON reports when `--report-out` is set [`lib.rs`].
+- Spawns `pg_basebackup`, `pg_verifybackup`, or `docker` subprocesses, creates backup directories, and removes temporary PITR containers on drop [`pitr.rs:run_pg_basebackup`, `pitr.rs:run_pg_verifybackup`, `pitr.rs:EphemeralContainerGuard`].
+- Writes JSON or ASCII table output to stdout and error codes to stderr [`lib.rs:emit_operator_output`].
 
 ## Verification
 - Run: `cargo test -p pgaaf-bin-dba-ops`
+- Run live PG 19 conformance: `./scripts/local-ci.sh --lane pg19`

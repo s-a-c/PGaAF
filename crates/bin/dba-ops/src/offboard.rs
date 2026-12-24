@@ -257,6 +257,9 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
 
     // Verify historical A3 Fact Ledger rows before certifying cryptographic shredding:
     // fail closed if any retained fact row contains plaintext PII without v1 AEAD envelopes.
+    // Note: `atelier.register_revision` stores TOML in `atelier.model_revision` (scrubbed above),
+    // not in `atelier.model_project_fact`. Checking `manifest_toml`/`models_toml` here guards against
+    // future schema changes that append revision payloads into the ledger.
     let fact_pii_checks: &[(&str, &[&str])] = &[
         ("desk.work_item_fact", &["title", "assignee"]),
         (

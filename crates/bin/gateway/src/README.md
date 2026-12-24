@@ -1,31 +1,38 @@
 # Gateway Server & Outbox Worker (`pgaaf-bin-gateway/src`)
 
 ## Overview
-Library and binary source for `pgaaf-bin-gateway`, hosting the combined HTTP/OpenAPI, MCP 2026-07-28 (`/v3/mcp` POST/GET SSE/DELETE), Web, and A2UI surfaces over PostgreSQL 19 via `pgaaf-strata`, plus the `worker` subcommand for `OutboxFifoWorker` dispatch and startup schema-hash verification.
+Implements the `pgaaf-bin-gateway` library and binary across `lib.rs`, `main.rs`, `auth.rs`, `backend.rs`, `backend_sse.rs`, and `registry.rs`.
+It serves HTTP/OpenAPI, MCP 2026-07-28 (`/v3/mcp`), Web, A2UI, and SSE surfaces over PostgreSQL 19, and runs the `OutboxFifoWorker` loop.
 
 ## Interface
-- `registry`: [./registry/README.md](./registry/README.md) — Submodule containing `B3zlDomainModule` (`registry/b3zl.rs`), re-exported alongside `DomainModule`, `DomainRegistry`, `LedgerDeskDomainModule`, `AtelierDomainModule`, `VerifiedFormaRevision`, and `verify_atelier_revision_forma` from `registry.rs`.
-- `lib.rs` public API: `GatewayConfig`, `GatewayHandle` (`shutdown`), `GatewayServer` (`start`, `start_with_required_schemas`), re-exports `pub mod auth`, `pub mod backend`, `pub mod registry`, `DomainModule`, `DomainRegistry`.
-- `auth.rs` public API: `Ed25519JwksAuthenticator` implementing `pgaaf_foundation::BearerTokenVerifier` and `pgaaf_surface_http::RequestAuthenticator`.
-- `backend.rs` public API: `PgGatewayBackend` (`new`, `new_with_registry`) implementing `pgaaf_foundation::SurfaceBackend` (`discover`, `execute_command`, `execute_query`, `subscribe_events`, `subscribe_policy_evictions`, `protected_resource_metadata`, `preview_forma_revision`).
-- `main.rs` binary modes:
-  - `serve` — Starts `GatewayServer::start` using `PGAAF_BIND_ADDR`, `PGAAF_PRIMARY_DSN`, `PGAAF_STANDBY_DSN`, `PGAAF_JWKS_URL`, `PGAAF_OAUTH_ISSUER`, `PGAAF_OAUTH_AUDIENCE`.
-  - `worker [--once]` — Runs `OutboxFifoWorker::run_once(&client, 32, 30_000)` in a loop (or once) against `PGAAF_WORKER_DSN` / `PGAAF_PRIMARY_DSN`.
-  - `(default / --verify-schema <DSN>)` — Optional startup schema-hash handshake (`--verify-schema` or `PGAAF_VERIFY_SCHEMA_DSN`) and surface readiness check.
+- `registry`: [./registry/README.md](./registry/README.md) - `AtelierDomainModule` and `B3zlDomainModule` adapters re-exported alongside `LedgerDeskDomainModule`, `DomainModule`, and `DomainRegistry` [`registry.rs`].
+- Server library [`lib.rs`]: `GatewayConfig`, `GatewayHandle` (`sample_outbox_lag_now`, `shutdown`), `GatewayServer` (`start`, `start_with_required_schemas`, `start_with_required_schemas_and_kek`, `start_with_required_schemas_and_kek_ring`).
+- Metrics listener [`lib.rs`]: `DEFAULT_METRICS_BIND_ADDR`, `parse_metrics_bind`, `build_metrics_router`, `MetricsListenerHandle`, `start_metrics_listener`.
+- Authentication [`auth.rs`]: `Ed25519JwksAuthenticator` implementing `BearerTokenVerifier` and `RequestAuthenticator`.
+- Backend [`backend.rs`, `backend_sse.rs`]: `PgGatewayBackend` (`new`, `new_with_registry`, `new_with_telemetry`, `new_with_telemetry_and_catalog`, `with_kek_ring`, `with_master_kek`, `load_error_catalog`, `decode_fact_payload_for_tenant`) implementing `SurfaceBackend`.
+- Registry API [`registry.rs`]: `DomainModule`, `DomainRegistry` (`default_registry`, `find_by_schema`, `find_command`, `find_query`, `find_event`, `all_scopes`), `LedgerDeskDomainModule`, `roles_allow`.
+- Binary modes [`main.rs:main`]: `serve`, `worker [--once]`, and default schema handshake (`--verify-schema` or `PGAAF_VERIFY_SCHEMA_DSN`).
 
 ## Invariants
-- `#![forbid(unsafe_code)]` is enforced in `lib.rs` and `main.rs`.
-- Fail-closed startup schema verification: `GatewayServer::start_with_required_schemas` verifies every schema in `required_schemas` (default `["desk"]`) is registered in `DomainRegistry` and matches `runtime.schema_migrations` against its compiled `FORMA_IR_SHA256`; any other registered schema present in `runtime.schema_migrations` is also verified fail-closed.
-- `Ed25519JwksAuthenticator` requires `alg == "EdDSA"`, verifies Ed25519 signatures against cached JWKS (`JWKS_TTL = 300s`, `JWKS_REFRESH_COOLDOWN = 5s`), checks `exp`, `iss`, `aud`, UUID claims, and fails closed with `P0004` (409 Conflict) if `PolicyEpochCoordinator` observed a newer `policy_epoch` for the principal.
-- `PgGatewayBackend` validates command JSONB payloads via `validate_jsonb_payload` (mapping errors to `P0013`), sets pooled transaction GUCs (`app.tenant_id`, `app.instance_id`, `app.principal_id`, `app.roles`, `application_name`) via `set_config(..., true)`, verifies dynamic RBAC against `runtime.contract_metadata` under FORCE RLS, and wraps calls in `execute_with_type_cache_retry` / `execute_with_type_cache_retry_on`.
-- `atelier.register_revision` runs in-memory Forma IR validation, 3VL lint, and SHA-256 verification (`verify_atelier_revision_forma`) before pure `RegisterRevision::decide` and PostgreSQL commit, and materializes SQL AST projections (`atelier.project_revision_ast`) atomically in the same transaction when not replayed.
-- Scoped event streams and MCP SSE streams filter by `(tenant_id, app_instance_id)` and authorized `contract_id`, and terminate immediately when `PolicyEpochCoordinator` broadcasts an epoch eviction for the principal.
+- Enforces `#![forbid(unsafe_code)]` crate-wide [`lib.rs`, `main.rs`].
+- `GatewayServer::start_with_required_schemas_and_kek_ring` selects a writable primary (2-second timeout per candidate), checks `runtime.schema_migrations` hashes, and runs `verify_runtime_m9_1_compat` and `verify_runtime_m10_compat` [`lib.rs`].
+- `Ed25519JwksAuthenticator` requires `alg == "EdDSA"` and caches JWKS keys (`JWKS_TTL = 300s`, `JWKS_REFRESH_COOLDOWN = 5s`) [`auth.rs`].
+- `Ed25519JwksAuthenticator` verifies Ed25519 signatures, `exp`, `iss`, `aud`, UUID claims, and Principal Policy Epoch (`P0004`) [`auth.rs:verify_token`].
+- `Ed25519JwksAuthenticator` does not validate `nbf` or `iat` JWT claims [`auth.rs:verify_token`].
+- `PgGatewayBackend` validates JSONB payloads, enforces `TenantWriteRateLimiter` Tenant Quota Gate, sets pooled transaction GUCs via `set_config(..., true)`, checks offboarded status (`P0016`), and verifies dynamic RBAC under FORCE RLS [`backend.rs`].
+- `maybe_set_encrypted_fact_payload` wraps PII fields in Crypto-Shredding Envelopes when `kek_ring` is configured for `desk.create_work_item`, `desk.assign_work_item`, `atelier.create_project`, `b3zl.create_bead`, and `b3zl.transition_bead` [`backend.rs:maybe_set_encrypted_fact_payload`].
+- `PgGatewayBackend::execute_command` attaches `ConflictContext` (with up to 8192-byte authorized `server_head`) on `P0009` errors [`backend.rs:execute_command`].
+- `backend_sse.rs` scopes live event receivers and `runtime.read_sse_backfill` by `(tenant_id, app_instance_id)` and authorized event contracts, and closes streams on Principal Policy Epoch eviction [`backend_sse.rs`].
+- `GatewayServer` wires `PolicyEpochCoordinator` evictions directly into `McpServer::evict_principal_below_epoch` and closes MCP GET SSE streams on revocation [`lib.rs`].
+- `run_verify_schema` checks `FORMA_SCHEMA_NAME` (`desk`) and every other registered schema present in `runtime.schema_migrations` [`main.rs:run_verify_schema`, `main.rs:verify_startup_schema`].
 
 ## Side Effects
-- Opens PostgreSQL primary and optional standby connection pools (`CausalReadRouter`), runs a `LISTEN` coordinator (`PolicyEpochCoordinator`), and executes transactional SQL queries/commands.
-- Fetches JWKS documents over HTTP (`reqwest::Client`, 5s timeout) and caches verifying keys in memory.
-- Binds a TCP listener (`cfg.bind_addr`) serving Axum HTTP, MCP, Web, A2UI, and SSE routes, and spawns background Tokio tasks for domain event fan-out, policy eviction propagation, and `spawn_blocking` Forma preview compilation.
-- In `worker` mode, polls and dispatches PostgreSQL outbox intents via `OutboxFifoWorker`.
+- Opens primary and standby connection pools (`CausalReadRouter`), runs `PolicyEpochCoordinator` `LISTEN`, and executes SQL queries and commands [`lib.rs`, `backend.rs`, `backend_sse.rs`].
+- Fetches JWKS documents over HTTP with a 5-second timeout and caches Ed25519 keys in memory [`auth.rs:refresh_jwks`].
+- Binds TCP listeners for Axum HTTP/MCP/Web/A2UI/SSE routes and optional Prometheus `/metrics` endpoints [`lib.rs:GatewayServer::start_with_required_schemas_and_kek_ring`, `lib.rs:start_metrics_listener`].
+- Spawns background Tokio tasks for event fan-out, rate-limit cache clearing, MCP eviction, 10-second outbox lag sampling, and `spawn_blocking` Forma Preview Seam calls [`lib.rs`, `backend.rs`, `backend_sse.rs`].
+- Exports OTLP spans via `OtlpTracer` and polls `OutboxFifoWorker::run_once` in `worker` mode [`main.rs:run_worker`, `lib.rs`].
 
 ## Verification
 - Run: `cargo test -p pgaaf-bin-gateway`
+- Run live PG 19 conformance: `./scripts/local-ci.sh --lane pg19`

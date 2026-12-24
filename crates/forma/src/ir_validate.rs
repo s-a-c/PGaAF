@@ -224,7 +224,7 @@ pub(crate) fn validate_param_type(p: &ParamDef, field: &str) -> Result<(), Forma
     validate_type_ref(&tr, &format!("{field}.pg_type"))
 }
 
-/// Hand-written portable ASCII regex validator (`0526 §7.4`, zero `regex` dependency in `pgaaf-forma`).
+/// Portable PG/Rust regex-subset ASCII validator (`0526 §7.4`).
 pub fn validate_ascii_pattern(pat: &str, field: &str) -> Result<(), FormaError> {
     validate_ascii_pattern_msg(pat, field).map_err(FormaError::Validation)
 }

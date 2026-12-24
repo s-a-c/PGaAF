@@ -1,7 +1,8 @@
 # `pgaaf-decision-atelier` (`crates/decisions/atelier`)
 
 ## Overview
-Crate root for `pgaaf-decision-atelier`, housing the pure Atelier model-project, revision, and release-window decision logic, its Cargo manifest (`Cargo.toml`, depending on `pgaaf-core-axioms`, `regex`, `serde`, and `serde_json`), and Axiom A4 purity lint rules (`clippy.toml`).
+Crate root for `pgaaf-decision-atelier`. Holds pure Atelier decision logic for projects, revisions, and release windows.
+`[Cargo.toml:dependencies]` lists `pgaaf-core-axioms`, `regex`, `serde`, and `serde_json`. `[clippy.toml:disallowed-types]` and `[clippy.toml:disallowed-methods]` enforce Axiom A4 purity.
 
 ## Subdirectories & Boundaries
-- `src`: [./src/README.md](./src/README.md) - Pure `PureDecide` implementations (`CreateProject`, `UpdateProjectStatus`, `RegisterRevision`, `PublishRelease`), Forma-generated `atelier` schema types, precondition checks, and outbox intent generation.
+- `src`: [./src/README.md](./src/README.md) - Pure `PureDecide` commands (`CreateProject`, `UpdateProjectStatus`, `RegisterRevision`, `PublishRelease`), Forma-generated `atelier` types, precondition checks, and outbox intents.

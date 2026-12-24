@@ -22,7 +22,7 @@ pub use compat::{
 };
 pub use upgrade::{UpgradePlan, UpgradeSqlUnit, plan_upgrade};
 pub use ir::{
-    COMPILER_VERSION, CommandKind, DagGuardDef, EnumDef, ExtensionMutationDef,
+    COMPILER_VERSION, CommandKind, DagGuardDef, EnumDef, ExtensionMutationDef, FORMA_IR_VERSION,
     ExtensionMutationMode, ForeignKeyDef, FormaError, FormaIR, FormaTypeRef, IndexDef,
     OptionalExtensionDef, ProjectionColumnDef, ProjectionTargetDef, ProjectionWriterDef,
     TemporalForeignKeyDef, TemporalKeyDef, UniqueConstraintDef, ViewDef, forma_ir_json_schema,

@@ -77,7 +77,7 @@ The PostgreSQL 19 session-identity model resolving tenant, application instance,
 _Avoid_: RLS bypass role, ambient superuser
 
 **Direct Operator Introspection**:
-Least-privilege PostgreSQL 19 telemetry and integrity inspection executed solely by `pgaaf_direct_operator` through `dba-ops` over mTLS, keeping gateway and worker roles at zero introspection access.
+Least-privilege PostgreSQL 19 telemetry and integrity inspection executed solely by `pgaaf_direct_operator` through `dba-ops` over mTLS on non-loopback DSNs, keeping gateway and worker roles at zero introspection access.
 _Avoid_: gateway telemetry query, superuser diagnostic
 
 **Event Outbox**:

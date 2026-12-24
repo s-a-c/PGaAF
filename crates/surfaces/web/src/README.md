@@ -7,27 +7,31 @@ Server-driven hypermedia web surface (`pgaaf-surface-web`) built with Axum and M
 - `surface_id() -> &'static str` (returns `"web"`), `accepts_envelope(env: &SurfaceEnvelope) -> bool`.
 - `WebSurfaceState` (`struct` holding `backend: Arc<dyn SurfaceBackend>` and `verifier: Arc<dyn BearerTokenVerifier>`).
 - `build_web_router(state: WebSurfaceState) -> Router` mounting:
-  - `GET /web` and `GET /web/` — LedgerDesk Variant A page (or `401` login page when unauthenticated).
-  - `GET /web/apps/{schema}` — Generic schema-driven Variant A page (plus Atelier TOML preview panel when `schema == "atelier"` and `atelier.list_projects` is discovered).
-  - `POST /web/apps/atelier/preview` — Atelier TOML preview & 3VL lint (body capped at `256 KiB`; returns HTML fragment when `X-Requested-With: fetch`, else full page).
-  - `POST /web/session` — Verifies Bearer JWT from JSON or form body and sets `pgaaf_session` `HttpOnly; SameSite=Lax; Path=/web` cookie (`204 No Content` for JSON, redirect to `/web` for form).
-  - `POST /web/commands/{contract_id}` — Executes command via `SurfaceBackend::execute_command` with a generated UUIDv7 `IdempotencyKey`, redirects to `/web` or `/web/apps/{schema}` with `X-Pg-Commit-Token`.
-  - `GET /web/events?schema=<schema>` — 50 ms coalesced SSE stream emitting `board`/`app`, `state`, and terminal `revoked` HTML fragments.
-- Auth helpers re-exported at crate root: `SESSION_COOKIE_NAME` (`"pgaaf_session"`), `verify_same_origin(headers: &HeaderMap) -> Result<(), Box<SurfaceError>>`.
-- View exports re-exported at crate root: `INLINE_JS`, `INLINE_SCRIPT_MAX_BYTES` (`2_048`), `WorkItemRow` (`from_json_list`).
+  - `GET /web` and `GET /web/` — LedgerDesk Variant A page (accepts `after_token` query param or `X-Pg-After-Token`, or `401` login page) `[router.rs:handle_web_index]`.
+  - `GET /web/apps/{schema}` — Generic schema-driven Variant A page (plus Atelier TOML preview when `atelier.list_projects` is discovered) `[router.rs:handle_web_app]`.
+  - `POST /web/apps/atelier/preview` — Atelier TOML preview & 3VL lint (`256 KiB` cap, fragment on `X-Requested-With: fetch`) `[router.rs:handle_atelier_preview]`.
+  - `POST /web/session` — Verifies Bearer JWT and sets `pgaaf_session` `HttpOnly; SameSite=Lax; Path=/web` cookie `[router.rs:handle_session_bootstrap]`.
+  - `POST /web/commands/{contract_id}` — Executes command (optional form `idempotency_key` or UUIDv7), renders `409` `<dialog open id="conflict-dialog">` on `precondition-conflict` for non-JSON requests, or redirects with `X-Pg-Commit-Token` `[router.rs:handle_web_command]`, `[router.rs:render_conflict_page_response]`.
+  - `GET /web/events?schema=<schema>` — 50 ms coalesced SSE stream with `Last-Event-ID` backfill emitting `board`/`app`, `state`, `resync`, and terminal `revoked` fragments `[router.rs:handle_web_events]`.
+- Auth helpers re-exported at crate root: `SESSION_COOKIE_NAME` (`"pgaaf_session"`), `verify_same_origin(headers: &HeaderMap) -> Result<(), Box<SurfaceError>>` `[auth.rs]`.
+- View exports re-exported at crate root: `INLINE_JS`, `INLINE_SCRIPT_MAX_BYTES` (`2_048`), `WorkItemRow` (`from_json_list`) `[lib.rs]`, `[views.rs]`.
+- Module-internal view helpers: `ConflictDialogProps`, `render_conflict_dialog`, `render_variant_a_page_with_conflict`, `render_generic_app_page_with_conflict` `[views.rs]`.
 
 ## Invariants
-- Enforces `#![forbid(unsafe_code)]`.
-- Zero JS bundler and zero direct PostgreSQL drivers; inline `<script type="module">` (`INLINE_JS`) must remain within `INLINE_SCRIPT_MAX_BYTES` (2,048 bytes).
-- Authentication prefers `Authorization: Bearer <token>` over the `pgaaf_session` cookie; cookie-authenticated `POST` handlers (`/web/commands/{contract_id}`, `/web/apps/atelier/preview`) fail closed with `403 Forbidden` unless `verify_same_origin` confirms `Origin` authority matches `Host` (case-insensitively, rejecting missing/malformed headers).
-- `build_session_cookie_header` rejects empty tokens and tokens containing `;`, `\r`, `\n`, or whitespace before setting `HttpOnly; SameSite=Lax; Path=/web`.
-- Form submissions to all commands except `desk.create_work_item` and `desk.assign_work_item` (including other `desk.*` commands such as `desk.unassign_work_item`) coerce values using `TypeCatalog::coerce_arg` from discovered `arg_specs` (defaulting unknown fields to `"text"`); `desk.create_work_item` and `desk.assign_work_item` validate required fields and integer bounds directly.
-- `/web/events` filters coalesced deltas by `tenant_id`, `app_instance_id`, and `<schema>.` prefix, and races in-flight refreshes (`tokio::select! { biased; ... }`) against policy-epoch evictions so a matching eviction or `401`/`403`/`409` backend error immediately emits a terminal `event: revoked` HTML fragment and closes the stream.
+- Enforces `#![forbid(unsafe_code)]` `[lib.rs]`.
+- Inline `<script type="module">` (`INLINE_JS`) must stay within `INLINE_SCRIPT_MAX_BYTES` (`2_048`) and handles `resync` via `after_token` navigation or reload `[views.rs:INLINE_JS]`, `[views.rs:INLINE_SCRIPT_MAX_BYTES]`.
+- `problem_response` attaches `Retry-After` from `ProblemDetails::effective_retry_after_secs` `[router.rs:problem_response]`.
+- Auth prefers `Authorization: Bearer` over `pgaaf_session`. Cookie-authenticated `POST` handlers reject missing/mismatched `Origin`/`Host` with `403` `[auth.rs:extract_token]`, `[auth.rs:verify_same_origin]`.
+- `build_session_cookie_header` rejects empty tokens and tokens containing `;`, `\r`, `\n`, or whitespace `[auth.rs:build_session_cookie_header]`.
+- Commands other than `desk.create_work_item` and `desk.assign_work_item` coerce form fields via `TypeCatalog::coerce_arg` (default `"text"`) `[router.rs:form_to_command_payload]`.
+- `/web/events` validates `Last-Event-ID` (`400` if invalid), subscribes to evictions and events before backfill, and calls `read_sse_backfill` (max `256`) or `verify_policy_epoch` `[router.rs:handle_web_events]`.
+- `/web/events` filters deltas by `(tenant_id, app_instance_id)` and `<schema>.`, deduplicates by `outbox_seq`, and emits `<tli>:<lsn>:<seq>` SSE `id` frames `[router.rs:handle_web_events]`, `[router.rs:batch_max_event_id]`.
+- `/web/events` races refreshes against matching, wildcard (`nil` UUID), and lagged evictions via `tokio::select! { biased; ... }` and closes on `401`/`403`/`policy-epoch-stale` `[router.rs:poll_pending_eviction]`, `[router.rs:next_matching_eviction]`, `[router.rs:sse_terminal_error_event]`.
 
 ## Side Effects
-- Invokes `BearerTokenVerifier::verify_bearer_token` and `SurfaceBackend` (`discover`, `execute_query`, `execute_command`, `preview_forma_revision`, `subscribe_events`, `subscribe_policy_evictions`).
-- Sets the `pgaaf_session` `Set-Cookie` header on `POST /web/session` and emits `X-Pg-Commit-Token` on successful `POST /web/commands/{contract_id}` redirects.
-- Streams long-lived SSE connections (`KeepAlive::default()`) with 50 ms coalescing windows.
+- Calls `BearerTokenVerifier::verify_bearer_token` and `SurfaceBackend` (`discover`, `execute_query`, `execute_command`, `preview_forma_revision`, `subscribe_events`, `subscribe_policy_evictions`, `read_sse_backfill`, `verify_policy_epoch`) `[router.rs]`.
+- Sets `pgaaf_session` `Set-Cookie` on `POST /web/session` and `X-Pg-Commit-Token` on successful `POST /web/commands/{contract_id}` redirects `[router.rs]`.
+- Streams long-lived SSE connections (`KeepAlive::default()`) with 50 ms coalescing windows `[router.rs:handle_web_events]`.
 
 ## Verification
 - Run: `cargo test -p pgaaf-surface-web`

@@ -443,7 +443,10 @@ pub(crate) async fn bump_schema_type_epoch(
 
 async fn cmd_epoch_sync(args: &[String]) -> Result<String, String> {
     let dsn = flag_value(args, "--dsn").ok_or("missing --dsn")?;
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     let (epoch, tli, lsn) = bump_schema_type_epoch(&client).await?;
     Ok(format!(
         "dba-ops epoch-sync ok: epoch={epoch} ddl_timeline_id={tli} ddl_lsn={lsn}"
@@ -635,7 +638,10 @@ async fn cmd_migrate_apply(args: &[String]) -> Result<String, String> {
         core_sql_units.push((unit.path.clone(), sql, unit.pre_commit_tx));
     }
 
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     acquire_schema_migration_lock(&client, &manifest.schema).await?;
     let res = apply_compiled_sql_units(
         &client,
@@ -653,6 +659,7 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
     let parsed = parse_apply_atelier_args(args)?;
 
     // 1. Connect to --atelier-dsn under SYSTEM_USER FORCE RLS (never SET LOCAL ROLE pgaaf_migration_owner).
+    inspect::validate_operator_dsn_mtls(&parsed.atelier_dsn).map_err(|e| e.message)?;
     let atelier_client = connect_checked(&parsed.atelier_dsn).await?;
     let atelier_role_row = atelier_client
         .query_one(
@@ -780,6 +787,7 @@ async fn cmd_migrate_apply_atelier(args: &[String]) -> Result<String, String> {
     };
 
     // 4. Connect to --dsn and enforce non-superuser, non-bypassrls, INHERIT, CREATE, and role memberships.
+    inspect::validate_operator_dsn_mtls(&parsed.dsn).map_err(|e| e.message)?;
     let client = connect_checked(&parsed.dsn).await?;
     let dsn_role_ok: bool = client
         .query_one(
@@ -991,7 +999,10 @@ async fn cmd_migrate_upgrade(args: &[String]) -> Result<String, String> {
             .map_err(|e| format!("write {}: {e}", path.display()))?;
     }
 
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     let out = upgrade::execute_upgrade(&client, &plan, contract).await?;
     Ok(format!(
         "dba-ops migrate upgrade ok: schema={} from={} to={} contracts={} contracted={} epoch={} ddl_timeline_id={} ddl_lsn={}",
@@ -1018,7 +1029,10 @@ async fn cmd_migrate_rollback(args: &[String]) -> Result<String, String> {
     check_target_schema_allowed(&to_ir.package.schema, allow_self_upgrade)?;
 
     let plan = plan_upgrade(&from_ir, &to_ir).map_err(|e| format!("plan_upgrade failed: {e}"))?;
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     let out = upgrade::execute_rollback(&client, &plan).await?;
     if let Some(path) = &report_out {
         let json = serde_json::to_string_pretty(&serde_json::json!({
@@ -1060,7 +1074,10 @@ async fn cmd_migrate_verify_upgrade(args: &[String]) -> Result<String, String> {
     check_target_schema_allowed(&to_ir.package.schema, allow_self_upgrade)?;
 
     let plan = plan_upgrade(&from_ir, &to_ir).map_err(|e| format!("plan_upgrade failed: {e}"))?;
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     let report = upgrade::execute_verify_upgrade(&client, &plan, dry_run, allow_tx1_dry_run).await?;
     let json = serde_json::to_string_pretty(&report)
         .map_err(|e| format!("serialize rollback verification report: {e}"))?;
@@ -1081,7 +1098,10 @@ async fn cmd_backfill(args: &[String]) -> Result<String, String> {
     let sql = fs::read_to_string(&script_path)
         .map_err(|e| format!("read {}: {e}", script_path.display()))?;
 
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     client
         .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
         .await
@@ -1104,7 +1124,10 @@ async fn cmd_outbox_op(args: &[String], func_name: &str) -> Result<String, Strin
         .parse()
         .map_err(|e| format!("invalid --seq: {e}"))?;
 
-    let client = connect_checked(&dsn).await?;
+    let client = {
+        inspect::validate_operator_dsn_mtls(&dsn).map_err(|e| e.message)?;
+        connect_checked(&dsn).await?
+    };
     client
         .batch_execute("BEGIN; SET LOCAL ROLE pgaaf_migration_owner;")
         .await

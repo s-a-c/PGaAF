@@ -250,7 +250,24 @@ async fn verify_startup_schema(dsn: &str) -> Result<(), String> {
     let client = pgaaf_strata::connect_checked(dsn).await?;
     pgaaf_strata::verify_schema_hash(&client, FORMA_SCHEMA_NAME, FORMA_IR_SHA256)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let present_rows = client
+        .query("SELECT DISTINCT schema_name FROM runtime.schema_migrations", &[])
+        .await
+        .map_err(|e| format!("query runtime.schema_migrations: {e}"))?;
+    let present: std::collections::BTreeSet<String> =
+        present_rows.into_iter().map(|r| r.get(0)).collect();
+    let registry = DomainRegistry::default_registry();
+    for module in registry.modules() {
+        let schema = module.schema_name();
+        if schema == FORMA_SCHEMA_NAME || !present.contains(schema) {
+            continue;
+        }
+        pgaaf_strata::verify_schema_hash(&client, schema, module.forma_ir_sha256())
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

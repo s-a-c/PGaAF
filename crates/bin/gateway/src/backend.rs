@@ -455,6 +455,9 @@ impl PgGatewayBackend {
         })
     }
 
+    /// Wraps PII fields for commands that append to immutable A3 Fact Ledgers via `app.fact_payload_override`.
+    /// Note: `atelier.register_revision` writes only to `atelier.model_revision` (scrubbed by `dba-ops tenant offboard`)
+    /// and `atelier.model_project_latest_revision`, not `atelier.model_project_fact`.
     #[allow(clippy::result_large_err)]
     async fn maybe_set_encrypted_fact_payload(
         tx: &tokio_postgres::Transaction<'_>,

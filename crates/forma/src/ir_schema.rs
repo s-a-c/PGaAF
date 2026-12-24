@@ -1,3 +1,4 @@
+use crate::ir::FORMA_IR_VERSION;
 use serde_json::{Value, json};
 
 pub(crate) fn validate_ident_msg(ident: &str, field: &str) -> Result<(), String> {
@@ -221,8 +222,8 @@ fn consume_quantifier_braces(
 pub fn forma_ir_json_schema() -> Value {
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://pgaaf.local/schemas/forma-ir-3.0.schema.json",
-        "title": "PGaAF FormaIR TOML Schema (v3.0)",
+        "$id": format!("https://pgaaf.local/schemas/forma-ir-{FORMA_IR_VERSION}.schema.json"),
+        "title": format!("PGaAF FormaIR TOML Schema (v{FORMA_IR_VERSION})"),
         "type": "object",
         "properties": {
             "package": {

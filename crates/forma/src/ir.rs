@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const COMPILER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const FORMA_IR_VERSION: &str = "3.0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FormaError {
