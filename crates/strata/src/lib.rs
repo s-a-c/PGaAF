@@ -41,8 +41,8 @@ pub use telemetry::{
     PROMETHEUS_CONTENT_TYPE, PoolRole, PoolWaitOutcome, TelemetrySink, WaitForLsnOutcome,
 };
 pub use tls::{
-    build_pool, build_rustls_connector, check_dsn_tls, connect_checked, dsn_requires_tls,
-    is_loopback_dsn,
+    build_pool, build_rustls_connector, check_dsn_tls, connect_checked, dsn_param,
+    dsn_requires_tls, is_loopback_dsn,
 };
 pub use wire::{PgDomainWire, PgEnumWire, PgWire};
 

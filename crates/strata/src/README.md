@@ -19,7 +19,7 @@ PostgreSQL 19 runtime driver, pod-wide pooling, TLS/mTLS, causal read-routing, `
   - `PolicyEpochCoordinator` (`start`, `start_with_telemetry`, `start_with_candidates`, `schema_type_epoch`, `latest_epoch`, `subscribe_policy_evictions`, `subscribe_domain_events`, `subscribe_outbox_ready`).
   - `OutboxFifoWorker` (`run_once`, `sample_lag_metrics`, `record_lag_sample`, `record_dlq`), `DispatchedIntent` (with optional `enqueue_lag_secs`).
 - `tls.rs`:
-  - `is_loopback_dsn`, `dsn_requires_tls`, `check_dsn_tls`, `build_rustls_connector`, `connect_checked`, `build_pool`.
+  - `is_loopback_dsn`, `dsn_param`, `dsn_requires_tls`, `check_dsn_tls`, `build_rustls_connector`, `connect_checked`, `build_pool`.
 - `crypto.rs`:
   - Constants & errors: `PGAAF_TENANT_KEK_HEX_ENV`, `PGAAF_TENANT_KEK_RING_ENV`, `PGAAF_TENANT_KEK_ACTIVE_VERSION_ENV`, `ERR_KEK_RING_INVALID`, `CryptoError`.
   - Key & envelope types: `MasterKek` (`from_bytes`, `from_hex`, `from_env`, `version`), `KekProvider`, `KekRing` (`from_single`, `from_keys`, `parse_ring_str`, `from_env`, `from_env_values`, `active_version`, `versions`), `TenantDek` (`generate`, `kid`, `digest_sha256_hex`, `wrap`, `unwrap`), `EnvelopeAad`, `DecodedField` (`Plaintext | RedactedPii`).

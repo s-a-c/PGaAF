@@ -103,7 +103,10 @@ fn parse_kv_dsn(dsn: &str) -> Option<Vec<(String, String, String)>> {
     Some(out)
 }
 
-fn dsn_param(dsn: &str, key: &str) -> Option<String> {
+/// Returns the effective value for `key` in a URI or libpq keyword-value DSN.
+/// Respects ASCII whitespace around `=`, single-quoted values with escapes, and last-wins repeated keys.
+pub fn dsn_param(dsn: &str, key: &str) -> Option<String> {
+    let dsn = dsn.trim();
     if is_uri_dsn(dsn) {
         let query = dsn.split_once('?')?.1;
         let mut found = None;

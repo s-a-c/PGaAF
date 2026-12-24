@@ -222,30 +222,6 @@ pub fn is_loopback_dsn(dsn: &str) -> bool {
     pgaaf_strata::is_loopback_dsn(dsn)
 }
 
-fn dsn_param<'a>(dsn: &'a str, key: &str) -> Option<&'a str> {
-    if let Some((_, query)) = dsn.split_once('?') {
-        for pair in query.split('&') {
-            if let Some((k, v)) = pair.split_once('=')
-                && k == key
-                && !v.is_empty()
-            {
-                return Some(v);
-            }
-        }
-    }
-    for token in dsn.split_whitespace() {
-        if let Some((k, v)) = token.split_once('=')
-            && k == key
-        {
-            let trimmed = v.trim_matches('\'').trim_matches('"');
-            if !trimmed.is_empty() {
-                return Some(trimmed);
-            }
-        }
-    }
-    None
-}
-
 /// Pure pre-connect mTLS validator with injectable env lookup for deterministic unit testing.
 pub fn validate_operator_dsn_mtls_with_env(
     dsn: &str,
@@ -255,12 +231,12 @@ pub fn validate_operator_dsn_mtls_with_env(
         return Ok(());
     }
 
-    let sslmode_ok = dsn_param(dsn, "sslmode") == Some("verify-full");
-    let has_cert = dsn_param(dsn, "sslcert").is_some()
+    let sslmode_ok = pgaaf_strata::dsn_param(dsn, "sslmode").as_deref() == Some("verify-full");
+    let has_cert = pgaaf_strata::dsn_param(dsn, "sslcert").is_some()
         || env_lookup("PGSSLCERT").is_some_and(|v| !v.trim().is_empty());
-    let has_key = dsn_param(dsn, "sslkey").is_some()
+    let has_key = pgaaf_strata::dsn_param(dsn, "sslkey").is_some()
         || env_lookup("PGSSLKEY").is_some_and(|v| !v.trim().is_empty());
-    let has_root = dsn_param(dsn, "sslrootcert").is_some()
+    let has_root = pgaaf_strata::dsn_param(dsn, "sslrootcert").is_some()
         || env_lookup("PGSSLROOTCERT").is_some_and(|v| !v.trim().is_empty());
 
     if !(sslmode_ok && has_cert && has_key && has_root) {
@@ -1223,6 +1199,31 @@ mod tests {
                 no_env
             )
             .is_ok()
+        );
+
+        // Spaced keyword-value assignments, quoted paths with spaces, and last-wins repeated params
+        assert!(
+            validate_operator_dsn_mtls_with_env(
+                "host = db.prod.internal dbname = pgaaf user = pgaaf_direct_operator sslmode = verify-full sslcert = '/etc/my certs/op.crt' sslkey = '/etc/my certs/op.key' sslrootcert = '/etc/my certs/ca.crt'",
+                no_env
+            )
+            .is_ok()
+        );
+        assert!(
+            validate_operator_dsn_mtls_with_env(
+                "host=db.prod.internal dbname=pgaaf sslmode=disable sslmode = verify-full sslcert=/c.pem sslkey=/k.pem sslrootcert=/ca.pem",
+                no_env
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            validate_operator_dsn_mtls_with_env(
+                "host=db.prod.internal dbname=pgaaf sslmode=verify-full sslmode = disable sslcert=/c.pem sslkey=/k.pem sslrootcert=/ca.pem",
+                no_env
+            )
+            .expect_err("last sslmode=disable must fail")
+            .code,
+            ERR_OPERATOR_MTLS_REQUIRED
         );
 
         // Non-loopback with sslmode=verify-full and PGSSL* env vars passes
