@@ -1,4 +1,4 @@
--- PGaAF PG 19.0 Kernel Baseline: Runtime Schema (A1-A6, 0504, 0507, 0508, 0515, 0516)
+-- PGaAF PG 19.0 Kernel Baseline: Runtime Schema (A1-A8, 0504, 0507, 0508, 0515, 0516)
 -- All tables owned by pgaaf_migration_owner; 100% attnotnull = true.
 -- pgaaf_kernel_exec and pgaaf_outbox_worker own 0 tables.
 
@@ -232,7 +232,7 @@ GRANT EXECUTE ON FUNCTION runtime.current_principal_id()
 GRANT EXECUTE ON FUNCTION runtime.caller_roles()
     TO pgaaf_gateway_role, pgaaf_kernel_exec, pgaaf_direct_operator;
 
--- Composite (tenant_id, app_instance_id) FORCE RLS helper with ZERO pgaaf_kernel_exec bypass (0516 q5)
+-- Composite (tenant_id, app_instance_id) FORCE RLS helper with ZERO pgaaf_kernel_exec bypass for app tables (0516 q5; runtime.outbox and runtime.tenant_keys define dedicated kernel_exec policies)
 CREATE OR REPLACE FUNCTION runtime.ensure_tenant_instance_rls(
     p_table regclass,
     p_policy_name text

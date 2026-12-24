@@ -19,23 +19,31 @@ Implements the Google A2UI v1.0 surface adapter (`pgaaf-surface-a2ui`) for PGaAF
 - Client regex validation (`regex.rs`, re-exported at crate root):
   - `PORTABLE_CLIENT_REGEX_MAX_CODE_POINTS` (`256`), `PortableClientRegex`, `RegexValidationError`, `validate_portable_client_regex`
 - Axum router (`router.rs`, re-exported at crate root):
-  - `A2uiSurfaceState { backend: Arc<dyn SurfaceBackend>, verifier: Arc<dyn BearerTokenVerifier> }`
-  - `build_a2ui_router(state: A2uiSurfaceState) -> Router` mounting `GET /v3/a2ui/stream[?schema=<name>]` and `POST /v3/a2ui/action`
+  - `A2uiSurfaceState { backend: Arc<dyn SurfaceBackend>, verifier: Arc<dyn BearerTokenVerifier> }` `[router.rs:A2uiSurfaceState]`
+  - `build_a2ui_router(state: A2uiSurfaceState) -> Router` mounting `GET /v3/a2ui/stream` (`?schema=`, `X-Pg-After-Token`, `Last-Event-ID`) and `POST /v3/a2ui/action` `[router.rs:build_a2ui_router]`
 
 ## Invariants
-- `#![forbid(unsafe_code)]` is enforced at crate root.
-- Raw `null` is forbidden in `DataModelOp::Set` payloads (`assert_no_raw_null` rejects it with HTTP `400`); `DataModelOp::DeleteKey` is the sole path that emits `"value": null` for explicit key eviction. Optional fields must use `A2uiOptional<T>`, and `project_records_data_model` recursively converts raw `null` values into `{"is_some": false}`.
-- `PortableClientRegex` enforces non-empty patterns of at most `256` Unicode code points with no NUL bytes, balanced delimiters, and no non-RE2 constructs (backreferences, lookarounds, atomic groups, possessive quantifiers, conditionals/recursion).
-- `decode_and_validate_action` requires `version == "1.0"`, a non-empty `surfaceId`, a `contract_id` present in `DiscoveryEnvelope::operations` (otherwise `404`), a UUIDv7 `Idempotency-Key` (header takes precedence over envelope field; otherwise `400`), an optional strictly parsed `(TLI, LSN)` `CausalToken`, and a JSON object `args` payload.
-- `to_canonical_json` recursively sorts all JSON object keys lexicographically so serialized frames and SHA-256 digests are deterministic regardless of `serde_json` feature unification.
-- `project_components` filters operations to `schema == "desk" && primitive == "command"` sorted by `contract_id`; `surface_id_for_schema` maps `"desk"` to `"ledgerdesk-work-item"` and any other schema to `"pgaaf-app-{schema}"`.
-- Both `/v3/a2ui/stream` and `/v3/a2ui/action` require a valid `Authorization: Bearer <token>` verified via `BearerTokenVerifier`; error responses use `application/problem+json`.
-- `/v3/a2ui/stream` accepts optional `?schema=<name>` (default `"desk"`, returning HTTP `404` when a non-`"desk"` schema has no discovered operations) and optional `X-Pg-After-Token` (`400` if malformed), emits 3 initial `event: a2ui` frames (`createSurface`, `updateComponents`, `updateDataModel`), filters coalesced delta notifications strictly to `(auth.tenant_id, auth.app_instance_id)`, and on `CoalescedEvent::Revoked` emits a `deleteSurface` `a2ui` event followed by a `revoked` SSE event and terminates the stream.
+- `#![forbid(unsafe_code)]` is enforced at crate root `[lib.rs]`.
+- `DataModelOp::Set` forbids raw `null` via `assert_no_raw_null` and returns HTTP `400` `[codec.rs:AgentToRendererEnvelope::update_data_model]`.
+- `DataModelOp::DeleteKey` is the only path that emits `"value": null` for key eviction `[codec.rs:DataModelOp]`.
+- Optional fields use `A2uiOptional<T>`. `project_records_data_model` converts raw `null` values into `{"is_some": false}` `[optional.rs:A2uiOptional]`, `[codec.rs:sanitize_no_raw_null]`.
+- `PortableClientRegex` accepts non-empty patterns up to `256` code points with no NUL bytes, balanced delimiters, and no non-RE2 constructs `[regex.rs:validate_portable_client_regex]`.
+- `decode_and_validate_action` requires `version == "1.0"`, non-empty `surfaceId`, cataloged `contract_id` (`404` otherwise), UUIDv7 `Idempotency-Key` (`400` otherwise), optional `CausalToken`, and object `args` `[codec.rs:decode_and_validate_action]`.
+- `to_canonical_json` sorts object keys lexicographically for deterministic JSON output and SHA-256 digests `[codec.rs:to_canonical_json]`.
+- `project_components` keeps only `schema == "desk" && primitive == "command"` sorted by `contract_id` `[codec.rs:project_components]`.
+- `surface_id_for_schema` maps `"desk"` to `"ledgerdesk-work-item"` and other schemas to `"pgaaf-app-{schema}"` `[codec.rs:surface_id_for_schema]`.
+- Both `/v3/a2ui/stream` and `/v3/a2ui/action` require a valid Bearer token and emit `application/problem+json` errors with `Retry-After` when set `[router.rs:authenticate_bearer]`, `[router.rs:problem_response]`.
+- `/v3/a2ui/stream` validates `?schema=` (default `"desk"`, `404` if undiscovered), `X-Pg-After-Token` (`400` if invalid), and `Last-Event-ID` (`400` if invalid) `[router.rs:parse_a2ui_stream_inputs]`, `[router.rs:handle_a2ui_stream]`.
+- `/v3/a2ui/stream` subscribes to policy evictions and events before backfill, discovery, or initial queries `[router.rs:handle_a2ui_stream]`.
+- Without `Last-Event-ID`, `/v3/a2ui/stream` calls `verify_policy_epoch` and emits `createSurface`, `updateComponents`, and `updateDataModel` frames `[router.rs:handle_a2ui_stream]`, `[router.rs:prepare_a2ui_bootstrap_frames]`.
+- With `Last-Event-ID`, `/v3/a2ui/stream` calls `read_sse_backfill` (max `256` events), deduplicates live deltas by `outbox_seq`, and emits `<tli>:<lsn>:<seq>` SSE `id` frames `[router.rs:MAX_SSE_BACKFILL_EVENTS]`, `[router.rs:prepare_a2ui_backfill_frame]`, `[router.rs:batch_max_event_id]`.
+- On `resync_required` or `CoalescedEvent::Resync`, `/v3/a2ui/stream` emits `event: resync` `[router.rs:prepare_a2ui_bootstrap_frames]`, `[router.rs:next_a2ui_stream_event]`.
+- On matching, wildcard (`nil` UUID), or lagged policy eviction, `/v3/a2ui/stream` emits `deleteSurface`, emits `event: revoked`, and closes `[router.rs:poll_a2ui_eviction]`, `[router.rs:build_a2ui_revocation_events]`.
 
 ## Side Effects
-- Calls `BearerTokenVerifier::verify_bearer_token` on every request to `/v3/a2ui/stream` and `/v3/a2ui/action`.
-- Calls `SurfaceBackend::discover`, `SurfaceBackend::execute_query`, `SurfaceBackend::subscribe_events`, and `SurfaceBackend::subscribe_policy_evictions` on `/v3/a2ui/stream` (including re-querying on each matched coalesced delta batch after a 50ms window).
-- Calls `SurfaceBackend::discover`, `SurfaceBackend::execute_command`, and (when a default list query exists) `SurfaceBackend::execute_query` on `POST /v3/a2ui/action` (accepting optional `X-Pg-After-Token`, which takes precedence over envelope `causalToken`), returning HTTP `200 OK` with a refreshed `updateDataModel` JSON frame plus `X-Pg-Commit-Token` and `X-Pg-Policy-Epoch` headers.
+- Calls `BearerTokenVerifier::verify_bearer_token` on every request to `/v3/a2ui/stream` and `/v3/a2ui/action` `[router.rs:authenticate_bearer]`.
+- `/v3/a2ui/stream` calls `subscribe_policy_evictions`, `subscribe_events`, `read_sse_backfill` or `verify_policy_epoch`, `discover`, and `execute_query` (again per matched 50 ms coalesced delta batch) `[router.rs:handle_a2ui_stream]`, `[router.rs:render_a2ui_delta_event]`.
+- `POST /v3/a2ui/action` calls `discover`, `execute_command`, and (when a list query exists) `execute_query`, returning `updateDataModel` with `X-Pg-Commit-Token` and `X-Pg-Policy-Epoch` `[router.rs:handle_a2ui_action]`.
 
 ## Verification
 - Run: `cargo test -p pgaaf-surface-a2ui`

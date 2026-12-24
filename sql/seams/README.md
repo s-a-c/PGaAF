@@ -2,7 +2,7 @@
 
 ## Overview
 
-Opt-in PostgreSQL 19.0 optional adapter seam DDL scripts (S-1014 / S-1027) that install optional contrib and third-party extensions (`pgcrypto`, `ltree`, `pgaudit`, and `vector` (`pgvector`) in `public`; `pg_partman` in `SCHEMA partman`) and isolate all seam tables, indexes, and functions in `seam_vector` and `seam_partman` without modifying the Core kernel (`sql/kernel`). Dropping the seam schemas and extensions leaves all A1–A6 Core invariants untouched (Gate 5).
+Opt-in PostgreSQL 19.0 optional adapter seam DDL scripts (S-1014 / S-1027) that install optional contrib and third-party extensions (`pgcrypto`, `ltree`, `pgaudit`, and `vector` (`pgvector`) in `public`, plus `pg_partman` in `SCHEMA partman`). They isolate all seam tables, indexes, and functions in `seam_vector` and `seam_partman` without modifying the Core kernel (`sql/kernel`). Dropping the seam schemas and extensions leaves all A1–A8 Core invariants untouched (Gate 5).
 
 ## Interface
 
@@ -21,12 +21,12 @@ Opt-in PostgreSQL 19.0 optional adapter seam DDL scripts (S-1014 / S-1027) that 
 
 ## Invariants
 
-- **Strict isolation from Core (Gate 5)**: All seam tables, indexes, and functions live exclusively in `seam_vector`, `partman`, and `seam_partman`; Core schemas (`runtime`, `desk`, `atelier`, `b3zl`) are never altered by seam scripts.
+- **Strict isolation from Core (Gate 5)**: All seam tables, indexes, and functions live exclusively in `seam_vector`, `partman`, and `seam_partman`. Core schemas (`runtime`, `desk`, `atelier`, `b3zl`) are never altered by seam scripts.
 - **Composite FORCE RLS preservation (A2)**: `seam_vector.document_embedding`, `seam_vector.b3zl_bead_embedding`, and `seam_partman.audit_fact` all enforce `(tenant_id, app_instance_id)` `FORCE RLS` via `runtime.ensure_tenant_instance_rls(...)`.
 - **RLS-safe vector recall**: Both `seam_vector.search_similar` and `seam_vector.search_similar_beads` are `SECURITY INVOKER` with pinned `SET search_path = pg_catalog, pg_temp` and enable transaction-local `hnsw.iterative_scan = 'relaxed_order'` so RLS filters never starve top-k HNSW recall.
 - **Append-only ledger immutability (A3)**: `seam_partman.audit_fact` and all `pg_partman`-managed leaf partitions revoke `UPDATE`/`DELETE`/`TRUNCATE` from `PUBLIC`, `pgaaf_gateway_role`, and `pgaaf_outbox_worker`, and enforce `ENABLE ALWAYS` triggers raising `P0007`.
-- **Non-superuser ownership**: `seam_vector` and `seam_partman` schemas, all seam tables, and `seam_partman.{forbid_fact_mutation,enforce_leaf_immutability_triggers}` are owned by `pgaaf_migration_owner`; schema `partman` (with table/function/procedure privileges granted to `pgaaf_migration_owner`) and `seam_vector.{search_similar,search_similar_beads}` retain executing session-role ownership.
-- **Prerequisite order**: Requires the Core kernel (`sql/kernel`) and the seams PG 19 container (`infra/pg19-harness/docker-compose.seams.yml`); `05_b3zl_vector_seam.sql` requires `03_pgvector_rls_seam.sql`.
+- **Non-superuser ownership**: `seam_vector` and `seam_partman` schemas, all seam tables, and `seam_partman.{forbid_fact_mutation,enforce_leaf_immutability_triggers}` are owned by `pgaaf_migration_owner`. Schema `partman` (with privileges granted to `pgaaf_migration_owner`) and `seam_vector.{search_similar,search_similar_beads}` retain executing session-role ownership.
+- **Prerequisite order**: Requires the Core kernel (`sql/kernel`) and the seams PG 19 container (`infra/pg19-harness/docker-compose.seams.yml`). `05_b3zl_vector_seam.sql` requires `03_pgvector_rls_seam.sql`.
 
 ## Side Effects
 

@@ -1,25 +1,30 @@
 # LedgerDesk Decision Core (`pgaaf-decision-ledgerdesk/src`)
 
 ## Overview
-Pure decision library for LedgerDesk work-item lifecycle and resource-slot reservation commands implementing the `pgaaf_core_axioms::PureDecide` contract against Forma-generated `desk` schema structs in `src/generated/mod.rs`.
+Pure decision library for LedgerDesk work items and resource reservations. Implements `pgaaf_core_axioms::PureDecide` against Forma-generated `desk` types.
 
 ## Interface
-- `generated`: [./generated/README.md](./generated/README.md) — Forma-generated `desk` enum, domain types, slices, facts, and command structs (`pub mod generated`).
-- `LedgerDeskError` (`lib.rs`) — `EmptyHolder | PreconditionMismatch { expected, actual }`.
-- `CreateWorkItem` + `CreateWorkItemSlice` (`lib.rs`) — `impl PureDecide` (`Slice = CreateWorkItemSlice`, `Command = CreateWorkItemCommand`, `Fact = WorkItemFact`), emitting `event_type = "work_item.created"` (`ledger_seq = 1`) and `StrictFifo` outbox intent `ledgerdesk.work_item.created`.
-- `AssignWorkItem` (`lib.rs`) — `impl PureDecide` (`Slice = WorkItemSlice`, `Command = AssignWorkItemCommand`, `Fact = WorkItemFact`), emitting `event_type = "work_item.assigned"`, `PreconditionProof`, and `StrictFifo` outbox intent `ledgerdesk.work_item.assigned`.
-- `UnassignWorkItem` (`lib.rs`) — `impl PureDecide` (`Slice = WorkItemSlice`, `Command = UnassignWorkItemCommand`, `Fact = WorkItemFact`), emitting `event_type = "work_item.unassign_work_item"`, `PreconditionProof`, and `StrictFifo` outbox intent `ledgerdesk.work_item.unassigned`.
-- `ReserveSlot` + `ReserveSlotSlice` + `ReservationFact` (`lib.rs`) — `impl PureDecide` (`Slice = ReserveSlotSlice`, `Command = ReserveSlotCommand`, `Fact = ReservationFact`), emitting `StrictFifo` outbox intent `ledgerdesk.resource_reservation.reserved`.
+- `generated`: [./generated/README.md](./generated/README.md) - Re-exported Forma-generated `desk` schema module (`[lib.rs:generated]`).
+- `[lib.rs:LedgerDeskError]` - Domain error enum with `EmptyHolder` and `PreconditionMismatch { expected, actual }`. Implements `Display` and `std::error::Error`.
+- `[lib.rs:CreateWorkItem]` and `[lib.rs:CreateWorkItemSlice]` - Implements `PureDecide`. Emits `WorkItemFact` (`ledger_seq = 1`, `event_type = "work_item.created"`) and intent `ledgerdesk.work_item.created`.
+- `[lib.rs:AssignWorkItem]` - Implements `PureDecide` over `WorkItemSlice`. Emits `WorkItemFact` (`event_type = "work_item.assigned"`), `PreconditionProof`, and intent `ledgerdesk.work_item.assigned`.
+- `[lib.rs:UnassignWorkItem]` - Implements `PureDecide` over `WorkItemSlice`. Emits `WorkItemFact` (`event_type = "work_item.unassign_work_item"`), `PreconditionProof`, and intent `ledgerdesk.work_item.unassigned`.
+- `[lib.rs:ReserveSlot]`, `[lib.rs:ReserveSlotSlice]`, and `[lib.rs:ReservationFact]` - Implements `PureDecide`. Emits `ReservationFact` and intent `ledgerdesk.resource_reservation.reserved`.
 
 ## Invariants
-- `#![forbid(unsafe_code)]` is enforced crate-wide (`lib.rs`).
-- Axiom A4 purity: `clippy.toml` statically bans `std::fs::File`, `std::net::{TcpStream, UdpSocket}`, `std::process::Command`, `std::time::SystemTime`, `std::env::{var, vars}`, and `std::fs::{read, write}`; `Cargo.toml` depends only on `pgaaf-core-axioms`, `serde`, and `serde_json`.
-- `AssignWorkItem::decide` and `UnassignWorkItem::decide` require `slice.ledger_seq == cmd.expected_ledger_seq` (otherwise `LedgerDeskError::PreconditionMismatch`), increment `ledger_seq` by 1, and emit a matching `PreconditionProof`.
-- `ReserveSlot::decide` trims `cmd.holder` and rejects empty/whitespace-only holders with `LedgerDeskError::EmptyHolder`.
-- All emitted `OutboxIntent` records use `OutboxOrdering::StrictFifo`.
+- `[lib.rs:#![forbid(unsafe_code)]]` forbids unsafe Rust crate-wide.
+- Axiom A4 purity: `[../clippy.toml:disallowed-types]` bans `std::fs::File`, `std::net::{TcpStream, UdpSocket}`, `std::process::Command`, and `std::time::SystemTime`.
+- `[../clippy.toml:disallowed-methods]` bans `std::env::{var, vars}` and `std::fs::{read, write}`. All timestamps come from `DecisionContext::logical_clock_ms`.
+- `[lib.rs:AssignWorkItem::decide]` and `[lib.rs:UnassignWorkItem::decide]` require `slice.ledger_seq == cmd.expected_ledger_seq`, increment `ledger_seq` by 1, and emit a `PreconditionProof`.
+- `[lib.rs:ReserveSlot::decide]` trims `cmd.holder` and rejects empty strings with `LedgerDeskError::EmptyHolder`.
+- `[lib.rs:CreateWorkItem::decide]` and `[lib.rs:ReserveSlot::decide]` forward `slice.proofs` without checking them.
+- All emitted `OutboxIntent` values use `OutboxOrdering::StrictFifo`.
+- Aggregate keys use `desk.work_item:<id>` and `desk.resource_reservation:<resource_id>`.
 
 ## Side Effects
-- None; all `PureDecide::decide` implementations are deterministic, pure in-memory computations with no I/O, network, or ambient clock access.
+- None
 
 ## Verification
 - Run: `cargo test -p pgaaf-decision-ledgerdesk`
+- Workspace tests: `cargo test`
+- Fast static checks: `./scripts/local-ci.sh --fast`

@@ -1,5 +1,5 @@
 -- PGaAF Wave 1 Optional Adapter Seam: pgvector under A2 FORCE RLS + iterative scans (S-1014, 0324 q6)
--- Isolated in seam_vector schema; dropping this schema leaves A1-A6 untouched (Gate 5).
+-- Isolated in seam_vector schema; dropping this schema leaves A1-A8 untouched (Gate 5).
 
 CREATE EXTENSION IF NOT EXISTS vector;
 

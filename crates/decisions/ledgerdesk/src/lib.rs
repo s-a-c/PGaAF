@@ -12,12 +12,29 @@ use pgaaf_core_axioms::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LedgerDeskError {
     EmptyHolder,
     PreconditionMismatch { expected: i64, actual: i64 },
 }
+
+impl fmt::Display for LedgerDeskError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyHolder => write!(f, "reservation holder must be non-empty"),
+            Self::PreconditionMismatch { expected, actual } => {
+                write!(
+                    f,
+                    "precondition mismatch: expected ledger_seq {expected}, actual {actual}"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for LedgerDeskError {}
 
 /// Creation decision slice carrying caller-supplied proofs (if any) and target public ID.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -89,9 +89,8 @@ ALTER TABLE runtime.tenant_offboarding_receipt FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS tenant_offboarding_receipt_isolation ON runtime.tenant_offboarding_receipt;
 CREATE POLICY tenant_offboarding_receipt_isolation ON runtime.tenant_offboarding_receipt
-    FOR ALL
-    USING (tenant_id = runtime.current_tenant_id())
-    WITH CHECK (tenant_id = runtime.current_tenant_id());
+    FOR SELECT
+    USING (tenant_id = runtime.current_tenant_id());
 
 DROP POLICY IF EXISTS tenant_offboarding_receipt_migration_owner ON runtime.tenant_offboarding_receipt;
 CREATE POLICY tenant_offboarding_receipt_migration_owner ON runtime.tenant_offboarding_receipt
@@ -114,9 +113,10 @@ CREATE TRIGGER trg_tenant_offboarding_receipt_immutable_trunc
     EXECUTE FUNCTION runtime.forbid_ledger_mutation();
 ALTER TABLE runtime.tenant_offboarding_receipt ENABLE ALWAYS TRIGGER trg_tenant_offboarding_receipt_immutable_trunc;
 
+REVOKE UPDATE, DELETE, TRUNCATE, INSERT ON TABLE runtime.tenant_offboarding_receipt
+    FROM PUBLIC, pgaaf_gateway_role, pgaaf_direct_operator, pgaaf_kernel_exec;
 GRANT SELECT ON TABLE runtime.tenant_offboarding_receipt TO pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT MAINTAIN ON TABLE runtime.tenant_offboarding_receipt TO pgaaf_direct_operator;
-GRANT SELECT, INSERT ON TABLE runtime.tenant_offboarding_receipt TO pgaaf_kernel_exec;
 
 -- 5. Upsert P0016 into runtime.error_catalog (ADR-067)
 INSERT INTO runtime.error_catalog (

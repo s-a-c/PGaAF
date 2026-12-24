@@ -220,7 +220,7 @@ impl MultiAppEnv {
         admin
             .execute(
                 "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver) \
-                 VALUES ($1, $2, '3.2'), ($3, $4, '3.2'), ($5, $6, '3.2')",
+                 VALUES ($1, $2, '3.0'), ($3, $4, '3.0'), ($5, $6, '3.0')",
                 &[
                     &desk_sha,
                     &DESK_SCHEMA_NAME,

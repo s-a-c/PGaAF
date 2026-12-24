@@ -1,5 +1,5 @@
 -- PGaAF Wave 1 Optional Adapter Seam: pg_partman non-superuser A3 fact-ledger partitioning (S-1014, 0324 q6)
--- Isolated in partman + seam_partman schemas; dropping them leaves A1-A6 untouched (Gate 5).
+-- Isolated in partman + seam_partman schemas; dropping them leaves A1-A8 untouched (Gate 5).
 
 CREATE SCHEMA IF NOT EXISTS partman;
 CREATE EXTENSION IF NOT EXISTS pg_partman SCHEMA partman;

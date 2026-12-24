@@ -14,6 +14,7 @@ use pgaaf_core_axioms::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum B3zlError {
@@ -35,6 +36,40 @@ pub enum B3zlError {
         relation: RelationKind,
     },
 }
+
+impl fmt::Display for B3zlError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::PreconditionMismatch { expected, actual } => {
+                write!(
+                    f,
+                    "precondition mismatch: expected ledger_seq {expected}, actual {actual}"
+                )
+            }
+            Self::SelfLink { bead_id } => write!(f, "self-link rejected for bead {bead_id}"),
+            Self::DuplicateLink {
+                source_bead_id,
+                target_bead_id,
+                relation,
+            } => write!(
+                f,
+                "duplicate link {source_bead_id} -> {target_bead_id} ({})",
+                relation.as_pg_label()
+            ),
+            Self::CycleDetected {
+                source_bead_id,
+                target_bead_id,
+                relation,
+            } => write!(
+                f,
+                "cycle detected adding {source_bead_id} -> {target_bead_id} ({})",
+                relation.as_pg_label()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for B3zlError {}
 
 fn is_acyclic_relation(rel: RelationKind) -> bool {
     matches!(
@@ -421,6 +456,7 @@ pub struct ScheduleWarpLinkSlice {
     pub proofs: Vec<PreconditionProof>,
 }
 
+/// Schedules a temporal warp link. Temporal overlap and containment are enforced in PG 19 via `WITHOUT OVERLAPS` and `FOREIGN KEY ... PERIOD`.
 pub struct ScheduleWarpLink;
 
 impl PureDecide for ScheduleWarpLink {

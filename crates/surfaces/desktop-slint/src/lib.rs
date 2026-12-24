@@ -148,7 +148,7 @@ pub struct DesktopState {
 impl Default for DesktopState {
     fn default() -> Self {
         Self {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             policy_epoch: 0,
             causal_token: None,
             last_event_id: None,
@@ -161,7 +161,7 @@ impl Default for DesktopState {
             active_schema: "desk".to_string(),
             discovered_schemas: Vec::new(),
             envelope: DiscoveryEnvelope {
-                schema_version: "3.2".into(),
+                schema_version: "3.3".into(),
                 surface: "desktop-slint".into(),
                 policy_epoch: 0,
                 operations: Vec::new(),
@@ -599,7 +599,7 @@ mod tests {
         // 2. Verify DesktopState -> Slint window synchronization (discovery + work items).
         let mut state = DesktopState::default();
         state.apply_discovery(&DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "desktop-slint".to_string(),
             policy_epoch: 4,
             operations: vec![DiscoveredOperation {
@@ -650,7 +650,7 @@ mod tests {
         });
         state.sync_to_window(&window);
 
-        assert_eq!(window.get_schema_version().as_str(), "3.2");
+        assert_eq!(window.get_schema_version().as_str(), "3.3");
         assert_eq!(window.get_policy_epoch(), 5);
         assert_eq!(window.get_causal_token().as_str(), "1:0/20004000");
         assert!(!window.get_revoked());
@@ -731,7 +731,7 @@ mod tests {
         let mut state = DesktopState::default();
 
         let read_only_env = DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "desktop-slint".to_string(),
             policy_epoch: 2,
             operations: vec![
@@ -761,7 +761,7 @@ mod tests {
 
         // Apply envelope with an authorized catalog command.
         let writable_env = DiscoveryEnvelope {
-            schema_version: "3.2".to_string(),
+            schema_version: "3.3".to_string(),
             surface: "desktop-slint".to_string(),
             policy_epoch: 3,
             operations: vec![

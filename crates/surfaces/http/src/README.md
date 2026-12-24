@@ -25,19 +25,24 @@ Implements the HTTP/REST and SSE surface adapter (`pgaaf-surface-http`) for PGaA
     - `GET /v3/events/{contract_id}`
 
 ## Invariants
-- `#![forbid(unsafe_code)]` is enforced at crate root.
-- Every route except `GET /.well-known/oauth-protected-resource` authenticates via `RequestAuthenticator::authenticate` before invoking `SurfaceBackend`.
-- `problem_response` always emits `application/problem+json` and, for `401 Unauthorized`, attaches `WWW-Authenticate: Bearer resource_metadata="{public_base_url}/.well-known/oauth-protected-resource"`.
-- `POST /v3/commands/{contract_id}` requires a non-empty `Idempotency-Key` header and valid JSON body (otherwise `400`); returns `200 OK` on replay, `202 Accepted` when the discovered operation has `is_task == true`, or `201 Created` otherwise, always setting `X-Pg-Commit-Token` and `X-Pg-Policy-Epoch`.
-- `GET /v3/surface` accepts optional `?surface=` (default `"http"`) and `?tier=` (default `"all"`) query parameters, computes an `ETag` (`"v{schema_version}-e{policy_epoch}-{surface}-{tier}"`), returns `304 Not Modified` when `If-None-Match` matches, and emits `X-Pg-Policy-Epoch` on both `200` and `304` responses.
-- `GET /v3/queries/{contract_id}` and `GET /v3/resources/{contract_id}/{key}` strictly parse optional `X-Pg-After-Token` (rejecting malformed values with `400`) and emit `X-Pg-Read-Route`, `X-Pg-Policy-Epoch`, and (when present) `X-Pg-Observed-Token`.
-- `GET /v3/events/{contract_id}` coalesces notifications over a 50ms window, filters events strictly by `(tenant_id, app_instance_id)` and `contract_id` (or `"all"` / `channel`), emits `event: delta` or `event: revoked`, and sends SSE keep-alives every 15 seconds.
-- `op_args_to_json_schema` sets `"additionalProperties": false`, emits `$ref` pointers into `#/components/schemas/` for cataloged types (and element types of `T[]`), and omits `idempotency_key` from HTTP command request bodies when `exclude_idempotency_key` is `true`.
+- `#![forbid(unsafe_code)]` is enforced at crate root `[lib.rs]`.
+- Every route except `GET /.well-known/oauth-protected-resource` authenticates via `RequestAuthenticator::authenticate` before calling `SurfaceBackend` `[router.rs:build_http_router]`.
+- `problem_response` emits `application/problem+json`, adds `WWW-Authenticate` for `401`, and adds `Retry-After` from `ProblemDetails::effective_retry_after_secs` `[router.rs:problem_response]`.
+- `POST /v3/commands/{contract_id}` requires non-empty `Idempotency-Key` and valid JSON (`400` otherwise) `[router.rs:handle_command]`.
+- `POST /v3/commands/{contract_id}` returns `200` on replay, `202` when `is_task == true`, or `201` otherwise, with `X-Pg-Commit-Token` and `X-Pg-Policy-Epoch` `[router.rs:handle_command]`.
+- `GET /v3/surface` reads `?surface=` (default `"http"`) and `?tier=` (default `"all"`), returns `ETag`, handles `If-None-Match` (`304`), and emits `X-Pg-Policy-Epoch` `[router.rs:handle_discover_surface]`.
+- `GET /v3/queries/{contract_id}` and `GET /v3/resources/{contract_id}/{key}` validate `X-Pg-After-Token` (`400` if invalid) and set `X-Pg-Read-Route`, `X-Pg-Policy-Epoch`, and `X-Pg-Observed-Token` `[router.rs:execute_query_inner]`.
+- `GET /v3/events/{contract_id}` parses `Last-Event-ID` via `SseBackfillCursor::parse` (`400` if invalid) and subscribes to policy evictions and events before backfill `[router.rs:handle_events]`.
+- Without `Last-Event-ID`, `GET /v3/events/{contract_id}` calls `verify_policy_epoch` `[router.rs:handle_events]`.
+- With `Last-Event-ID`, `GET /v3/events/{contract_id}` calls `read_sse_backfill` (max `256` events), deduplicates live deltas by `outbox_seq`, and emits `<tli>:<lsn>:<seq>` SSE `id` frames `[router.rs:MAX_SSE_BACKFILL_EVENTS]`, `[router.rs:handle_events]`, `[router.rs:batch_max_event_id]`.
+- `GET /v3/events/{contract_id}` coalesces notifications over 50 ms, filters by `(tenant_id, app_instance_id)` and `contract_id`/`channel`/`"all"`, emits `delta`/`resync`/`revoked`, and keeps alive every 15 s `[router.rs:handle_events]`.
+- Wildcard (`nil` UUID) and `TryRecvError::Lagged` policy evictions trigger immediate `event: revoked` termination `[router.rs:poll_http_eviction]`.
+- `op_args_to_json_schema` sets `"additionalProperties": false`, emits `#/components/schemas/` `$ref`s (including `T[]` items), and omits `idempotency_key` when `exclude_idempotency_key` is `true` `[openapi.rs:op_args_to_json_schema]`.
 
 ## Side Effects
-- Calls `RequestAuthenticator::authenticate` on all protected endpoints.
-- Calls `SurfaceBackend::protected_resource_metadata`, `discover`, `execute_command`, `execute_query`, `subscribe_events`, and `subscribe_policy_evictions`.
-- Spawns long-lived SSE streams with 50ms event coalescing and 15s keep-alive timers on `GET /v3/events/{contract_id}`.
+- Calls `RequestAuthenticator::authenticate` on all protected endpoints `[router.rs]`.
+- Calls `SurfaceBackend::protected_resource_metadata`, `discover`, `execute_command`, `execute_query`, `subscribe_events`, `subscribe_policy_evictions`, `read_sse_backfill`, and `verify_policy_epoch` `[router.rs]`.
+- Spawns long-lived SSE streams with 50 ms event coalescing and 15 s keep-alive timers on `GET /v3/events/{contract_id}` `[router.rs:handle_events]`.
 
 ## Verification
 - Run: `cargo test -p pgaaf-surface-http`
