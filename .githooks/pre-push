@@ -3,4 +3,10 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
+STAMP="$REPO_ROOT/target/local-ci/last-fast-pass.sha"
+HEAD_SHA="$(git rev-parse HEAD)"
+if [ -z "$(git status --porcelain)" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$HEAD_SHA" ]; then
+    echo "[pre-push] static+archify already verified for clean HEAD (${HEAD_SHA:0:7}); skipping duplicate run."
+    exit 0
+fi
 exec "$REPO_ROOT/scripts/local-ci.sh" --fast

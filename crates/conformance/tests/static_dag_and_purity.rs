@@ -813,3 +813,203 @@ fn multi_bin_workspace_packages_declare_default_run() {
     check_multi_bin_default_run(&meta)
         .expect("every multi-bin workspace package must declare a valid default-run");
 }
+
+fn check_kernel_migration_lock_safety(sql: &str) -> Vec<String> {
+    let mut violations = Vec::new();
+    let mut in_tx = false;
+    let mut saw_lock_timeout_in_tx = false;
+    let mut tx_start_line = 0usize;
+
+    for (idx, raw_line) in sql.lines().enumerate() {
+        let line_no = idx + 1;
+        let line = raw_line.split("--").next().unwrap_or("").trim();
+        if line.is_empty() {
+            continue;
+        }
+        let upper = line.to_ascii_uppercase();
+
+        if upper == "BEGIN;" {
+            in_tx = true;
+            saw_lock_timeout_in_tx = false;
+            tx_start_line = line_no;
+            continue;
+        }
+        if upper == "COMMIT;" {
+            if in_tx && !saw_lock_timeout_in_tx {
+                violations.push(format!(
+                    "line {tx_start_line}: BEGIN;..COMMIT; block missing `SET LOCAL lock_timeout`"
+                ));
+            }
+            in_tx = false;
+            continue;
+        }
+
+        if in_tx && upper.contains("SET LOCAL LOCK_TIMEOUT") {
+            saw_lock_timeout_in_tx = true;
+        }
+
+        if upper.contains("CREATE INDEX")
+            && !upper.contains("CONCURRENTLY")
+            && (upper.contains("RUNTIME.")
+                || sql
+                    .lines()
+                    .nth(idx + 1)
+                    .is_some_and(|next| next.to_ascii_uppercase().contains("ON RUNTIME.")))
+        {
+            violations.push(format!(
+                "line {line_no}: CREATE INDEX on runtime.* must use CONCURRENTLY"
+            ));
+        }
+
+        if upper.contains("CREATE INDEX CONCURRENTLY") && in_tx {
+            violations.push(format!(
+                "line {line_no}: CREATE INDEX CONCURRENTLY must appear outside BEGIN;..COMMIT;"
+            ));
+        }
+
+        if upper.contains("ADD COLUMN") && upper.contains("CHECK (") {
+            violations.push(format!(
+                "line {line_no}: ADD COLUMN must not use inline CHECK (...); use NOT VALID + post-commit VALIDATE CONSTRAINT"
+            ));
+        }
+    }
+
+    violations
+}
+
+#[test]
+fn kernel_migrations_enforce_lock_safety_rules() {
+    let bad_sql = "\
+BEGIN;
+ALTER TABLE runtime.outbox
+    ADD COLUMN IF NOT EXISTS foo integer NOT NULL DEFAULT 1 CHECK (foo >= 1);
+CREATE INDEX IF NOT EXISTS idx_bad ON runtime.outbox (foo);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_in_tx ON runtime.outbox (foo);
+COMMIT;
+";
+    let neg = check_kernel_migration_lock_safety(bad_sql);
+    assert!(
+        neg.len() >= 4,
+        "negative control must catch missing lock_timeout, inline CHECK, non-concurrent index, and in-tx CONCURRENTLY; got {neg:?}"
+    );
+
+    let good_sql = "\
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE runtime.outbox
+    ADD COLUMN IF NOT EXISTS foo integer NOT NULL DEFAULT 1;
+COMMIT;
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_good ON runtime.outbox (foo);
+";
+    assert!(
+        check_kernel_migration_lock_safety(good_sql).is_empty(),
+        "valid migration must pass"
+    );
+
+    const LEGACY_PRE_M10: &[&str] = &[
+        "20261221_m8_1_schema_migrations_action.sql",
+        "20261223_m9_1_quotas_keys_offboarding.sql",
+    ];
+    let mig_dir = workspace_root().join("sql/kernel/migrations");
+    let mut checked = 0usize;
+    let mut violations = Vec::new();
+    for entry in std::fs::read_dir(&mig_dir).expect("read sql/kernel/migrations") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("sql") {
+            continue;
+        }
+        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if LEGACY_PRE_M10.contains(&fname) {
+            continue;
+        }
+        checked += 1;
+        let sql = std::fs::read_to_string(&path).expect("read migration sql");
+        for v in check_kernel_migration_lock_safety(&sql) {
+            violations.push(format!("{fname}: {v}"));
+        }
+    }
+    assert!(
+        checked >= 1,
+        "expected at least one M10+ migration in sql/kernel/migrations"
+    );
+    assert!(
+        violations.is_empty(),
+        "Kernel migration lock-safety violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+fn find_timed_out_pooled_checkouts(src: &str) -> Vec<usize> {
+    let mut hits = Vec::new();
+    for needle in ["tokio::time::timeout(", "tokio::time::timeout_at("] {
+        let mut search_from = 0usize;
+        while let Some(rel) = src[search_from..].find(needle) {
+            let start = search_from + rel;
+            let paren_open = start + needle.len() - 1;
+            let mut depth = 0i32;
+            let mut end = src.len();
+            for (off, ch) in src[paren_open..].char_indices() {
+                match ch {
+                    '(' => depth += 1,
+                    ')' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = paren_open + off + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let span = &src[start..end];
+            if span.contains(".primary_checked(") || span.contains(".standby_checked(") {
+                let line_no = src[..start].lines().count() + 1;
+                hits.push(line_no);
+            }
+            search_from = start + needle.len();
+        }
+    }
+    hits
+}
+
+#[test]
+fn no_timed_out_pooled_checkout_outside_strata() {
+    let bad = r#"
+let x = tokio::time::timeout(Duration::from_millis(500), async {
+    let c = router.primary_checked().await.ok()?;
+    c.query_one("SELECT 1", &[]).await.ok()
+}).await;
+"#;
+    assert!(
+        !find_timed_out_pooled_checkouts(bad).is_empty(),
+        "negative control must catch primary_checked() inside tokio::time::timeout"
+    );
+    let good = r#"
+let x = router.sample_primary_causal_token(Duration::from_millis(500)).await;
+"#;
+    assert!(find_timed_out_pooled_checkouts(good).is_empty());
+
+    let root = workspace_root();
+    let mut rs_files = Vec::new();
+    scan_rs_files(&root.join("crates"), &mut rs_files);
+
+    let mut violations = Vec::new();
+    for file in rs_files {
+        let rel = file.strip_prefix(&root).unwrap_or(&file);
+        let rel_str = rel.to_string_lossy();
+        if rel_str.starts_with("crates/strata/") || rel_str.starts_with("crates/conformance/") {
+            continue;
+        }
+        let src = std::fs::read_to_string(&file).expect("read rs file");
+        for line_no in find_timed_out_pooled_checkouts(&src) {
+            violations.push(format!(
+                "{rel_str}:{line_no}: pooled checkout (`primary_checked`/`standby_checked`) inside `tokio::time::timeout` must live in `crates/strata` with `managed::Object::take` discard on timeout"
+            ));
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Timed-out pooled checkout violations:\n{}",
+        violations.join("\n")
+    );
+}

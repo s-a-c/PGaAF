@@ -237,6 +237,20 @@ run_static_lane() {
     echo ">>> [static] cargo deny --exclude pgaaf-surface-desktop-slint check"
     cargo deny --exclude pgaaf-surface-desktop-slint check
 
+    if [ "${CI:-}" != "true" ]; then
+        local gui_changed=""
+        gui_changed="$(
+            {
+                git diff --name-only origin/main...HEAD 2>/dev/null || true
+                git status --porcelain 2>/dev/null | awk '{print $NF}'
+            } | grep -E '^crates/(surfaces/desktop-slint|foundation)/' || true
+        )"
+        if [ -n "$gui_changed" ]; then
+            echo ">>> [static] cargo test --package pgaaf-surface-desktop-slint (local GUI/foundation diff detected)"
+            cargo test --package pgaaf-surface-desktop-slint
+        fi
+    fi
+
     if command -v shellcheck >/dev/null 2>&1; then
         echo ">>> [static] shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh"
         shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh
@@ -531,6 +545,15 @@ done
 printf "%-12s-+-%-10s-+-%s\n" "------------" "----------" "--------"
 if [ "$OVERALL_RC" -eq 0 ]; then
     printf "%-12s | %-10s | %ss\n" "TOTAL" "PASS" "$TOTAL_ELAPSED"
+    ran_static=0
+    ran_archify=0
+    for l in "${LANE_NAMES[@]}"; do
+        [ "$l" = "static" ] && ran_static=1
+        [ "$l" = "archify" ] && ran_archify=1
+    done
+    if [ "$ran_static" -eq 1 ] && [ "$ran_archify" -eq 1 ] && [ -z "$(git status --porcelain 2>/dev/null)" ]; then
+        git rev-parse HEAD > "$OUT_DIR/last-fast-pass.sha" 2>/dev/null || true
+    fi
 else
     printf "%-12s | %-10s | %ss\n" "TOTAL" "FAIL" "$TOTAL_ELAPSED"
 fi
