@@ -627,6 +627,9 @@ async fn handle_sse_message(
     next_reconnect_at: &mut Option<Instant>,
     msg: SseMessage,
 ) {
+    if sse_handle.is_none() {
+        return;
+    }
     let needs_reconnect = apply_sse_state_update(state, &msg);
     match msg {
         SseMessage::Delta {
@@ -1155,28 +1158,18 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
             && Instant::now() >= due
         {
             next_reconnect_at = None;
-            match client
-                .subscribe_events_with_cursor(
-                    &config.sse_contract_id,
-                    state.last_event_id.as_deref(),
-                    tx.clone(),
-                )
-                .await
-            {
-                Ok(h) => {
-                    state.sse_status = SseStatus::Connected;
-                    sse_handle = Some(h);
-                }
-                Err(err) => {
-                    if err.is_policy_epoch_stale() {
-                        state.apply_revocation(err.format_status_prefixed());
-                    } else {
-                        state.sse_status = SseStatus::Reconnecting;
-                        state.status_message = err.format_status_prefixed();
-                        next_reconnect_at = Some(next_reconnect_instant(&mut reconnect_attempt));
-                    }
-                }
-            }
+            while rx.try_recv().is_ok() {}
+            try_reconnect_sse(
+                &client,
+                &config.sse_contract_id,
+                &tx,
+                &mut state,
+                &mut generic_view,
+                &mut sse_handle,
+                &mut reconnect_attempt,
+                &mut next_reconnect_at,
+            )
+            .await;
         }
 
         terminal
@@ -1220,4 +1213,52 @@ pub async fn run_interactive(config: TuiConfig) -> Result<(), String> {
     }
     let _ = terminal.show_cursor();
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn try_reconnect_sse(
+    client: &TuiClient,
+    sse_contract_id: &str,
+    tx: &mpsc::UnboundedSender<SseMessage>,
+    state: &mut TuiState,
+    generic_view: &mut Option<GenericAppView>,
+    sse_handle: &mut Option<JoinHandle<()>>,
+    reconnect_attempt: &mut u32,
+    next_reconnect_at: &mut Option<Instant>,
+) {
+    match client
+        .subscribe_events_with_cursor(sse_contract_id, state.last_event_id.as_deref(), tx.clone())
+        .await
+    {
+        Ok(h) => {
+            state.sse_status = SseStatus::Connected;
+            *sse_handle = Some(h);
+            if state.last_event_id.is_none()
+                && !load_active_schema(
+                    client,
+                    state,
+                    generic_view,
+                    Some("SSE reconnected: refreshed".to_string()),
+                )
+                .await
+            {
+                if let Some(old) = sse_handle.take() {
+                    old.abort();
+                }
+                if state.revoked_notice.is_none() {
+                    state.sse_status = SseStatus::Reconnecting;
+                    *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+                }
+            }
+        }
+        Err(err) => {
+            if err.is_policy_epoch_stale() {
+                state.apply_revocation(err.format_status_prefixed());
+            } else {
+                state.sse_status = SseStatus::Reconnecting;
+                state.status_message = err.format_status_prefixed();
+                *next_reconnect_at = Some(next_reconnect_instant(reconnect_attempt));
+            }
+        }
+    }
 }

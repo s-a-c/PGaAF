@@ -435,6 +435,17 @@ async fn handle_desktop_sse_message(
     SseLoopAction::Continue
 }
 
+fn next_desktop_backoff(attempt: &mut u32) -> std::time::Duration {
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ u64::from(*attempt);
+    let delay = sse_reconnect_backoff(*attempt, seed);
+    *attempt = attempt.saturating_add(1);
+    delay
+}
+
 async fn run_sse_loop(
     client: DesktopClient,
     state: Arc<Mutex<DesktopState>>,
@@ -449,6 +460,7 @@ async fn run_sse_loop(
     sync_state_async(&state, &weak);
 
     let mut reconnect_attempt: u32 = 0;
+    let mut is_reconnect = false;
     loop {
         if state.lock().ok().is_some_and(|g| g.revoked) {
             break;
@@ -460,6 +472,18 @@ async fn run_sse_loop(
             .await
         {
             Ok(sse_handle) => {
+                if is_reconnect && cursor.is_none() {
+                    let refreshed = refresh_active_schema(&client, &state, None).await;
+                    sync_state_async(&state, &weak);
+                    if !refreshed {
+                        sse_handle.abort();
+                        if state.lock().ok().is_some_and(|g| g.revoked) {
+                            break;
+                        }
+                        tokio::time::sleep(next_desktop_backoff(&mut reconnect_attempt)).await;
+                        continue;
+                    }
+                }
                 let mut should_stop = false;
                 while let Some(msg) = rx.recv().await {
                     match handle_desktop_sse_message(
@@ -495,13 +519,7 @@ async fn run_sse_loop(
                 }
             }
         }
-        let seed = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(0)
-            ^ u64::from(reconnect_attempt);
-        let delay = sse_reconnect_backoff(reconnect_attempt, seed);
-        reconnect_attempt = reconnect_attempt.saturating_add(1);
-        tokio::time::sleep(delay).await;
+        is_reconnect = true;
+        tokio::time::sleep(next_desktop_backoff(&mut reconnect_attempt)).await;
     }
 }
