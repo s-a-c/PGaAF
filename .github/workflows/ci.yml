@@ -311,6 +311,59 @@ jobs:
         run: |
           docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v
 
+  optional-postgis-lane:
+    name: Optional PostGIS Seam (S-1029 GPL-2.0+ Gate 4 & Gate 5)
+    if: >-
+      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' ||
+      (
+        contains(github.event.pull_request.labels.*.name, 'run-ci') &&
+        (github.event.action != 'labeled' || github.event.label.name == 'run-ci')
+      )
+    runs-on: ubuntu-latest
+    env:
+      PGAAF_PG19_IMAGE: pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+      PGAAF_PG19_POSTGIS_IMAGE: pgaaf/postgres19-postgis:19.0-3.7.1
+      PGAAF_POSTGIS_DSN: postgres://postgres:pgaaf_test_pw@127.0.0.1:55435/postgres
+      PGAAF_GATEWAY_PASSWORD: ${{ vars.PGAAF_GATEWAY_PASSWORD || 'pgaaf_gateway_ci_pw' }}
+      PGAAF_WORKER_PASSWORD: ${{ vars.PGAAF_WORKER_PASSWORD || 'pgaaf_worker_ci_pw' }}
+      PGAAF_OPERATOR_PASSWORD: ${{ vars.PGAAF_OPERATOR_PASSWORD || 'pgaaf_operator_ci_pw' }}
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free runner disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Core PG 19 base image + Isolated PostGIS image
+        run: |
+          docker build -f infra/pg19-harness/Dockerfile.pg19 \
+            -t "${PGAAF_PG19_IMAGE}" \
+            infra/pg19-harness
+          docker build -f infra/pg19-harness/Dockerfile.pg19-postgis \
+            --build-arg "PGAAF_BASE_IMAGE=${PGAAF_PG19_IMAGE}" \
+            -t "${PGAAF_PG19_POSTGIS_IMAGE}" \
+            infra/pg19-harness
+
+      - name: Start PG 19 Isolated PostGIS container
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.postgis.yml up -d --wait
+
+      - name: Run S2 PostGIS Gate 4 & Gate 5 Falsifiers
+        run: |
+          cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture
+
+      - name: Tear down PG 19 Isolated PostGIS container
+        if: always()
+        run: |
+          docker compose -f infra/pg19-harness/docker-compose.postgis.yml down -v
+
   archify-structural-gate:
     name: Archify Rust Structural & Boundary Gate
     if: >-
