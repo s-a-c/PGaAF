@@ -69,6 +69,10 @@ allow = ["BSL-1.0"]
 crate = "libfuzzer-sys"
 allow = ["MIT", "Apache-2.0", "NCSA"]
 
+[[licenses.exceptions]]
+crate = "webpki-root-certs"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "allow"
 deny = [

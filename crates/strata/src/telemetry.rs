@@ -573,7 +573,7 @@ pub mod otlp {
 
     impl FailOpenBatchSpanProcessor {
         fn spawn<E>(
-            mut exporter: E,
+            exporter: E,
             cfg: &OtlpTraceConfig,
             sink: Arc<TelemetrySink>,
         ) -> (Self, mpsc::Sender<ControlMsg>)
