@@ -1,7 +1,7 @@
 ---
 description: Locked design decisions for Milestone M8.1 Atelier side-by-side self-upgrade, Forma compatibility diff gates, and rollback verification proofs.
 provenance: mixed
-related: [docs/0304, docs/0501, docs/0502, docs/0508, docs/0523, docs/0526, docs/0527, docs/0598]
+related: [docs/0304, docs/0501, docs/0502, docs/0508, docs/0523, docs/0526, docs/0547, docs/0598]
 status: ratified
 tags: [architecture, m8-1, atelier, forma, dba-ops, migrations, compatibility, rollback, adr-022, adr-032, adr-033]
 timestamp: 2026-12-21
@@ -96,7 +96,7 @@ Diagram summary: `dba-ops` reads `from_ir` and `to_ir` in a closed read-only tra
 
 ## 3. Why
 
-Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate apply-atelier` deployment loop. Wave 6 (`0527`, `M8`) shipped deep `B3ZL` domain features and derived read-only `Atelier` SQL AST projections. Three seams remained in `Not yet specified` fog on `S-1037` (`M8.1`): side-by-side expand/contract `Atelier` self-upgrades (`ADR-022`), deterministic machine-readable `Forma` compatibility diffs with breaking-change gates (`ADR-029`, `ADR-032`), and live PG 19 rollback verification reports (`ADR-033`). Code inspection uncovered that `runtime.schema_migrations.package_sha256` holds a `UNIQUE` constraint that blocks appending a rollback row back to `sha_v1`. Inspection also showed that `sidecars.rs` `ShadowSwap` does not yet rebind incoming sibling FKs, views, or indexes. This interview locked all six decisions before writing acceptance gates and code.
+Wave 5 (`0523`, `M7`) shipped the live `Atelier` authoring and `dba-ops migrate apply-atelier` deployment loop. Wave 6 (`0547`, `M8`) shipped deep `B3ZL` domain features and derived read-only `Atelier` SQL AST projections. Three seams remained in `Not yet specified` fog on `S-1037` (`M8.1`): side-by-side expand/contract `Atelier` self-upgrades (`ADR-022`), deterministic machine-readable `Forma` compatibility diffs with breaking-change gates (`ADR-029`, `ADR-032`), and live PG 19 rollback verification reports (`ADR-033`). Code inspection uncovered that `runtime.schema_migrations.package_sha256` holds a `UNIQUE` constraint that blocks appending a rollback row back to `sha_v1`. Inspection also showed that `sidecars.rs` `ShadowSwap` does not yet rebind incoming sibling FKs, views, or indexes. This interview locked all six decisions before writing acceptance gates and code.
 
 ## 4. Locked Decisions
 

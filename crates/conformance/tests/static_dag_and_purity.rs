@@ -627,7 +627,7 @@ fn uuid_v4_feature_is_banned_in_workspace_manifests() {
     }
     assert!(
         violations.is_empty(),
-        "0515 §4.6 violation: workspace crates must not enable uuid/v4 feature, found in: {violations:?}"
+        "0538 §4.6 violation: workspace crates must not enable uuid/v4 feature, found in: {violations:?}"
     );
 }
 
@@ -1205,6 +1205,48 @@ let x = router.sample_primary_causal_token(Duration::from_millis(500)).await;
     assert!(
         violations.is_empty(),
         "Timed-out pooled checkout violations:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn core_dockerfile_and_kernel_have_zero_optional_seam_deps() {
+    const BANNED: &[&str] = &[
+        "pgaudit",
+        "pgvector",
+        "pg_partman",
+        "auto_explain",
+        "pgcrypto",
+        "ltree",
+        "seam_vector",
+        "seam_partman",
+        "seam_audit",
+        "seam_contrib",
+    ];
+    let root = workspace_root();
+    let mut files = vec![root.join("infra/pg19-harness/Dockerfile.pg19")];
+    for entry in std::fs::read_dir(root.join("sql/kernel")).expect("read sql/kernel") {
+        let path = entry.expect("dir entry").path();
+        if path.extension().and_then(|e| e.to_str()) == Some("sql") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    assert!(files.len() >= 2, "expected Dockerfile.pg19 plus sql/kernel/*.sql");
+
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy();
+        let text = std::fs::read_to_string(&file).expect("read core file").to_ascii_lowercase();
+        for term in BANNED {
+            if text.contains(term) {
+                violations.push(format!("{rel}: references optional seam `{term}`"));
+            }
+        }
+    }
+    assert!(
+        violations.is_empty(),
+        "Core Dockerfile.pg19 / sql/kernel/ must stay free of optional seams:\n{}",
         violations.join("\n")
     );
 }

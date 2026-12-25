@@ -153,7 +153,7 @@ The baseline PGaAF v3 kernel installs only `btree_gist` and `plpgsql_check` v2.1
 ## 5. Routine choices
 
 - **Priority capability domains (`q3` -> Options A, B, C):** Focus Wave 1 extension work on security and auditing (`A`), observability and integrity operations (`B`), and search and vector retrieval (`C`). Exclude scheduling, queues, and time-series engines (`D`) that overlap `A4` or `A8`.
-- **Immediate post-Finish scope (`q9` -> Option A):** Write this decision record (`0324`) and update `docs/03-research/` navigation only. Defer SQL changes, `Dockerfile.pg19-seams`, `0502` amendments, and Linear `rejection-gate` tickets to the next implementation session.
+- **Immediate post-Finish scope (`q9` -> Option A):** Write this decision record (`0331`) and update `docs/03-research/` navigation only. Defer SQL changes, `Dockerfile.pg19-seams`, `0502` amendments, and Linear `rejection-gate` tickets to the next implementation session.
 
 ## 6. Verified facts
 

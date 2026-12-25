@@ -1,7 +1,7 @@
 ---
 description: Ratified reconciliation decisions resolving all 13 spec-vs-code drift clusters identified in build/egm_artefacts/2026-12-15_DRIFT_REPORT.md.
 provenance: mixed
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0515, docs/0516, docs/0517, docs/0518, docs/0519, docs/0598]
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0538, docs/0541, docs/0598]
 status: ratified
 tags: [architecture, drift, reconciliation, tls, dag, cli, dba-ops, documentation]
 timestamp: 2026-12-15
@@ -24,7 +24,7 @@ type: architecture
   - [4.2. Strict Foundation-Only Surface Edges and Allowlist Check (Q2)](#42-strict-foundation-only-surface-edges-and-allowlist-check-q2)
   - [4.3. Wave 1 Wire Fixes and Deferred Auth Scope (Q3)](#43-wave-1-wire-fixes-and-deferred-auth-scope-q3)
   - [4.4. Partition Maintenance Command and PG 19 Spec Alignment (Q4)](#44-partition-maintenance-command-and-pg-19-spec-alignment-q4)
-  - [4.5. Direct Back-Port of 0515-0519 into 0502-0514 and Index Sync (Q5)](#45-direct-back-port-of-0515-0519-into-0502-0514-and-index-sync-q5)
+  - [4.5. Direct Back-Port of 0538-0519 into 0502-0514 and Index Sync (Q5)](#45-direct-back-port-of-0538-0519-into-0502-0514-and-index-sync-q5)
 - [5. Routine Choices](#5-routine-choices)
 - [6. Verified Facts](#6-verified-facts)
 - [7. Risks](#7-risks)
@@ -38,16 +38,16 @@ type: architecture
 
 ## 1. Summary
 
-This record locks six reconciliation decisions (`q1` through `q6`) resolving all 13 spec-vs-code drift clusters audited in `build/egm_artefacts/2026-12-15_DRIFT_REPORT.md`. On `2026-12-15`, the operator accepted Option `A` for `q1`, `q2`, `q4`, `q5`, and `q6`, and Option `C` for `q3`. Code fixes wire pure-Rust `tokio-postgres-rustls` TLS/mTLS in `crates/strata`, enforce strict `pgaaf-foundation`-only edges across all eight surface crates, add `--after-token`/`--no-causal`, `202` task responses, and `surface refresh`, and add `dba-ops idempotency ensure-partitions`. Documentation fixes back-port all ratified `0515`–`0519` changes into `0502`–`0514`, fix `0519` inaccuracies, restore missing `Next` navigation links, and update `0598-index.md`.
+This record locks six reconciliation decisions (`q1` through `q6`) resolving all 13 spec-vs-code drift clusters audited in `build/egm_artefacts/2026-12-15_DRIFT_REPORT.md`. On `2026-12-15`, the operator accepted Option `A` for `q1`, `q2`, `q4`, `q5`, and `q6`, and Option `C` for `q3`. Code fixes wire pure-Rust `tokio-postgres-rustls` TLS/mTLS in `crates/strata`, enforce strict `pgaaf-foundation`-only edges across all eight surface crates, add `--after-token`/`--no-causal`, `202` task responses, and `surface refresh`, and add `dba-ops idempotency ensure-partitions`. Documentation fixes back-port all ratified `0538`–`0519` changes into `0502`–`0514`, fix `0519` inaccuracies, restore missing `Next` navigation links, and update `0598-index.md`.
 
 ## 2. Terms
 
 - **Normative Baseline:** An early ratified specification (`0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) that defines target invariants and wire contracts. Avoid: `old doc`, `legacy spec`.
-- **Implementation Seam Record:** A milestone decision doc (`0515`–`0519`) that locks concrete implementation adaptations against live PG 19 and workspace constraints. Avoid: `patch note`, `override memo`.
+- **Implementation Seam Record:** A milestone decision doc (`0538`–`0519`) that locks concrete implementation adaptations against live PG 19 and workspace constraints. Avoid: `patch note`, `override memo`.
 
 ## 3. Why
 
-An EGM drift audit across all 14 files in `docs/05-architecture/` found 1 clean file (`0501-contents.md`) and 13 files with verified drift against the live workspace. The drift included real runtime gaps (`NoTls` in `crates/strata`, missing `dba-ops` partition maintenance, unguarded `A7` direct `pgaaf-core-axioms` edges, and minor HTTP/CLI wire mismatches) plus stale Normative Baseline documents superseded by `0515`–`0519`. Locking `q1`–`q6` establishes one unambiguous reconciliation plan before editing code or documentation.
+An EGM drift audit across all 14 files in `docs/05-architecture/` found 1 clean file (`0501-contents.md`) and 13 files with verified drift against the live workspace. The drift included real runtime gaps (`NoTls` in `crates/strata`, missing `dba-ops` partition maintenance, unguarded `A7` direct `pgaaf-core-axioms` edges, and minor HTTP/CLI wire mismatches) plus stale Normative Baseline documents superseded by `0538`–`0519`. Locking `q1`–`q6` establishes one unambiguous reconciliation plan before editing code or documentation.
 
 ## 4. Locked Decisions
 
@@ -105,23 +105,23 @@ An EGM drift audit across all 14 files in `docs/05-architecture/` found 1 clean 
 - **Why B lost:** Adds speculative `FOREIGN KEY ... PERIOD` codegen and a redundant `SqlState` wrapper with no active caller.
 - **Why C lost:** Leaves `runtime.command_idempotency` without an operator partition-provisioning command after day 7.
 
-### 4.5. Direct Back-Port of 0515-0519 into 0502-0514 and Index Sync (Q5)
+### 4.5. Direct Back-Port of 0538-0519 into 0502-0514 and Index Sync (Q5)
 
-**Decision:** **Option A — Back-port all ratified `0515`–`0519` changes directly into `0502`–`0514`, fix `0519` nits, add missing `Next` links, and update `0598-index.md`.**
+**Decision:** **Option A — Back-port all ratified `0538`–`0519` changes directly into `0502`–`0514`, fix `0519` nits, add missing `Next` links, and update `0598-index.md`.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
-| **A: Back-port `0515`–`0519` into `0502`–`0514`, fix `0519`, add `Next` links, sync `0598`** | good | good | mixed | mixed |
+| **A: Back-port `0538`–`0519` into `0502`–`0514`, fix `0519`, add `Next` links, sync `0598`** | good | good | mixed | mixed |
 | B: Freeze `0502`–`0514` with amendment banners and fix only `0519`, `Next` links, and `0598` | mixed | good | good | good |
 | C: Update only `0598-index.md` and `0519` | poor | mixed | mixed | good |
 
 - **Why A won (and weakest axes):** Option A makes future `/egm-drift-report` runs on `docs/05-architecture/` clean and gives every reader one accurate normative spec per subject. Its weakest axes are risk and cost: updating 12 documents requires careful review to preserve historical rationale while updating normative DDL and Rust blocks.
 - **Why B lost:** Forces every reader and agent to chase amendments across five separate milestone files.
-- **Why C lost:** Leaves known contradictions across `0502`–`0518` unresolved.
+- **Why C lost:** Leaves known contradictions across `0502`–`0541` unresolved.
 
 ## 5. Routine Choices
 
-- **README retention scope (`q6` -> Option A):** Keep all 16 existing `README.md` files (recognizing `crates/forma` as a deep module) and update `0515` §4.1 to document the actual 16-file contract set. _(Amended 2026-12-21 via `build/egm_artefacts/2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q7`: full-tree EGM `README.md` coverage — 58 project READMEs across implemented crates and `sql/`, `.egmignore` excluding `build/`, `docs/`, and `forma/dist/` — is now the ratified convention.)_
+- **README retention scope (`q6` -> Option A):** Keep all 16 existing `README.md` files (recognizing `crates/forma` as a deep module) and update `0538` §4.1 to document the actual 16-file contract set. _(Amended 2026-12-21 via `build/egm_artefacts/2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q7`: full-tree EGM `README.md` coverage — 58 project READMEs across implemented crates and `sql/`, `.egmignore` excluding `build/`, `docs/`, and `forma/dist/` — is now the ratified convention.)_
 
 ## 6. Verified Facts
 
@@ -134,7 +134,7 @@ An EGM drift audit across all 14 files in `docs/05-architecture/` found 1 clean 
 ## 7. Risks
 
 - **`rustls` crypto provider licenses (`q1`):** Adding `tokio-postgres-rustls` pulls a crypto backend (`aws-lc-rs` or `ring`) that can trip `deny.toml` license checks. Mitigation: verify `cargo deny check --exclude pgaaf-surface-desktop-slint` and `cargo deny check --workspace` immediately after adding the dependency.
-- **Documentation churn during back-port (`q5`):** Editing 12 specifications risks overwriting historical decision context. Mitigation: preserve original decision tables and append explicit reconciliation notes where `0515`–`0520` updated normative DDL or Rust blocks.
+- **Documentation churn during back-port (`q5`):** Editing 12 specifications risks overwriting historical decision context. Mitigation: preserve original decision tables and append explicit reconciliation notes where `0538`–`0543` updated normative DDL or Rust blocks.
 
 ## 8. Deferred
 
@@ -151,5 +151,5 @@ None. All six decisions (`q1`–`q6`) settled cleanly.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M5 Wave 3 Implementation Seam Decisions](0519-m5-wave3-implementation-decisions.md)
-- Next: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md)
+- Next: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0544-post-m5-backlog-wave-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

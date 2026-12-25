@@ -1,4 +1,4 @@
-# Layered PostgreSQL 19.0 Optional Adapter Seams image (S-1014, 0324 q2/q6/q8)
+# Layered PostgreSQL 19.0 Optional Adapter Seams image (S-1014, 0331 q2/q6/q8)
 # Keeps default Dockerfile.pg19 strictly Core-only; all third-party C extensions
 # use pinned PG 19 release tags, SHA-256 verification, and PostgreSQL License.
 # Build:

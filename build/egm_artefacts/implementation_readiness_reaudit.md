@@ -1,6 +1,6 @@
 # Stage 9 Re-Audit Report (Implementation Readiness & Codebase Details)
 
-**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md` (`## 10. Detailed Implementation Plan`)
+**Target:** `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md` (`## 10. Detailed Implementation Plan`)
 
 ## Verdicts
 

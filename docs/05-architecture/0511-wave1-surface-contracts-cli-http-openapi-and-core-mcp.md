@@ -6,7 +6,7 @@ tags: [architecture, wave1, cli, http, openapi, mcp, oauth21, ledgerdesk, s-1005
 timestamp: 2026-12-14
 provenance: mixed
 status: ratified
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0314, docs/0316, docs/0319, docs/0598]
+related: [docs/0314, docs/0316, docs/0319, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0598]
 ---
 
 # Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28
@@ -213,7 +213,7 @@ Error and causal rules:
 
 ### 6.3. Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery
 
-`crates/surfaces/mcp` implements a lean pure-Rust JSON-RPC 2.0 `McpServer` (`0517` §4.1, with MCP Tasks `tasks/{get,list,result,cancel}` implemented in `0521` / `S-1017`) exposing MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
+`crates/surfaces/mcp` implements a lean pure-Rust JSON-RPC 2.0 `McpServer` (`0517` §4.1, with MCP Tasks `tasks/{get,list,result,cancel}` implemented in `0544` / `S-1017`) exposing MCP `2026-07-28` over two transports without duplicating domain logic or pulling PostgreSQL drivers into `crates/bin/cli`:
 
 ```mermaid
 ---
@@ -286,7 +286,7 @@ Mandatory MCP `2026-07-28` rules:
 
 `crates/bin/cli` (`pgaaf`) depends only on `crates/foundation` and `crates/surfaces/{cli,tui,rex}` (`A7`).
 
-- **Active commands (`0517` §4.2, `0520` §4.3, `0521` / `S-1015`–`S-1016`):** `pgaaf auth {login,logout,status}` (with OS `keyring`), `pgaaf config`, `pgaaf surface {inspect,refresh}`, dynamic `<schema> <proc>` subcommands, `pgaaf run <contract_id> [--arg k=v] [--json <payload>]`, `pgaaf mcp serve --stdio`, `pgaaf tui [--smoke]`, `pgaaf rex emit-lua`, with `--after-token`/`--causal-token` and `--no-causal` overrides.
+- **Active commands (`0517` §4.2, `0543` §4.3, `0544` / `S-1015`–`S-1016`):** `pgaaf auth {login,logout,status}` (with OS `keyring`), `pgaaf config`, `pgaaf surface {inspect,refresh}`, dynamic `<schema> <proc>` subcommands, `pgaaf run <contract_id> [--arg k=v] [--json <payload>]`, `pgaaf mcp serve --stdio`, `pgaaf tui [--smoke]`, `pgaaf rex emit-lua`, with `--after-token`/`--causal-token` and `--no-causal` overrides.
 - **Output and exit codes:** Unconditionally default to `--format json` (`CliFormat::Json`, per `2026-12-21_DRIFT_RESOLUTION_DECISIONS.md` `q5`; pass `--format table` explicitly for ASCII tables). Exit `0` on success. Map every failure strictly to `runtime.error_catalog.cli_exit_code` (`64` usage/cursor, `65` data/validation/conflict, `66` not found, `70` redacted fallback, `75` retryable conflict/timeout, `77` auth/forbidden).
 
 ## 7. Verified Facts

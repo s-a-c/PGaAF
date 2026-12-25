@@ -1,6 +1,6 @@
 # Stage 6 — Comprehension Test Report
 
-**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md` (FeatureRange: 1–206; DetailedRange: 207–275; zero external context)
+**Target:** `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md` (FeatureRange: 1–206; DetailedRange: 207–275; zero external context)
 
 ### What this proposes
 
@@ -14,7 +14,7 @@ The existing system is a 19-crate Rust workspace hosting three live applications
 
 ### Comprehension Findings
 
-1. **[Major]** Unlinked internal doc IDs (`0319`, `0324`, `0514`, `0528`) without relative links or inline summaries (especially the four `0319` §5.1 metric names/labels/buckets).
+1. **[Major]** Unlinked internal doc IDs (`0319`, `0331`, `0514`, `0528`) without relative links or inline summaries (especially the four `0319` §5.1 metric names/labels/buckets).
 2. **[Major]** Project-specific terms (`A3` Fact Ledger, Gate 5, `pgaaf_migration_owner`, `OutboxFifoWorker`) used without inline definitions or links to `GLOSSARY.md`.
 3. **[Major]** `BoundedManager` locking contradiction ("lock-free" in §10.1 vs registry lock in §4.5/§7) and missing numeric budgets for `standby_wait_sem`, circuit breaker, and queue poller threshold actions.
 4. **[Major]** Unclear integration between new `BoundedManager`/`StrataCluster` and existing `EpochAwareManager`/`PGAAF_STANDBY_DSN` + causal `token` type and auto-primary-routing vs `ERR_STANDBY_TIMELINE_FENCED`.

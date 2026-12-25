@@ -6,7 +6,7 @@ tags: [architecture, forma, postgres19, idempotency, multi-tenancy, uuidv7, rls,
 timestamp: 2026-12-14
 provenance: mixed
 status: ratified
-related: [docs/0501, docs/0504, docs/0507, docs/0508, docs/0515, docs/0598]
+related: [docs/0501, docs/0504, docs/0507, docs/0508, docs/0538, docs/0598]
 ---
 
 # Milestone M2 Forma Implementation Seam Decisions
@@ -37,7 +37,7 @@ related: [docs/0501, docs/0504, docs/0507, docs/0508, docs/0515, docs/0598]
 
 ## 1. Summary
 
-This record locks five implementation seam decisions (`q1` through `q5`) for Linear issue `S-1009` (Milestone `M2`). Every decision accepted Option `A` on `2026-12-14`. It resolves five concrete contradictions across [0504-gather-decide-commit-abi-and-outbox-rls.md](0504-gather-decide-commit-abi-and-outbox-rls.md), [0507-contract-metadata-discover-surface-and-error-catalog.md](0507-contract-metadata-discover-surface-and-error-catalog.md), [0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md), and [0515-alignment-and-reconciliation-decisions.md](0515-alignment-and-reconciliation-decisions.md). It specifies UTC `bucket_day` partitioning for `runtime.command_idempotency`, composite `(tenant_id, app_instance_id, id)` primary and foreign keys, a zero-`NULL` `runtime.contract_task_bindings` companion table, the `forma` binary seam inside `crates/forma`, and removal of the `pgaaf_kernel_exec` domain RLS bypass.
+This record locks five implementation seam decisions (`q1` through `q5`) for Linear issue `S-1009` (Milestone `M2`). Every decision accepted Option `A` on `2026-12-14`. It resolves five concrete contradictions across [0504-gather-decide-commit-abi-and-outbox-rls.md](0504-gather-decide-commit-abi-and-outbox-rls.md), [0507-contract-metadata-discover-surface-and-error-catalog.md](0507-contract-metadata-discover-surface-and-error-catalog.md), [0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md), and [0538-alignment-and-reconciliation-decisions.md](0538-alignment-and-reconciliation-decisions.md). It specifies UTC `bucket_day` partitioning for `runtime.command_idempotency`, composite `(tenant_id, app_instance_id, id)` primary and foreign keys, a zero-`NULL` `runtime.contract_task_bindings` companion table, the `forma` binary seam inside `crates/forma`, and removal of the `pgaaf_kernel_exec` domain RLS bypass.
 
 ## 2. Terms
 
@@ -48,7 +48,7 @@ This record locks five implementation seam decisions (`q1` through `q5`) for Lin
 
 ## 3. Why
 
-Auditing `0504`, `0507`, `0508`, and `0515` against live PostgreSQL 19 rules and the 17-crate workspace exposed five hard constraints. Raw `created_at` timestamps in a partitioned primary key prevent `ON CONFLICT DO SELECT` from deduplicating retries. Dual-key entities under multi-instance tenancy needed an explicit composite PK and FK shape. Nullable `task_event_proc` in `0507` contradicted Axiom `A3` (`attnotnull = true`). Finally, `S-1009` required an explicit binary seam for `forma` and removal of the temporary M1 `pgaaf_kernel_exec` RLS bypass.
+Auditing `0504`, `0507`, `0508`, and `0538` against live PostgreSQL 19 rules and the 17-crate workspace exposed five hard constraints. Raw `created_at` timestamps in a partitioned primary key prevent `ON CONFLICT DO SELECT` from deduplicating retries. Dual-key entities under multi-instance tenancy needed an explicit composite PK and FK shape. Nullable `task_event_proc` in `0507` contradicted Axiom `A3` (`attnotnull = true`). Finally, `S-1009` required an explicit binary seam for `forma` and removal of the temporary M1 `pgaaf_kernel_exec` RLS bypass.
 
 ## 4. Locked Decisions
 
@@ -110,7 +110,7 @@ Auditing `0504`, `0507`, `0508`, and `0515` against live PostgreSQL 19 rules and
 | B: Retain `pgaaf_kernel_exec` bypass on all tables + unlocked `COUNT(*)` quota check | good | poor | poor | good |
 
 - **Why A won:** Best on every axis. It costs nothing here. Because `session_user` stays `pgaaf_gateway_role` inside `SECURITY DEFINER` commit routines, `FORCE RLS` isolates `(tenant_id, app_instance_id)` even inside commit procedures, and `FOR UPDATE` prevents concurrent provisioning races.
-- **Why B lost:** Leaves `0515` divergence #6 open and permits race conditions to exceed subscription limits.
+- **Why B lost:** Leaves `0538` divergence #6 open and permits race conditions to exceed subscription limits.
 
 ## 5. Verified Facts
 
@@ -120,7 +120,7 @@ Auditing `0504`, `0507`, `0508`, and `0515` against live PostgreSQL 19 rules and
 ## 6. Risks
 
 - **Daily partition provisioning (`q1`):** Commands executed on a UTC day without a provisioned `runtime.command_idempotency` partition fail insert until `runtime.ensure_idempotency_partition()` creates that day's partition. Mitigation: kernel bootstrap pre-creates a 15-day window (`-7..+7` days) and `dba-ops` maintains future partitions.
-- **Composite key width (`q2`):** 40-byte composite PK/FK entries increase B-tree index size relative to bare 8-byte `BIGINT` keys. Mitigation: acceptable trade-off for structural cross-instance referential safety under `0515` `q8`.
+- **Composite key width (`q2`):** 40-byte composite PK/FK entries increase B-tree index size relative to bare 8-byte `BIGINT` keys. Mitigation: acceptable trade-off for structural cross-instance referential safety under `0538` `q8`.
 
 ## 7. Deferred
 
@@ -133,6 +133,6 @@ None.
 ## 9. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md)
+- Previous: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0538-alignment-and-reconciliation-decisions.md)
 - Next: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

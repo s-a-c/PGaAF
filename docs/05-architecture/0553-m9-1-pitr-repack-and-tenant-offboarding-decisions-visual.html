@@ -6,7 +6,7 @@ tags: [architecture, m9-1, pitr, repack, quotas, offboarding, crypto-shredding, 
 timestamp: 2026-12-22
 provenance: mixed
 status: ratified
-related: [docs/0531, docs/0530, docs/0502, docs/0324]
+related: [docs/0331, docs/0502, docs/0531, docs/0549]
 Topic: M9.1: Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding
 Questions reflected (all 9 answered / settled — zero assumed regions):
 - q1 (answered, Option A): Dedicated docker-compose.pitr.yml overlay with archive_mode=on, shared WAL archive volume, native pg_basebackup/pg_verifybackup, and ephemeral restore-point recovery container
@@ -257,7 +257,7 @@ Assumed regions: None (all 9 questions settled).
       <text x="42" y="328" fill="#cdd6f4" font-size="12">- repack &lt;plan|run|status&gt; (pgaaf_direct_operator)</text>
       <text x="42" y="348" fill="#cdd6f4" font-size="12">- tenant offboard --confirm-shred (OffboardingCertificate)</text>
       <text x="42" y="368" fill="#cdd6f4" font-size="12">- Mandatory lock_timeout + statement_timeout + JSON</text>
-      <text x="42" y="388" fill="#a6adc8" font-size="11">0324 q7 least-privilege boundary</text>
+      <text x="42" y="388" fill="#a6adc8" font-size="11">0331 q7 least-privilege boundary</text>
 
       <!-- PITR Compose Overlay Box -->
       <rect x="670" y="256" width="540" height="148" rx="10" fill="#181825" stroke="#a6e3a1" stroke-width="2" />

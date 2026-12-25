@@ -6,7 +6,7 @@ tags: [architecture, wave2, web, hypermedia, sse, maud, ratatui, tui, s-1006]
 timestamp: 2026-12-14
 provenance: mixed
 status: ratified
-related: [docs/0501, docs/0502, docs/0507, docs/0511, docs/0316, docs/0319, docs/0598]
+related: [docs/0316, docs/0319, docs/0501, docs/0502, docs/0507, docs/0511, docs/0598]
 ---
 
 # Wave 2 Server-Driven Hypermedia Web UI and Ratatui TUI

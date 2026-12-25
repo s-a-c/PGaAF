@@ -20,7 +20,7 @@ use std::sync::Arc;
 pub(super) const LIST_WORK_ITEMS_CONTRACT: &str = "desk.list_work_items";
 const ATELIER_PREVIEW_MAX_BODY_BYTES: usize = 256 * 1024;
 
-/// Deep-module state for `crates/surfaces/web` (`0518` q4).
+/// Deep-module state for `crates/surfaces/web` (`0541` q4).
 #[derive(Clone)]
 pub struct WebSurfaceState {
     pub backend: Arc<dyn SurfaceBackend>,

@@ -1,7 +1,7 @@
 ---
 description: Locked design seam decisions for Wave 5 interactive multi-app surfaces (TUI, Desktop-Slint, Web), in-browser Atelier TOML preview, and live Atelier-to-dba-ops deployment.
 provenance: mixed
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0518, docs/0519, docs/0522, docs/0598]
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0519, docs/0522, docs/0541, docs/0598]
 status: ratified
 tags: [architecture, wave5, tui, desktop-slint, web, sse, atelier, dba-ops, wayfinder]
 timestamp: 2026-12-15
@@ -211,5 +211,5 @@ None. All six questions (`q1`–`q6`) settled with explicit operator confirmatio
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md)
-- Next: [Archify Findings Resolution Design](0524-archify-findings-resolution-design.md)
+- Next: [Archify Findings Resolution Design](0546-archify-findings-resolution-design.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

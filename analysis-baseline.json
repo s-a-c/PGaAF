@@ -4,8 +4,8 @@
     {
       "id": "COUP-b489c54c6a81",
       "code": "coupling/concentration",
-      "reason": "Baseline Acceptance: intentional Axiom Core perimeter hub (pgaaf_foundation 57% reach across 23 modules; Leaf Surface Crates depend solely on foundation with zero PG drivers). Refreshed digest after extracting non-globbed foundation::sse_router (ADR 0534, S-1097).",
-      "sha256": "9b407969ea9ea3c290fda8468f0eb9c9daab1f1ec8d8a348052e52de07436052"
+      "reason": "Baseline Acceptance: intentional Axiom Core perimeter hub (pgaaf_foundation 57% reach across 23 modules; Leaf Surface Crates depend solely on foundation with zero PG drivers). Refreshed digest after doc-ID comment updates (0541).",
+      "sha256": "816a253bca676020c070350cf7acd8b4cd04b33fe2f031ec6718e031ac143726"
     }
   ]
 }

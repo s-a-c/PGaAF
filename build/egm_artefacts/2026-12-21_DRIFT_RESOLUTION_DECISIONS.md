@@ -1,11 +1,11 @@
 # EGM Drift Resolution Decisions (M8.1 & Full-Tree Audit)
 
-This record locks all 15 decisions (`q1` through `q15`) resolving every finding (`Issues 1`–`18`, covering all `35` drifted documents) from `build/egm_artefacts/2026-12-21_DRIFT_REPORT.md` and `build/egm_artefacts/goldfish_review_report.md` in branch `m8-1-atelier-self-upgrade` (`bafaa32`). On `2026-12-21`, the operator accepted Option `A` across every question. Execution will perform one focused code fix (`getrandom::fill` replacing `Uuid::new_v4()` in `crates/surfaces/cli/src/lib.rs` plus a mechanical `uuid/v4` ban check in `crates/conformance/tests/static_dag_and_purity.rs`), align `0529`, `0598-index.md`, all 12 drifted `README.md` files, the 8 **Normative Baselines** (`0501`–`0514`), and factual symbol/config/navigation inaccuracies in `0518`–`0528`, ratify full-tree EGM README coverage in `0515`/`0520`, and preserve closed **Implementation Seam Records** as point-in-time historical snapshots.
+This record locks all 15 decisions (`q1` through `q15`) resolving every finding (`Issues 1`–`18`, covering all `35` drifted documents) from `build/egm_artefacts/2026-12-21_DRIFT_REPORT.md` and `build/egm_artefacts/goldfish_review_report.md` in branch `m8-1-atelier-self-upgrade` (`bafaa32`). On `2026-12-21`, the operator accepted Option `A` across every question. Execution will perform one focused code fix (`getrandom::fill` replacing `Uuid::new_v4()` in `crates/surfaces/cli/src/lib.rs` plus a mechanical `uuid/v4` ban check in `crates/conformance/tests/static_dag_and_purity.rs`), align `0529`, `0598-index.md`, all 12 drifted `README.md` files, the 8 **Normative Baselines** (`0501`–`0514`), and factual symbol/config/navigation inaccuracies in `0541`–`0528`, ratify full-tree EGM README coverage in `0538`/`0543`, and preserve closed **Implementation Seam Records** as point-in-time historical snapshots.
 
 ## Terms
 
-- **Normative Baseline:** An early ratified specification (`0502`–`0514`) kept synchronized with current live invariants per `0520` Q5. Avoid: `old doc`, `legacy spec`.
-- **Implementation Seam Record:** A point-in-time milestone decision record (`0515`–`0529`) capturing decisions and verified facts as of ratification. Avoid: `patch note`, `override memo`.
+- **Normative Baseline:** An early ratified specification (`0502`–`0514`) kept synchronized with current live invariants per `0543` Q5. Avoid: `old doc`, `legacy spec`.
+- **Implementation Seam Record:** A point-in-time milestone decision record (`0538`–`0529`) capturing decisions and verified facts as of ratification. Avoid: `patch note`, `override memo`.
 
 ## Why
 
@@ -25,16 +25,16 @@ A full-tree `/egm-drift-report` sweep across all 76 documents (`23` in `docs/05-
 - **Why A won:** Best on every axis; it costs nothing here. Keeping static package generation in `sidecars.rs` separate from diff-driven upgrade planning in `crates/forma/src/upgrade.rs` preserves `LedgerDesk` `FORMA_IR_SHA256` (`ba71a46918b6d5fb72bf94ef34fd189e65d5655642f3961ab619a0f0a6ebb250`) and avoids duplicating rebind logic across two codegen paths.
 - **Why B lost:** Regenerates `forma/dist` `04_migrations/*.sql` artifacts unnecessarily and duplicates `ShadowSwap` rebind logic already tested in `crates/forma/src/upgrade.rs`.
 
-### Q2. Issue 1 (E-1): Resolve `uuid/v4` in `crates/surfaces/cli` vs `0515` §4.6 ban
+### Q2. Issue 1 (E-1): Resolve `uuid/v4` in `crates/surfaces/cli` vs `0538` §4.6 ban
 
 **Decision:** **Option A — Replace `Uuid::new_v4()` in `PkceChallenge::generate()` with `getrandom::fill(&mut bytes)`, remove `uuid/v4` from `crates/surfaces/cli/Cargo.toml`, and add a mechanical `uuid/v4` ban check to `crates/conformance/tests/static_dag_and_purity.rs` (`[85%]`).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
 | **A: Replace `Uuid::new_v4()` with `getrandom::fill(&mut bytes)` and remove `uuid/v4`** | good | good | good | good |
-| B: Keep `Uuid::new_v4()` for PKCE entropy and amend `0515` §4.6 for client-side CSPRNG exceptions | good | mixed | mixed | good |
+| B: Keep `Uuid::new_v4()` for PKCE entropy and amend `0538` §4.6 for client-side CSPRNG exceptions | good | mixed | mixed | good |
 
-- **Why A won:** Best on every axis; it costs nothing here. `getrandom` is already in `Cargo.lock`, delivers full 256-bit RFC 7636 PKCE verifier entropy (vs 244-bit UUIDv4 slices), honors `0515` §4.6 verbatim, and prevents recurrence via `static_dag_and_purity.rs`.
+- **Why A won:** Best on every axis; it costs nothing here. `getrandom` is already in `Cargo.lock`, delivers full 256-bit RFC 7636 PKCE verifier entropy (vs 244-bit UUIDv4 slices), honors `0538` §4.6 verbatim, and prevents recurrence via `static_dag_and_purity.rs`.
 - **Why B lost:** Weakens the workspace-wide `uuid/v4` ban for a non-UUID CSPRNG byte-fill use case.
 
 ### Q3. Issue 3 (E-3): `MCP_CORE_TOKEN_CAP` overflow wire status (`429`/`P0013` vs `500`/`-32603`)
@@ -63,24 +63,24 @@ A full-tree `/egm-drift-report` sweep across all 76 documents (`23` in `docs/05-
 
 ### Q7. Issue 7 (E-7): README retention policy (58 full-tree READMEs vs 16 deep-module READMEs)
 
-**Decision:** **Option A — Ratify full-tree EGM README coverage (58 READMEs) by amending `0515` §4.1 and `0520` §5 (`[85%]`).**
+**Decision:** **Option A — Ratify full-tree EGM README coverage (58 READMEs) by amending `0538` §4.1 and `0543` §5 (`[85%]`).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
-| **A: Ratify full-tree EGM README coverage (58 READMEs) in `0515` §4.1 and `0520` §5** | good | good | good | mixed |
+| **A: Ratify full-tree EGM README coverage (58 READMEs) in `0538` §4.1 and `0543` §5** | good | good | good | mixed |
 | B: Prune the repository back to 16 deep-module READMEs and expand `.egmignore` | mixed | good | mixed | good |
 
 - **Why A won (and weakest axis):** Full-tree READMEs already exist, 41 of 53 `crates/`/`sql/` READMEs already have zero drift, and per-directory READMEs improve agent navigation and `/egm-drift-report` precision. Its weakest axis is maintenance cost because future milestones must keep nested `src/README.md` files synchronized.
 - **Why B lost:** Deletes 42 accurate directory READMEs and reduces local codebase discoverability.
 
-### Q15. Issue 18: Closed Implementation Seam Records (`0515`–`0523`, `0527` §6/§8)
+### Q15. Issue 18: Closed Implementation Seam Records (`0538`–`0523`, `0547` §6/§8)
 
 **Decision:** **Option A — Keep `DECLINE`: preserve closed Implementation Seam Records as point-in-time historical snapshots without rewriting history (`[85%]`).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
 | **A: Preserve closed Implementation Seam Records as historical snapshots (`DECLINE`)** | good | good | good | good |
-| B: Add explicit Superseded-by callout notes to every outdated section in `0515`–`0527` | mixed | good | mixed | mixed |
+| B: Add explicit Superseded-by callout notes to every outdated section in `0538`–`0547` | mixed | good | mixed | mixed |
 
 - **Why A won:** Best on every axis; it costs nothing here. Preserving closed milestone records keeps historical decision provenance intact while the updated **Normative Baselines** (`q13`) and `0598-index.md` (`q9`) serve as the single current source of truth.
 - **Why B lost:** Adds visual noise across 9 historical documents without adding information not already captured by the updated **Normative Baselines** and `0598-index.md`.
@@ -90,12 +90,12 @@ A full-tree `/egm-drift-report` sweep across all 76 documents (`23` in `docs/05-
 - **Q5 (Issue 4 / E-4 — CLI default `--format`):** Option A (`[70%]`) — Lock `json` as the unconditional default in `0511` §6.5 (operators pass `--format table` explicitly) for deterministic scripting/PTY behavior.
 - **Q6 (Issue 5 / E-5 — `pgaaf_outbox_lag_seconds{state="dlq"}`):** Option A (`[90%]`) — Annotate `pgaaf_outbox_lag_seconds{state="dlq"}` in `0504` §8 as deferred to `M9` (`S-1028` OTel telemetry hardening).
 - **Q8 (Issues 8 & 17 — `0529` M8.1 spec alignment):** Option A (`[95%]`) — Apply all `0529` alignments (`action` column typed `runtime.migration_action`, remove `--from-package`, add `desk` to permanently blocked schemas, document `--allow-upgrade`, `migrate upgrade`, `--contract`, `--allow-tx1-dry-run`, `--report-out`, align §4.5 to `crates/forma/src/upgrade.rs`, prefix §6 as pre-M8.1 baseline) and re-verify `ste-lint.py --disable synonym-rotation` at `0` violations.
-- **Q9 (Issue 9 — `0598-index.md` sync):** Option A (`[95%]`) — Set `timestamp: 2026-12-21`, add `0521` to `§2 Topic Index`, rename line 39 to `Contract Metadata and Derived Surface Projections`, fix broken GFM anchor `#64-dual-path-is_trusted_pooled_session-contract` on line 63, point `Read-Only Projection` to `0528#2-terms`, and add missing `0527` (`Derived AST Projection`, `Gate 5 Optional Seam`, `Temporal Link`) and `0529` (`Compatibility Report`, `Expand/Contract Upgrade Plan`, `Rollback Verification Report`) glossary terms.
+- **Q9 (Issue 9 — `0598-index.md` sync):** Option A (`[95%]`) — Set `timestamp: 2026-12-21`, add `0544` to `§2 Topic Index`, rename line 39 to `Contract Metadata and Derived Surface Projections`, fix broken GFM anchor `#64-dual-path-is_trusted_pooled_session-contract` on line 63, point `Read-Only Projection` to `0528#2-terms`, and add missing `0547` (`Derived AST Projection`, `Gate 5 Optional Seam`, `Temporal Link`) and `0529` (`Compatibility Report`, `Expand/Contract Upgrade Plan`, `Rollback Verification Report`) glossary terms.
 - **Q10 (Issues 10 & 11 — 8 M8.1-touched READMEs):** Option A (`[95%]`) — Update `crates/README.md`, `crates/bin/README.md`, `crates/bin/dba-ops/{,src/}README.md`, `crates/forma/{,src/,src/bin/,src/codegen_sql/}README.md` to document `compat`, `upgrade`, `CheckConstraintDef`, `forma compat`, `pub(crate)` SQL emitters, `dba-ops` `upgrade.rs` public API, `--allow-self-upgrade`/`--allow-upgrade` overrides, and `--report-out FILE`.
 - **Q11 (Issue 12 — `sql/kernel/README.md`):** Option A (`[95%]`) — Add `runtime.migration_action` on line 20 and update `runtime.schema_migrations` on line 27 for non-unique `package_sha256`, `action` column, `idx_schema_migrations_schema_seq`, and idempotent upgrade block.
 - **Q12 (Issue 13 — 3 non-M8.1 READMEs):** Option A (`[95%]`) — Clarify `LinkBeads::decide` `DuplicateLink` PG delegation in `crates/bin/gateway/src/registry/README.md:15`, and add `tests/` boundaries to `crates/conformance/README.md` (11 suites) and `crates/surfaces/rex/README.md` (`hygiene_child_env.rs`).
-- **Q13 (Issue 14 — Normative Baselines `0501`–`0514`):** Option A (`[80%]`) — Back-port all ratified `0521`–`0529` updates plus `q4`/`q5`/`q6` alignments into `0501`, `0502`, `0504`, `0507`, `0508`, `0511`, `0513`, and `0514` (following `0520` Q5).
-- **Q14 (Issues 15 & 16 — Factual symbol/config fixes & missing navigation links):** Option A (`[90%]`) — Fix factual symbol/config/command inaccuracies in `0518`, `0519`, `0521`, `0524`, `0526` (including `q3`), and `0527`, and add missing `Next:`/`## Navigation` links across `0521`–`0524` and `0527`–`0528` (plus `docs/0501, docs/0598` in `0524` `related:`).
+- **Q13 (Issue 14 — Normative Baselines `0501`–`0514`):** Option A (`[80%]`) — Back-port all ratified `0544`–`0529` updates plus `q4`/`q5`/`q6` alignments into `0501`, `0502`, `0504`, `0507`, `0508`, `0511`, `0513`, and `0514` (following `0543` Q5).
+- **Q14 (Issues 15 & 16 — Factual symbol/config fixes & missing navigation links):** Option A (`[90%]`) — Fix factual symbol/config/command inaccuracies in `0541`, `0519`, `0544`, `0546`, `0526` (including `q3`), and `0547`, and add missing `Next:`/`## Navigation` links across `0544`–`0546` and `0547`–`0528` (plus `docs/0501, docs/0598` in `0546` `related:`).
 
 ## Verified facts
 

@@ -403,7 +403,7 @@ impl GenericAppView {
     }
 }
 
-/// Pure, backend-independent render state for the Ratatui TUI (`0513` §3, `0518` q5).
+/// Pure, backend-independent render state for the Ratatui TUI (`0513` §3, `0541` q5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TuiState {
     pub schema_version: String,

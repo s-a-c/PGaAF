@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 const KEYRING_SERVICE: &str = "pgaaf";
 
-/// OS keychain `TokenStore` backed by the `keyring` crate (`0511` §6.1, `0521` q1).
+/// OS keychain `TokenStore` backed by the `keyring` crate (`0511` §6.1, `0544` q1).
 /// Stores zero plaintext token files on disk.
 #[derive(Debug, Default)]
 pub struct KeyringTokenStore;

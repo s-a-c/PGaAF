@@ -1,4 +1,4 @@
--- PGaAF Wave 1 Optional Adapter Seam: pgvector under A2 FORCE RLS + iterative scans (S-1014, 0324 q6)
+-- PGaAF S1 Optional Adapter Seam: pgvector under A2 FORCE RLS + iterative scans (S-1029, S-1102, ADR-072)
 -- Isolated in seam_vector schema; dropping this schema leaves A1-A8 untouched (Gate 5).
 
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -27,13 +27,18 @@ CREATE INDEX IF NOT EXISTS document_embedding_hnsw_idx
     ON seam_vector.document_embedding
     USING hnsw (embedding public.vector_l2_ops);
 
-GRANT SELECT, INSERT ON seam_vector.document_embedding TO pgaaf_gateway_role;
-GRANT USAGE, SELECT ON SEQUENCE seam_vector.document_embedding_id_seq TO pgaaf_gateway_role;
+GRANT SELECT, INSERT ON seam_vector.document_embedding TO pgaaf_gateway_role, pgaaf_direct_operator;
+GRANT USAGE, SELECT ON SEQUENCE seam_vector.document_embedding_id_seq TO pgaaf_gateway_role, pgaaf_direct_operator;
 
--- SECURITY INVOKER search wrapper enforces caller FORCE RLS and enables HNSW iterative scan (pgvector >= 0.8.0)
+-- Drop legacy 2-arg signature to prevent overload ambiguity on in-place upgrades.
+DROP FUNCTION IF EXISTS seam_vector.search_similar(public.vector(3), integer);
+
+-- SECURITY INVOKER search wrapper enforces caller FORCE RLS, validates iterative scan mode,
+-- bounds hnsw.max_scan_tuples, and clamps p_limit to 1..100 (pgvector >= 0.8.0).
 CREATE OR REPLACE FUNCTION seam_vector.search_similar(
     p_query public.vector(3),
-    p_limit integer DEFAULT 5
+    p_limit integer DEFAULT 5,
+    p_scan_mode text DEFAULT 'relaxed_order'
 )
 RETURNS TABLE (
     public_id UUID,
@@ -45,7 +50,13 @@ SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    PERFORM pg_catalog.set_config('hnsw.iterative_scan', 'relaxed_order', true);
+    IF p_scan_mode NOT IN ('relaxed_order', 'strict_order') THEN
+        RAISE EXCEPTION 'Invalid hnsw iterative scan mode: %', p_scan_mode
+            USING ERRCODE = '22023';
+    END IF;
+    PERFORM pg_catalog.set_config('hnsw.iterative_scan', p_scan_mode, true);
+    PERFORM pg_catalog.set_config('hnsw.max_scan_tuples', '20000', true);
+    PERFORM pg_catalog.set_config('hnsw.ef_search', '40', true);
     RETURN QUERY
     SELECT d.public_id, d.title, (d.embedding OPERATOR(public.<->) p_query)::double precision AS distance
     FROM seam_vector.document_embedding d
@@ -53,5 +64,7 @@ BEGIN
     LIMIT GREATEST(1, LEAST(p_limit, 100));
 END;
 $$;
+ALTER FUNCTION seam_vector.search_similar(public.vector(3), integer, text) OWNER TO pgaaf_migration_owner;
 
-GRANT EXECUTE ON FUNCTION seam_vector.search_similar(public.vector(3), integer) TO pgaaf_gateway_role;
+REVOKE ALL ON FUNCTION seam_vector.search_similar(public.vector(3), integer, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION seam_vector.search_similar(public.vector(3), integer, text) TO pgaaf_gateway_role, pgaaf_direct_operator;

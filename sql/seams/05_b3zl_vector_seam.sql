@@ -1,4 +1,4 @@
--- PGaAF Wave 6 Optional Adapter Seam: B3ZL bead pgvector semantic search under A2 FORCE RLS (S-1027, 0527 q4, 0324 q6)
+-- PGaAF S1 Optional Adapter Seam: B3ZL bead pgvector semantic search under A2 FORCE RLS (S-1029, S-1102, ADR-072)
 -- Isolated strictly in seam_vector schema; dropping seam_vector + vector leaves b3zl and A1-A8 untouched (Gate 5).
 
 CREATE TABLE IF NOT EXISTS seam_vector.b3zl_bead_embedding (
@@ -26,11 +26,15 @@ CREATE INDEX IF NOT EXISTS b3zl_bead_embedding_hnsw_idx
 GRANT SELECT, INSERT ON seam_vector.b3zl_bead_embedding TO pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT USAGE, SELECT ON SEQUENCE seam_vector.b3zl_bead_embedding_id_seq TO pgaaf_gateway_role, pgaaf_direct_operator;
 
+-- Drop legacy 2-arg signature to prevent overload ambiguity on in-place upgrades.
+DROP FUNCTION IF EXISTS seam_vector.search_similar_beads(public.vector(3), integer);
+
 -- SECURITY INVOKER search wrapper enforces caller FORCE RLS on both seam_vector and b3zl.bead,
--- enabling HNSW iterative scan (pgvector >= 0.8.0) so RLS filters never starve top-k recall.
+-- validates iterative scan mode, bounds hnsw.max_scan_tuples, and clamps p_limit to 1..100.
 CREATE OR REPLACE FUNCTION seam_vector.search_similar_beads(
     p_query public.vector(3),
-    p_limit integer DEFAULT 5
+    p_limit integer DEFAULT 5,
+    p_scan_mode text DEFAULT 'relaxed_order'
 )
 RETURNS TABLE (
     bead_id UUID,
@@ -42,7 +46,13 @@ SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    PERFORM pg_catalog.set_config('hnsw.iterative_scan', 'relaxed_order', true);
+    IF p_scan_mode NOT IN ('relaxed_order', 'strict_order') THEN
+        RAISE EXCEPTION 'Invalid hnsw iterative scan mode: %', p_scan_mode
+            USING ERRCODE = '22023';
+    END IF;
+    PERFORM pg_catalog.set_config('hnsw.iterative_scan', p_scan_mode, true);
+    PERFORM pg_catalog.set_config('hnsw.max_scan_tuples', '20000', true);
+    PERFORM pg_catalog.set_config('hnsw.ef_search', '40', true);
     RETURN QUERY
     SELECT
         b.public_id,
@@ -57,6 +67,8 @@ BEGIN
     LIMIT GREATEST(1, LEAST(p_limit, 100));
 END;
 $$;
+ALTER FUNCTION seam_vector.search_similar_beads(public.vector(3), integer, text) OWNER TO pgaaf_migration_owner;
 
-GRANT EXECUTE ON FUNCTION seam_vector.search_similar_beads(public.vector(3), integer)
+REVOKE ALL ON FUNCTION seam_vector.search_similar_beads(public.vector(3), integer, text) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION seam_vector.search_similar_beads(public.vector(3), integer, text)
     TO pgaaf_gateway_role, pgaaf_direct_operator;

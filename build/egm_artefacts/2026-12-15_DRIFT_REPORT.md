@@ -32,7 +32,7 @@ No drift detected.
 ## docs/05-architecture/0507-contract-metadata-discover-surface-and-error-catalog.md
 
 - Section 4.1, Section 5.2, and Section 5.3 place nullable `task_event_proc` on `runtime.contract_metadata`. `sql/kernel/02_runtime_schema.sql:263-304` removes `task_event_proc` and uses `runtime.contract_task_bindings` instead (per `0516` Section 4.3).
-- Section 5.1 keys `runtime.principal_bindings` on `(tenant_id, principal_id)`. `sql/kernel/02_runtime_schema.sql:31-40` adds `app_instance_id` to the primary key and to `notify_policy_epoch()` payloads (per `0515` Section 4.7).
+- Section 5.1 keys `runtime.principal_bindings` on `(tenant_id, principal_id)`. `sql/kernel/02_runtime_schema.sql:31-40` adds `app_instance_id` to the primary key and to `notify_policy_epoch()` payloads (per `0538` Section 4.7).
 - Section 5.2 sets the `surface_visibility` default to `'{cli,http,mcp}'`. `sql/kernel/02_runtime_schema.sql:269` sets the default to `'{cli,http,mcp,web,tui,desktop-slint,a2ui,rex}'`.
 - Section 5.3 returns `schema_version` `'3.0'` from `runtime.discover_surface()`. `sql/kernel/02_runtime_schema.sql:510` returns `'3.2'` (per `0519` Section 4.1).
 - Section 5.4 lists 18 rows in `runtime.error_catalog`. `sql/kernel/02_runtime_schema.sql:413-436` seeds 20 rows, adding `23P01` (`TEMPORAL_OVERLAP_VIOLATION`) and `23502` (`NOT_NULL_VIOLATION`).
@@ -64,7 +64,7 @@ No drift detected.
 - Section 6 omits `forma check --drift`, per-surface crate tests, and `wave1_surfaces`, `wave2_surfaces`, and `wave3_surfaces` from the `a8-headless-ci` summary. `.github/workflows/ci.yml:30-72` runs all of those steps.
 - Section 6 describes `gui-slint-lane` as running only `cargo clippy`. `.github/workflows/ci.yml:106-111` also runs `cargo test --package pgaaf-surface-desktop-slint` and workspace `cargo-deny`.
 
-## docs/05-architecture/0515-alignment-and-reconciliation-decisions.md
+## docs/05-architecture/0538-alignment-and-reconciliation-decisions.md
 
 - Section 4.1 limits retained READMEs to root plus six deep modules (`sql/kernel`, `infra/pg19-harness`, `core-axioms`, `strata`, `decisions/ledgerdesk`, `conformance`). The repository retains 16 `README.md` files, including `crates/forma/README.md`, parent index READMEs, and nested `src/README.md` files.
 - Section 4.5 names the helpers `build_clean_pool` in `strata` and `ensure_tenant_rls` in `sql/kernel`. Actual symbols are `build_pool` (`crates/strata/src/lib.rs:124`) and `runtime.ensure_tenant_instance_rls` (`sql/kernel/02_runtime_schema.sql:169`).
@@ -79,9 +79,9 @@ No drift detected.
 ## docs/05-architecture/0517-m3-wave1-implementation-decisions.md
 
 - Section 4.1 states `crates/surfaces/mcp` depends only on `pgaaf-foundation`, `serde`, and `serde_json`. `crates/surfaces/mcp/Cargo.toml:8,12,13` also depends on `pgaaf-core-axioms`, `tokio`, and `uuid`.
-- Section 9 Navigation omits a `Next` link to `0518-m4-wave2-implementation-decisions.md`.
+- Section 9 Navigation omits a `Next` link to `0541-m4-wave2-implementation-decisions.md`.
 
-## docs/05-architecture/0518-m4-wave2-implementation-decisions.md
+## docs/05-architecture/0541-m4-wave2-implementation-decisions.md
 
 - Section 4.2 bumps `runtime.discover_surface` `schema_version` to `3.1`. `sql/kernel/02_runtime_schema.sql:510` returns `'3.2'` (per `0519` Section 4.1).
 - Section 9 Navigation omits a `Next` link to `0519-m5-wave3-implementation-decisions.md`.
@@ -93,6 +93,6 @@ No drift detected.
 
 ## docs/05-architecture/0598-index.md
 
-- Frontmatter `related` stops at `docs/0517` and omits `docs/0518` and `docs/0519`.
-- Section 2 Topic Index omits entries for `0518-m4-wave2-implementation-decisions.md` and `0519-m5-wave3-implementation-decisions.md`.
-- Section 3 Glossary omits `CoalescedEventStream`, `WebSurfaceState` (`0518` Section 2), `A2uiSurfaceState`, and `RexSecretHygiene` (`0519` Section 2).
+- Frontmatter `related` stops at `docs/0517` and omits `docs/0541` and `docs/0519`.
+- Section 2 Topic Index omits entries for `0541-m4-wave2-implementation-decisions.md` and `0519-m5-wave3-implementation-decisions.md`.
+- Section 3 Glossary omits `CoalescedEventStream`, `WebSurfaceState` (`0541` Section 2), `A2uiSurfaceState`, and `RexSecretHygiene` (`0519` Section 2).

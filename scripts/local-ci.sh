@@ -421,8 +421,10 @@ ensure_seams_harness() {
 }
 
 run_seams_lane() {
-    echo ">>> [seams] cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1"
-    cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1
+    echo ">>> [seams] cargo build --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-bin-dba-ops
+    echo ">>> [seams] cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1 --nocapture"
+    cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1 --nocapture
 }
 
 ensure_pitr_harness() {

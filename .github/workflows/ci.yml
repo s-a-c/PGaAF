@@ -105,7 +105,7 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test wave1_surfaces -- --test-threads=1 --nocapture
 
-      - name: Run Wave 2 Surface Conformance Matrix (0513 + 0518)
+      - name: Run Wave 2 Surface Conformance Matrix (0513 + 0541)
         run: |
           cargo test --package pgaaf-conformance --test wave2_surfaces -- --test-threads=1 --nocapture
 
@@ -121,7 +121,7 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test wave5_interactive_atelier -- --test-threads=1 --nocapture
 
-      - name: Run Wave 6 Deep B3ZL and Atelier SQL AST Conformance Matrix (0527)
+      - name: Run Wave 6 Deep B3ZL and Atelier SQL AST Conformance Matrix (0547)
         run: |
           cargo test --package pgaaf-conformance --test wave6_b3zl_and_atelier_ast -- --test-threads=1 --nocapture
 
@@ -129,7 +129,7 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test m8_1_self_upgrade_compat -- --test-threads=1 --nocapture
 
-      - name: Run Wave 7 Telemetry, DBA Ops, and Pool/Breaker Conformance (0530)
+      - name: Run Wave 7 Telemetry, DBA Ops, and Pool/Breaker Conformance (0549)
         run: |
           cargo test --package pgaaf-conformance --test wave7_telemetry -- --test-threads=1 --nocapture
           cargo test --package pgaaf-conformance --test wave7_dba_ops_inspect -- --test-threads=1 --nocapture
@@ -303,6 +303,7 @@ jobs:
 
       - name: Run Wave 1 Optional Seams Gate 4 & Gate 5 Falsifiers
         run: |
+          cargo build --package pgaaf-bin-dba-ops
           cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1 --nocapture
 
       - name: Tear down PG 19 Optional Seams container

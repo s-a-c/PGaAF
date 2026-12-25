@@ -1,7 +1,7 @@
 ---
 description: Locked decisions from the grill-with-docs review of GLOSSARY.md, multi-context GLOSSARY-MAP.md topology, term disambiguation, and active ADR drift reconciliation.
 provenance: mixed
-related: [docs/0324, docs/0328, docs/0501, docs/0502, docs/0508, docs/0522, docs/0526, docs/0527, docs/0598]
+related: [docs/0328, docs/0331, docs/0501, docs/0502, docs/0508, docs/0522, docs/0526, docs/0547, docs/0598]
 status: ratified
 tags: [architecture, glossary, domain-modeling, adr, reconciliation, decisions]
 timestamp: 2026-12-20
@@ -36,7 +36,7 @@ type: architecture
 
 ## 1. Summary
 
-This specification records six locked decisions (`q1` through `q6`) from the `grill-with-docs` review of [GLOSSARY.md](../../GLOSSARY.md) on `2026-12-20`. The platform adopts a multi-context glossary topology anchored by [GLOSSARY-MAP.md](../../GLOSSARY-MAP.md). Root [GLOSSARY.md](../../GLOSSARY.md) defines the PGaAF v3 Platform context with 50 terms in 5 thematic clusters and zero `B3ZL` vocabulary leakage. [forma/atelier/GLOSSARY.md](../../forma/atelier/GLOSSARY.md) and [forma/b3zl/GLOSSARY.md](../../forma/b3zl/GLOSSARY.md) define bounded-context terms beside each app's canonical `Forma` model. This pass reconciles seven factual errors, four medium drift items, three term collisions, and active inconsistencies across `0501`, `0502`, `0508`, `0522`, `0526`, `0598`, `0324`, `0328`, and `sql/kernel/README.md`.
+This specification records six locked decisions (`q1` through `q6`) from the `grill-with-docs` review of [GLOSSARY.md](../../GLOSSARY.md) on `2026-12-20`. The platform adopts a multi-context glossary topology anchored by [GLOSSARY-MAP.md](../../GLOSSARY-MAP.md). Root [GLOSSARY.md](../../GLOSSARY.md) defines the PGaAF v3 Platform context with 50 terms in 5 thematic clusters and zero `B3ZL` vocabulary leakage. [forma/atelier/GLOSSARY.md](../../forma/atelier/GLOSSARY.md) and [forma/b3zl/GLOSSARY.md](../../forma/b3zl/GLOSSARY.md) define bounded-context terms beside each app's canonical `Forma` model. This pass reconciles seven factual errors, four medium drift items, three term collisions, and active inconsistencies across `0501`, `0502`, `0508`, `0522`, `0526`, `0598`, `0331`, `0328`, and `sql/kernel/README.md`.
 
 ## 2. Terms
 
@@ -49,7 +49,7 @@ This specification records six locked decisions (`q1` through `q6`) from the `gr
 
 ## 3. Why
 
-Six delivery waves (`0502`–`0527`) expanded PGaAF v3 from a 17-crate Wave 1 kernel into a 19-crate, 8-surface, 3-app platform. Those waves added custom PostgreSQL 19 datatypes (`0526`), read-only `Atelier` SQL AST projections, and deep `B3ZL` graph and temporal features (`0527`). Root [GLOSSARY.md](../../GLOSSARY.md) drifted from live code and ADRs, leaving seven factual errors and missing core terms like `Atelier`, `3VL`, `Gather-Decide-Commit`, and `TypeCatalog`. `B3ZL` also lacked a bounded-context glossary because CI enforces zero `B3ZL` terms in root [GLOSSARY.md](../../GLOSSARY.md).
+Six delivery waves (`0502`–`0547`) expanded PGaAF v3 from a 17-crate Wave 1 kernel into a 19-crate, 8-surface, 3-app platform. Those waves added custom PostgreSQL 19 datatypes (`0526`), read-only `Atelier` SQL AST projections, and deep `B3ZL` graph and temporal features (`0547`). Root [GLOSSARY.md](../../GLOSSARY.md) drifted from live code and ADRs, leaving seven factual errors and missing core terms like `Atelier`, `3VL`, `Gather-Decide-Commit`, and `TypeCatalog`. `B3ZL` also lacked a bounded-context glossary because CI enforces zero `B3ZL` terms in root [GLOSSARY.md](../../GLOSSARY.md).
 
 ## 4. Locked Decisions
 
@@ -60,7 +60,7 @@ Six delivery waves (`0502`–`0527`) expanded PGaAF v3 from a 17-crate Wave 1 ke
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
 | **A: Root platform glossary + `GLOSSARY-MAP.md` + app glossaries** | good | good | mixed | good |
-| B: Single root `GLOSSARY.md` only, leaving `B3ZL` terms in `0522`/`0527` | mixed | good | good | good |
+| B: Single root `GLOSSARY.md` only, leaving `B3ZL` terms in `0522`/`0547` | mixed | good | good | good |
 | C: Evict `Atelier` from root `GLOSSARY.md` into `forma/atelier/GLOSSARY.md` | mixed | mixed | mixed | good |
 
 - **Why A won (and weakest axis):** Option A matches bounded-context domain modeling and gives `Atelier` and `B3ZL` dedicated glossaries outside `wave4_b3zl_vocabulary_isolation_from_core`. It also keeps real platform seams (`Atelier Deployment Pull`, `Forma Preview Seam`) visible at the root. Its weakest axis is risk: three glossary files can drift if future waves skip updating app glossaries.
@@ -77,13 +77,13 @@ Six delivery waves (`0502`–`0527`) expanded PGaAF v3 from a 17-crate Wave 1 ke
 | B: Zero-identifier prose + flat alphabetical list | mixed | good | good | good |
 | C: Keep current flat list and SQL/Rust/CLI snippets, fixing factual errors only | mixed | poor | mixed | good |
 
-- **Why A won:** Option A is best or tied on every axis. It keeps definitions tight and conceptual, removes non-domain CI tooling noise (`Baseline Acceptance` stays in `0524`), preserves concise anchors, and makes 50 terms scannable.
+- **Why A won:** Option A is best or tied on every axis. It keeps definitions tight and conceptual, removes non-domain CI tooling noise (`Baseline Acceptance` stays in `0546`), preserves concise anchors, and makes 50 terms scannable.
 - **Why B lost:** Option B removes helpful orientation anchors and keeps a long flat list.
 - **Why C lost:** Option C leaves implementation snippets inside ubiquitous-language definitions and keeps tooling noise in the domain glossary.
 
 ### 4.3. Active ADR and Documentation Drift Scope (Q3)
 
-**Decision:** **Option A — Reconcile `GLOSSARY.md`, the new context glossaries, and active reference/index docs (`0501`, `0598`, `0502`, `0508`, `0522`, `0526`/`0324`/`0328` status, `sql/kernel/README.md`), leaving historical wave logs (`0514`–`0519`) untouched.**
+**Decision:** **Option A — Reconcile `GLOSSARY.md`, the new context glossaries, and active reference/index docs (`0501`, `0598`, `0502`, `0508`, `0522`, `0526`/`0331`/`0328` status, `sql/kernel/README.md`), leaving historical wave logs (`0514`–`0519`) untouched.**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |
@@ -138,6 +138,6 @@ None.
 ## 10. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)](0527-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md)
+- Previous: [Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)](0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md)
 - Next: [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions (ADR-022, ADR-032, ADR-033)](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

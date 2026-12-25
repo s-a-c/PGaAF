@@ -1,4 +1,4 @@
-//! Pure-Rust observability seam (`ADR-059` / `0530` §4.1 & §10.2).
+//! Pure-Rust observability seam (`ADR-059` / `0549` §4.1 & §10.2).
 //!
 //! `TelemetrySink` keeps all metric labels strictly closed-enum or fixed at startup via
 //! a bounded allowlist so high-cardinality identifiers (`tenant_id`, `principal_id`,
@@ -515,9 +515,9 @@ pub mod otlp {
     use std::time::Duration;
     use tokio::sync::{mpsc, oneshot};
 
-    /// Default bounded queue capacity for `BatchSpanProcessor` (`0530` §7 & §10.2).
+    /// Default bounded queue capacity for `BatchSpanProcessor` (`0549` §7 & §10.2).
     pub const DEFAULT_OTLP_MAX_QUEUE_SIZE: usize = 2048;
-    /// Default batch export timeout (`0530` §7 & §10.2).
+    /// Default batch export timeout (`0549` §7 & §10.2).
     pub const DEFAULT_OTLP_EXPORT_TIMEOUT: Duration = Duration::from_secs(5);
     /// Default max spans per OTLP/HTTP JSON export batch.
     pub const DEFAULT_OTLP_MAX_EXPORT_BATCH_SIZE: usize = 512;

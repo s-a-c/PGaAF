@@ -3,10 +3,10 @@ type: reference
 title: PGaAF Issue Tracker Profile
 description: Declares Linear as the sole project management and Wayfinder tracker profile for the PGaAF repository.
 tags: [agents, linear, wayfinder, governance]
-timestamp: 2026-12-23
+timestamp: 2026-12-25
 provenance: agent
 status: stable
-related: [docs/0317, docs/0526, docs/0529, docs/0530, docs/0531, docs/0532]
+related: [docs/0317, docs/0526, docs/0529, docs/0531, docs/0532, docs/0537, docs/0549]
 ---
 
 # PGaAF Issue Tracker Profile

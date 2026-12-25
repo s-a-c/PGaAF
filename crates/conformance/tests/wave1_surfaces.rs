@@ -734,7 +734,7 @@ async fn check4_cross_transport_tli_lsn_causality() {
     let text = mcp_read["result"]["contents"][0]["text"].as_str().unwrap();
     assert!(text.contains("CrossTransportCausal"));
 
-    // Future client TLI (> primary_tli) fails closed with 503 + Retry-After: 1 (0530 §10.2)
+    // Future client TLI (> primary_tli) fails closed with 503 + Retry-After: 1 (0549 §10.2)
     let (_, lsn_part) = commit_token.split_once(':').unwrap();
     let mismatched_token = format!("999:{lsn_part}");
     let fenced_read = http

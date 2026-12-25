@@ -928,7 +928,7 @@ pub trait SurfaceBackend: Send + Sync {
     }
 }
 
-/// Framework-agnostic bearer token verifier (`0518` q4).
+/// Framework-agnostic bearer token verifier (`0541` q4).
 /// Leaf surfaces (such as `crates/surfaces/web`) verify JWT strings extracted from cookies or
 /// `Authorization: Bearer` headers through this trait without pulling `axum` or `http` into
 /// `crates/foundation`.

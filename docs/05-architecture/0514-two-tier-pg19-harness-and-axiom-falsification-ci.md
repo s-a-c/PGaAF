@@ -6,7 +6,7 @@ tags: [architecture, postgres19, ci, testing, axioms, ledgerdesk]
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0515, docs/0598]
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0538, docs/0598]
 ---
 
 # Two-Tier Live PG 19 Test Harness and Axiom Falsification CI
@@ -39,7 +39,7 @@ No mock database or synthetic SQL parser substitutes for PostgreSQL 19.0 executi
 
 ## 2. Harness Topology
 
-The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and Core `contrib` extensions `btree_gist`, `pg_stat_statements`, `pg_trgm`, `pgstattuple`, and `amcheck` (`0527`).
+The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and Core `contrib` extensions `btree_gist`, `pg_stat_statements`, `pg_trgm`, `pgstattuple`, and `amcheck` (`0547`).
 
 ```mermaid
 ---
@@ -129,7 +129,7 @@ Governance files enforce static rules alongside Cargo tests:
 | `A5` | `tier1_axioms::a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_handshake` | Verifies `pg_depend` on `BEGIN ATOMIC`, 0 `plpgsql_check` errors, `discover_surface('mcp', 3, 'core') <= 4,000` tokens, gateway handshake, and `23514` rejection of pruned `P0008` and `P0014`. |
 | `A6` | `tier2_distributed::a6_*` | Verifies `LISTEN/NOTIFY` on `pgaaf_policy_epoch`, `WAIT FOR LSN` returning `'success'` on standby and `'not in recovery'` on primary, `PgLsn` SQLi rejection, and failover `timeline_id` fencing. |
 | `A7` | `static_dag_and_purity::a7_*` + `negative_controls_*` | Verifies zero PG drivers in surfaces and `bin/cli` via `cargo metadata`, plus a mutated-graph negative control. |
-| `A8` | `static_dag_and_purity::a8_*` + `tier1_axioms::a8_core_contrib_extensions_and_operator_only_introspection` + `.github/workflows/ci.yml` | Verifies `pgaaf-surface-desktop-slint` exclusion from `default-members`, Core `contrib` extensions + operator-only introspection (`0527`), mutated-partition negative control, and isolated `gui-slint-lane`. |
+| `A8` | `static_dag_and_purity::a8_*` + `tier1_axioms::a8_core_contrib_extensions_and_operator_only_introspection` + `.github/workflows/ci.yml` | Verifies `pgaaf-surface-desktop-slint` exclusion from `default-members`, Core `contrib` extensions + operator-only introspection (`0547`), mutated-partition negative control, and isolated `gui-slint-lane`. |
 | PG 19 Ops | `tier2_distributed::pg19_online_repack_concurrently` | Executes native `REPACK (CONCURRENTLY) desk.work_item USING INDEX work_item_pkey` and verifies row preservation. |
 
 ## 5. PostgreSQL 19.0 Live Findings
@@ -160,11 +160,11 @@ GitHub Actions (`.github/workflows/ci.yml`) runs four jobs:
 - `a8-headless-ci`: runs clippy, per-surface crate tests (`pgaaf-forma`, `web`, `tui`, `a2ui`, `rex`), `forma check --drift` for `ledgerdesk`, `atelier`, and `b3zl`, `static_dag_and_purity`, headless `cargo-deny`, two-node PG 19 Compose boot, Tier 1, Tier 2, Waves 1–6 (`wave1_surfaces`, `wave2_surfaces`, `wave3_surfaces`, `wave4_consumer_apps`, `wave5_interactive_atelier`, `wave6_b3zl_and_atelier_ast`), and `m8_1_self_upgrade_compat`.
 - `gui-slint-lane`: runs `cargo clippy -p pgaaf-surface-desktop-slint --all-targets -- -D warnings`, `cargo test --package pgaaf-surface-desktop-slint`, and workspace `cargo-deny` in isolation.
 - `optional-seams-lane`: builds `Dockerfile.pg19-seams`, boots `docker-compose.seams.yml`, and runs `optional_seams` Gate 4 and Gate 5 falsifiers.
-- `archify-structural-gate`: runs Archify Rust structural analysis (`--config archify.config.json --baseline analysis-baseline.json --fail-on warning`, per `0524`).
+- `archify-structural-gate`: runs Archify Rust structural analysis (`--config archify.config.json --baseline analysis-baseline.json --fail-on warning`, per `0546`).
 
 ## 7. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Wave 2 Server-Driven Hypermedia Web UI and Ratatui TUI](0513-wave2-hypermedia-web-ui-and-ratatui-tui.md)
-- Next: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0515-alignment-and-reconciliation-decisions.md)
+- Next: [PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions](0538-alignment-and-reconciliation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

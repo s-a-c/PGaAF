@@ -35,7 +35,7 @@ pub struct AstOperationRow {
     pub mcp_tier: String,
 }
 
-/// Deterministic, zero-null derived AST projection snapshot extracted from a validated `FormaIR` (`0527` q1).
+/// Deterministic, zero-null derived AST projection snapshot extracted from a validated `FormaIR` (`0547` q1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AstProjectionBundle {
     pub entities: Vec<AstEntityRow>,

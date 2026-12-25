@@ -11,7 +11,7 @@ pub enum AuthSource {
 
 /// Extracts a JWT token from `Authorization: Bearer <token>` (preferred) or the `pgaaf_session`
 /// cookie. Returns the raw token and which transport carried it so cookie-authenticated POST
-/// handlers can enforce strict `Origin`/`Host` CSRF checks (`0518` q1).
+/// handlers can enforce strict `Origin`/`Host` CSRF checks (`0541` q1).
 pub fn extract_token(headers: &HeaderMap) -> Option<(String, AuthSource)> {
     if let Some(bearer) = extract_bearer_header(headers) {
         return Some((bearer, AuthSource::BearerHeader));
@@ -75,7 +75,7 @@ pub fn build_session_cookie_header(token: &str) -> Result<HeaderValue, Box<Surfa
 }
 
 /// Enforces strict `Origin`/`Host` matching for cookie-authenticated `POST /web/*` requests
-/// (`0518` q1). Fails closed with `403 Forbidden` whenever `Origin` or `Host` is missing,
+/// (`0541` q1). Fails closed with `403 Forbidden` whenever `Origin` or `Host` is missing,
 /// malformed, or mismatched.
 pub fn verify_same_origin(headers: &HeaderMap) -> Result<(), Box<SurfaceError>> {
     let host = headers

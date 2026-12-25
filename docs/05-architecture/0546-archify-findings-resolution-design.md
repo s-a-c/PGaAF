@@ -6,7 +6,7 @@ tags: [architecture, archify, refactoring, wayfinder, ci]
 timestamp: 2026-12-16
 provenance: agent
 status: stable
-related: [docs/0501, docs/0598, docs/agents/issue-tracker.md, GLOSSARY.md]
+related: [docs/0501, docs/0598, GLOSSARY.md, docs/agents/issue-tracker.md]
 ---
 
 # PGaAF v3 Archify Findings Resolution Design

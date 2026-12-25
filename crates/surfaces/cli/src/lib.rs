@@ -74,7 +74,7 @@ fn default_token_type() -> String {
     "Bearer".to_string()
 }
 
-/// Structured OAuth 2.1 credentials stored atomically inside a `TokenStore` (`0521` q1).
+/// Structured OAuth 2.1 credentials stored atomically inside a `TokenStore` (`0544` q1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredCredentials {
     pub access_token: String,

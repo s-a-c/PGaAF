@@ -322,7 +322,7 @@ pub fn check_dsn_tls(dsn: &str) -> Result<(), String> {
 
 /// Connects to PostgreSQL 19 through `crates/strata`, using pure-Rust `rustls` (`sslmode=verify-full`
 /// and optional mTLS) on non-loopback or TLS-enabled DSNs while permitting `NoTls` only on local
-/// loopback (`127.0.0.1` / `localhost`) harnesses (`0502` §4.2, `0520` §4.1).
+/// loopback (`127.0.0.1` / `localhost`) harnesses (`0502` §4.2, `0543` §4.1).
 pub async fn connect_checked(dsn: &str) -> Result<Client, String> {
     check_dsn_tls(dsn)?;
     if dsn_requires_tls(dsn) {
@@ -347,7 +347,7 @@ pub async fn connect_checked(dsn: &str) -> Result<Client, String> {
 }
 
 /// Builds a `deadpool-postgres` pool pinned to `RecyclingMethod::Clean` with pure-Rust TLS/mTLS
-/// on non-loopback or TLS-enabled DSNs (`0520` §4.1).
+/// on non-loopback or TLS-enabled DSNs (`0543` §4.1).
 pub fn build_pool(dsn: &str, max_size: usize) -> Result<Pool, String> {
     check_dsn_tls(dsn)?;
     if dsn_requires_tls(dsn) {
