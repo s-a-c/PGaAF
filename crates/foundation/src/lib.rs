@@ -2,6 +2,7 @@
 
 pub mod gateway_client;
 pub mod sse;
+pub mod sse_router;
 
 #[cfg(feature = "http-client")]
 pub use gateway_client::GatewayHttpClient;

@@ -8,12 +8,15 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::IdempotencyKey;
+use pgaaf_foundation::sse_router::{
+    COALESCE_WINDOW, MAX_SSE_BACKFILL_EVENTS, batch_max_event_id, poll_pending_eviction,
+};
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, COMMIT_TOKEN_HEADER, CoalescedEvent, CommandRequest,
-    EventNotification, IDEMPOTENCY_KEY_HEADER, LAST_EVENT_ID_HEADER, OBSERVED_TOKEN_HEADER,
-    POLICY_EPOCH_HEADER, ProblemDetails, QueryRequest, READ_ROUTE_HEADER, SseBackfillCursor,
-    SurfaceBackend, SurfaceError, coalesce_event_stream, format_causal_token_header,
-    parse_causal_token_header,
+    DEFAULT_SSE_CONTRACT_ID, EventNotification, IDEMPOTENCY_KEY_HEADER, LAST_EVENT_ID_HEADER,
+    OBSERVED_TOKEN_HEADER, POLICY_EPOCH_HEADER, ProblemDetails, QueryRequest, READ_ROUTE_HEADER,
+    SseBackfillCursor, SurfaceBackend, SurfaceError, coalesce_event_stream,
+    format_causal_token_header, parse_causal_token_header,
 };
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -21,8 +24,6 @@ use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-
-const MAX_SSE_BACKFILL_EVENTS: u32 = 256;
 
 /// Authenticates incoming HTTP headers into a verified `AuthContext`.
 #[async_trait]
@@ -273,14 +274,6 @@ async fn execute_query_inner(
     }
 }
 
-fn batch_max_event_id(events: &[EventNotification]) -> Option<String> {
-    events
-        .iter()
-        .filter_map(|ev| Some((ev.outbox_seq?, ev.causal_token?)))
-        .max_by_key(|(seq, _)| *seq)
-        .map(|(seq, tok)| format!("{}:{}:{}", tok.timeline_id, tok.lsn, seq))
-}
-
 struct HttpSseState {
     contract_id: String,
     tenant_id: pgaaf_foundation::TenantId,
@@ -292,30 +285,6 @@ struct HttpSseState {
     seen_seqs: HashSet<i64>,
     pending: VecDeque<Event>,
     terminated: bool,
-}
-
-fn poll_http_eviction(
-    rx: &mut tokio::sync::broadcast::Receiver<(pgaaf_foundation::PrincipalId, i64)>,
-    principal_id: pgaaf_foundation::PrincipalId,
-    initial_epoch: i64,
-) -> Option<i64> {
-    loop {
-        match rx.try_recv() {
-            Ok((ev_principal, _)) if ev_principal.0.is_nil() => {
-                return Some(initial_epoch.saturating_add(1));
-            }
-            Ok((ev_principal, new_epoch))
-                if ev_principal == principal_id && new_epoch > initial_epoch =>
-            {
-                return Some(new_epoch);
-            }
-            Ok(_) => continue,
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
-                return Some(initial_epoch.saturating_add(1));
-            }
-            Err(_) => return None,
-        }
-    }
 }
 
 async fn handle_events(
@@ -386,7 +355,7 @@ async fn handle_events(
             for ev in bf.events {
                 if ev.tenant_id != tenant_id
                     || ev.app_instance_id != instance_id
-                    || (contract_id != "all"
+                    || (contract_id != DEFAULT_SSE_CONTRACT_ID
                         && ev.contract_id != contract_id
                         && ev.channel != contract_id)
                 {
@@ -421,7 +390,7 @@ async fn handle_events(
         auth_epoch,
         rx,
         evict_rx,
-        Duration::from_millis(50),
+        COALESCE_WINDOW,
     ));
 
     let init = HttpSseState {
@@ -443,7 +412,7 @@ async fn handle_events(
         }
         if let Some(ref mut watch) = st.evict_watch
             && let Some(policy_epoch) =
-                poll_http_eviction(watch, st.principal_id, st.initial_epoch)
+                poll_pending_eviction(watch, st.principal_id, st.initial_epoch)
         {
             st.pending.clear();
             st.evict_watch = None;
@@ -470,7 +439,7 @@ async fn handle_events(
                         .filter(|ev| {
                             ev.tenant_id == st.tenant_id
                                 && ev.app_instance_id == st.instance_id
-                                && (st.contract_id == "all"
+                                && (st.contract_id == DEFAULT_SSE_CONTRACT_ID
                                     || ev.contract_id == st.contract_id
                                     || ev.channel == st.contract_id)
                                 && ev.outbox_seq.is_none_or(|seq| !st.seen_seqs.contains(&seq))

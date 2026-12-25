@@ -176,31 +176,17 @@ pub fn coalesce_event_stream(
             tokio::select! {
                 biased;
                 ev = state.evictions.recv(), if !state.evictions_closed => {
-                    match ev {
-                        Ok((ev_principal, new_epoch))
-                            if ev_principal.0.is_nil()
-                                || (ev_principal == state.principal_id
-                                    && new_epoch > state.initial_policy_epoch) =>
-                        {
-                            let effective_epoch = if ev_principal.0.is_nil() {
-                                state.initial_policy_epoch.saturating_add(1)
-                            } else {
-                                new_epoch
-                            };
+                    match crate::sse_router::match_eviction_epoch(
+                        state.principal_id,
+                        state.initial_policy_epoch,
+                        ev,
+                    ) {
+                        crate::sse_router::EvictionAction::Revoked(policy_epoch) => {
                             state.terminated = true;
-                            return Some((CoalescedEvent::Revoked { policy_epoch: effective_epoch }, state));
+                            return Some((CoalescedEvent::Revoked { policy_epoch }, state));
                         }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            state.terminated = true;
-                            return Some((
-                                CoalescedEvent::Revoked {
-                                    policy_epoch: state.initial_policy_epoch.saturating_add(1),
-                                },
-                                state,
-                            ));
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        crate::sse_router::EvictionAction::Ignore => {}
+                        crate::sse_router::EvictionAction::Closed => {
                             state.evictions_closed = true;
                         }
                     }
@@ -241,31 +227,17 @@ pub fn coalesce_event_stream(
             tokio::select! {
                 biased;
                 ev = state.evictions.recv(), if !state.evictions_closed => {
-                    match ev {
-                        Ok((ev_principal, new_epoch))
-                            if ev_principal.0.is_nil()
-                                || (ev_principal == state.principal_id
-                                    && new_epoch > state.initial_policy_epoch) =>
-                        {
-                            let effective_epoch = if ev_principal.0.is_nil() {
-                                state.initial_policy_epoch.saturating_add(1)
-                            } else {
-                                new_epoch
-                            };
+                    match crate::sse_router::match_eviction_epoch(
+                        state.principal_id,
+                        state.initial_policy_epoch,
+                        ev,
+                    ) {
+                        crate::sse_router::EvictionAction::Revoked(policy_epoch) => {
                             state.terminated = true;
-                            return Some((CoalescedEvent::Revoked { policy_epoch: effective_epoch }, state));
+                            return Some((CoalescedEvent::Revoked { policy_epoch }, state));
                         }
-                        Ok(_) => {}
-                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                            state.terminated = true;
-                            return Some((
-                                CoalescedEvent::Revoked {
-                                    policy_epoch: state.initial_policy_epoch.saturating_add(1),
-                                },
-                                state,
-                            ));
-                        }
-                        Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        crate::sse_router::EvictionAction::Ignore => {}
+                        crate::sse_router::EvictionAction::Closed => {
                             state.evictions_closed = true;
                         }
                     }

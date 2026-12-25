@@ -24,10 +24,10 @@
     "semantic_hash": "7142539d804d0c27f35a921ab925afea"
   },
   "analysis-baseline.json": {
-    "mtime": 1798079763.187797,
-    "seen": 1798125939.396676,
-    "ast_hash": "57d29be192a0d9bf409c6a6ec8fa8582",
-    "semantic_hash": "57d29be192a0d9bf409c6a6ec8fa8582"
+    "mtime": 1798162952.935297,
+    "seen": 1798172229.523027,
+    "ast_hash": "98a4421845530c0b256e3db8fa63b9bc",
+    "semantic_hash": ""
   },
   "archify.config.json": {
     "mtime": 1797444211.8231933,
@@ -102,10 +102,10 @@
     "semantic_hash": "439833f47cc40a04cc3945e0bc1f5731"
   },
   "crates/bin/dba-ops/src/partition.rs": {
-    "mtime": 1797945845.3962154,
-    "seen": 1798125939.396688,
-    "ast_hash": "6866649abfb6ad85421ebbf6fd4930c5",
-    "semantic_hash": "6866649abfb6ad85421ebbf6fd4930c5"
+    "mtime": 1798162815.4856498,
+    "seen": 1798172229.523041,
+    "ast_hash": "f5be56ff0eebb2cb46e43fdba083dc18",
+    "semantic_hash": ""
   },
   "crates/bin/dba-ops/src/partition_tests.rs": {
     "mtime": 1797945845.3963606,
@@ -534,16 +534,16 @@
     "semantic_hash": "f9ca088a46242b99deb9a455450d3a1e"
   },
   "crates/foundation/src/lib.rs": {
-    "mtime": 1798079763.194855,
-    "seen": 1798125939.396738,
-    "ast_hash": "d0564a5648ba406697aacc2f891bc61d",
-    "semantic_hash": "d0564a5648ba406697aacc2f891bc61d"
+    "mtime": 1798162806.71984,
+    "seen": 1798172229.523115,
+    "ast_hash": "3bdffc06daa501175f50149360ffe137",
+    "semantic_hash": ""
   },
   "crates/foundation/src/sse.rs": {
-    "mtime": 1798079763.1950185,
-    "seen": 1798125939.396739,
-    "ast_hash": "744705e323c2a2aa690d557932ff44cf",
-    "semantic_hash": "744705e323c2a2aa690d557932ff44cf"
+    "mtime": 1798162807.1497018,
+    "seen": 1798172229.523116,
+    "ast_hash": "1544a8be3d745070fc66dcad5509b7ac",
+    "semantic_hash": ""
   },
   "crates/strata/Cargo.toml": {
     "mtime": 1798028031.990644,
@@ -666,10 +666,10 @@
     "semantic_hash": "57cc08ba51aa4deb4d9f48c4e2884316"
   },
   "crates/surfaces/a2ui/src/router.rs": {
-    "mtime": 1798079763.1972952,
-    "seen": 1798125939.3967519,
-    "ast_hash": "9584eaf2f47ac39deedb0da9edbc523f",
-    "semantic_hash": "9584eaf2f47ac39deedb0da9edbc523f"
+    "mtime": 1798162808.0009265,
+    "seen": 1798172229.523138,
+    "ast_hash": "f94057c4d807cbdfb70e01ec92a0e628",
+    "semantic_hash": ""
   },
   "crates/surfaces/cli/Cargo.toml": {
     "mtime": 1797864424.7241628,
@@ -732,10 +732,10 @@
     "semantic_hash": "7dbff4fc465bf3ca4d8276838fc8ba3c"
   },
   "crates/surfaces/http/src/router.rs": {
-    "mtime": 1798079763.2000601,
-    "seen": 1798125939.396759,
-    "ast_hash": "a158847251c660f2609bb4f770924b53",
-    "semantic_hash": "a158847251c660f2609bb4f770924b53"
+    "mtime": 1798162808.457274,
+    "seen": 1798172229.523149,
+    "ast_hash": "47867135855ed7a3ad74a90adb935b8f",
+    "semantic_hash": ""
   },
   "crates/surfaces/mcp/Cargo.toml": {
     "mtime": 1797336415.3446708,
@@ -838,18 +838,6 @@
     "seen": 1798125939.39677,
     "ast_hash": "d3c1bb5eca5dd665c2e143662cf5dfa7",
     "semantic_hash": "d3c1bb5eca5dd665c2e143662cf5dfa7"
-  },
-  "crates/surfaces/web/src/router.rs": {
-    "mtime": 1798079763.2129235,
-    "seen": 1798125939.396771,
-    "ast_hash": "8b0290c1659d52e55290472e1f876cf8",
-    "semantic_hash": "8b0290c1659d52e55290472e1f876cf8"
-  },
-  "crates/surfaces/web/src/tests.rs": {
-    "mtime": 1798079763.213439,
-    "seen": 1798125939.396771,
-    "ast_hash": "6caba8315ec999dd0e69b31d094b3394",
-    "semantic_hash": "6caba8315ec999dd0e69b31d094b3394"
   },
   "crates/surfaces/web/src/views.rs": {
     "mtime": 1798079763.213848,
@@ -1002,10 +990,10 @@
     "semantic_hash": "47d6199d76611f742c1fe18e40284ade"
   },
   "AGENTS.md": {
-    "mtime": 1798079763.1867876,
-    "seen": 1798125939.396797,
-    "ast_hash": "7806cf491354cd1b9891b55d461672b5",
-    "semantic_hash": "7806cf491354cd1b9891b55d461672b5"
+    "mtime": 1798161246.573384,
+    "seen": 1798172229.523199,
+    "ast_hash": "c003462e1fbfa2c1371ba19c15277bf3",
+    "semantic_hash": ""
   },
   "CODING_STANDARDS.md": {
     "mtime": 1798079763.187165,
@@ -1020,10 +1008,10 @@
     "semantic_hash": "f75fbb2fa06fbed146f560b68d9569bc"
   },
   "GLOSSARY.md": {
-    "mtime": 1798118973.805523,
-    "seen": 1798125939.396799,
-    "ast_hash": "ce4cdf91af37da289c8f9ccf65c068e7",
-    "semantic_hash": "ce4cdf91af37da289c8f9ccf65c068e7"
+    "mtime": 1798161065.8271606,
+    "seen": 1798172229.523204,
+    "ast_hash": "c9f274d118d296042931ec7cccdd827e",
+    "semantic_hash": ""
   },
   "README.md": {
     "mtime": 1798118973.8059983,
@@ -1404,16 +1392,16 @@
     "semantic_hash": "571fff97e45b96854702202974c0934a"
   },
   "docs/03-research/0319-gateway-semaphore-listen-and-causal-routing.md": {
-    "mtime": 1797253915.1063557,
-    "seen": 1798125939.396846,
-    "ast_hash": "aec8bba5fdb5f73e70adc569dfec9533",
-    "semantic_hash": "aec8bba5fdb5f73e70adc569dfec9533"
+    "mtime": 1798161248.6819184,
+    "seen": 1798172229.523266,
+    "ast_hash": "f576f3be0c1837982ec767b03a6c8100",
+    "semantic_hash": ""
   },
   "docs/03-research/0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md": {
-    "mtime": 1797253915.106673,
-    "seen": 1798125939.396847,
-    "ast_hash": "171e83d487e1c11929aa506fdb307946",
-    "semantic_hash": "171e83d487e1c11929aa506fdb307946"
+    "mtime": 1798161248.2590833,
+    "seen": 1798172229.523268,
+    "ast_hash": "968f13ca3cb16456452449828113394e",
+    "semantic_hash": ""
   },
   "docs/03-research/0323-pg19-top-20-extensions-evaluation.md": {
     "mtime": 1797292100.9174094,
@@ -1452,10 +1440,10 @@
     "semantic_hash": "aa61970938a2c45d4557009dbf59aed1"
   },
   "docs/05-architecture/0501-contents.md": {
-    "mtime": 1798079763.2143016,
-    "seen": 1798125939.396851,
-    "ast_hash": "4022740109771395521d8b12f7597d2e",
-    "semantic_hash": "4022740109771395521d8b12f7597d2e"
+    "mtime": 1798161247.8367732,
+    "seen": 1798172229.523274,
+    "ast_hash": "91a7c66c23b2da47aa2daf329722170a",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md": {
     "mtime": 1797864424.725934,
@@ -1464,10 +1452,10 @@
     "semantic_hash": "9cb8ed5f3a5a3f6e8a57ea6fe1c09a3a"
   },
   "docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls.md": {
-    "mtime": 1797864424.726339,
-    "seen": 1798125939.396853,
-    "ast_hash": "da5a593b0233cceea0ae48579b96b31d",
-    "semantic_hash": "da5a593b0233cceea0ae48579b96b31d"
+    "mtime": 1798161249.118887,
+    "seen": 1798172229.523276,
+    "ast_hash": "a3dbe4a3469baa38b905ef3e9fe56763",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0507-contract-metadata-discover-surface-and-error-catalog.md": {
     "mtime": 1797864424.726897,
@@ -1476,10 +1464,10 @@
     "semantic_hash": "c02698c4e1b2f8f432775dba9cfaee4c"
   },
   "docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md": {
-    "mtime": 1797864424.7272992,
-    "seen": 1798125939.396854,
-    "ast_hash": "2041f448d37c00c5153038d0dabcfc76",
-    "semantic_hash": "2041f448d37c00c5153038d0dabcfc76"
+    "mtime": 1798161249.544913,
+    "seen": 1798172229.5232792,
+    "ast_hash": "e02fa1152d6db47002581241d805eafe",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md": {
     "mtime": 1797864424.7276194,
@@ -1494,10 +1482,10 @@
     "semantic_hash": "c6977d025e3181b7ee5d5ff160fd3a00"
   },
   "docs/05-architecture/0514-two-tier-pg19-harness-and-axiom-falsification-ci.md": {
-    "mtime": 1797864424.7287912,
-    "seen": 1798125939.396856,
-    "ast_hash": "fcb2f5b3632fd13469f55d24c87d5fc4",
-    "semantic_hash": "fcb2f5b3632fd13469f55d24c87d5fc4"
+    "mtime": 1798161264.7648191,
+    "seen": 1798172229.5232809,
+    "ast_hash": "787f8197a41c9bf9dcc90099f89fe565",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0515-alignment-and-reconciliation-decisions.md": {
     "mtime": 1797864424.7295005,
@@ -1554,10 +1542,10 @@
     "semantic_hash": "810843a5bc321b6769bfd0c409d6be56"
   },
   "docs/05-architecture/0524-archify-findings-resolution-design.md": {
-    "mtime": 1797864424.7340598,
-    "seen": 1798125939.396862,
-    "ast_hash": "8fa8e7209e63ea80750248b07ec0eb20",
-    "semantic_hash": "8fa8e7209e63ea80750248b07ec0eb20"
+    "mtime": 1798161265.2434905,
+    "seen": 1798172229.5232902,
+    "ast_hash": "55dede5df8b67af9d7e4147d7041f813",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0526-pg19-custom-datatypes-architecture-design.md": {
     "mtime": 1797864424.7344668,
@@ -1590,10 +1578,10 @@
     "semantic_hash": "1ea6999cf1cbdd510a8eaa905600cb1f"
   },
   "docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md": {
-    "mtime": 1797945845.4090085,
-    "seen": 1798125939.396866,
-    "ast_hash": "23cf0e6b8457ed6454b96bae0e610055",
-    "semantic_hash": "23cf0e6b8457ed6454b96bae0e610055"
+    "mtime": 1798161265.665715,
+    "seen": 1798172229.523296,
+    "ast_hash": "04b03a58aefff17622a04ff23fee3412",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0531-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html": {
     "mtime": 1798028031.9947753,
@@ -1602,10 +1590,10 @@
     "semantic_hash": "4f4814f1ec3bba8382a71190814e56db"
   },
   "docs/05-architecture/0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md": {
-    "mtime": 1798079763.2146318,
-    "seen": 1798125939.396868,
-    "ast_hash": "6c43776d5f9a7d03876dc8fc15db810b",
-    "semantic_hash": "6c43776d5f9a7d03876dc8fc15db810b"
+    "mtime": 1798161266.102365,
+    "seen": 1798172229.523298,
+    "ast_hash": "cbd1bd5ff8b58aac4a8e731e035c8c0c",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions-visual.html": {
     "mtime": 1798079763.2148056,
@@ -1614,16 +1602,16 @@
     "semantic_hash": "ce22dae206f38a180716603a4936da73"
   },
   "docs/05-architecture/0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md": {
-    "mtime": 1798079763.215097,
-    "seen": 1798125939.3968692,
-    "ast_hash": "d09bb89599b0dbc46aff0aa4bed99a69",
-    "semantic_hash": "d09bb89599b0dbc46aff0aa4bed99a69"
+    "mtime": 1798161273.8446064,
+    "seen": 1798172229.5233002,
+    "ast_hash": "66a0bda1b7596f44481beb8a6303b47f",
+    "semantic_hash": ""
   },
   "docs/05-architecture/0598-index.md": {
-    "mtime": 1798079763.2157001,
-    "seen": 1798125939.39687,
-    "ast_hash": "8a07a330465d7a6149ea94ae604a86a9",
-    "semantic_hash": "8a07a330465d7a6149ea94ae604a86a9"
+    "mtime": 1798161065.3975215,
+    "seen": 1798172229.5233018,
+    "ast_hash": "2eac7302e8a97d762f6f803da7a0cc14",
+    "semantic_hash": ""
   },
   "docs/98-index.md": {
     "mtime": 1797242494.7009318,
@@ -1632,10 +1620,10 @@
     "semantic_hash": "926d1a81392f63667da79139b0b7e868"
   },
   "docs/agents/issue-tracker.md": {
-    "mtime": 1798079763.215953,
-    "seen": 1798125939.3968709,
-    "ast_hash": "8eb15c2bf80c27d3fa02ee4302118654",
-    "semantic_hash": "8eb15c2bf80c27d3fa02ee4302118654"
+    "mtime": 1798161066.2486608,
+    "seen": 1798172229.523304,
+    "ast_hash": "5d5694428fbae5ad2c9b427616ccc729",
+    "semantic_hash": ""
   },
   "docs/superpowers/plans/2026-12-15-wave5-interactive-surfaces-and-atelier-loop.md": {
     "mtime": 1797412465.5556488,
@@ -1702,5 +1690,83 @@
     "seen": 1798125939.396878,
     "ast_hash": "59fe27d870da8fa18215bcf80af216bb",
     "semantic_hash": "59fe27d870da8fa18215bcf80af216bb"
+  },
+  "crates/bin/dba-ops/src/partition_exec.rs": {
+    "mtime": 1798162815.4853668,
+    "seen": 1798172229.523042,
+    "ast_hash": "96a16c3db069db18d0fbd060859edd5d",
+    "semantic_hash": ""
+  },
+  "crates/foundation/src/sse_router.rs": {
+    "mtime": 1798162901.9423585,
+    "seen": 1798172229.523117,
+    "ast_hash": "aa5ea280a7e67f172d5436f385c0d000",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/router/commands.rs": {
+    "mtime": 1798172088.01826,
+    "seen": 1798172229.523165,
+    "ast_hash": "c6f8833967403164180e317bb2a68a01",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/router/mod.rs": {
+    "mtime": 1798172087.1524067,
+    "seen": 1798172229.523169,
+    "ast_hash": "ad61dfd10cbe064333230c95af2296c9",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/router/pages.rs": {
+    "mtime": 1798172087.6091743,
+    "seen": 1798172229.52317,
+    "ast_hash": "8c94d5d827e893fc9726fd9a59f3bc4f",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/router/sse.rs": {
+    "mtime": 1798172088.41444,
+    "seen": 1798172229.5231712,
+    "ast_hash": "a36b731535580bacf5faa6e1746ca87a",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/tests/http_pages_commands.rs": {
+    "mtime": 1798172102.0118833,
+    "seen": 1798172229.5231721,
+    "ast_hash": "7b4e2243e3525ca340b45812926f5a0b",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/tests/mod.rs": {
+    "mtime": 1798172102.0117307,
+    "seen": 1798172229.523173,
+    "ast_hash": "147b07b3fefbc17c0c1f0bc4f431b0bf",
+    "semantic_hash": ""
+  },
+  "crates/surfaces/web/src/tests/sse_events_conflicts.rs": {
+    "mtime": 1798172102.012,
+    "seen": 1798172229.5231738,
+    "ast_hash": "22999fcbf46ecbbbd85051eaf59c9c18",
+    "semantic_hash": ""
+  },
+  "GATES.md": {
+    "mtime": 1798172218.1969566,
+    "seen": 1798172229.523202,
+    "ast_hash": "c016f01d726acc4c2840b9c79e6f31ca",
+    "semantic_hash": ""
+  },
+  "docs/05-architecture/0534-graphify-modularity-redesign-decisions.md": {
+    "mtime": 1798161064.5276349,
+    "seen": 1798172229.5233011,
+    "ast_hash": "fa44b319570430f21b192904b2cb268f",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/contents.md": {
+    "mtime": 1798161246.9850423,
+    "seen": 1798172229.523305,
+    "ast_hash": "76aa1c2da3e95e408937d33c8f17a43c",
+    "semantic_hash": ""
+  },
+  "docs/superpowers/index.md": {
+    "mtime": 1798161247.4081948,
+    "seen": 1798172229.523306,
+    "ast_hash": "dcce397404495c7306c642d55f2b855b",
+    "semantic_hash": ""
   }
 }

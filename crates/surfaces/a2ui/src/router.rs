@@ -11,12 +11,16 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
+use pgaaf_foundation::sse_router::{
+    COALESCE_WINDOW, MAX_SSE_BACKFILL_EVENTS, batch_max_event_id, poll_pending_eviction,
+};
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CausalToken,
-    CoalescedEvent, CommandRequest, DiscoveryEnvelope, EventNotification, IDEMPOTENCY_KEY_HEADER,
-    LAST_EVENT_ID_HEADER, POLICY_EPOCH_HEADER, PrincipalId, ProblemDetails, QueryRequest,
-    SseBackfillCursor, SseBackfillResult, SurfaceBackend, SurfaceError, advance_causal_token,
-    coalesce_event_stream, format_causal_token_header, parse_causal_token_header,
+    CoalescedEvent, CommandRequest, DEFAULT_SSE_CONTRACT_ID, DiscoveryEnvelope, EventNotification,
+    IDEMPOTENCY_KEY_HEADER, LAST_EVENT_ID_HEADER, POLICY_EPOCH_HEADER, PrincipalId, ProblemDetails,
+    QueryRequest, SseBackfillCursor, SseBackfillResult, SurfaceBackend, SurfaceError,
+    advance_causal_token, coalesce_event_stream, format_causal_token_header,
+    parse_causal_token_header,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -24,12 +28,8 @@ use std::collections::{HashSet, VecDeque};
 use std::convert::Infallible;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
 
-const COALESCE_WINDOW: Duration = Duration::from_millis(50);
-const DEFAULT_EVENTS_CONTRACT: &str = "all";
 const LIST_WORK_ITEMS_CONTRACT: &str = "desk.list_work_items";
-const MAX_SSE_BACKFILL_EVENTS: u32 = 256;
 
 /// Deep-module state for `crates/surfaces/a2ui` (`0519` q2).
 #[derive(Clone)]
@@ -108,14 +108,6 @@ fn find_default_list_query(discovery: &DiscoveryEnvelope, schema: &str) -> Optio
         .map(|op| op.contract_id.clone())
 }
 
-fn batch_max_event_id(events: &[EventNotification]) -> Option<String> {
-    events
-        .iter()
-        .filter_map(|ev| Some((ev.outbox_seq?, ev.causal_token?)))
-        .max_by_key(|(seq, _)| *seq)
-        .map(|(seq, tok)| format!("{}:{}:{}", tok.timeline_id, tok.lsn, seq))
-}
-
 struct A2uiStreamInputs {
     schema: String,
     initial_after_token: Option<CausalToken>,
@@ -173,30 +165,6 @@ fn parse_a2ui_stream_inputs(
         initial_after_token,
         cursor,
     })
-}
-
-fn poll_a2ui_eviction(
-    rx: &mut tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
-    principal_id: PrincipalId,
-    initial_epoch: i64,
-) -> Option<i64> {
-    loop {
-        match rx.try_recv() {
-            Ok((ev_principal, _)) if ev_principal.0.is_nil() => {
-                return Some(initial_epoch.saturating_add(1));
-            }
-            Ok((ev_principal, new_epoch))
-                if ev_principal == principal_id && new_epoch > initial_epoch =>
-            {
-                return Some(new_epoch);
-            }
-            Ok(_) => continue,
-            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {
-                return Some(initial_epoch.saturating_add(1));
-            }
-            Err(_) => return None,
-        }
-    }
 }
 
 fn build_a2ui_revocation_events(schema: &str, policy_epoch: i64) -> (Event, Event) {
@@ -508,7 +476,7 @@ async fn next_a2ui_stream_event(st: &mut A2uiSseState) -> Option<Event> {
     }
     if let Some(ref mut watch) = st.evict_watch
         && let Some(policy_epoch) =
-            poll_a2ui_eviction(watch, st.auth.principal_id, st.auth.policy_epoch)
+            poll_pending_eviction(watch, st.auth.principal_id, st.auth.policy_epoch)
     {
         st.pending.clear();
         st.evict_watch = None;
@@ -579,7 +547,7 @@ async fn handle_a2ui_stream(
     let evict_watch = state.backend.subscribe_policy_evictions();
     let events_rx = match state
         .backend
-        .subscribe_events(&auth, DEFAULT_EVENTS_CONTRACT)
+        .subscribe_events(&auth, DEFAULT_SSE_CONTRACT_ID)
         .await
     {
         Ok(rx) => rx,
@@ -589,7 +557,7 @@ async fn handle_a2ui_stream(
     let backfill = if let Some(ref cur) = inputs.cursor {
         match state
             .backend
-            .read_sse_backfill(&auth, DEFAULT_EVENTS_CONTRACT, cur, MAX_SSE_BACKFILL_EVENTS)
+            .read_sse_backfill(&auth, DEFAULT_SSE_CONTRACT_ID, cur, MAX_SSE_BACKFILL_EVENTS)
             .await
         {
             Ok(res) => Some(res),
