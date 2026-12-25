@@ -12,7 +12,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::{StreamExt, stream};
 use pgaaf_foundation::sse_router::{
-    COALESCE_WINDOW, MAX_SSE_BACKFILL_EVENTS, batch_max_event_id, poll_pending_eviction,
+    COALESCE_WINDOW, MAX_SSE_BACKFILL_EVENTS, batch_max_event_id, next_matching_eviction,
+    poll_pending_eviction,
 };
 use pgaaf_foundation::{
     AFTER_TOKEN_HEADER, AuthContext, BearerTokenVerifier, COMMIT_TOKEN_HEADER, CausalToken,
@@ -120,7 +121,7 @@ struct A2uiSseState {
     schema: String,
     list_contract_id: Option<String>,
     coalesced: Pin<Box<dyn futures_util::Stream<Item = CoalescedEvent> + Send + 'static>>,
-    evict_watch: Option<tokio::sync::broadcast::Receiver<(PrincipalId, i64)>>,
+    evict_watch: tokio::sync::broadcast::Receiver<(PrincipalId, i64)>,
     seen_seqs: HashSet<i64>,
     pending: VecDeque<Event>,
     terminated: bool,
@@ -428,11 +429,13 @@ async fn render_a2ui_delta_event(
     seen_seqs: &HashSet<i64>,
     batch: Vec<EventNotification>,
 ) -> Option<Event> {
+    let schema_prefix = format!("{schema}.");
     let matched: Vec<_> = batch
         .into_iter()
         .filter(|ev| {
             ev.tenant_id == auth.tenant_id
                 && ev.app_instance_id == auth.app_instance_id
+                && ev.contract_id.starts_with(&schema_prefix)
                 && ev.outbox_seq.is_none_or(|seq| !seen_seqs.contains(&seq))
         })
         .collect();
@@ -470,37 +473,38 @@ async fn render_a2ui_delta_event(
     Some(ev)
 }
 
+fn trigger_a2ui_revocation(st: &mut A2uiSseState, policy_epoch: i64) -> Event {
+    st.pending.clear();
+    st.terminated = true;
+    let (delete_ev, revoked_ev) = build_a2ui_revocation_events(&st.schema, policy_epoch);
+    st.pending.push_back(revoked_ev);
+    delete_ev
+}
+
 async fn next_a2ui_stream_event(st: &mut A2uiSseState) -> Option<Event> {
     if st.terminated {
         return st.pending.pop_front();
     }
-    if let Some(ref mut watch) = st.evict_watch
-        && let Some(policy_epoch) =
-            poll_pending_eviction(watch, st.auth.principal_id, st.auth.policy_epoch)
+    if let Some(policy_epoch) =
+        poll_pending_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch)
     {
-        st.pending.clear();
-        st.evict_watch = None;
-        st.terminated = true;
-        let (delete_ev, revoked_ev) = build_a2ui_revocation_events(&st.schema, policy_epoch);
-        st.pending.push_back(revoked_ev);
-        return Some(delete_ev);
+        return Some(trigger_a2ui_revocation(st, policy_epoch));
     }
     if let Some(ev) = st.pending.pop_front() {
-        if st.pending.is_empty() {
-            st.evict_watch = None;
-        }
         return Some(ev);
     }
-    st.evict_watch = None;
 
     loop {
-        match st.coalesced.next().await? {
+        let next_item = tokio::select! {
+            biased;
+            policy_epoch = next_matching_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch) => {
+                return Some(trigger_a2ui_revocation(st, policy_epoch));
+            }
+            item = st.coalesced.next() => item,
+        };
+        match next_item? {
             CoalescedEvent::Revoked { policy_epoch } => {
-                st.terminated = true;
-                let (delete_ev, revoked_ev) =
-                    build_a2ui_revocation_events(&st.schema, policy_epoch);
-                st.pending.push_back(revoked_ev);
-                return Some(delete_ev);
+                return Some(trigger_a2ui_revocation(st, policy_epoch));
             }
             CoalescedEvent::Resync { reason } => {
                 let data = json!({
@@ -511,17 +515,36 @@ async fn next_a2ui_stream_event(st: &mut A2uiSseState) -> Option<Event> {
                 return Some(Event::default().event("resync").data(data.to_string()));
             }
             CoalescedEvent::Delta(batch) => {
-                if let Some(ev) = render_a2ui_delta_event(
+                let delta_fut = render_a2ui_delta_event(
                     st.backend.as_ref(),
                     &st.auth,
                     &st.schema,
                     st.list_contract_id.as_deref(),
                     &st.seen_seqs,
                     batch,
-                )
-                .await
-                {
-                    return Some(ev);
+                );
+                let evict_result = tokio::select! {
+                    biased;
+                    policy_epoch = next_matching_eviction(&mut st.evict_watch, st.auth.principal_id, st.auth.policy_epoch) => {
+                        Err(policy_epoch)
+                    }
+                    ev = delta_fut => Ok(ev),
+                };
+                match evict_result {
+                    Err(policy_epoch) => {
+                        return Some(trigger_a2ui_revocation(st, policy_epoch));
+                    }
+                    Ok(Some(ev)) => {
+                        if let Some(policy_epoch) = poll_pending_eviction(
+                            &mut st.evict_watch,
+                            st.auth.principal_id,
+                            st.auth.policy_epoch,
+                        ) {
+                            return Some(trigger_a2ui_revocation(st, policy_epoch));
+                        }
+                        return Some(ev);
+                    }
+                    Ok(None) => continue,
                 }
             }
         }
@@ -618,7 +641,7 @@ async fn handle_a2ui_stream(
         schema: inputs.schema,
         list_contract_id,
         coalesced,
-        evict_watch: Some(evict_watch),
+        evict_watch,
         seen_seqs,
         pending: initial_events,
         terminated: false,
@@ -760,4 +783,367 @@ async fn handle_a2ui_action(
     }
 
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use axum::body::{Body, Bytes};
+    use axum::http::Request;
+    use pgaaf_foundation::{
+        AppInstanceId, CommandResponse, DiscoveredOperation, QueryResponse, TenantId,
+    };
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Duration;
+    use tokio::sync::{Notify, broadcast};
+    use tower::ServiceExt;
+    use uuid::Uuid;
+
+    const TEST_TOKEN: &str = "eyJhbGciOiJFZERTQSJ9.a2ui-router-test.sig";
+
+    struct RouterTestVerifier {
+        auth: AuthContext,
+    }
+
+    impl BearerTokenVerifier for RouterTestVerifier {
+        fn verify_bearer_token<'a>(
+            &'a self,
+            token: &'a str,
+        ) -> Pin<Box<dyn Future<Output = Result<AuthContext, SurfaceError>> + Send + 'a>> {
+            let ok = token == TEST_TOKEN;
+            let auth = self.auth.clone();
+            Box::pin(async move {
+                if ok {
+                    Ok(auth)
+                } else {
+                    Err(SurfaceError::unauthorized("invalid token", "router-test"))
+                }
+            })
+        }
+    }
+
+    struct RouterTestBackend {
+        event_tx: broadcast::Sender<EventNotification>,
+        eviction_tx: broadcast::Sender<(PrincipalId, i64)>,
+        query_count: AtomicUsize,
+        gate_second_query: Option<(Arc<Notify>, Arc<Notify>)>,
+    }
+
+    impl RouterTestBackend {
+        fn new(gate_second_query: Option<(Arc<Notify>, Arc<Notify>)>) -> Self {
+            let (event_tx, _) = broadcast::channel(16);
+            let (eviction_tx, _) = broadcast::channel(16);
+            Self {
+                event_tx,
+                eviction_tx,
+                query_count: AtomicUsize::new(0),
+                gate_second_query,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SurfaceBackend for RouterTestBackend {
+        async fn discover(
+            &self,
+            auth: &AuthContext,
+            surface: &str,
+            _major_version: i32,
+            _tier: &str,
+        ) -> Result<DiscoveryEnvelope, SurfaceError> {
+            Ok(DiscoveryEnvelope {
+                schema_version: "3.2".to_string(),
+                surface: surface.to_string(),
+                policy_epoch: auth.policy_epoch,
+                operations: vec![
+                    DiscoveredOperation {
+                        contract_id: "desk.list_work_items".to_string(),
+                        schema: "desk".to_string(),
+                        proc: "list_work_items".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "List work items".to_string(),
+                        args: "()".to_string(),
+                        arg_specs: vec![],
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                    DiscoveredOperation {
+                        contract_id: "catalog.list_items".to_string(),
+                        schema: "catalog".to_string(),
+                        proc: "list_items".to_string(),
+                        primitive: "query".to_string(),
+                        summary: "List catalog items".to_string(),
+                        args: "()".to_string(),
+                        arg_specs: vec![],
+                        returns: "jsonb".to_string(),
+                        idempotent: true,
+                        read_only: true,
+                        is_resource: false,
+                        resource_key_columns: vec![],
+                        is_task: false,
+                        mcp_tier: "core".to_string(),
+                    },
+                ],
+                type_catalog: pgaaf_foundation::TypeCatalog::default(),
+                error_catalog: vec![],
+            })
+        }
+
+        async fn execute_command(
+            &self,
+            auth: &AuthContext,
+            _req: CommandRequest,
+        ) -> Result<CommandResponse, SurfaceError> {
+            Ok(CommandResponse {
+                payload: json!({ "status": "ok" }),
+                causal_token: CausalToken {
+                    timeline_id: 1,
+                    lsn: pgaaf_foundation::PgLsn::parse("0/10").unwrap(),
+                },
+                replayed: false,
+                policy_epoch: auth.policy_epoch,
+            })
+        }
+
+        async fn execute_query(
+            &self,
+            auth: &AuthContext,
+            req: QueryRequest,
+        ) -> Result<QueryResponse, SurfaceError> {
+            let idx = self.query_count.fetch_add(1, Ordering::SeqCst);
+            if idx == 1
+                && let Some((ref entered, ref release)) = self.gate_second_query
+            {
+                entered.notify_one();
+                release.notified().await;
+            }
+            let payload = if req.contract_id == "catalog.list_items" {
+                json!([{ "sku": "CAT-101", "stock": 5 }])
+            } else {
+                json!([{
+                    "work_item_id": "01950000-0000-7000-8000-000000000001",
+                    "title": "Check eviction race",
+                    "status": "open",
+                    "assignee": "unassigned",
+                    "priority": 1,
+                    "ledger_seq": 1
+                }])
+            };
+            Ok(QueryResponse {
+                payload,
+                causal_token: Some(CausalToken {
+                    timeline_id: 1,
+                    lsn: pgaaf_foundation::PgLsn::parse("0/10").unwrap(),
+                }),
+                policy_epoch: auth.policy_epoch,
+                read_route: "primary".to_string(),
+            })
+        }
+
+        async fn subscribe_events(
+            &self,
+            _auth: &AuthContext,
+            _contract_id: &str,
+        ) -> Result<broadcast::Receiver<EventNotification>, SurfaceError> {
+            Ok(self.event_tx.subscribe())
+        }
+
+        fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
+            self.eviction_tx.subscribe()
+        }
+    }
+
+    fn router_test_auth() -> AuthContext {
+        AuthContext {
+            tenant_id: TenantId(Uuid::now_v7()),
+            app_instance_id: AppInstanceId(Uuid::now_v7()),
+            principal_id: PrincipalId(Uuid::now_v7()),
+            roles: vec!["desk_operator".to_string()],
+            policy_epoch: 1,
+            traceparent: None,
+        }
+    }
+
+    async fn read_initial_bootstrap(
+        body_stream: &mut (impl futures_util::Stream<Item = Result<Bytes, axum::Error>> + Unpin),
+    ) -> String {
+        let mut buf = String::new();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while let Some(Ok(chunk)) = StreamExt::next(body_stream).await {
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                if buf.contains("createSurface")
+                    && buf.contains("updateComponents")
+                    && buf.contains("updateDataModel")
+                {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for initial A2UI bootstrap frames");
+        buf
+    }
+
+    #[tokio::test]
+    async fn a2ui_stream_live_delta_filters_by_schema_prefix() {
+        let auth = router_test_auth();
+        let backend = Arc::new(RouterTestBackend::new(None));
+        let app = build_a2ui_router(A2uiSurfaceState {
+            backend: backend.clone(),
+            verifier: Arc::new(RouterTestVerifier { auth: auth.clone() }),
+        });
+
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .uri("/v3/a2ui/stream?schema=catalog")
+                    .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let mut body_stream = resp.into_body().into_data_stream();
+
+        let _ = read_initial_bootstrap(&mut body_stream).await;
+        assert_eq!(backend.query_count.load(Ordering::SeqCst), 1);
+
+        // Same-tenant desk event must be filtered out on ?schema=catalog
+        let _ = backend.event_tx.send(EventNotification {
+            channel: "pgaaf_desk".to_string(),
+            contract_id: "desk.event_work_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({}),
+            causal_token: None,
+            outbox_seq: None,
+        });
+        let unexpected =
+            tokio::time::timeout(Duration::from_millis(150), StreamExt::next(&mut body_stream))
+                .await;
+        assert!(
+            unexpected.is_err(),
+            "unrelated schema event must not wake /v3/a2ui/stream?schema=catalog"
+        );
+        assert_eq!(backend.query_count.load(Ordering::SeqCst), 1);
+
+        // Same-tenant catalog event must refresh and emit updateDataModel
+        let _ = backend.event_tx.send(EventNotification {
+            channel: "pgaaf_catalog".to_string(),
+            contract_id: "catalog.event_item_created".to_string(),
+            tenant_id: auth.tenant_id,
+            app_instance_id: auth.app_instance_id,
+            payload: json!({}),
+            causal_token: None,
+            outbox_seq: None,
+        });
+        let chunk = tokio::time::timeout(Duration::from_secs(2), StreamExt::next(&mut body_stream))
+            .await
+            .expect("timed out waiting for catalog delta")
+            .expect("stream ended early")
+            .expect("chunk ok");
+        let text = String::from_utf8_lossy(&chunk);
+        assert!(text.contains("updateDataModel"), "got: {text}");
+        assert!(text.contains("pgaaf-app-catalog"), "got: {text}");
+        assert_eq!(backend.query_count.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a2ui_stream_evict_watch_aborts_in_flight_delta_query_and_suppresses_stale_frame() {
+        for (label, evicted_principal, evicted_epoch) in [
+            ("principal", None, 2_i64),
+            ("wildcard", Some(PrincipalId(Uuid::nil())), i64::MAX),
+        ] {
+            let auth = router_test_auth();
+            let target_principal = evicted_principal.unwrap_or(auth.principal_id);
+            let query_entered = Arc::new(Notify::new());
+            let release_query = Arc::new(Notify::new());
+            let backend = Arc::new(RouterTestBackend::new(Some((
+                query_entered.clone(),
+                release_query.clone(),
+            ))));
+            let app = build_a2ui_router(A2uiSurfaceState {
+                backend: backend.clone(),
+                verifier: Arc::new(RouterTestVerifier { auth: auth.clone() }),
+            });
+
+            let resp = app
+                .oneshot(
+                    Request::builder()
+                        .uri("/v3/a2ui/stream")
+                        .header(header::AUTHORIZATION, format!("Bearer {TEST_TOKEN}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::OK);
+            let mut body_stream = resp.into_body().into_data_stream();
+
+            let _ = read_initial_bootstrap(&mut body_stream).await;
+
+            // Trigger a live delta query and poll the stream until execute_query is actively in flight
+            let _ = backend.event_tx.send(EventNotification {
+                channel: "pgaaf_desk".to_string(),
+                contract_id: "desk.event_work_item_created".to_string(),
+                tenant_id: auth.tenant_id,
+                app_instance_id: auth.app_instance_id,
+                payload: json!({}),
+                causal_token: None,
+                outbox_seq: None,
+            });
+            let mut next_fut = std::pin::pin!(StreamExt::next(&mut body_stream));
+            tokio::select! {
+                res = tokio::time::timeout(Duration::from_secs(2), query_entered.notified()) => {
+                    res.unwrap_or_else(|_| panic!("{label}: delta query never entered"));
+                }
+                item = &mut next_fut => {
+                    panic!("{label}: stream yielded unexpectedly before eviction: {item:?}");
+                }
+            }
+
+            // Send eviction WITHOUT releasing release_query
+            let _ = backend
+                .eviction_tx
+                .send((target_principal, evicted_epoch));
+
+            let mut buf = String::new();
+            let first = tokio::time::timeout(Duration::from_secs(2), next_fut)
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("{label}: stream did not revoke while delta query was blocked")
+                });
+            if let Some(item) = first {
+                let bytes = item.expect("sse chunk ok");
+                buf.push_str(&String::from_utf8_lossy(&bytes));
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while let Some(item) = StreamExt::next(&mut body_stream).await {
+                        let bytes = item.expect("sse chunk ok");
+                        buf.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("{label}: stream did not close after revocation"));
+            }
+
+            assert!(buf.contains("deleteSurface"), "{label}: got: {buf}");
+            assert!(buf.contains("event: revoked"), "{label}: got: {buf}");
+            assert!(
+                buf.contains(r#""policyEpoch":2"#),
+                "{label}: expected policyEpoch 2, got: {buf}"
+            );
+            assert!(
+                !buf.contains("updateDataModel"),
+                "{label}: stale updateDataModel leaked after eviction: {buf}"
+            );
+        }
+    }
 }

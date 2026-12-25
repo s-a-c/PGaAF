@@ -666,9 +666,9 @@
     "semantic_hash": "57cc08ba51aa4deb4d9f48c4e2884316"
   },
   "crates/surfaces/a2ui/src/router.rs": {
-    "mtime": 1798162808.0009265,
-    "seen": 1798172229.523138,
-    "ast_hash": "f94057c4d807cbdfb70e01ec92a0e628",
+    "mtime": 1798188805.7860541,
+    "seen": 1798188888.122459,
+    "ast_hash": "2ca51b30e6f4cc602e2c898fc17d5c2a",
     "semantic_hash": ""
   },
   "crates/surfaces/cli/Cargo.toml": {
@@ -1746,9 +1746,9 @@
     "semantic_hash": ""
   },
   "GATES.md": {
-    "mtime": 1798172218.1969566,
-    "seen": 1798172229.523202,
-    "ast_hash": "c016f01d726acc4c2840b9c79e6f31ca",
+    "mtime": 1798179446.213505,
+    "seen": 1798188888.1225119,
+    "ast_hash": "f1e4dd866be84f2feab56bf9a5d20c6f",
     "semantic_hash": ""
   },
   "docs/05-architecture/0534-graphify-modularity-redesign-decisions.md": {
