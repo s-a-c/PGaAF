@@ -34,7 +34,13 @@ type: architecture
   - [10.1. Workspace Wiring and Module Seams](#101-workspace-wiring-and-module-seams)
   - [10.2. BoundedManager, Failover Ring, and Telemetry Contracts](#102-boundedmanager-failover-ring-and-telemetry-contracts)
   - [10.3. Operator CLI Help Strings, JSON Schemas, and Error Messages (Strict STE100)](#103-operator-cli-help-strings-json-schemas-and-error-messages-strict-ste100)
+    - [10.3.1. Help Strings](#1031-help-strings)
+    - [10.3.2. JSON Output Fields and Exit Codes](#1032-json-output-fields-and-exit-codes)
+    - [10.3.3. Error Messages](#1033-error-messages)
   - [10.4. Operator Runbook Procedures (Strict STE100)](#104-operator-runbook-procedures-strict-ste100)
+    - [10.4.1. Failover and Pool Saturation Recovery](#1041-failover-and-pool-saturation-recovery)
+    - [10.4.2. Core Partition Rollover and Expired Archival](#1042-core-partition-rollover-and-expired-archival)
+    - [10.4.3. Core PG 19 Introspection Triage](#1043-core-pg-19-introspection-triage)
   - [10.5. Chaos Harness Topology and Verification Commands](#105-chaos-harness-topology-and-verification-commands)
 - [11. Navigation](#11-navigation)
 
@@ -263,7 +269,7 @@ This section specifies the module seams, file targets, numeric budgets, operator
 
 ### 10.3. Operator CLI Help Strings, JSON Schemas, and Error Messages (Strict STE100)
 
-#### Help Strings
+#### 10.3.1. Help Strings
 
 - `dba-ops inspect statements --dsn DSN [--limit N] [--min-calls N] [--lock-timeout MS] [--statement-timeout MS] [--format json|table]` — Read normalized query statistics from `pg_stat_statements` as `pgaaf_direct_operator`. Defaults: `--limit 25`, `--min-calls 1`, sorted by `total_exec_time DESC`.
 - `dba-ops inspect bloat --dsn DSN [--schema NAME] [--min-dead-pct N] [--exact] [--format json|table]` — Measure table bloat with `pgstattuple_approx` and flag `REPACK (CONCURRENTLY)` candidates. Defaults: all app schemas, `--min-dead-pct 10`.
@@ -272,14 +278,14 @@ This section specifies the module seams, file targets, numeric budgets, operator
 - `dba-ops partition detach --dsn MIGRATION_DSN --table SCHEMA.TABLE --partition NAME [--finalize] [--format json|table]` — Detach an expired Fact Ledger partition concurrently outside any transaction block using `SET ROLE pgaaf_migration_owner` and `RESET ROLE`. Pass `--finalize` to finish a `PENDING DETACH` state.
 - `dba-ops partition status --dsn DSN [--schema NAME] [--format json|table]` — Report active, upcoming, and overdue partitions with `tgenabled = 'A'` leaf trigger coverage as JSON.
 
-#### JSON Output Fields and Exit Codes
+#### 10.3.2. JSON Output Fields and Exit Codes
 
 - Every command outputs `{"command": "...", "ok": true, "rows": [...]}` by default (`exit 0` ok, `exit 1` operational or pre-flight error, `exit 2` `inspect integrity` corruption detected).
 - `partition rollover` discovers all partitioned Fact Ledger tables via `pg_partitioned_table` joined to `pg_class` and `pg_namespace` (`desk`, `atelier`, `b3zl`), inspecting existing leaf bounds to match yearly or monthly intervals.
 - `partition detach` verifies zero `DEFAULT` partition on the parent and checks `pg_trigger` for both `tgenabled = 'A'` row `UPDATE/DELETE` and statement `TRUNCATE` triggers before detaching.
 - Pre-flight mTLS validation checks `sslmode=verify-full` plus `sslcert`/`sslkey`/`sslrootcert` pre-connect on non-loopback DSNs and verifies `pg_stat_ssl.ssl = true` post-connect.
 
-#### Error Messages
+#### 10.3.3. Error Messages
 
 - `ERR_OPERATOR_ROLE_REQUIRED`: `Session role '<session_user>' or current role '<current_user>' is not 'pgaaf_direct_operator'. Connect as pgaaf_direct_operator and retry.`
 - `ERR_MIGRATION_ROLE_REQUIRED`: `Partition DDL requires 'pgaaf_migration_owner'. Connect with $MIGRATION_DSN and retry.`
@@ -292,21 +298,21 @@ This section specifies the module seams, file targets, numeric budgets, operator
 
 ### 10.4. Operator Runbook Procedures (Strict STE100)
 
-#### Failover and Pool Saturation Recovery
+#### 10.4.1. Failover and Pool Saturation Recovery
 
 1. Open the admin metrics endpoint on `PGAAF_METRICS_BIND` and read `pgaaf_wait_for_lsn_outcome_total` and `pgaaf_pool_wait_ms_count`.
 2. Confirm that `pgaaf_wait_for_lsn_outcome_total{outcome="tli_mismatch"}` stops increasing across two consecutive scrape intervals after primary promotion completes.
 3. Update `PGAAF_STANDBY_DSNS` to remove the promoted node from the standby list and reload the gateway pod.
 4. Confirm that `pgaaf_pool_wait_ms_count{outcome="timeout"}` stops increasing across two consecutive scrape intervals before closing the incident.
 
-#### Core Partition Rollover and Expired Archival
+#### 10.4.2. Core Partition Rollover and Expired Archival
 
 1. Run `dba-ops partition status --dsn "$OPERATOR_DSN"` to inspect upcoming partitions and trigger coverage.
 2. Run `dba-ops partition rollover --dsn "$MIGRATION_DSN" --days-ahead 14 --months-ahead 2` to create future partitions.
 3. Run `dba-ops partition detach --dsn "$MIGRATION_DSN" --table desk.work_item_fact --partition work_item_fact_2025` to detach an expired partition concurrently.
 4. Export and checksum the detached table to WORM archive storage before `pgaaf_migration_owner` drops the detached table.
 
-#### Core PG 19 Introspection Triage
+#### 10.4.3. Core PG 19 Introspection Triage
 
 1. Run `dba-ops inspect statements --dsn "$OPERATOR_DSN" --limit 20` to find the highest total-time queries.
 2. Run `dba-ops inspect bloat --dsn "$OPERATOR_DSN" --min-dead-pct 20` to identify `REPACK (CONCURRENTLY)` candidates.

@@ -19,7 +19,7 @@ related: [docs/0301, docs/0307, docs/0316, docs/0317, docs/0502, docs/0398]
 - [1. Summary and Primary-Source Nuances](#1-summary-and-primary-source-nuances)
 - [2. Gateway Connection Semaphore and Recycling Safety](#2-gateway-connection-semaphore-and-recycling-safety)
   - [2.1. RecyclingMethod::Clean and Axum Cancellation Safety](#21-recyclingmethodclean-and-axum-cancellation-safety)
-  - [2.2. Lazy min_idle = 0 and Idle TTL Eviction](#22-lazy-minidle-0-and-idle-ttl-eviction)
+  - [2.2. Lazy min_idle = 0 and Idle TTL Eviction](#22-lazy-min_idle--0-and-idle-ttl-eviction)
   - [2.3. Physical-Connection Global Semaphore Across Per-App Pools](#23-physical-connection-global-semaphore-across-per-app-pools)
 - [3. Sharded Rust Listener Coordinator](#3-sharded-rust-listener-coordinator)
   - [3.1. Dedicated Session Connection and Ref-Counted Lifecycle](#31-dedicated-session-connection-and-ref-counted-lifecycle)
@@ -28,7 +28,7 @@ related: [docs/0301, docs/0307, docs/0316, docs/0317, docs/0502, docs/0398]
   - [4.1. PG 19 WAIT FOR LSN and Timeline Source](#41-pg-19-wait-for-lsn-and-timeline-source)
   - [4.2. Connection Pinning, Timeline Fencing, and Circuit-Broken Fallback](#42-connection-pinning-timeline-fencing-and-circuit-broken-fallback)
 - [5. Observability Contract and A3 Fact-Ledger Partitioning](#5-observability-contract-and-a3-fact-ledger-partitioning)
-  - [5.1. W3C traceparent in application_name and OTel Metrics](#51-w3c-traceparent-in-applicationname-and-otel-metrics)
+  - [5.1. W3C traceparent in application_name and OTel Metrics](#51-w3c-traceparent-in-application_name-and-otel-metrics)
   - [5.2. Declarative Range Partitioning for A3 Fact Ledgers](#52-declarative-range-partitioning-for-a3-fact-ledgers)
 - [6. Primary Sources](#6-primary-sources)
 

@@ -36,7 +36,12 @@ related: [docs/0322, docs/0324, docs/0501, docs/0502, docs/0504, docs/0513, docs
   - [10.1. Phased Implementation Plan and File Target Allowlist](#101-phased-implementation-plan-and-file-target-allowlist)
   - [10.2. SQL, Wire, Crypto, and Telemetry Contracts](#102-sql-wire-crypto-and-telemetry-contracts)
   - [10.3. Operator CLI Help Strings, JSON Schemas, and Error Messages (Strict STE100)](#103-operator-cli-help-strings-json-schemas-and-error-messages-strict-ste100)
+    - [10.3.1. Help Strings](#1031-help-strings)
+    - [10.3.2. JSON Output Fields and Exit Codes](#1032-json-output-fields-and-exit-codes)
+    - [10.3.3. Error Messages](#1033-error-messages)
   - [10.4. Operator Runbook Procedures (Strict STE100)](#104-operator-runbook-procedures-strict-ste100)
+    - [10.4.1. Zero-Downtime Online KEK Rotation (V1 to V2)](#1041-zero-downtime-online-kek-rotation-v1-to-v2)
+    - [10.4.2. Post-Failover SSE Resync and Batched Outbox Pruning](#1042-post-failover-sse-resync-and-batched-outbox-pruning)
   - [10.5. Conformance Matrix and Verification Commands](#105-conformance-matrix-and-verification-commands)
 - [11. Navigation](#11-navigation)
 
@@ -428,19 +433,19 @@ Execute implementation in seven ordered, buildable, testable phases:
 
 All operator help text, error strings, and runbook steps below follow Simplified Technical English (`ASD-STE100`).
 
-#### Help Strings
+#### 10.3.1. Help Strings
 
 - `dba-ops tenant rotate-kek --dsn DSN --from-version V_OLD --to-version V_NEW [--tenant-id UUID] [--batch-size N] [--dry-run] [--lock-timeout MS] [--statement-timeout MS] [--format json|table]` — Re-wrap active tenant DEKs in `runtime.tenant_keys` from `V_OLD` to `V_NEW` as `pgaaf_direct_operator` over verified mTLS without modifying `A3` Fact Ledgers. Defaults: `--batch-size 100`, `--lock-timeout 5000`, `--statement-timeout 30000`.
 - `pgaaf rex watch [--schema SCHEMA] [--contract CONTRACT] [--last-event-id CURSOR] [--smoke]` (inherits global `--gateway`, `--state-dir`, `--format`) — Stream live gateway SSE updates with `(TLI, LSN)` backfill using the active CLI profile or `PGAAF_OAUTH_BEARER`, emitting OSC `7501` status frames and SHA-256 MAC OSC `7577` resume frames. Defaults: `--schema desk`, `--contract all`. In `--smoke` mode, exits `0` after receiving 1 live SSE `Delta` frame (5-second timeout, else exit `70`).
 - `pgaaf rex status [--schema SCHEMA]` (inherits global `--gateway`, `--state-dir`, `--format`) — Fetch a one-shot Rex status snapshot from `GET /v3/surface?surface=rex&tier=all` plus `<state_dir>/rex_cursor_<profile>_<schema>.json` and emit the matching OSC `7501` frame. Default: `--schema desk`.
 
-#### JSON Output Fields and Exit Codes
+#### 10.3.2. JSON Output Fields and Exit Codes
 
 - `dba-ops tenant rotate-kek` outputs `{"command":"tenant rotate-kek","ok":true,"from_version":1,"to_version":2,"dry_run":false,"rotated":N,"already_current":N,"skipped_shredded":N,"failed":0,"duration_ms":N}`. When `failed == 0`, output `"ok": true` and exit `0`. When `failed > 0` or pre-flight fails, output `"ok": false` and exit `1`.
 - `pgaaf rex watch --smoke` outputs `{"marker":"PGAAF_REX_SMOKE_OK","schema":"desk","last_event_id":"...","osc7501_frames":N,"osc7577_verified":true,"secrets_scrubbed":true}` (`exit 0` ok, `exit 65` invalid cursor or malformed cursor JSON, `exit 70` stream/smoke failure).
 - `pgaaf rex status --format json` outputs `{"command":"rex status","ok":true,"schema":"desk","state":"idle|working|conflict|revoked|done|error","policy_epoch":N,"last_event_id":null|"<cursor>"}` (`exit 0` ok, `exit 65` malformed cursor JSON, `exit 69` gateway unreachable, `exit 70` protocol error).
 
-#### Error Messages
+#### 10.3.3. Error Messages
 
 - `ERR_KEK_RING_INVALID`: `Invalid KEK ring configuration: '<reason>'. Fix PGAAF_TENANT_KEK_RING or PGAAF_TENANT_KEK_ACTIVE_VERSION and retry.`
 - `ERR_KEK_VERSION_MISSING`: `KEK version '<version>' is absent from KekRing. Load the required key version and retry.`
@@ -449,7 +454,7 @@ All operator help text, error strings, and runbook steps below follow Simplified
 
 ### 10.4. Operator Runbook Procedures (Strict STE100)
 
-#### Zero-Downtime Online KEK Rotation (`V1` to `V2`)
+#### 10.4.1. Zero-Downtime Online KEK Rotation (`V1` to `V2`)
 
 1. Phase A rollout: set `PGAAF_TENANT_KEK_RING="1:<V1_HEX>,2:<V2_HEX>"` with `PGAAF_TENANT_KEK_ACTIVE_VERSION=1` on all `Gateway` pods and roll them so every pod can unwrap `V2` DEKs.
 2. Phase B rollout: update `PGAAF_TENANT_KEK_ACTIVE_VERSION=2` on all `Gateway` pods and roll them so new DEKs wrap under `V2` while `V1` DEKs remain readable.
@@ -459,7 +464,7 @@ All operator help text, error strings, and runbook steps below follow Simplified
 6. Re-run the unfiltered command once to confirm zero unshredded `V1` keys remain (`rotated == 0`, `failed == 0`, `already_current > 0`, `skipped_shredded` unchanged).
 7. Remove `V1` from `PGAAF_TENANT_KEK_RING` (`"2:<V2_HEX>"`) and reload `Gateway` pods.
 
-#### Post-Failover SSE Resync and Batched Outbox Pruning
+#### 10.4.2. Post-Failover SSE Resync and Batched Outbox Pruning
 
 1. Apply `sql/kernel/migrations/20261223_m10_sse_backfill_and_kek_rotation.sql` and confirm `verify_runtime_m10_compat` passes on gateway startup.
 2. After primary promotion (`TLI` increments), confirm reconnecting clients sending a prior-timeline `Last-Event-ID` receive `event: resync` with `reason = "tli_mismatch"` and refresh cleanly.

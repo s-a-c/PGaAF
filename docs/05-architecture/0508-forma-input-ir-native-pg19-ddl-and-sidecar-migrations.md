@@ -23,7 +23,7 @@ related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0307, docs/0314, docs
   - [4.1. Forma Declarative Input Format and Content-Addressed Package Schema (q1)](#41-forma-declarative-input-format-and-content-addressed-package-schema-q1)
   - [4.2. Dual Projection Coupling Between PG 19 Commit Routines and Rust DecisionSlice (q2)](#42-dual-projection-coupling-between-pg-19-commit-routines-and-rust-decisionslice-q2)
   - [4.3. Static SQL 3VL Linter Tool and Routine Verification Split (q3)](#43-static-sql-3vl-linter-tool-and-routine-verification-split-q3)
-  - [4.4. TRIZ migration_staging 1:1 PK Sidecar Migration and Convergence Protocol (q4)](#44-triz-migrationstaging-11-pk-sidecar-migration-and-convergence-protocol-q4)
+  - [4.4. TRIZ migration_staging 1:1 PK Sidecar Migration and Convergence Protocol (q4)](#44-triz-migration_staging-11-pk-sidecar-migration-and-convergence-protocol-q4)
   - [4.5. Native PG 19 Feature Target, Partitioned Ledger Triggers, and Idempotency Boundary DDL (q5)](#45-native-pg-19-feature-target-partitioned-ledger-triggers-and-idempotency-boundary-ddl-q5)
 - [5. Routine Choices](#5-routine-choices)
 - [6. Normative Forma IR, Dual Codegen, and Migration Reference](#6-normative-forma-ir-dual-codegen-and-migration-reference)

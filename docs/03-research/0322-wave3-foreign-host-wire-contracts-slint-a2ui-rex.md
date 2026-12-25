@@ -9,7 +9,7 @@ title: Wave 3 Foreign-Host Wire Contracts for Slint Desktop, A2UI v1.0, and Rex
 type: research
 ---
 
-# Wave 3 Foreign-Host Wire Contracts for Slint Desktop, A2UI V1.0, and Rex
+# Wave 3 Foreign-Host Wire Contracts for Slint Desktop, A2UI v1.0, and Rex
 
 <details>
   <summary style="font-size: 1.25em; font-weight: bold; margin: 0.83em 0; cursor: pointer;">

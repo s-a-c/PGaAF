@@ -37,7 +37,14 @@ related: [docs/0324, docs/0501, docs/0502, docs/0507, docs/0514, docs/0528, docs
   - [10.1. Workspace Wiring and Module Seams](#101-workspace-wiring-and-module-seams)
   - [10.2. SQL, Crypto, Quota, and Telemetry Contracts](#102-sql-crypto-quota-and-telemetry-contracts)
   - [10.3. Operator CLI Help Strings, JSON Schemas, and Error Messages (Strict STE100)](#103-operator-cli-help-strings-json-schemas-and-error-messages-strict-ste100)
+    - [10.3.1. Help Strings](#1031-help-strings)
+    - [10.3.2. JSON Output Fields and Exit Codes](#1032-json-output-fields-and-exit-codes)
+    - [10.3.3. Error Messages](#1033-error-messages)
   - [10.4. Operator Runbook Procedures (Strict STE100)](#104-operator-runbook-procedures-strict-ste100)
+    - [10.4.1. Automated PITR Drill and Point-in-Time Restore](#1041-automated-pitr-drill-and-point-in-time-restore)
+    - [10.4.2. Online Table Compaction with REPACK (CONCURRENTLY)](#1042-online-table-compaction-with-repack-concurrently)
+    - [10.4.3. Multi-Tenant Quota Triage](#1043-multi-tenant-quota-triage)
+    - [10.4.4. Tenant Offboarding and Crypto-Shredding](#1044-tenant-offboarding-and-crypto-shredding)
   - [10.5. Harness Topology and Verification Commands](#105-harness-topology-and-verification-commands)
 - [11. Navigation](#11-navigation)
 
@@ -302,7 +309,7 @@ None. All nine grill decisions (`q1` through `q9`) resolved cleanly with Option 
 
 ### 10.3. Operator CLI Help Strings, JSON Schemas, and Error Messages (Strict STE100)
 
-#### Help Strings
+#### 10.3.1. Help Strings
 
 - `dba-ops pitr backup --dsn DSN --out DIR` — Create a SHA-256 checksummed base backup with `pg_basebackup`.
 - `dba-ops pitr verify --backup-dir DIR` — Validate backup manifest checksums with `pg_verifybackup`.
@@ -312,13 +319,13 @@ None. All nine grill decisions (`q1` through `q9`) resolved cleanly with Option 
 - `dba-ops repack status --dsn DSN [--format json|table]` — Read active compaction progress from `pg_stat_progress_repack`.
 - `dba-ops tenant offboard --dsn DSN --tenant-id UUID --confirm-shred [--format json|table]` — Revoke tenant principals, destroy wrapped DEKs, scrub mutable heads, and emit an `OffboardingCertificate`.
 
-#### JSON Output Fields and Exit Codes
+#### 10.3.2. JSON Output Fields and Exit Codes
 
 - Every command emits `{"command": "...", "ok": true, ...}` by default (`exit 0` ok, `exit 1` operational or pre-flight error, `exit 2` integrity or RPO/RTO assertion failure).
 - `pitr drill` returns `backup_verified`, `rpo_zero_verified`, `post_target_excluded`, `amcheck_clean`, `rto_secs`, and `max_rto_secs`.
 - `tenant offboard` returns `OffboardingCertificate` containing `tenant_id`, `shredded_kid`, `key_digest_before`, `fact_rows_retained`, `heads_scrubbed`, `shred_proof_sha256`, and `shredded_at`.
 
-#### Error Messages
+#### 10.3.3. Error Messages
 
 - `ERR_PITR_VERIFY_FAILED`: `Backup verification failed for '<dir>'. Inspect the manifest output and take a new base backup.`
 - `ERR_PITR_RTO_EXCEEDED`: `Recovery took '<actual>s' and exceeded the '<max>s' RTO limit.`
@@ -329,27 +336,27 @@ None. All nine grill decisions (`q1` through `q9`) resolved cleanly with Option 
 
 ### 10.4. Operator Runbook Procedures (Strict STE100)
 
-#### Automated PITR Drill and Point-in-Time Restore
+#### 10.4.1. Automated PITR Drill and Point-in-Time Restore
 
 1. Run `dba-ops pitr backup --dsn "$OPERATOR_DSN" --out "$BACKUP_DIR"` to capture a checksummed base backup.
 2. Run `dba-ops pitr verify --backup-dir "$BACKUP_DIR"` to verify every file against `backup_manifest`.
 3. Run `dba-ops pitr drill --dsn "$OPERATOR_DSN" --backup-dir "$BACKUP_DIR" --archive-dir "$WAL_DIR" --restore-point "$POINT" --max-rto-secs 60`.
 4. Confirm that `rpo_zero_verified`, `post_target_excluded`, and `amcheck_clean` are all `true`.
 
-#### Online Table Compaction with REPACK (CONCURRENTLY)
+#### 10.4.2. Online Table Compaction with REPACK (CONCURRENTLY)
 
 1. Run `dba-ops repack plan --dsn "$OPERATOR_DSN" --min-dead-pct 20` to list repack candidates and resolved indexes.
 2. Run `dba-ops repack run --dsn "$OPERATOR_DSN" --from-bloat --min-dead-pct 20 --dry-run` to inspect the command plan.
 3. Run `dba-ops repack run --dsn "$OPERATOR_DSN" --from-bloat --min-dead-pct 20 --lock-timeout 5000 --statement-timeout 300000`.
 4. Run `dba-ops repack status --dsn "$OPERATOR_DSN"` in a second terminal to track `pg_stat_progress_repack`.
 
-#### Multi-Tenant Quota Triage
+#### 10.4.3. Multi-Tenant Quota Triage
 
 1. Open the admin `/metrics` endpoint and inspect `pgaaf_quota_rejections_total` by `dimension` and `layer`.
 2. Query `runtime.tenant_entitlements` and `runtime.tenant_quota_usage` for the affected `(tenant_id, app_instance_id)`.
 3. Update `max_entities_per_instance`, `max_storage_bytes`, or `max_writes_per_minute` only after operator approval.
 
-#### Tenant Offboarding and Crypto-Shredding
+#### 10.4.4. Tenant Offboarding and Crypto-Shredding
 
 1. Confirm written offboarding authorization for the target `tenant_id`.
 2. Run `dba-ops tenant offboard --dsn "$MIGRATION_DSN" --tenant-id "$TENANT_ID" --confirm-shred` over verified mTLS.

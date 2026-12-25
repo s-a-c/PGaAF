@@ -18,6 +18,8 @@ related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs
 
 - [1. Scope and Status](#1-scope-and-status)
 - [2. Harness Topology](#2-harness-topology)
+  - [2.1. Tier 1 Isolation](#21-tier-1-isolation)
+  - [2.2. Tier 2 Isolation](#22-tier-2-isolation)
 - [3. Workspace and Governance Layout](#3-workspace-and-governance-layout)
 - [4. Live Axiom Falsification Matrix (A1-A8)](#4-live-axiom-falsification-matrix-a1-a8)
 - [5. PostgreSQL 19.0 Live Findings](#5-postgresql-190-live-findings)
@@ -40,7 +42,33 @@ No mock database or synthetic SQL parser substitutes for PostgreSQL 19.0 executi
 The local and CI harness runs two PostgreSQL 19.0 containers built from `infra/pg19-harness/Dockerfile.pg19` with `plpgsql_check` 2.11.1 and Core `contrib` extensions `btree_gist`, `pg_stat_statements`, `pg_trgm`, `pgstattuple`, and `amcheck` (`0527`).
 
 ```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'darkMode': true, 'background': '#1e1e2e', 'primaryColor': '#313244', 'primaryTextColor': '#cdd6f4', 'primaryBorderColor': '#89b4fa', 'secondaryColor': '#45475a', 'secondaryTextColor': '#cdd6f4', 'secondaryBorderColor': '#cba6f7', 'tertiaryColor': '#181825', 'tertiaryTextColor': '#cdd6f4', 'tertiaryBorderColor': '#94e2d5', 'lineColor': '#89b4fa', 'textColor': '#cdd6f4', 'nodeTextColor': '#cdd6f4', 'clusterBkg': '#181825', 'clusterBorder': '#89b4fa', 'fontSize': '16px'}}}%%
+---
+title: Two-Tier Live PG 19 Test Harness
+config:
+  theme: redux-dark-color
+  themeVariables:
+    background: "#1e1e2e"
+    primaryColor: "#89b4fa"
+    primaryTextColor: "#1e1e2e"
+    primaryBorderColor: "#74c7ec"
+    lineColor: "#74c7ec"
+    secondaryColor: "#cba6f7"
+    secondaryTextColor: "#1e1e2e"
+    secondaryBorderColor: "#b4befe"
+    tertiaryColor: "#94e2d5"
+    tertiaryTextColor: "#1e1e2e"
+    tertiaryBorderColor: "#89dceb"
+    mainBkg: "#89b4fa"
+    secondBkg: "#cba6f7"
+    tertiaryBkg: "#94e2d5"
+    textColor: "#cdd6f4"
+    nodeBorder: "#74c7ec"
+    clusterBkg: "#313244"
+    clusterBorder: "#b4befe"
+    edgeLabelBackground: "#1e1e2e"
+    titleColor: "#cdd6f4"
+    fontSize: 16px
+---
 flowchart LR
     subgraph CI["A8 Headless CI / Local Cargo"]
         G1["Static DAG & Purity<br/>static_dag_and_purity.rs"]
@@ -60,13 +88,13 @@ flowchart LR
     G3 -->|"WAIT FOR LSN + Read-Your-Writes"| S
 ```
 
-### 2.1 Tier 1 Isolation
+### 2.1. Tier 1 Isolation
 
 Tier 1 (`crates/conformance/tests/tier1_axioms.rs`) builds one pre-migrated template database (`pgaaf_tier1_template`) under `pg_advisory_lock(19001003)`.
 A SHA-256 digest of `sql/kernel/*.sql` is stored in `runtime.schema_migrations` so template changes trigger an automatic rebuild.
 Each Tier 1 test runs inside a `SAVEPOINT` on `pgaaf_tier1_work` and finishes with `ROLLBACK` and `RESET ALL`.
 
-### 2.2 Tier 2 Isolation
+### 2.2. Tier 2 Isolation
 
 Tier 2 (`crates/conformance/tests/tier2_distributed.rs`) creates an ephemeral database per test on `pg19-primary`, runs distributed tests with `--test-threads=1`, and drops the database on exit.
 This isolates `LISTEN/NOTIFY`, `FOR UPDATE SKIP LOCKED`, `WAIT FOR LSN`, and `REPACK (CONCURRENTLY)` across real committed transactions.

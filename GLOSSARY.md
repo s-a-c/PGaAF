@@ -6,6 +6,10 @@ PGaAF v3 is an axiomatically strict application platform built exclusively on se
 
 ### Core Architecture & Governance
 
+**AST Variant Leaf**:
+A Rust enum variant extracted by syntax analysis as a degree-1 node linked only to its parent enum, representing normal enum structure rather than a missing link.
+_Avoid_: dead code, undocumented orphan
+
 **Atelier**:
 The first-party **Leaf Consumer App** that manages declarative model projects, verified content-addressed **FormaIR** revisions, temporal release windows, and read-only schema projections.
 _Avoid_: admin UI, schema editor daemon
@@ -14,9 +18,17 @@ _Avoid_: admin UI, schema editor daemon
 The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants (`A1`–`A8`) governing every kernel and workspace crate.
 _Avoid_: CORE profile, v2 baseline
 
+**Cohesion-Split Module**:
+A private submodule extracted to keep a source file below the `1,500`-line cap without changing public crate exports.
+_Avoid_: new crate, layer split
+
 **Composition Binary**:
 A runnable workspace binary wiring runtime libraries (and **Leaf Surface Crates**) into a deployable server, CLI, desktop host, or operator tool.
 _Avoid_: monolith, surface driver
+
+**DAG Spine Type**:
+A foundational contract type intentionally shared across crate layers in the workspace dependency graph (`CausalToken`, `SurfaceError`, `FormaIR`).
+_Avoid_: god class, accidental coupling
 
 **DomainModule**:
 A pluggable **Gateway** module encapsulating a **Leaf Consumer App**'s pinned **FormaIR** digest, pure decision dispatch, and PostgreSQL 19 routine bindings.
@@ -41,6 +53,10 @@ _Avoid_: demo app, prod tenant
 **Rejection Gate**:
 The five-step mechanical gate requiring derivation, falsifiable necessity/impossibility, binary minimality, an executable falsifier, and containment before any capability enters outside the **Axiom Core**.
 _Avoid_: soft guideline, optional rule, four-step gate
+
+**SSE Eviction Classifier**:
+Pure revocation-matching rule that maps a principal, policy epoch, and stream receive outcome to a monotonic eviction epoch without overflow.
+_Avoid_: inline epoch math
 
 **Strata**:
 The sole runtime PostgreSQL 19 driver layer in the workspace. It owns pooled primary and standby connections, **Causal Token** routing, **Principal Policy Epoch** coordination, wire codecs, and **Event Outbox** execution.
