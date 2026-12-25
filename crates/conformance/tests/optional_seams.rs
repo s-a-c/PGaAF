@@ -292,17 +292,22 @@ async fn verify_pgvector_rls_overfiltering(
         .await
         .expect("rollback starvation proof");
 
-    // Invalid scan mode must fail with SQLSTATE 22023.
+    // Invalid or NULL scan mode must fail with SQLSTATE 22023 (no 3VL bypass to reset iterative_scan).
     gw.batch_execute("BEGIN;").await.expect("begin mode test");
     set_pooled_ctx(gw, tenant_b, inst, principal).await;
-    let bad_mode = gw
-        .query(
-            "SELECT * FROM seam_vector.search_similar('[1,0,0]'::public.vector, 5, 'invalid_mode')",
-            &[],
-        )
-        .await
-        .expect_err("invalid p_scan_mode must fail");
-    assert_eq!(bad_mode.code().map(|c| c.code()), Some("22023"));
+    for sql in [
+        "SELECT * FROM seam_vector.search_similar('[1,0,0]'::public.vector, 5, 'invalid_mode')",
+        "SELECT * FROM seam_vector.search_similar('[1,0,0]'::public.vector, 5, NULL::text)",
+        "SELECT * FROM seam_vector.search_similar_beads('[1,0,0]'::public.vector, 5, NULL::text)",
+    ] {
+        gw.batch_execute("SAVEPOINT sp_mode;").await.expect("sp_mode");
+        let err = gw
+            .query(sql, &[])
+            .await
+            .expect_err(&format!("expected 22023 for {sql}"));
+        assert_eq!(err.code().map(|c| c.code()), Some("22023"), "for {sql}");
+        gw.batch_execute("ROLLBACK TO SAVEPOINT sp_mode;").await.expect("rollback sp_mode");
+    }
     gw.batch_execute("ROLLBACK; RESET ALL;")
         .await
         .expect("rollback mode test");

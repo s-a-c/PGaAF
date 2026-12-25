@@ -46,8 +46,8 @@ SECURITY INVOKER
 SET search_path = pg_catalog, pg_temp
 AS $$
 BEGIN
-    IF p_scan_mode NOT IN ('relaxed_order', 'strict_order') THEN
-        RAISE EXCEPTION 'Invalid hnsw iterative scan mode: %', p_scan_mode
+    IF p_scan_mode IS NULL OR p_scan_mode NOT IN ('relaxed_order', 'strict_order') THEN
+        RAISE EXCEPTION 'Invalid hnsw iterative scan mode: %', COALESCE(p_scan_mode, '<NULL>')
             USING ERRCODE = '22023';
     END IF;
     PERFORM pg_catalog.set_config('hnsw.iterative_scan', p_scan_mode, true);
