@@ -307,10 +307,14 @@ async fn verify_pgvector_rls_overfiltering(
         .await
         .expect("rollback mode test");
 
-    // Both relaxed_order and strict_order must recover all 5 Tenant B targets with zero Tenant A leaks.
+    // Both relaxed_order and strict_order must recover all 5 Tenant B targets via HNSW iterative scan
+    // with zero Tenant A leaks (disable seqscan so the 255-row table cannot bypass HNSW).
     for mode in ["relaxed_order", "strict_order"] {
         gw.batch_execute("BEGIN;").await.expect("begin recall tx");
         set_pooled_ctx(gw, tenant_b, inst, principal).await;
+        gw.batch_execute("SET LOCAL enable_seqscan = off;")
+            .await
+            .expect("disable seqscan for HNSW recall verification");
         let rows = gw
             .query(
                 "SELECT title FROM seam_vector.search_similar('[1,0,0]'::public.vector, 5, $1)",
@@ -323,6 +327,23 @@ async fn verify_pgvector_rls_overfiltering(
         assert!(
             titles.iter().all(|t| t.starts_with("target-")),
             "{mode} leaked cross-tenant rows: {titles:?}"
+        );
+        let plan: Value = gw
+            .query_one(
+                "EXPLAIN (FORMAT JSON)
+                 SELECT d.public_id, d.title, (d.embedding OPERATOR(public.<->) '[1,0,0]'::public.vector)::double precision
+                 FROM seam_vector.document_embedding d
+                 ORDER BY d.embedding OPERATOR(public.<->) '[1,0,0]'::public.vector
+                 LIMIT 5",
+                &[],
+            )
+            .await
+            .expect("explain HNSW recall query")
+            .get(0);
+        let plan_text = plan.to_string();
+        assert!(
+            plan_text.contains("document_embedding_hnsw_idx"),
+            "{mode} must execute via document_embedding_hnsw_idx, got: {plan_text}"
         );
         gw.batch_execute("ROLLBACK; RESET ALL;")
             .await
