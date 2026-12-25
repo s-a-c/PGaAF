@@ -37,7 +37,7 @@ struct RegisterRevisionPayload {
     forma_ir_sha256: String,
 }
 
-/// Verified in-memory Forma compilation result for `atelier.register_revision` (`0522` q4, `0527` q1).
+/// Verified in-memory Forma compilation result for `atelier.register_revision` (`0522` q4, `0547` q1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerifiedFormaRevision {
     pub forma_ir_sha256: String,
@@ -390,7 +390,7 @@ impl DomainModule for AtelierDomainModule {
                 let receipt_wire: PgWire<CommandReceiptV1> =
                     row.try_get(0).map_err(TypeCacheCallError::Pg)?;
 
-                // Materialize derived read-only SQL AST projections atomically in the same tx (`0527` q1).
+                // Materialize derived read-only SQL AST projections atomically in the same tx (`0547` q1).
                 if !receipt_wire.0.replayed {
                     let ent_json = serde_json::to_value(&verified.ast_projection.entities)
                         .expect("serialize ast entities");

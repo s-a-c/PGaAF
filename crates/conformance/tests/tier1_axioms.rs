@@ -367,7 +367,7 @@ async fn a2_rls_force_multi_instance_system_user_parity_and_quotas() {
         .expect("list as tenant_b");
     assert_eq!(visible_b.len(), 0, "tenant_b must see 0 rows of tenant_a");
 
-    // 6. Transactional subscription quota enforcement (0515 q8, 0516 q5)
+    // 6. Transactional subscription quota enforcement (0538 q8, 0516 q5)
     admin
         .execute(
             "INSERT INTO runtime.tenant_entitlements (tenant_id, subscription_tier, max_app_instances, max_entities_per_instance)
@@ -997,7 +997,7 @@ async fn a8_core_contrib_extensions_and_operator_only_introspection() {
         .get(0);
     assert!(sim > 0.5, "expected pg_trgm similarity > 0.5, got {sim}");
 
-    // 3. pgaaf_direct_operator holds pg_read_all_stats, pg_stat_scan_tables, and amcheck/pg_stat_statements privileges (0324 q7)
+    // 3. pgaaf_direct_operator holds pg_read_all_stats, pg_stat_scan_tables, and amcheck/pg_stat_statements privileges (0331 q7)
     let op_grants: (bool, bool, bool, bool) = admin
         .query_one(
             "SELECT

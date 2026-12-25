@@ -6,7 +6,7 @@ tags: [research, index, glossary]
 timestamp: 2026-12-18
 provenance: agent
 status: draft
-related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0324, docs/0326, docs/0328, docs/0329]
+related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0311, docs/0313, docs/0314, docs/0316, docs/0317, docs/0319, docs/0322, docs/0323, docs/0326, docs/0328, docs/0329, docs/0331]
 ---
 
 # Research Semantic Index and Glossary
@@ -40,7 +40,7 @@ related: [docs/98, docs/0301, docs/0302, docs/0304, docs/0307, docs/0308, docs/0
 - **PG 19 Custom Datatypes EGM Review Resolutions (q1–q6):** [Locked decisions](0329-pg19-custom-datatypes-egm-resolution.md#4-locked-decisions)
 - **PG 19 Hazards:** [Operational and Security Hazards Remaining on Server-Only PG 19](0307-pg19-server-only-relational-invariants.md#4-operational-and-security-hazards-remaining-on-server-only-pg-19)
 - **PG 19 Top 20 Extensions Evaluation:** [Summary comparison table](0323-pg19-top-20-extensions-evaluation.md#3-summary-comparison-table), [Candidate core extensions](0323-pg19-top-20-extensions-evaluation.md#4-candidate-core-extensions), [Optional adapter seam extensions](0323-pg19-top-20-extensions-evaluation.md#5-optional-adapter-seam-extensions)
-- **PG 19 Extensions Grill Decisions (q1–q9):** [Locked decisions](0324-pg19-extensions-grill-decisions.md#4-locked-decisions)
+- **PG 19 Extensions Grill Decisions (q1–q9):** [Locked decisions](0331-pg19-extensions-grill-decisions.md#4-locked-decisions)
 - **PG 19 Verified vs Reverted Features:** [Verified PG 19.0 Capabilities vs Reverted Beta 4 Features](0307-pg19-server-only-relational-invariants.md#2-verified-pg-190-capabilities-vs-reverted-beta-4-features)
 - **PGlite Excision:** [Ten PGlite Compromises Eliminated on Server-Only PG 19](0307-pg19-server-only-relational-invariants.md#1-ten-pglite-compromises-eliminated-on-server-only-pg-19)
 - **Polyglot Excision:** [Polyglot Excision Inventory](0308-rust-only-all-surfaces-contradiction-analysis.md#1-polyglot-excision-inventory)

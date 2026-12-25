@@ -125,7 +125,7 @@ pub struct SseBackfillResult {
     pub events: Vec<EventNotification>,
 }
 
-/// Output item yielded by [`coalesce_event_stream`] (`0518` q3, `ADR-069`).
+/// Output item yielded by [`coalesce_event_stream`] (`0541` q3, `ADR-069`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoalescedEvent {
     Delta(Vec<EventNotification>),
@@ -143,7 +143,7 @@ struct CoalesceStreamState {
     terminated: bool,
 }
 
-/// Shared coalesced SSE and instant revocation stream (`0518` q3).
+/// Shared coalesced SSE and instant revocation stream (`0541` q3).
 ///
 /// Buffers burst `EventNotification` wakeups for `window` (50ms in production) and yields
 /// [`CoalescedEvent::Delta`]. On receiving a `policy_epoch` eviction for `principal_id` with

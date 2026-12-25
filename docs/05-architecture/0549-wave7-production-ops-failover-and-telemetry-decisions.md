@@ -1,7 +1,7 @@
 ---
 description: Locked Milestone M9 Wave 7 decisions for production ops, multi-standby failover chaos testing, dba-ops PG 19 introspection, partition rollover, and pure-Rust telemetry export.
 provenance: mixed
-related: [docs/0319, docs/0324, docs/0501, docs/0502, docs/0514, docs/0528, docs/0529, docs/0598]
+related: [docs/0319, docs/0331, docs/0501, docs/0502, docs/0514, docs/0528, docs/0529, docs/0598]
 status: ratified
 tags: [architecture, m9, wave7, failover, chaos, dba-ops, telemetry, opentelemetry, prometheus, partitioning]
 timestamp: 2026-12-21
@@ -50,7 +50,7 @@ type: architecture
 
 ## 1. Summary
 
-This specification locks all six architecture decisions (`q1` through `q6`) for Milestone `M9` (Linear Wayfinder Map `S-1028`, Project `P-S-15`). An interactive architecture diagram accompanies this document at [0530-wave7-production-ops-failover-and-telemetry-decisions-visual.html](0530-wave7-production-ops-failover-and-telemetry-decisions-visual.html). `crates/strata` composes `BoundedManager` around existing `EpochAwareManager` and evolves `CausalReadRouter` with a pod-wide global semaphore, single-flight cross-pool LRU idle eviction, and a `Pool::retain` sweeper. It adds a multi-standby pool ring with active timeline quarantine, a `PolicyEpochCoordinator` queue-usage poller, and a token-bucket primary fallback circuit breaker returning HTTP `503` with `Retry-After: 1`. `crates/strata` also provides a pure-Rust `TelemetrySink` recording bounded-cardinality Prometheus `0.0.4` metrics, while `crates/bin/gateway` serves the admin `/metrics` listener and enables feature-gated `opentelemetry-otlp` over `reqwest-rustls`. `crates/bin/dba-ops` adds `dba-ops inspect <statements|bloat|integrity>` under `pgaaf_direct_operator` ([0324](../03-research/0324-pg19-extensions-grill-decisions.md) `q7`) and `dba-ops partition <rollover|detach|status>` under `pgaaf_migration_owner` for mutating DDL, with zero Core dependency on optional `pg_partman` (`P-S-16`, `S-1029`). A dedicated 3-node Compose overlay (`docker-compose.chaos.yml`) and `--lane chaos` CI job verify live `pg_promote()` timeline fencing and `503` shedding across `desk`, `atelier`, and `b3zl` on all 7 headless surfaces.
+This specification locks all six architecture decisions (`q1` through `q6`) for Milestone `M9` (Linear Wayfinder Map `S-1028`, Project `P-S-15`). An interactive architecture diagram accompanies this document at [0552-wave7-production-ops-failover-and-telemetry-decisions-visual.html](0552-wave7-production-ops-failover-and-telemetry-decisions-visual.html). `crates/strata` composes `BoundedManager` around existing `EpochAwareManager` and evolves `CausalReadRouter` with a pod-wide global semaphore, single-flight cross-pool LRU idle eviction, and a `Pool::retain` sweeper. It adds a multi-standby pool ring with active timeline quarantine, a `PolicyEpochCoordinator` queue-usage poller, and a token-bucket primary fallback circuit breaker returning HTTP `503` with `Retry-After: 1`. `crates/strata` also provides a pure-Rust `TelemetrySink` recording bounded-cardinality Prometheus `0.0.4` metrics, while `crates/bin/gateway` serves the admin `/metrics` listener and enables feature-gated `opentelemetry-otlp` over `reqwest-rustls`. `crates/bin/dba-ops` adds `dba-ops inspect <statements|bloat|integrity>` under `pgaaf_direct_operator` ([0331](../03-research/0331-pg19-extensions-grill-decisions.md) `q7`) and `dba-ops partition <rollover|detach|status>` under `pgaaf_migration_owner` for mutating DDL, with zero Core dependency on optional `pg_partman` (`P-S-16`, `S-1029`). A dedicated 3-node Compose overlay (`docker-compose.chaos.yml`) and `--lane chaos` CI job verify live `pg_promote()` timeline fencing and `503` shedding across `desk`, `atelier`, and `b3zl` on all 7 headless surfaces.
 
 ```mermaid
 ---
@@ -117,7 +117,7 @@ Full platform vocabulary lives in [GLOSSARY.md](../../GLOSSARY.md). Terms locked
 
 ## 3. Why
 
-Waves 1 through 6 and Milestone `M8.1` shipped the 19-crate workspace, all eight surfaces, and three live applications (`desk`, `atelier`, and `b3zl`). Four production-hardening seams stayed open on `S-1028`. They cover multi-standby failover and `503` pool-saturation chaos testing (`A6`), plus least-privilege `dba-ops` introspection ([0324](../03-research/0324-pg19-extensions-grill-decisions.md) `q7`). They also cover Core partition rollover separated from Gate 5 `pg_partman` (`P-S-16`) and pure-Rust OpenTelemetry plus Prometheus export inside `A8`. Code inspection showed `crates/strata` already provides `CausalReadRouter` (50% `standby_wait_sem`), `EpochAwareManager`, and `PolicyEpochCoordinator`. It still lacked `BoundedManager`, multi-standby routing, and a fallback circuit breaker. `crates/bin/gateway` accepted only one `PGAAF_STANDBY_DSN` with zero metrics or OTel export, and `crates/bin/dba-ops` lacked `inspect` and Fact Ledger rollover subcommands. This specification locks all six decisions before Session 2 implementation begins.
+Waves 1 through 6 and Milestone `M8.1` shipped the 19-crate workspace, all eight surfaces, and three live applications (`desk`, `atelier`, and `b3zl`). Four production-hardening seams stayed open on `S-1028`. They cover multi-standby failover and `503` pool-saturation chaos testing (`A6`), plus least-privilege `dba-ops` introspection ([0331](../03-research/0331-pg19-extensions-grill-decisions.md) `q7`). They also cover Core partition rollover separated from Gate 5 `pg_partman` (`P-S-16`) and pure-Rust OpenTelemetry plus Prometheus export inside `A8`. Code inspection showed `crates/strata` already provides `CausalReadRouter` (50% `standby_wait_sem`), `EpochAwareManager`, and `PolicyEpochCoordinator`. It still lacked `BoundedManager`, multi-standby routing, and a fallback circuit breaker. `crates/bin/gateway` accepted only one `PGAAF_STANDBY_DSN` with zero metrics or OTel export, and `crates/bin/dba-ops` lacked `inspect` and Fact Ledger rollover subcommands. This specification locks all six decisions before Session 2 implementation begins.
 
 ## 4. Locked Decisions
 
@@ -147,7 +147,7 @@ Waves 1 through 6 and Milestone `M8.1` shipped the 19-crate workspace, all eight
 | B: Flat top-level extension-named subcommands with raw SQL dumps | mixed | mixed | mixed | good |
 | C: Single combined `dba-ops health-report` running full table scans and heap checks together | mixed | poor | poor | poor |
 
-- **Why A won:** Option A scores `good` on every axis. Grouping under `dba-ops inspect` builds one operator introspection seam with uniform [0324](../03-research/0324-pg19-extensions-grill-decisions.md) `q7` role and mTLS verification. Checking both `current_user` and `session_user` prevents `SET ROLE` spoofing, while low-lock defaults (`AccessShareLock` via `bt_index_check`, `pgstattuple_approx` by default) and session timeouts protect live workloads.
+- **Why A won:** Option A scores `good` on every axis. Grouping under `dba-ops inspect` builds one operator introspection seam with uniform [0331](../03-research/0331-pg19-extensions-grill-decisions.md) `q7` role and mTLS verification. Checking both `current_user` and `session_user` prevents `SET ROLE` spoofing, while low-lock defaults (`AccessShareLock` via `bt_index_check`, `pgstattuple_approx` by default) and session timeouts protect live workloads.
 - **Why B lost:** Flat extension-named commands scatter role checks and produce brittle raw SQL text dumps.
 - **Why C lost:** Combining full `pgstattuple` scans and `amcheck` heap verification into one pass creates avoidable production I/O and lock pressure.
 
@@ -177,7 +177,7 @@ Waves 1 through 6 and Milestone `M8.1` shipped the 19-crate workspace, all eight
 
 - **Why A won:** Option A scores `good` on every axis. Core deployments rotate both idempotency and `A3` Fact Ledger partitions under `pgaaf_migration_owner` with zero third-party C extension dependency. That keeps `A2` role separation and Gate 5 removal containment intact for `P-S-16` (`S-1029`) while giving `seam_partman` adopters one consistent operator CLI.
 - **Why B lost:** Requiring an optional extension to rotate Core `A3` Fact Ledgers breaks standalone Core deployments.
-- **Why C lost:** Promoting a third-party C extension into Core violates [0324](../03-research/0324-pg19-extensions-grill-decisions.md) `q4` and `q8`.
+- **Why C lost:** Promoting a third-party C extension into Core violates [0331](../03-research/0331-pg19-extensions-grill-decisions.md) `q4` and `q8`.
 
 ### 4.5. BoundedManager Global Semaphore, Multi-Standby Ring, and 503 Circuit Breaker (q5, ADR-063)
 
@@ -195,7 +195,7 @@ Waves 1 through 6 and Milestone `M8.1` shipped the 19-crate workspace, all eight
 
 ## 5. Routine Choices
 
-- **ADR format and 7-headless-surface chaos scope (`q6` -> Option A):** Record locked `M9` ADRs (`ADR-059` through `ADR-063`) inside `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md` per [0528](0528-glossary-and-adr-reconciliation-decisions.md) `q3` with no parallel `docs/adr/` directory. Scope `M9` chaos verification to `desk`, `atelier`, and `b3zl` across all 7 headless surfaces (`cli`, `http`, `mcp`, `web`, `tui`, `a2ui`, and `rex`), documenting `desktop-slint` as the 8th GUI surface isolated in `gui-slint-lane`.
+- **ADR format and 7-headless-surface chaos scope (`q6` -> Option A):** Record locked `M9` ADRs (`ADR-059` through `ADR-063`) inside `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md` per [0528](0528-glossary-and-adr-reconciliation-decisions.md) `q3` with no parallel `docs/adr/` directory. Scope `M9` chaos verification to `desk`, `atelier`, and `b3zl` across all 7 headless surfaces (`cli`, `http`, `mcp`, `web`, `tui`, `a2ui`, and `rex`), documenting `desktop-slint` as the 8th GUI surface isolated in `gui-slint-lane`.
 
 ## 6. Verified Facts
 

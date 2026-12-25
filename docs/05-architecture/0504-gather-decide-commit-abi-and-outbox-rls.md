@@ -6,7 +6,7 @@ tags: [architecture, rust, postgresql, pg19, outbox, rls, concurrency, idempoten
 timestamp: 2026-12-14
 provenance: mixed
 status: ratified
-related: [docs/0501, docs/0502, docs/0598, docs/0307, docs/0316, docs/0319]
+related: [docs/0307, docs/0316, docs/0319, docs/0501, docs/0502, docs/0598]
 ---
 
 # Gather-Decide-Commit ABI, Outbox RLS, and Optimistic Concurrency
@@ -359,7 +359,7 @@ Diagram summary: Outbox rows move from `pending` through fenced `in_flight` leas
 
 Every `FORCE RLS` policy evaluates principal, tenant, and instance context through `runtime.current_tenant_id()`, `runtime.current_app_instance_id()`, and `runtime.current_principal_id()`, which branch on `runtime.is_trusted_pooled_session()`:
 
-- **Pooled path (`session_user = 'pgaaf_gateway_role'`):** Reads `current_setting('app.tenant_id', true)`, `current_setting('app.instance_id', true)`, and `current_setting('app.principal_id', true)` set transaction-locally (`set_config(..., true)`). Fails closed (returns zero rows) if any GUC is missing or blank (`0515` §4.7).
+- **Pooled path (`session_user = 'pgaaf_gateway_role'`):** Reads `current_setting('app.tenant_id', true)`, `current_setting('app.instance_id', true)`, and `current_setting('app.principal_id', true)` set transaction-locally (`set_config(..., true)`). Fails closed (returns zero rows) if any GUC is missing or blank (`0538` §4.7).
 - **Direct mTLS path (`session_user <> 'pgaaf_gateway_role'`):** Ignores `app.*` GUCs completely and resolves `(tenant_id, principal_id)` strictly from PostgreSQL 19 `SYSTEM_USER` via `runtime.principal_bindings`. Direct `set_config('app.*', ...)` therefore cannot elevate visibility (`A2`).
 
 ```mermaid

@@ -1,7 +1,7 @@
 ---
 description: Locked design decisions for Wave 6 (M8) deep B3ZL features, read-only Atelier SQL AST projections, and generic FormaIR compiler extensions.
 provenance: mixed
-related: [docs/0324, docs/0501, docs/0502, docs/0508, docs/0522, docs/0523, docs/0526, docs/0598]
+related: [docs/0331, docs/0501, docs/0502, docs/0508, docs/0522, docs/0523, docs/0526, docs/0598]
 status: ratified
 tags: [architecture, wave6, m8, b3zl, atelier, forma, ast-projections, temporal, pg_trgm, pgvector]
 timestamp: 2026-12-20
@@ -150,7 +150,7 @@ Wave 5 (`0523`, `M7`, `S-1026`) completed the live `Atelier` authoring and `dba-
 | B: Core `pg_trgm` search in `b3zl` only (no `b3zl`-linked `pgvector` seam) | mixed | good | good | good |
 | C: Optional `vector` column or table inside `b3zl` schema | good | poor | poor | mixed |
 
-- **Why A won (and weakest axis):** Option A provides trigram fuzzy search on every Core PG 19 deployment using the already-installed Core `pg_trgm` extension (`0324` `q4`). It also proves `B3ZL` semantic search inside `seam_vector` so `DROP SCHEMA seam_vector CASCADE` and `DROP EXTENSION vector CASCADE` leave `b3zl` and `A1`–`A6` intact (`0324` `q6`). Its weakest axis is cost because maintaining a `gin_trgm_ops` index adds minor write overhead on bead mutations and adds a `b3zl` seam test case to `--lane seams`.
+- **Why A won (and weakest axis):** Option A provides trigram fuzzy search on every Core PG 19 deployment using the already-installed Core `pg_trgm` extension (`0331` `q4`). It also proves `B3ZL` semantic search inside `seam_vector` so `DROP SCHEMA seam_vector CASCADE` and `DROP EXTENSION vector CASCADE` leave `b3zl` and `A1`–`A6` intact (`0331` `q6`). Its weakest axis is cost because maintaining a `gin_trgm_ops` index adds minor write overhead on bead mutations and adds a `b3zl` seam test case to `--lane seams`.
 - **Why B lost:** Leaving `pgvector` unlinked to `b3zl` leaves semantic bead retrieval unproved.
 - **Why C lost:** Placing `vector` objects inside `b3zl` breaks Gate 5 removal containment and `A8` Core image minimality.
 
@@ -179,7 +179,7 @@ Wave 5 (`0523`, `M7`, `S-1026`) completed the live `Atelier` authoring and `dba-
 - `crates/decisions/b3zl/src/lib.rs` currently checks only `source_bead_id == target_bead_id` in `LinkBeads::decide`.
 - `forma/atelier/models/atelier.toml` currently uses bare `text` for `model_project.title`, `model_project.target_schema`, and `model_revision.version_label`.
 - `crates/bin/gateway/src/registry.rs` (`verify_atelier_revision_forma`) already parses, compiles, and 3VL-lints `FormaIR` in memory before `atelier.register_revision` commits.
-- `sql/kernel/01_roles_and_extensions.sql` already installs `pg_trgm` in Core (`0324` `q4`), and `sql/seams/03_pgvector_rls_seam.sql` isolates `pgvector` in `seam_vector` (`0324` `q6`).
+- `sql/kernel/01_roles_and_extensions.sql` already installs `pg_trgm` in Core (`0331` `q4`), and `sql/seams/03_pgvector_rls_seam.sql` isolates `pgvector` in `seam_vector` (`0331` `q6`).
 - `crates/conformance/tests/wave4_consumer_apps.rs` (`wave4_b3zl_vocabulary_isolation_from_core`) scans `GLOSSARY.md` and `crates/{core-axioms,forma,strata,foundation,surfaces}` for forbidden `B3ZL` terms.
 
 ## 7. Risks

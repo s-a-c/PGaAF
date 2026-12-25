@@ -6,7 +6,7 @@ tags: [architecture, graphify, modularity, sse, refactoring]
 timestamp: 2026-12-25
 provenance: mixed
 status: stable
-related: [docs/0501, docs/0502, docs/0518, docs/0519, docs/0532, docs/0598]
+related: [docs/0501, docs/0502, docs/0519, docs/0532, docs/0541, docs/0598]
 ---
 
 # Graphify Modularity and Bridge Audit Redesign Decisions
@@ -162,4 +162,4 @@ The goal is to separate intentional architecture and AST noise from real maintai
 - Contents: [Architecture Documentation Contents](0501-contents.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)
 - Previous: [Milestone M10 Wave 8 Decisions](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md)
-- Related: [Axiom Core and Workspace DAG](0502-axiom-core-rejection-gate-and-workspace-dag.md), [Wave 2 Web UI](0518-m4-wave2-implementation-decisions.md), [Wave 3 A2UI](0519-m5-wave3-implementation-decisions.md)
+- Related: [Axiom Core and Workspace DAG](0502-axiom-core-rejection-gate-and-workspace-dag.md), [Wave 2 Web UI](0541-m4-wave2-implementation-decisions.md), [Wave 3 A2UI](0519-m5-wave3-implementation-decisions.md)

@@ -1,7 +1,7 @@
 ---
 description: Primary-source wire contracts, golden-byte CI falsifiers, and cargo-deny license and target boundaries for Slint Desktop, Google A2UI v1.0, and Rex.
 provenance: agent
-related: [docs/0301, docs/0308, docs/0314, docs/0316, docs/0502, docs/0507, docs/0511, docs/0398]
+related: [docs/0301, docs/0308, docs/0314, docs/0316, docs/0398, docs/0502, docs/0507, docs/0511]
 status: ratified
 tags: [research, wave3, slint, a2ui, rex, cargo-deny, wire-contracts, s-1007]
 timestamp: 2026-12-14

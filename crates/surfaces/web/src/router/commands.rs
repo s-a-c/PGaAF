@@ -29,7 +29,7 @@ pub(super) async fn handle_web_command(
         Err(err) => return problem_response(&err.problem),
     };
 
-    // Cookie-authenticated POST requests MUST pass strict Origin/Host validation (`0518` q1).
+    // Cookie-authenticated POST requests MUST pass strict Origin/Host validation (`0541` q1).
     if source == AuthSource::SessionCookie
         && let Err(err) = verify_same_origin(&headers)
     {

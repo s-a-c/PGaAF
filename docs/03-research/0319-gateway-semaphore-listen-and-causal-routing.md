@@ -6,7 +6,7 @@ tags: [research, gateway, postgresql, pg19, rust, pooling, listen-notify, causal
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/0301, docs/0307, docs/0316, docs/0317, docs/0502, docs/0398]
+related: [docs/0301, docs/0307, docs/0316, docs/0317, docs/0398, docs/0502]
 ---
 
 # Gateway Connection Semaphore, Sharded LISTEN Coordinator, and Causal Routing

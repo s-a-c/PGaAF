@@ -1,7 +1,7 @@
 ---
 description: Locked design seam decisions for Wave 4 first-party consumer applications (Atelier and B3ZL), generic Forma command codegen, and multi-app gateway and surface projection.
 provenance: mixed
-related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0519, docs/0521, docs/0598]
+related: [docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0519, docs/0544, docs/0598]
 status: ratified
 tags: [architecture, wave4, atelier, b3zl, forma, gateway, surfaces, domain-module]
 timestamp: 2026-12-15
@@ -152,6 +152,6 @@ None. All six questions (`q1`–`q6`) settled with explicit operator acceptance.
 ## 10. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0521-post-m5-backlog-wave-decisions.md)
+- Previous: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0544-post-m5-backlog-wave-decisions.md)
 - Next: [Wave 5 Interactive Multi-App Surfaces and Live Atelier Authoring Decisions](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

@@ -6,7 +6,7 @@ tags: [architecture, m9-1, pitr, repack, quotas, offboarding, crypto-shredding, 
 timestamp: 2026-12-22
 provenance: mixed
 status: ratified
-related: [docs/0324, docs/0501, docs/0502, docs/0507, docs/0514, docs/0528, docs/0530, docs/0598]
+related: [docs/0331, docs/0501, docs/0502, docs/0507, docs/0514, docs/0528, docs/0549, docs/0598]
 ---
 
 # Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions
@@ -54,7 +54,7 @@ related: [docs/0324, docs/0501, docs/0502, docs/0507, docs/0514, docs/0528, docs
 
 ## 1. Summary
 
-This specification locks all nine architecture decisions (`q1` through `q9`, `ADR-064` through `ADR-067`) for Milestone `M9.1` under Project `P-S-15`. An interactive visual architecture companion accompanies this document at [0531-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html).
+This specification locks all nine architecture decisions (`q1` through `q9`, `ADR-064` through `ADR-067`) for Milestone `M9.1` under Project `P-S-15`. An interactive visual architecture companion accompanies this document at [0553-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html](0553-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html).
 
 Milestone `M9.1` adds four operational capabilities inside the `A1` through `A8` boundary:
 
@@ -124,7 +124,7 @@ Full platform vocabulary lives in [GLOSSARY.md](../../GLOSSARY.md). Terms locked
 
 ## 3. Why
 
-Milestone `M9` (`0530`) shipped multi-standby failover chaos tests, `BoundedManager`, `TelemetrySink`, `dba-ops inspect`, and Core partition rollover. Four operational gaps remained for production readiness in `P-S-15`:
+Milestone `M9` (`0549`) shipped multi-standby failover chaos tests, `BoundedManager`, `TelemetrySink`, `dba-ops inspect`, and Core partition rollover. Four operational gaps remained for production readiness in `P-S-15`:
 
 1. Backup and point-in-time recovery (`PITR`) had no WAL archiving harness, integrity proof, or automated RPO/RTO drill.
 2. `dba-ops repack` ran raw SQL with no mTLS check, no least-privilege role boundary, no timeouts, and no `inspect bloat` integration.
@@ -189,7 +189,7 @@ This specification locks all four pillars before Session 2 implementation begins
 
 - **Why A won:** Option A scores `good` on every axis. It connects `dba-ops inspect bloat` directly to safe, bounded `REPACK (CONCURRENTLY)` execution with live `pg_stat_progress_repack` observability and zero `A2` or `A7` violations.
 - **Why B lost:** Requiring manual index selection and single-table invocations makes multi-table bloat remediation error-prone.
-- **Why C lost:** Running `REPACK` from `gateway` violates `A2` role separation and `0324 q7`.
+- **Why C lost:** Running `REPACK` from `gateway` violates `A2` role separation and `0331 q7`.
 
 ### 4.5. Multi-Tenant Quota Enforcement Layer and Dimensions (q3, ADR-066)
 
@@ -215,7 +215,7 @@ This specification locks all four pillars before Session 2 implementation begins
 | B: Same accounting and metric, plus new `P0015` (`403`) for hard caps | mixed | good | mixed | good |
 | C: Live `COUNT(*)` and `pg_table_size()` scan on every commit | good | mixed | poor | poor |
 
-- **Why A won:** Option A scores `good` on every axis. `runtime.tenant_quota_usage` avoids `O(N)` table scans and isolates row locks per `(tenant_id, app_instance_id)`. Reusing `P0013` keeps the pruned `ErrorCatalog` (`0507`) minimal and consistent with `provision_app_instance`, while omitting `tenant_id` from Prometheus labels preserves `0530` bounded cardinality.
+- **Why A won:** Option A scores `good` on every axis. `runtime.tenant_quota_usage` avoids `O(N)` table scans and isolates row locks per `(tenant_id, app_instance_id)`. Reusing `P0013` keeps the pruned `ErrorCatalog` (`0507`) minimal and consistent with `provision_app_instance`, while omitting `tenant_id` from Prometheus labels preserves `0549` bounded cardinality.
 - **Why B lost:** Splitting `P0013` and `P0015` widens client retry handling across all eight surfaces without added safety.
 - **Why C lost:** Scanning full tables on every write creates severe write amplification.
 
@@ -229,8 +229,8 @@ This specification locks all four pillars before Session 2 implementation begins
 | B: Server-side PG 19 encryption via `pgcrypto` | good | mixed | poor | good |
 | C: Partition-per-tenant drop (`DETACH` + `DROP`) | poor | poor | poor | poor |
 
-- **Why A won (and weakest axis):** Option A keeps `A3` Fact Ledgers 100% immutable (`P0007` triggers untouched) and keeps `pgcrypto` out of Core (`0324 q6`). It obeys `deny.toml` pure-Rust rules and keeps plaintext keys out of PostgreSQL memory and WAL. Its weakest axis is UX because encrypted PII inside `fact.payload` cannot use SQL `pg_trgm` or `LIKE`, and operators must provision the external KEK.
-- **Why B lost:** `pgcrypto` is an Optional Seam (`0324 q6`), and server-side encryption exposes plaintext keys in PostgreSQL memory and WAL.
+- **Why A won (and weakest axis):** Option A keeps `A3` Fact Ledgers 100% immutable (`P0007` triggers untouched) and keeps `pgcrypto` out of Core (`0331 q6`). It obeys `deny.toml` pure-Rust rules and keeps plaintext keys out of PostgreSQL memory and WAL. Its weakest axis is UX because encrypted PII inside `fact.payload` cannot use SQL `pg_trgm` or `LIKE`, and operators must provision the external KEK.
+- **Why B lost:** `pgcrypto` is an Optional Seam (`0331 q6`), and server-side encryption exposes plaintext keys in PostgreSQL memory and WAL.
 - **Why C lost:** Partition-per-tenant drops conflict with shared time-partitioned Fact Ledgers and violate `A3` immutability.
 
 ### 4.8. Post-Shred Read/Tombstone Behavior, Mutable Head Scrubbing, and Key Destruction Proof (q8, ADR-067)
@@ -379,6 +379,6 @@ cargo test --package pgaaf-conformance --test static_dag_and_purity
 ## 11. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)](0530-wave7-production-ops-failover-and-telemetry-decisions.md)
+- Previous: [Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)](0549-wave7-production-ops-failover-and-telemetry-decisions.md)
 - Next: [Milestone M10 Wave 8 Conflict Resolution UX, SSE Reconnect Backfill, Rex Live Panes, and Online KEK Rotation Decisions](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

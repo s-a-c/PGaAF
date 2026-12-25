@@ -1,6 +1,6 @@
 # Stage 9 — Implementation Readiness & Codebase Details Report (`DetailedRange` Lines 207–275)
 
-**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md`
+**Target:** `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md`
 
 ## Implementation Readiness (`egm-implementation-readiness`)
 

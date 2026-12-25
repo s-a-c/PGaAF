@@ -1,7 +1,7 @@
 ---
 description: Ratified S-1012 decisions for schema 3.2 discovery, A2UI gateway mounting, Rex env scrubbing, Slint Skia defaults, and desktop client structure.
 provenance: mixed
-related: [docs/0501, docs/0502, docs/0322, docs/0518, docs/0598]
+related: [docs/0322, docs/0501, docs/0502, docs/0541, docs/0598]
 status: ratified
 tags: [architecture, wave3, slint, a2ui, rex, wire-contracts, s-1012]
 timestamp: 2026-12-15
@@ -76,7 +76,7 @@ Auditing `0322` against the live repository after Wave 2 (`4130da5`) exposed fiv
 
 - **Why A won:** Best on every axis. It costs nothing here. Mirrors Wave 2's `build_web_router` seam, keeps `crates/surfaces/a2ui` testable via `tower::ServiceExt` with zero PG drivers (`A7`), and proves live A2UI streaming and `@call` execution in Tier 2.
 - **Why B lost:** Leaves `pgaaf-surface-a2ui` unwired in `crates/bin/gateway`.
-- **Why C lost:** Creates a shallow surface crate, conflicting with `0518` `q4`.
+- **Why C lost:** Creates a shallow surface crate, conflicting with `0541` `q4`.
 
 ### 4.3. Rex CLI Wiring and Pre-Runtime Env Scrubbing (Q3)
 
@@ -142,6 +142,6 @@ None.
 ## 9. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md)
-- Next: [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md)
+- Previous: [Milestone M4 Wave 2 Implementation Seam Decisions](0541-m4-wave2-implementation-decisions.md)
+- Next: [PGaAF v3 Architecture Drift Reconciliation Decisions](0543-drift-reconciliation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

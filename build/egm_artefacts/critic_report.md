@@ -1,6 +1,6 @@
 # Stage 7 — Critic Review Report (`FeatureRange` Lines 1–206)
 
-**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md`
+**Target:** `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md`
 
 ## Hostile Design Critic (`egm-design`)
 

@@ -66,7 +66,7 @@ Auditing Wave 1 code against [0513-wave2-hypermedia-web-ui-and-ratatui-tui.md](0
 
 ### 4.2. Domain Event Fan-Out for desk.create_work_item (q2)
 
-**Decision:** **Option A — Emit `pg_notify('pgaaf_work_item_created', ...)` in `crates/forma/src/codegen_sql/` (`routines.rs`, split from `codegen_sql.rs` in `0524` Q4), regenerate `sql/kernel/03_ledgerdesk_reference.sql` and `forma/dist/*`, add `LISTEN pgaaf_work_item_created` to `PolicyEpochCoordinator` in `crates/strata`, and bump `runtime.discover_surface` `schema_version` to `3.1` (subsequently bumped to `3.2` in `0519` §4.1 and `3.3` in `0526` §7.6).**
+**Decision:** **Option A — Emit `pg_notify('pgaaf_work_item_created', ...)` in `crates/forma/src/codegen_sql/` (`routines.rs`, split from `codegen_sql.rs` in `0546` Q4), regenerate `sql/kernel/03_ledgerdesk_reference.sql` and `forma/dist/*`, add `LISTEN pgaaf_work_item_created` to `PolicyEpochCoordinator` in `crates/strata`, and bump `runtime.discover_surface` `schema_version` to `3.1` (subsequently bumped to `3.2` in `0519` §4.1 and `3.3` in `0526` §7.6).**
 
 | Option | UX | Correct | Risk | Cost |
 | --- | --- | --- | --- | --- |

@@ -1,6 +1,6 @@
-# Consolidated Goldfish Review Report — `0530`
+# Consolidated Goldfish Review Report — `0549`
 
-**Target:** `docs/05-architecture/0530-wave7-production-ops-failover-and-telemetry-decisions.md` (`FeatureRange`: 1–206, `DetailedRange`: 207–275)
+**Target:** `docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions.md` (`FeatureRange`: 1–206, `DetailedRange`: 207–275)
 
 ## Deduplicated Findings by Priority
 
@@ -13,7 +13,7 @@
 
 ### 🟡 Majors (4 Consolidated)
 - **M1 — `dba-ops inspect` Hardening & Schemas:** Enforce `current_user = 'pgaaf_direct_operator' AND session_user = 'pgaaf_direct_operator'` + pre-connect mTLS DSN + `pg_stat_ssl`, default `lock_timeout = '5s'` / `statement_timeout = '30s'`, SQLSTATE `55000` handling, JSON schemas, defaults, and exit codes.
-- **M2 — Self-Containment & Inline Cross-Links:** Link `0319`, `0324`, `0502`, `0514`, `0528`, and `GLOSSARY.md`; define `A3` Fact Ledger, Gate 5, and `pgaaf_migration_owner` concisely inline.
+- **M2 — Self-Containment & Inline Cross-Links:** Link `0319`, `0331`, `0502`, `0514`, `0528`, and `GLOSSARY.md`; define `A3` Fact Ledger, Gate 5, and `pgaaf_migration_owner` concisely inline.
 - **M3 — Style & Runbook Calibration:** Replace `"prove"` → `"verify"`, `"never block writers"` → `"do not block concurrent DML writers"`, fix runbook histogram check (`pgaaf_pool_wait_ms_count` stops increasing across two consecutive scrape intervals).
 - **M4 — Heading Symmetry & Legacy Alias:** Keep `## Detailed Implementation Plan` (or `## 10. Detailed Implementation Plan` — note `/egm-review` matches `## Detailed Implementation Plan` literally, so check TOC anchor!), add `10.1`–`10.5` to TOC, and document `idempotency ensure-partitions` backward-compatible delegation.
 

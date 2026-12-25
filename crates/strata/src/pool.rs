@@ -1,6 +1,6 @@
 //! Pod-wide bounded connection pool manager, multi-standby ring with active timeline
 //! quarantine/reprobe, primary failover cutover, and token-bucket 503 circuit breaker
-//! (`ADR-063` / `0530` §4.5 & §10.2).
+//! (`ADR-063` / `0549` §4.5 & §10.2).
 
 use crate::telemetry::{PoolRole, PoolWaitOutcome, TelemetrySink};
 use deadpool::managed::{self, Metrics, PoolError, RecycleError, RecycleResult};
@@ -11,17 +11,17 @@ use std::sync::{Arc, Mutex as StdMutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 
-/// Canonical STE100 error code for pool/breaker exhaustion (`0530` §10.3).
+/// Canonical STE100 error code for pool/breaker exhaustion (`0549` §10.3).
 pub const ERR_GATEWAY_POOL_SATURATED_CODE: &str = "ERR_GATEWAY_POOL_SATURATED";
 
-/// Canonical STE100 error detail for pool/breaker exhaustion (`0530` §10.3).
+/// Canonical STE100 error detail for pool/breaker exhaustion (`0549` §10.3).
 pub const ERR_GATEWAY_POOL_SATURATED_DETAIL: &str =
     "Database connection budget is exhausted. Retry the request after the Retry-After interval.";
 
-/// Canonical STE100 error code for standby timeline fencing (`0530` §10.3).
+/// Canonical STE100 error code for standby timeline fencing (`0549` §10.3).
 pub const ERR_STANDBY_TIMELINE_FENCED_CODE: &str = "ERR_STANDBY_TIMELINE_FENCED";
 
-/// Formats the canonical STE100 error detail for standby timeline fencing (`0530` §10.3).
+/// Formats the canonical STE100 error detail for standby timeline fencing (`0549` §10.3).
 pub fn format_standby_timeline_fenced(standby_tli: u32, client_tli: u32) -> String {
     format!(
         "Standby timeline '{standby_tli}' does not match client token timeline '{client_tli}'. Route the read to primary."

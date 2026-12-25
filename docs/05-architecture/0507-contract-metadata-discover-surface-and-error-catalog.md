@@ -6,7 +6,7 @@ tags: [architecture, postgresql-19, contract-metadata, discover-surface, error-c
 timestamp: 2026-12-14
 provenance: agent
 status: ratified
-related: [docs/0501, docs/0502, docs/0504, docs/0319, docs/0598]
+related: [docs/0319, docs/0501, docs/0502, docs/0504, docs/0598]
 ---
 
 # Runtime Contract Metadata, Surface Discovery, and Pruned Error Catalog DDL
@@ -417,7 +417,7 @@ CREATE POLICY contract_metadata_visibility ON runtime.contract_metadata
         OR required_roles && runtime.caller_roles()
     );
 
--- Required under FORCE ROW LEVEL SECURITY so pgaaf_migration_owner can seed contracts (0514 §5, 0515 §4.2).
+-- Required under FORCE ROW LEVEL SECURITY so pgaaf_migration_owner can seed contracts (0514 §5, 0538 §4.2).
 CREATE POLICY contract_metadata_migration_owner ON runtime.contract_metadata
     FOR ALL
     TO pgaaf_migration_owner

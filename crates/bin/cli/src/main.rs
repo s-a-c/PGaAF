@@ -549,7 +549,7 @@ async fn handle_dynamic_dispatch(rt: &CliRuntime, dyn_inv: DynamicInvocation) ->
     )
     .await;
 
-    // Auto-refresh surface.json once on 404 (RFC 9457 not_found or HTTP_404) or P0004 stale-epoch mismatch (0511 §4.5, 0521 q2)
+    // Auto-refresh surface.json once on 404 (RFC 9457 not_found or HTTP_404) or P0004 stale-epoch mismatch (0511 §4.5, 0544 q2)
     if is_stale_surface_error(code, err_code.as_deref())
         && refresh_surface_cache(
             &rt.client,

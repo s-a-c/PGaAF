@@ -1,7 +1,7 @@
 ---
 description: Locked design seam decisions for the Post-M5 Backlog Wave covering S-1015 OAuth CLI auth, S-1016 dynamic clap, S-1017 MCP Tasks, and S-1018 Forma PERIOD FKs.
 provenance: mixed
-related: [docs/0501, docs/0508, docs/0511, docs/0517, docs/0520, docs/0598]
+related: [docs/0501, docs/0508, docs/0511, docs/0517, docs/0543, docs/0598]
 status: ratified
 tags: [architecture, oauth21, cli, mcp, forma, temporal, post-m5, s-1015, s-1016, s-1017, s-1018]
 timestamp: 2026-12-15
@@ -47,7 +47,7 @@ This document locks four design decisions (`q1` through `q4`) for the Post-M5 Ba
 
 ## 3. Why
 
-Commit `8c6296c` closed all original `M0`–`M5` milestones and reconciled `docs/05-architecture/` drift (`0520`). Four capabilities deferred in `0520` §8 became Linear Backlog issues `S-1015` through `S-1018`. Before editing workspace code, this interview locked the module seams, license boundaries, and test strategies for all four issues.
+Commit `8c6296c` closed all original `M0`–`M5` milestones and reconciled `docs/05-architecture/` drift (`0543`). Four capabilities deferred in `0543` §8 became Linear Backlog issues `S-1015` through `S-1018`. Before editing workspace code, this interview locked the module seams, license boundaries, and test strategies for all four issues.
 
 ## 4. Locked Decisions
 
@@ -108,7 +108,7 @@ None. All four questions carried durable architectural seam decisions.
 ## 6. Verified Facts
 
 - `crates/surfaces/cli/src/lib.rs` defines `TokenStore`, `MemoryTokenStore`, `CausalTokenCache`, and `build_dynamic_cli`.
-- `crates/surfaces/mcp/src/types.rs` (split from `lib.rs` in `0524` Q4) emits `execution: { taskSupport: "optional" }` for `is_task = true` operations and defines `McpSession`, `McpTaskStatus`, and `McpTaskRecord` with `policy_epoch` eviction in `McpServer`.
+- `crates/surfaces/mcp/src/types.rs` (split from `lib.rs` in `0546` Q4) emits `execution: { taskSupport: "optional" }` for `is_task = true` operations and defines `McpSession`, `McpTaskStatus`, and `McpTaskRecord` with `policy_epoch` eviction in `McpServer`.
 - `crates/forma/src/ir.rs` serializes `FormaIR` deterministically into `FORMA_IR_SHA256`, verified by `crates/conformance/tests/static_dag_and_purity.rs`.
 - Local PostgreSQL 19 (`127.0.0.1:5432`) and `cargo-deny` are available for Tier 1 verification.
 
@@ -128,6 +128,6 @@ None.
 ## 10. Navigation
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
-- Previous: [PGaAF v3 Architecture Drift Reconciliation Decisions](0520-drift-reconciliation-decisions.md)
+- Previous: [PGaAF v3 Architecture Drift Reconciliation Decisions](0543-drift-reconciliation-decisions.md)
 - Next: [Wave 4 First-Party Consumer Apps Design Decisions (Atelier and B3ZL)](0522-wave4-atelier-b3zl-design-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)

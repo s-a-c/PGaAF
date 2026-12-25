@@ -6,7 +6,7 @@ tags: [architecture, wave1, cli, http, openapi, mcp, oauth21, ledgerdesk, s-1010
 timestamp: 2026-12-14
 provenance: mixed
 status: ratified
-related: [docs/0501, docs/0502, docs/0507, docs/0508, docs/0511, docs/0515, docs/0516, docs/0598]
+related: [docs/0501, docs/0502, docs/0507, docs/0508, docs/0511, docs/0516, docs/0538, docs/0598]
 ---
 
 # Milestone M3 Wave 1 Implementation Seam Decisions
@@ -120,5 +120,5 @@ None.
 
 - Up: [Architecture Documentation Contents](0501-contents.md)
 - Previous: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md)
-- Next: [Milestone M4 Wave 2 Implementation Seam Decisions](0518-m4-wave2-implementation-decisions.md)
+- Next: [Milestone M4 Wave 2 Implementation Seam Decisions](0541-m4-wave2-implementation-decisions.md)
 - Index: [Architecture Semantic Index and Glossary](0598-index.md)
