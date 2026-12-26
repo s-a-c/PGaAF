@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-26
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -49,6 +49,7 @@ None
 - **HTTP/OpenAPI 3.1 and Causal Headers**: [HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#62-httpopenapi-31-routes-causal-headers-and-cli-persistence)
 - **LedgerDesk Reference Domain (`A1`–`A8`)**: [LedgerDesk Minimal Reference Domain Schema](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#64-ledgerdesk-minimal-reference-domain-schema)
 - **Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and `Atelier` Tutorials (`S-1030`, `ADR-081`–`ADR-085`)**: [Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#4-locked-decisions)
+- **Milestone DX2 Signed Release Binaries, OCI Images, and SBOMs (`S-1030`, `ADR-086`–`ADR-090`)**: [Milestone DX2 Signed Release Binaries, OCI Images, and SBOM Decisions](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#4-locked-decisions)
 - **Milestone M2 Implementation Seams (`q1`–`q5`)**: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md#4-locked-decisions)
 - **Milestone M3 Wave 1 Implementation Seams (`q1`–`q4`)**: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md#4-locked-decisions)
 - **Milestone M4 Wave 2 Implementation Seams (`q1`–`q5`)**: [Milestone M4 Wave 2 Implementation Seam Decisions](0541-m4-wave2-implementation-decisions.md#4-locked-decisions)
@@ -82,6 +83,7 @@ None
 - **A2uiSurfaceState**: Deep-module state struct passed to `crates/surfaces/a2ui::build_a2ui_router` containing a `SurfaceBackend` and `BearerTokenVerifier` ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
 - **AST Variant Leaf**: A Rust enum variant extracted by syntax analysis as a degree-1 node linked only to its parent enum, representing normal enum structure rather than a missing link ([Terms](0534-graphify-modularity-redesign-decisions.md#2-terms)).
 - **Atelier Deployment Pull**: Explicit `dba-ops` CLI operation reading a verified `atelier.model_revision` or `release_window` under `A2` `SYSTEM_USER` RLS. It compiles in memory, verifies `forma_ir_sha256`, and applies DDL under `pgaaf_migration_owner` ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
+- **Auditable Release Binary**: A release-profile Rust binary built with `cargo auditable` containing embedded `.dep-v0` dependency JSON and stripped debug symbols ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Axiom Core**: The minimal set of eight falsifiable PostgreSQL 19 and Rust invariants governing every kernel and workspace crate ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **BoundedManager**: The pod-wide physical-connection pool manager in `Strata` backed by a global semaphore with on-demand cross-pool LRU idle eviction and periodic `Pool::retain` TTL sweeping ([Terms](0549-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
 - **Causal Token**: The `(timeline_id, lsn)` watermark (`<tli>:<lsn>`) returned after a write and sent on subsequent reads for monotonic Read-Your-Writes ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
@@ -113,12 +115,15 @@ None
 - **Gate 5 Optional Seam**: An isolated extension schema (such as `seam_vector`) whose removal via `DROP SCHEMA ... CASCADE` leaves core schemas and `runtime.contract_metadata` intact ([Terms](0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **GPL-2.0+ Isolation Layer**: A dedicated container profile (`Dockerfile.pg19-postgis`) that keeps `GPL-2.0-or-later` native binaries strictly outside both Core `Dockerfile.pg19` and permissive `Dockerfile.pg19-seams` ([Terms](0559-s2-optional-adapter-seams-decisions.md#2-terms)).
+- **Headless Release Archive**: A permissive (`MIT OR Apache-2.0`) target archive containing `pgaaf`, `pgaaf-gateway`, `dba-ops`, and `forma`, separate from `pgaaf-desktop` under Axiom `A8` ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0538`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
 - **KekRing**: Pure-Rust multi-version master key ring in `Strata` holding active and historical master keys in zeroized memory for online KEK rotation ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).
+- **Keyless Provenance Attestation**: A Sigstore `cosign` bundle and GitHub SLSA or SBOM attestation minted from short-lived GitHub OIDC credentials without static signing keys ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Leaf Consumer App**: A first-party domain application (`Atelier`, `B3ZL`) compiled by `Forma` and executed solely over public PG 19 `A1`–`A8` contracts without core backdoors or glossary leakage ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Leaf Immutability Guard**: Independent `tgparentid = 0` `ENABLE ALWAYS` (`tgenabled = 'A'`) triggers for `BEFORE UPDATE OR DELETE FOR EACH ROW` and `BEFORE TRUNCATE FOR EACH STATEMENT` raising `P0007` ([Terms](0537-s1-optional-adapter-seams-decisions.md#2-terms)).
 - **Leaf Surface Crate**: A library crate under `crates/surfaces/*` depending only on `crates/foundation` with zero PG drivers ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Minimal OCI Runtime Image**: A non-root (`UID 65532`), shell-free distroless container image for `pgaaf-gateway` or `pgaaf-outbox-worker` isolated from `GPL-2.0+` PostGIS images ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Normative Baseline**: An early ratified specification (`0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) defining target invariants and wire contracts ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
 - **Null-Impossible Domain**: A domain attribute forbidding `NULL` at type and column level so absence projects through Rust `Option<T>` and `Result<T, E>` ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **OffboardingCertificate**: Machine-readable JSON proof emitted by `dba-ops tenant offboard` and recorded in `runtime.tenant_offboarding_receipt` capturing `shred_proof_sha256`, `fact_rows_retained`, `key_digest_before`, and `operator_principal` ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
@@ -132,6 +137,7 @@ None
 - **Read-Only Projection**: A normalized derived table and invoker-scoped view materialized atomically from a canonical source of truth with direct writes revoked ([Terms](0528-glossary-and-adr-reconciliation-decisions.md#2-terms)).
 - **Reference Domain**: The minimal, zero-coupling domain schema (`LedgerDesk`) proving `A1`–`A8` and all eight surfaces across Waves 1–3 on live PG 19 ([Terms](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#2-terms)).
 - **Rejection Gate**: The five-step mechanical gate (derivation, falsifiable necessity/impossibility, binary minimality, executable falsifier, containment) blocking unproved extensions outside the Axiom Core ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Release Dry-Run Lane**: A non-publishing CI (`workflow_dispatch`) and local (`scripts/local-ci.sh --lane release`) check that builds binaries, SBOMs, and OCI images and tests checksums, healthchecks, and secret absence ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **RexLivePane**: Live Rex status pane bridge consuming `(TLI, LSN)` streams and policy revocations to emit OSC `7501`, OSC `7577`, and `init.lua` hooks ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).
 - **RexSecretHygiene**: Startup token capture into `Zeroizing<String>` plus pre-runtime process-env scrub and `Command::env_remove` enforcement ([Terms](0519-m5-wave3-implementation-decisions.md#2-terms)).
 - **RLS Overfiltering Starvation**: HNSW or IVFFlat approximate search returning fewer than `k` rows when closer rows belong to other tenants and get filtered by `FORCE RLS` ([Terms](0537-s1-optional-adapter-seams-decisions.md#2-terms)).

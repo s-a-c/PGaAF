@@ -1,0 +1,377 @@
+name: PGaAF Signed Release & OCI Distribution
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Build and verify artifacts without signing or publishing
+        type: boolean
+        default: true
+      version:
+        description: Optional release version override (e.g. 0.1.0-rc.1)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight-audit:
+    name: Preflight Policy Audit & DX2 Conformance
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.meta.outputs.publish }}
+      version: ${{ steps.meta.outputs.version }}
+      source_date_epoch: ${{ steps.meta.outputs.source_date_epoch }}
+      created: ${{ steps.meta.outputs.created }}
+      owner: ${{ steps.meta.outputs.owner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - name: Compute release metadata
+        id: meta
+        env:
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REPO_OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] || [ "${INPUT_DRY_RUN}" = "false" ]; then
+            echo "publish=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "publish=false" >> "${GITHUB_OUTPUT}"
+          fi
+          if [ -n "${INPUT_VERSION}" ]; then
+            ver="${INPUT_VERSION#v}"
+          elif [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            ver="${GITHUB_REF_NAME#v}"
+          else
+            ver="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')"
+          fi
+          epoch="$(git log -1 --format=%ct)"
+          created="$(python3 -c 'import datetime,sys; print(datetime.datetime.fromtimestamp(int(sys.argv[1]), tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "${epoch}")"
+          owner="$(printf '%s' "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          echo "version=${ver}" >> "${GITHUB_OUTPUT}"
+          echo "source_date_epoch=${epoch}" >> "${GITHUB_OUTPUT}"
+          echo "created=${created}" >> "${GITHUB_OUTPUT}"
+          echo "owner=${owner}" >> "${GITHUB_OUTPUT}"
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # dtolnay/rust-toolchain@stable
+
+      - name: Supply-chain audit (cargo-deny headless)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --exclude pgaaf-surface-desktop-slint
+
+      - name: Supply-chain audit (cargo-deny full 19-crate workspace)
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+      - name: Run DX2 release packaging conformance suite
+        run: |
+          cargo build --package pgaaf-bin-gateway --bin pgaaf-gateway
+          cargo test --package pgaaf-conformance --test dx2_release_packaging -- --nocapture
+
+  build-headless:
+    name: Build Headless Release Archive (${{ matrix.target }})
+    needs: preflight-audit
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-14
+            target: aarch64-apple-darwin
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.preflight-audit.outputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # Swatinem/rust-cache@v2
+        with:
+          key: release-headless-${{ matrix.target }}
+
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable
+
+      - name: Package headless binaries, CycloneDX 1.5 SBOM, and checksums
+        run: |
+          mode_flag="--dry-run"
+          if [ "${{ needs.preflight-audit.outputs.publish }}" = "true" ]; then
+            mode_flag="--publish"
+          fi
+          bash scripts/release-package.sh \
+            "${mode_flag}" \
+            --require-auditable \
+            --skip-oci \
+            --version "${{ needs.preflight-audit.outputs.version }}" \
+            --target "${{ matrix.target }}" \
+            --out-dir dist/headless
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact@v4
+        with:
+          name: headless-${{ matrix.target }}
+          path: dist/headless/*
+          if-no-files-found: error
+
+  build-desktop:
+    name: Build Isolated A8 Desktop Archive (${{ matrix.target }})
+    needs: preflight-audit
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-14
+            target: aarch64-apple-darwin
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.preflight-audit.outputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - name: Install Linux Skia and winit GUI build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang cmake \
+            libfontconfig1-dev libfreetype-dev libxkbcommon-dev \
+            libwayland-dev libx11-dev libxcursor-dev libxi-dev \
+            libxrandr-dev libgl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # Swatinem/rust-cache@v2
+        with:
+          key: release-desktop-${{ matrix.target }}
+
+      - name: Install cargo-auditable
+        uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable
+
+      - name: Package isolated pgaaf-desktop binary, CycloneDX 1.5 SBOM, and checksums
+        run: |
+          mode_flag="--dry-run"
+          if [ "${{ needs.preflight-audit.outputs.publish }}" = "true" ]; then
+            mode_flag="--publish"
+          fi
+          bash scripts/release-package.sh \
+            "${mode_flag}" \
+            --desktop-only \
+            --require-auditable \
+            --skip-oci \
+            --version "${{ needs.preflight-audit.outputs.version }}" \
+            --target "${{ matrix.target }}" \
+            --out-dir dist/desktop
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.target }}
+          path: dist/desktop/*
+          if-no-files-found: error
+
+  build-oci:
+    name: Build & Sign Distroless OCI Image (${{ matrix.name }})
+    needs: preflight-audit
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gateway
+            dockerfile: infra/oci/Dockerfile.gateway
+          - name: outbox-worker
+            dockerfile: infra/oci/Dockerfile.outbox-worker
+    env:
+      SOURCE_DATE_EPOCH: ${{ needs.preflight-audit.outputs.source_date_epoch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute OCI image metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ needs.preflight-audit.outputs.owner }}/pgaaf-${{ matrix.name }}
+          tags: |
+            type=raw,value=${{ needs.preflight-audit.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.preflight-audit.outputs.publish == 'true' }}
+
+      - name: Build and push multi-arch OCI image (publish)
+        id: push
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: mode=max
+          sbom: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ needs.preflight-audit.outputs.source_date_epoch }}
+            VERSION=${{ needs.preflight-audit.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ needs.preflight-audit.outputs.created }}
+
+      - name: Build local single-arch OCI image (dry-run)
+        if: needs.preflight-audit.outputs.publish != 'true'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: pgaaf/${{ matrix.name }}:dry-run
+          build-args: |
+            SOURCE_DATE_EPOCH=${{ needs.preflight-audit.outputs.source_date_epoch }}
+            VERSION=${{ needs.preflight-audit.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ needs.preflight-audit.outputs.created }}
+
+      - name: Generate CycloneDX 1.5 SBOM for OCI image
+        uses: anchore/sbom-action@e22c389904149dbc22b58101806040fa8d37a610 # anchore/sbom-action@v0
+        with:
+          image: ${{ needs.preflight-audit.outputs.publish == 'true' && format('ghcr.io/{0}/pgaaf-{1}@{2}', needs.preflight-audit.outputs.owner, matrix.name, steps.push.outputs.digest) || format('pgaaf/{0}:dry-run', matrix.name) }}
+          format: cyclonedx-json@1.5
+          output-file: pgaaf-${{ matrix.name }}-oci.cdx.json
+
+      - name: Upload OCI CycloneDX 1.5 SBOM artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # actions/upload-artifact@v4
+        with:
+          name: oci-sbom-${{ matrix.name }}
+          path: pgaaf-${{ matrix.name }}-oci.cdx.json
+          if-no-files-found: error
+
+      - name: Install Sigstore cosign
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # sigstore/cosign-installer@v3
+
+      - name: Keyless cosign sign OCI digest
+        if: needs.preflight-audit.outputs.publish == 'true'
+        env:
+          IMAGE_REF: ghcr.io/${{ needs.preflight-audit.outputs.owner }}/pgaaf-${{ matrix.name }}@${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE_REF}"
+
+      - name: Attest OCI build provenance (SLSA v1)
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ needs.preflight-audit.outputs.owner }}/pgaaf-${{ matrix.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attest OCI CycloneDX SBOM
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # actions/attest-sbom@v2
+        with:
+          subject-name: ghcr.io/${{ needs.preflight-audit.outputs.owner }}/pgaaf-${{ matrix.name }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: pgaaf-${{ matrix.name }}-oci.cdx.json
+          push-to-registry: true
+
+  publish-release:
+    name: Sign, Attest, and Publish Release Artifacts
+    needs: [preflight-audit, build-headless, build-desktop, build-oci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # actions/checkout@v4
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # actions/download-artifact@v4
+        with:
+          path: dist/merged
+          merge-multiple: true
+
+      - name: Merge sorted SHA256SUMS and verify archive integrity
+        run: |
+          set -euo pipefail
+          cd dist/merged
+          rm -f SHA256SUMS-*.txt
+          ls -1 *.tar.gz *.cdx.json | sort | xargs sha256sum > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+      - name: Install Sigstore cosign
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # sigstore/cosign-installer@v3
+
+      - name: Keyless cosign sign archives, SBOMs, and SHA256SUMS
+        if: needs.preflight-audit.outputs.publish == 'true'
+        run: |
+          set -euo pipefail
+          cd dist/merged
+          for f in *.tar.gz *.cdx.json SHA256SUMS; do
+            cosign sign-blob --yes --bundle "${f}.sigstore.json" "${f}"
+          done
+
+      - name: Attest release archives, SBOMs, and checksums (SLSA v1)
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/merged/*.tar.gz
+            dist/merged/*.cdx.json
+            dist/merged/SHA256SUMS
+
+      - name: Attest headless and desktop CycloneDX 1.5 SBOMs
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # actions/attest-sbom@v2
+        with:
+          subject-path: dist/merged/*.tar.gz
+          sbom-path: dist/merged/pgaaf-headless-${{ needs.preflight-audit.outputs.version }}-x86_64-unknown-linux-gnu.cdx.json
+
+      - name: Publish GitHub Release
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.preflight-audit.outputs.version }}
+          generate_release_notes: true
+          files: dist/merged/*
