@@ -80,7 +80,7 @@ pgaaf init [app] [--schema <schema>] [--entity <entity>] [--template minimal|tem
 | `--entity` | `item` | Primary aggregate head table name. |
 | `--rust-crate` | `crates/decisions/<app>` | Rust crate path written to `forma.toml`. |
 | `--gateway-url` | `--gateway` or `http://127.0.0.1:8080` | Gateway URL saved to the active CLI profile. |
-| `--probe-gateway` | false | Probe `GET <gateway>/v3/surface?surface=cli&tier=core` with a 3-second timeout. |
+| `--probe-gateway` | false | Probe `GET <gateway>/healthz`, `GET <gateway>/readyz`, and `GET <gateway>/v3/surface?surface=cli&tier=core` with a 3-second timeout. |
 | `--template` | `minimal` | `minimal` or `temporal` starter template. |
 | `--out-dir` | `forma` | Parent directory for the scaffolded app folder. |
 | `--force` | false | Allow overwriting existing scaffold files. |

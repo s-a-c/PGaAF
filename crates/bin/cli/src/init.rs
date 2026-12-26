@@ -31,7 +31,7 @@ pub(crate) struct InitArgs {
     /// Gateway URL written to <state_dir>/config.json
     #[arg(long)]
     pub(crate) gateway_url: Option<String>,
-    /// Probe GET <gateway>/v3/surface?surface=cli&tier=core after writing config
+    /// Probe <gateway>/healthz, /readyz, and /v3/surface?surface=cli&tier=core after writing config
     #[arg(long)]
     pub(crate) probe_gateway: bool,
     /// Allow overwriting existing scaffold files
@@ -42,8 +42,36 @@ pub(crate) struct InitArgs {
     pub(crate) dry_run: bool,
 }
 
-async fn probe_gateway_surface(client: &reqwest::Client, base: &str, bearer: Option<&str>) -> Value {
-    let url = format!("{}/v3/surface?surface=cli&tier=core", base.trim_end_matches('/'));
+async fn probe_health_endpoint(client: &reqwest::Client, url: String) -> (bool, Value) {
+    match client.get(&url).timeout(Duration::from_secs(3)).send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let ok = status == 200;
+            (
+                ok,
+                json!({
+                    "url": url,
+                    "http_status": status,
+                    "ok": ok,
+                }),
+            )
+        }
+        Err(err) => (
+            false,
+            json!({
+                "url": url,
+                "ok": false,
+                "error": err.to_string(),
+            }),
+        ),
+    }
+}
+
+async fn probe_surface_endpoint(
+    client: &reqwest::Client,
+    url: String,
+    bearer: Option<&str>,
+) -> (bool, Value) {
     let mut req = client.get(&url).timeout(Duration::from_secs(3));
     if let Some(tok) = bearer {
         req = req.bearer_auth(tok);
@@ -52,20 +80,45 @@ async fn probe_gateway_surface(client: &reqwest::Client, base: &str, bearer: Opt
         Ok(resp) => {
             let status = resp.status().as_u16();
             let reachable = status < 500;
-            json!({
-                "checked": true,
-                "url": url,
-                "http_status": status,
-                "reachable": reachable,
-            })
+            (
+                reachable,
+                json!({
+                    "url": url,
+                    "http_status": status,
+                    "reachable": reachable,
+                }),
+            )
         }
-        Err(err) => json!({
-            "checked": true,
-            "url": url,
-            "reachable": false,
-            "error": err.to_string(),
-        }),
+        Err(err) => (
+            false,
+            json!({
+                "url": url,
+                "reachable": false,
+                "error": err.to_string(),
+            }),
+        ),
     }
+}
+
+async fn probe_gateway(client: &reqwest::Client, base: &str, bearer: Option<&str>) -> Value {
+    let trimmed = base.trim_end_matches('/');
+    let health_url = format!("{trimmed}/healthz");
+    let ready_url = format!("{trimmed}/readyz");
+    let surface_url = format!("{trimmed}/v3/surface?surface=cli&tier=core");
+    let ((health_ok, health), (ready_ok, readiness), (surface_reachable, surface)) = tokio::join!(
+        probe_health_endpoint(client, health_url),
+        probe_health_endpoint(client, ready_url),
+        probe_surface_endpoint(client, surface_url, bearer),
+    );
+    json!({
+        "checked": true,
+        "reachable": health_ok && surface_reachable,
+        "healthy": health_ok,
+        "ready": ready_ok,
+        "health": health,
+        "readiness": readiness,
+        "surface": surface,
+    })
 }
 
 fn shell_quote(raw: &str) -> String {
@@ -147,7 +200,7 @@ pub(crate) async fn handle_init(rt: &mut CliRuntime, args: InitArgs) -> ExitCode
     }
 
     let gateway_probe = if args.probe_gateway {
-        probe_gateway_surface(&rt.client, &target_gateway, rt.bearer.as_deref()).await
+        probe_gateway(&rt.client, &target_gateway, rt.bearer.as_deref()).await
     } else {
         json!({ "checked": false })
     };
@@ -226,5 +279,120 @@ mod tests {
             build_cmd.contains("'/tmp/my apps/orders/forma.toml'"),
             "expected shell-quoted manifest path, got: {build_cmd}"
         );
+    }
+
+    async fn spawn_probe_mock(
+        health_status: u16,
+        ready_status: u16,
+        surface_status: u16,
+    ) -> (
+        String,
+        std::sync::Arc<tokio::sync::Mutex<Vec<(String, Option<String>)>>>,
+        tokio::sync::oneshot::Sender<()>,
+    ) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock");
+        let addr = listener.local_addr().expect("mock addr");
+        let seen = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+        let seen_bg = std::sync::Arc::clone(&seen);
+        let (stop_tx, mut stop_rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = &mut stop_rx => break,
+                    accepted = listener.accept() => {
+                        let Ok((mut sock, _)) = accepted else { break };
+                        let mut buf = vec![0u8; 4096];
+                        let n = sock.read(&mut buf).await.unwrap_or(0);
+                        let req = String::from_utf8_lossy(&buf[..n]);
+                        let path = req
+                            .lines()
+                            .next()
+                            .and_then(|l| l.split_whitespace().nth(1))
+                            .unwrap_or("/")
+                            .to_string();
+                        let auth = req
+                            .lines()
+                            .find_map(|l| {
+                                let (k, v) = l.split_once(':')?;
+                                k.eq_ignore_ascii_case("authorization")
+                                    .then(|| v.trim().to_string())
+                            });
+                        seen_bg.lock().await.push((path.clone(), auth));
+                        let code = match path.as_str() {
+                            "/healthz" => health_status,
+                            "/readyz" => ready_status,
+                            p if p.starts_with("/v3/surface") => surface_status,
+                            _ => 404,
+                        };
+                        let reason = match code {
+                            200 => "OK",
+                            401 => "Unauthorized",
+                            503 => "Service Unavailable",
+                            _ => "Not Found",
+                        };
+                        let resp = format!(
+                            "HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                }
+            }
+        });
+        (format!("http://{addr}"), seen, stop_tx)
+    }
+
+    #[tokio::test]
+    async fn probe_gateway_reports_health_readiness_and_auth_separation() {
+        let client = reqwest::Client::new();
+
+        // 1. All 200; bearer sent ONLY to /v3/surface, never to /healthz or /readyz.
+        let (base_ok, seen, stop) = spawn_probe_mock(200, 200, 200).await;
+        let res = probe_gateway(&client, &base_ok, Some("secret-token")).await;
+        let _ = stop.send(());
+        assert_eq!(res["checked"], true);
+        assert_eq!(res["healthy"], true);
+        assert_eq!(res["ready"], true);
+        assert_eq!(res["reachable"], true);
+        assert_eq!(res["health"]["http_status"], 200);
+        assert_eq!(res["readiness"]["http_status"], 200);
+        assert_eq!(res["surface"]["http_status"], 200);
+
+        let recorded = seen.lock().await;
+        assert_eq!(recorded.len(), 3);
+        for (path, auth) in recorded.iter() {
+            if path == "/healthz" || path == "/readyz" {
+                assert!(
+                    auth.is_none(),
+                    "probe must not send Authorization header to {path}"
+                );
+            } else {
+                assert_eq!(auth.as_deref(), Some("Bearer secret-token"));
+            }
+        }
+
+        // 2. Healthy liveness, 503 readiness, 401 surface => healthy=true, ready=false, reachable=true.
+        let (base_degraded, _seen2, stop2) = spawn_probe_mock(200, 503, 401).await;
+        let res2 = probe_gateway(&client, &base_degraded, None).await;
+        let _ = stop2.send(());
+        assert_eq!(res2["healthy"], true);
+        assert_eq!(res2["ready"], false);
+        assert_eq!(res2["reachable"], true);
+        assert_eq!(res2["readiness"]["http_status"], 503);
+        assert_eq!(res2["surface"]["http_status"], 401);
+
+        // 3. Closed loopback port => all false.
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral");
+        let closed_addr = closed.local_addr().expect("closed addr");
+        drop(closed);
+        let res3 = probe_gateway(&client, &format!("http://{closed_addr}"), None).await;
+        assert_eq!(res3["checked"], true);
+        assert_eq!(res3["healthy"], false);
+        assert_eq!(res3["ready"], false);
+        assert_eq!(res3["reachable"], false);
     }
 }
