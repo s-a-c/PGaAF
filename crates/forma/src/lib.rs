@@ -9,6 +9,7 @@ mod ir_schema;
 mod ir_validate;
 pub mod linter;
 pub mod package;
+pub mod scaffold;
 pub mod upgrade;
 mod upgrade_rollback;
 
@@ -32,6 +33,10 @@ pub use linter::{
     lint_sql,
 };
 pub use package::{FormaManifest, FormaPackage, sha256_hex};
+pub use scaffold::{
+    ScaffoldOptions, ScaffoldResult, ScaffoldTemplate, ScaffoldedFile, render_scaffold,
+    scaffold_app,
+};
 
 use pgaaf_core_axioms::TenantId;
 

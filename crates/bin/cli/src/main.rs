@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod contract;
+mod init;
 mod oauth;
 mod rex_live;
 
@@ -87,6 +88,8 @@ enum AuthFlow {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Initialize CLI profile config and optionally scaffold a starter consumer app (zero PG drivers)
+    Init(init::InitArgs),
     /// OAuth 2.1 login, logout, and credential status (OS keyring or --no-keyring)
     Auth {
         #[command(subcommand)]
@@ -1077,19 +1080,27 @@ async fn async_main(
     let client = reqwest::Client::new();
     let base = gateway_url.trim_end_matches('/').to_string();
     let is_auth_cmd = matches!(target, DispatchTarget::Static(Commands::Auth { .. }));
-    let bearer = match resolve_bearer_from_store(
-        &client,
-        &base,
-        &profile,
-        &profile_cfg,
-        store.as_ref(),
-        &hygiene,
-        is_auth_cmd,
-    )
-    .await
-    {
-        Ok(tok) => tok,
-        Err(code) => return code,
+    let skip_auth_refresh = matches!(
+        &target,
+        DispatchTarget::Static(Commands::Init(args)) if !args.probe_gateway || args.dry_run
+    );
+    let bearer = if skip_auth_refresh {
+        None
+    } else {
+        match resolve_bearer_from_store(
+            &client,
+            &base,
+            &profile,
+            &profile_cfg,
+            store.as_ref(),
+            &hygiene,
+            is_auth_cmd,
+        )
+        .await
+        {
+            Ok(tok) => tok,
+            Err(code) => return code,
+        }
     };
 
     let mut rt = CliRuntime {
@@ -1111,6 +1122,7 @@ async fn async_main(
 
     match target {
         DispatchTarget::Dynamic(dyn_inv) => handle_dynamic_dispatch(&rt, dyn_inv).await,
+        DispatchTarget::Static(Commands::Init(args)) => init::handle_init(&mut rt, args).await,
         DispatchTarget::Static(Commands::Auth { action }) => handle_auth_action(&rt, action).await,
         DispatchTarget::Static(Commands::Config { action }) => {
             handle_config_action(&mut rt, action)

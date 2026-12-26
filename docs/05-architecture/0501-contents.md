@@ -3,10 +3,10 @@ type: contents
 title: Architecture Documentation Contents
 description: Structural contents page and reading order for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, contents]
-timestamp: 2026-12-25
+timestamp: 2026-12-26
 provenance: agent
 status: stable
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -61,4 +61,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 28. [Milestone M9.1 Companion Visual (HTML)](0553-m9-1-pitr-repack-and-tenant-offboarding-decisions-visual.html) — Interactive architecture diagram companion for `0531`.
 29. [Milestone M10 Wave 8 Companion Visual (HTML)](0556-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions-visual.html) — Interactive architecture diagram companion for `0532`.
 30. [Milestone S2 Optional Adapter Seams and Rejection Gate Decisions (ADR-076 to ADR-080)](0559-s2-optional-adapter-seams-decisions.md) — Locked `S2` (`S-1029`, `P-S-16`, `ADR-076`–`ADR-080`) decisions for isolated `GPL-2.0+` `PostGIS 3.7.1`, formal Rejection Gate deferrals (`hypopg`, `pg_ivm`, Plane 2 sync), CI lane isolation, and `P-S-16` closure.
-31. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+31. [Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions (ADR-081 to ADR-085)](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md) — Locked `DX1` (`S-1030`, `P-S-17`, `ADR-081`–`ADR-085`) decisions for `forma new`, zero-driver `pgaaf init`, fail-closed `dba-ops dev-bootstrap`, `docs/06-guides/` tutorials, and partial-milestone handoff.
+32. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

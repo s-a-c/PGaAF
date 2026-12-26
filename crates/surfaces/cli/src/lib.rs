@@ -18,7 +18,7 @@ use std::sync::Mutex;
 
 pub const BEARER_ENV_VAR: &str = "PGAAF_OAUTH_BEARER";
 pub const STATIC_RESERVED_SUBCOMMANDS: &[&str] =
-    &["auth", "config", "surface", "run", "mcp", "tui", "rex"];
+    &["auth", "config", "surface", "run", "mcp", "tui", "rex", "init"];
 
 pub fn surface_id() -> &'static str {
     "cli"
