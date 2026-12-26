@@ -225,13 +225,24 @@ fn format_dsn_with_db(dsn: &str, db: &str) -> Result<String, OperatorError> {
         Some((left, q)) => (left, Some(q)),
         None => (dsn, None),
     };
-    let slash_idx = without_q
-        .rfind('/')
-        .ok_or_else(|| OperatorError::invalid_args("invalid --admin-dsn: missing /dbname"))?;
+    let base = match without_q.find("://") {
+        Some(sep) => {
+            let authority_start = sep + 3;
+            match without_q[authority_start..].find('/') {
+                Some(rel_slash) => &without_q[..authority_start + rel_slash],
+                None => without_q,
+            }
+        }
+        None => {
+            return Err(OperatorError::invalid_args(
+                "invalid --admin-dsn: expected postgres:// or postgresql:// URI",
+            ));
+        }
+    };
     let suffix = sanitize_query_params(query, &["dbname"])
         .map(|q| format!("?{q}"))
         .unwrap_or_default();
-    Ok(format!("{}/{db}{suffix}", &without_q[..slash_idx]))
+    Ok(format!("{base}/{db}{suffix}"))
 }
 
 fn percent_encode_dsn_component(raw: &str) -> String {
@@ -450,6 +461,8 @@ fn write_env_file_secure(
     }
     file.write_all(content.as_bytes())
         .map_err(|e| OperatorError::query_failed(format!("write {} failed: {e}", path.display())))?;
+    file.sync_all()
+        .map_err(|e| OperatorError::query_failed(format!("sync {} failed: {e}", path.display())))?;
     Ok(())
 }
 
@@ -873,8 +886,18 @@ pub async fn run_dev_bootstrap_command(args: &[String]) -> Result<InspectOutput,
         ));
     }
 
+    let target_dsn = format_dsn_with_db(&opts.admin_dsn, &opts.target_db)?;
     let existing_roles = existing_cluster_roles(&admin, &opts.dev_migrator_role).await?;
     let pw = resolve_role_passwords(opts.env_out.as_deref(), &existing_roles, &opts.dev_migrator_role)?;
+    // Persist generated credentials (mode 0600, fsync'd) before any DB/role mutations so
+    // an unwritable --env-out fails cleanly and a later bootstrap failure remains recoverable.
+    let env_file_written = if let Some(path) = &opts.env_out {
+        write_env_file_secure(path, &ep, &opts.target_db, &opts.dev_migrator_role, &pw)?;
+        Some(path.display().to_string())
+    } else {
+        None
+    };
+
     if !preflight.target_db_exists {
         admin
             .batch_execute(&format!("CREATE DATABASE {};", opts.target_db))
@@ -883,7 +906,6 @@ pub async fn run_dev_bootstrap_command(args: &[String]) -> Result<InspectOutput,
     }
     drop(admin);
 
-    let target_dsn = format_dsn_with_db(&opts.admin_dsn, &opts.target_db)?;
     let target = connect_checked(&target_dsn)
         .await
         .map_err(OperatorError::connect_failed)?;
@@ -899,13 +921,6 @@ pub async fn run_dev_bootstrap_command(args: &[String]) -> Result<InspectOutput,
     let operator_system_user_bound =
         bind_operator_system_user(&target, &ep, &opts.target_db, &pw.operator).await?;
     drop(target);
-
-    let env_file_written = if let Some(path) = &opts.env_out {
-        write_env_file_secure(path, &ep, &opts.target_db, &opts.dev_migrator_role, &pw)?;
-        Some(path.display().to_string())
-    } else {
-        None
-    };
 
     let report = DevBootstrapReport {
         ok: true,
@@ -1016,6 +1031,29 @@ mod tests {
             role_dsn,
             "postgres://pgaaf_gateway_role:gw_pw@127.0.0.1:5432/pgaaf_dev?sslmode=prefer"
         );
+    }
+
+    #[test]
+    fn preserves_dsn_authority_when_db_path_is_absent_or_empty() {
+        assert_eq!(
+            format_dsn_with_db("postgres://postgres:password@127.0.0.1:5432", "pgaaf_dev")
+                .expect("no path"),
+            "postgres://postgres:password@127.0.0.1:5432/pgaaf_dev"
+        );
+        assert_eq!(
+            format_dsn_with_db("postgres://postgres:password@127.0.0.1:5432/", "pgaaf_dev")
+                .expect("trailing slash"),
+            "postgres://postgres:password@127.0.0.1:5432/pgaaf_dev"
+        );
+        assert_eq!(
+            format_dsn_with_db(
+                "postgres://postgres:password@[::1]:5432?dbname=old&sslmode=disable",
+                "pgaaf_dev"
+            )
+            .expect("ipv6 query without path"),
+            "postgres://postgres:password@[::1]:5432/pgaaf_dev?sslmode=disable"
+        );
+        assert!(format_dsn_with_db("host=127.0.0.1 user=postgres", "pgaaf_dev").is_err());
     }
 
     #[test]
