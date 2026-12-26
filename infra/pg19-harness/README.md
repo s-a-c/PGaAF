@@ -7,11 +7,14 @@ Docker Compose harnesses and container build specifications for local PostgreSQL
 2. Layered optional adapter seams single-node topology (`docker-compose.seams.yml` + `Dockerfile.pg19-seams`) with pinned `pgaudit`, `pgvector`, and `pg_partman` extensions.
 3. Dedicated three-node failover chaos topology (`docker-compose.chaos.yml`) with one primary and two hot standbys.
 4. Point-in-time recovery drill topology (`docker-compose.pitr.yml`) with WAL archiving on the primary and a profiled restore container.
+5. Isolated `GPL-2.0+` PostGIS 3.7.1 single-node topology (`docker-compose.postgis.yml` + `Dockerfile.pg19-postgis`, `ADR-076`), layered strictly onto Core `Dockerfile.pg19` and separate from permissive `Dockerfile.pg19-seams`.
 
 ## Interface
 
 - `[Dockerfile.pg19:FROM]` Base image `postgres:19` with `plpgsql_check` v2.11.1 compiled via `USE_PGXS=1` against `postgresql-server-dev-19`.
 - `[Dockerfile.pg19-seams:FROM]` Layered image built from `ARG PGAAF_BASE_IMAGE=pgaaf/postgres19-plpgsql-check:19.0-2.11.1`, adding `pgaudit` (`19.0`), `pgvector` (`1.0.0`, compiled with `OPTFLAGS=""`), and `pg_partman` (`5.5.1`) via `USE_PGXS=1` with SHA-256 verification (configurable build ARGs: `PGAUDIT_VERSION`, `PGAUDIT_SHA256`, `PGVECTOR_VERSION`, `PGVECTOR_SHA256`, `PG_PARTMAN_VERSION`, `PG_PARTMAN_SHA256`).
+- `[Dockerfile.pg19-postgis:FROM]` Isolated `GPL-2.0+` image built from `ARG PGAAF_BASE_IMAGE=pgaaf/postgres19-plpgsql-check:19.0-2.11.1`, compiling source-pinned `postgis-3.7.1` (`--without-raster --without-topology --without-sfcgal`, SHA-256 verified) without modifying Core or permissive Wave 1 seams.
+- `[docker-compose.postgis.yml:services.pg19-postgis]` Single-node isolated PostGIS service (`container_name: pgaaf-pg19-postgis`, image `${PGAAF_PG19_POSTGIS_IMAGE:-pgaaf/postgres19-postgis:19.0-3.7.1}`, port `${PGAAF_POSTGIS_PORT:-55435}:5432`, mounts `./init-primary-postgis.sh:ro` and `pg19_postgis_data:/var/lib/postgresql`).
 - `[docker-compose.yml:services.pg19-primary]` Primary database service (`container_name: pgaaf-pg19-primary`, image `${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}`, port `${PGAAF_PRIMARY_PORT:-55432}:5432`).
 - `[docker-compose.yml:services.pg19-primary.environment]` Environment variables: `POSTGRES_USER=postgres`, `POSTGRES_PASSWORD=${PGAAF_PG_PASSWORD:-pgaaf_test_pw}`, `POSTGRES_DB=postgres`, `PGAAF_REPL_PASSWORD=${PGAAF_REPL_PASSWORD:-pgaaf_repl_pw}`.
 - `[docker-compose.yml:services.pg19-primary.volumes]` Mounts `./init-primary.sh:/docker-entrypoint-initdb.d/01-replication.sh:ro` and named volume `pg19_primary_data:/var/lib/postgresql`.
@@ -38,7 +41,8 @@ Docker Compose harnesses and container build specifications for local PostgreSQL
 - `[init-primary-pitr.sh:CREATE ROLE replicator]` Creates replication role `replicator` using `PGAAF_REPL_PASSWORD` (default `pgaaf_repl_pw`) and checks `/var/lib/postgresql/wal_archive` writability.
 - `[init-primary-pitr.sh:postgresql.conf]` Sets `archive_mode = on`, `archive_command` copying WAL segments into `/var/lib/postgresql/wal_archive`, `archive_timeout = 15`, replication flags, and `pg_stat_statements`.
 - `[init-primary-pitr.sh:pg_hba.conf]` Allows IPv4 and IPv6 `scram-sha-256` replication connections for roles `replicator` and `postgres`.
-- `[init-primary-seams.sh:postgresql.conf]` Seams PostgreSQL flags: `wal_level = replica`, `synchronous_commit = on`, `track_commit_timestamp = on`, `shared_preload_libraries = 'pg_stat_statements,pgaudit,pg_partman_bgw'`, `pg_stat_statements.track = all`, `pgaudit.log = 'ddl,role'`, `pgaudit.log_catalog = off`, `pg_partman_bgw.interval = 3600`, `pg_partman_bgw.role = 'pgaaf_migration_owner'`, `pg_partman_bgw.dbname = 'postgres'`.
+- `[init-primary-seams.sh:postgresql.conf]` Seams PostgreSQL flags: `wal_level = replica`, `synchronous_commit = on`, `track_commit_timestamp = on`, `shared_preload_libraries = 'pg_stat_statements,pgaudit,auto_explain'`, `pg_stat_statements.track = all`, `pgaudit.log = 'ddl,role'`, `pgaudit.log_catalog = off`, `pgaudit.log_parameter = off`, `pgaudit.log_statement_once = on`, `pgaudit.role = 'pgaaf_pgaudit_auditor'`, `auto_explain.log_min_duration = '500ms'`, `auto_explain.log_analyze = off`, `auto_explain.log_parameter_max_length = 0`, `logging_collector = on`, `log_destination = 'csvlog'` (`pg_partman_bgw` intentionally excluded per `ADR-073`).
+- `[init-primary-postgis.sh:postgresql.conf]` PostGIS PostgreSQL flags: Core baseline only (`wal_level = replica`, `synchronous_commit = on`, `track_commit_timestamp = on`, `shared_preload_libraries = 'pg_stat_statements'`, `pg_stat_statements.track = all`).
 - `[start-standby.sh:exec]` Standby entrypoint reading `PGAAF_REPL_PASSWORD` (default `pgaaf_repl_pw`) and `PGDATA`, invoking `docker-entrypoint.sh postgres -c hot_standby=on`.
 
 ## Invariants
@@ -83,9 +87,11 @@ Docker Compose harnesses and container build specifications for local PostgreSQL
 
 - Run: `docker compose -f infra/pg19-harness/docker-compose.yml config`
 - Run: `docker compose -f infra/pg19-harness/docker-compose.seams.yml config`
+- Run: `docker compose -f infra/pg19-harness/docker-compose.postgis.yml config`
 - Run: `docker compose -f infra/pg19-harness/docker-compose.chaos.yml config`
 - Run: `docker compose -f infra/pg19-harness/docker-compose.pitr.yml config`
 - Run: `./scripts/local-ci.sh --lane pg19`
 - Run: `./scripts/local-ci.sh --lane seams`
+- Run: `./scripts/local-ci.sh --lane postgis`
 - Run: `./scripts/local-ci.sh --lane chaos`
 - Run: `./scripts/local-ci.sh --lane pitr`

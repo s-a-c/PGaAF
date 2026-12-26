@@ -1209,44 +1209,148 @@ let x = router.sample_primary_causal_token(Duration::from_millis(500)).await;
     );
 }
 
+const EXCLUDED_AND_DEFERRED_BANNED: &[&str] = &[
+    "hypopg",
+    "pg_ivm",
+    "pgivm",
+    "pg_search",
+    "timescaledb",
+    "electricsql",
+];
+
+const GPL_SPATIAL_BANNED: &[&str] = &["postgis", "seam_spatial", "libgeos", "libproj", "libgdal"];
+
+const WAVE1_SEAM_BANNED: &[&str] = &[
+    "pgaudit",
+    "pgvector",
+    "pg_partman",
+    "auto_explain",
+    "pgcrypto",
+    "ltree",
+    "seam_vector",
+    "seam_partman",
+    "seam_audit",
+    "seam_contrib",
+];
+
+fn find_banned_terms(label: &str, text: &str, banned: &[&str]) -> Vec<String> {
+    let lower = text.to_ascii_lowercase();
+    banned
+        .iter()
+        .filter(|term| lower.contains(*term))
+        .map(|term| format!("{label}: references banned term `{term}`"))
+        .collect()
+}
+
+fn scan_banned_terms(files: &[PathBuf], root: &Path, banned: &[&str]) -> Vec<String> {
+    let mut violations = Vec::new();
+    for file in files {
+        let rel = file.strip_prefix(root).unwrap_or(file).to_string_lossy();
+        let text = std::fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("read {rel}: {e}"));
+        violations.extend(find_banned_terms(&rel, &text, banned));
+    }
+    violations
+}
+
+fn collect_sql_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    if !dir.exists() {
+        return;
+    }
+    for entry in std::fs::read_dir(dir).expect("read sql dir") {
+        let path = entry.expect("dir entry").path();
+        if path.is_dir() {
+            collect_sql_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("sql") {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
 fn core_dockerfile_and_kernel_have_zero_optional_seam_deps() {
-    const BANNED: &[&str] = &[
-        "pgaudit",
-        "pgvector",
-        "pg_partman",
-        "auto_explain",
-        "pgcrypto",
-        "ltree",
-        "seam_vector",
-        "seam_partman",
-        "seam_audit",
-        "seam_contrib",
-    ];
+    let mut banned: Vec<&str> = Vec::new();
+    banned.extend_from_slice(WAVE1_SEAM_BANNED);
+    banned.extend_from_slice(GPL_SPATIAL_BANNED);
+    banned.extend_from_slice(EXCLUDED_AND_DEFERRED_BANNED);
+    assert!(
+        !find_banned_terms("neg", "CREATE EXTENSION postgis; -- timescaledb", &banned).is_empty(),
+        "negative control: Core guard must detect postgis/timescaledb"
+    );
     let root = workspace_root();
-    let mut files = vec![root.join("infra/pg19-harness/Dockerfile.pg19")];
-    for entry in std::fs::read_dir(root.join("sql/kernel")).expect("read sql/kernel") {
-        let path = entry.expect("dir entry").path();
-        if path.extension().and_then(|e| e.to_str()) == Some("sql") {
+    let mut files = vec![
+        root.join("infra/pg19-harness/Dockerfile.pg19"),
+        root.join("infra/pg19-harness/init-primary.sh"),
+        root.join("infra/pg19-harness/docker-compose.yml"),
+    ];
+    collect_sql_files(&root.join("sql/kernel"), &mut files);
+    files.sort();
+    assert!(
+        files.len() >= 4,
+        "expected Core harness files plus sql/kernel/**/*.sql"
+    );
+
+    let violations = scan_banned_terms(&files, &root, &banned);
+    assert!(
+        violations.is_empty(),
+        "Core Dockerfile.pg19 / sql/kernel/ must stay free of optional, GPL, AGPL, TSL, and deferred seams:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn permissive_seams_layer_has_zero_gpl_or_deferred_deps() {
+    let mut banned: Vec<&str> = Vec::new();
+    banned.extend_from_slice(GPL_SPATIAL_BANNED);
+    banned.extend_from_slice(EXCLUDED_AND_DEFERRED_BANNED);
+    let neg = find_banned_terms("neg", "install postgis, pg_ivm, and timescaledb", &banned);
+    assert_eq!(
+        neg.len(),
+        3,
+        "negative control: permissive guard must detect postgis, pg_ivm, and timescaledb, got {neg:?}"
+    );
+    let root = workspace_root();
+    let mut files = vec![
+        root.join("infra/pg19-harness/Dockerfile.pg19-seams"),
+        root.join("infra/pg19-harness/init-primary-seams.sh"),
+        root.join("infra/pg19-harness/docker-compose.seams.yml"),
+    ];
+    let mut seam_sql = Vec::new();
+    collect_sql_files(&root.join("sql/seams"), &mut seam_sql);
+    for path in seam_sql {
+        if path.file_name().and_then(|n| n.to_str()) != Some("06_postgis_spatial_seam.sql") {
             files.push(path);
         }
     }
     files.sort();
-    assert!(files.len() >= 2, "expected Dockerfile.pg19 plus sql/kernel/*.sql");
+    assert!(files.len() >= 8, "expected Wave 1 harness + sql/seams/*.sql");
 
-    let mut violations = Vec::new();
-    for file in files {
-        let rel = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy();
-        let text = std::fs::read_to_string(&file).expect("read core file").to_ascii_lowercase();
-        for term in BANNED {
-            if text.contains(term) {
-                violations.push(format!("{rel}: references optional seam `{term}`"));
-            }
-        }
-    }
+    let violations = scan_banned_terms(&files, &root, &banned);
     assert!(
         violations.is_empty(),
-        "Core Dockerfile.pg19 / sql/kernel/ must stay free of optional seams:\n{}",
+        "Permissive Wave 1 seams layer must stay free of GPL-2.0+, AGPL, TSL, and deferred extensions:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn postgis_layer_has_zero_agpl_tsl_or_deferred_deps() {
+    assert!(
+        !find_banned_terms("neg", "CREATE EXTENSION timescaledb;", EXCLUDED_AND_DEFERRED_BANNED)
+            .is_empty(),
+        "negative control: PostGIS guard must detect timescaledb"
+    );
+    let root = workspace_root();
+    let files = [
+        root.join("infra/pg19-harness/Dockerfile.pg19-postgis"),
+        root.join("infra/pg19-harness/init-primary-postgis.sh"),
+        root.join("infra/pg19-harness/docker-compose.postgis.yml"),
+        root.join("sql/seams/06_postgis_spatial_seam.sql"),
+    ];
+    let violations = scan_banned_terms(&files, &root, EXCLUDED_AND_DEFERRED_BANNED);
+    assert!(
+        violations.is_empty(),
+        "Isolated PostGIS layer must stay free of AGPL, TSL, and deferred extensions:\n{}",
         violations.join("\n")
     );
 }

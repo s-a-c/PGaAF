@@ -1,0 +1,39 @@
+# Isolated GPL-2.0+ PostgreSQL 19.0 + PostGIS 3.7.1 image (S-1029, ADR-076, 0331 q5)
+# Layers strictly onto Core Dockerfile.pg19 — NEVER onto permissive Dockerfile.pg19-seams.
+# Builds without raster/topology/sfcgal to drop GDAL deps and out-of-db raster attack surface.
+# Build:
+#   docker build -f infra/pg19-harness/Dockerfile.pg19-postgis \
+#     -t pgaaf/postgres19-postgis:19.0-3.7.1 infra/pg19-harness
+ARG PGAAF_BASE_IMAGE=pgaaf/postgres19-plpgsql-check:19.0-2.11.1
+FROM ${PGAAF_BASE_IMAGE}
+
+ARG POSTGIS_VERSION=3.7.1
+ARG POSTGIS_SHA256=2ea6a877939b9c9dcaad640d588f47e3e691b65df2159bfea55d5c910a213aad
+
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        ca-certificates \
+        curl \
+        libgeos-dev \
+        libjson-c-dev \
+        libpcre2-dev \
+        libproj-dev \
+        libprotobuf-c-dev \
+        libxml2-dev \
+        pkg-config \
+        postgresql-server-dev-19 \
+        protobuf-c-compiler; \
+    mkdir -p /tmp/postgis-build; \
+    cd /tmp/postgis-build; \
+    curl -fsSL -o postgis.tar.gz \
+        "https://download.osgeo.org/postgis/source/postgis-${POSTGIS_VERSION}.tar.gz"; \
+    echo "${POSTGIS_SHA256}  postgis.tar.gz" | sha256sum -c -; \
+    tar -xzf postgis.tar.gz; \
+    cd "postgis-${POSTGIS_VERSION}"; \
+    ./configure --without-raster --without-topology --without-sfcgal; \
+    make -j"$(nproc)"; \
+    make install; \
+    cd /; \
+    rm -rf /tmp/postgis-build /var/lib/apt/lists/*

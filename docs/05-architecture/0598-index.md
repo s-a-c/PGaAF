@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-25
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -56,6 +56,7 @@ None
 - **Milestone M9.1 Automated PITR Drills, `REPACK (CONCURRENTLY)` Runbooks, Quotas, and Tenant Offboarding (`ADR-064`–`ADR-067`)**: [Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#4-locked-decisions)
 - **Milestone M10 Wave 8 (`ADR-068`–`ADR-071`)**: [M10 Conflict UX, SSE Backfill, Rex Live Panes, and Online KEK Rotation](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#4-locked-decisions)
 - **Milestone S1 Optional Adapter Seams (`S-1029`, `ADR-072`–`ADR-075`)**: [Milestone S1 Optional Adapter Seams Decisions](0537-s1-optional-adapter-seams-decisions.md#4-locked-decisions)
+- **Milestone S2 Optional Adapter Seams and Rejection Gate Queue (`S-1029`, `ADR-076`–`ADR-080`)**: [Milestone S2 Optional Adapter Seams and Rejection Gate Decisions](0559-s2-optional-adapter-seams-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0538-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
@@ -105,8 +106,10 @@ None
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest and ordered PG 19 SQL units (including pre-commit enum-only `01_types.sql`). It also generates Rust enum ADTs, validated domain newtypes, and slice/command/fact structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and `TypeCatalog` JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
 - **Forma Preview Seam**: A `crates/foundation` trait or method allowing `Web` to invoke `pgaaf-forma` parse, 3VL-lint, and digest verification through `crates/bin/gateway` without violating `A7` exact edges ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
+- **Gate 2 Deferral**: A formal Rejection Gate record deferring an extension when no unmodified `A1` through `A8` workload failure proves necessity, paired with concrete reopen criteria ([Terms](0559-s2-optional-adapter-seams-decisions.md#2-terms)).
 - **Gate 5 Optional Seam**: An isolated extension schema (such as `seam_vector`) whose removal via `DROP SCHEMA ... CASCADE` leaves core schemas and `runtime.contract_metadata` intact ([Terms](0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Generic Forma Command**: A declarative `FormaIR` mutation primitive (`create_entity`, `update_entity`, `insert_temporal`) generating `A1`–`A5` SQL without domain-specific compiler variants ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
+- **GPL-2.0+ Isolation Layer**: A dedicated container profile (`Dockerfile.pg19-postgis`) that keeps `GPL-2.0-or-later` native binaries strictly outside both Core `Dockerfile.pg19` and permissive `Dockerfile.pg19-seams` ([Terms](0559-s2-optional-adapter-seams-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0538`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
 - **KekRing**: Pure-Rust multi-version master key ring in `Strata` holding active and historical master keys in zeroized memory for online KEK rotation ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).

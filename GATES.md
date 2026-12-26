@@ -1,40 +1,45 @@
-# Gates: Milestone S1 Optional Adapter Seams (ADR-072 to ADR-075, S-1029)
+# Gates: Milestone S2 Optional Adapter Seams (ADR-076 to ADR-080)
 
-OWNS: docs/03-research/**, docs/05-architecture/**, docs/agents/issue-tracker.md, sql/seams/**, infra/pg19-harness/init-primary-seams.sh, crates/conformance/tests/optional_seams.rs, crates/conformance/tests/static_dag_and_purity.rs, scripts/local-ci.sh, .github/workflows/ci.yml
+OWNS: docs/05-architecture/**, docs/agents/issue-tracker.md, infra/pg19-harness/**, sql/seams/**, crates/conformance/tests/**, scripts/local-ci.sh, .github/workflows/ci.yml, AGENTS.md, graphify-out/**, GATES.md
 
-Scope: Implement and verify Milestone S1 (Linear S-1029, P-S-16, ADR-072..075) optional adapter seams inside feat/s1-optional-seams with zero Core Dockerfile.pg19 or sql/kernel/ impact and zero unapproved git writes.
+Scope: Complete Milestone S2 (ADR-076..080): isolated GPL-2.0+ PostGIS 3.7.1 seam + Gate 4/5 falsifiers, formal Rejection Gate deferrals (hypopg, pg_ivm, Plane 2), Core + permissive static zero-impact guards, doc parity, Graphify update, and S-1029 + P-S-16 closure.
 
-- [x] G1: All docs/ pass strict documentation-structure validation (0 errors, 0 warnings) and ADR 0537 passes doc-format-parity and ste-lint.py (0 hard violations)
-  CHECK: python3 -c "import os, re, subprocess, sys; from importlib.machinery import SourceFileLoader; from importlib.util import module_from_spec, spec_from_loader; from pathlib import Path; wt=Path.cwd(); os.chdir(wt); ld=SourceFileLoader('ds','/Users/s-a-c/scripts/documentation-structure'); sp=spec_from_loader('ds',ld); ds=module_from_spec(sp); sys.modules['ds']=ds; ld.exec_module(ds); probs,warns=ds.validate(wt,wt/'docs',wt/'docs',include_untracked=True,strict=True); assert not probs and not warns, f'probs={probs} warns={warns}'; adr=wt/'docs/05-architecture/0537-s1-optional-adapter-seams-decisions.md'; t=adr.read_text('utf-8'); m=re.match(r'^---\n(.*?)\n---\n',t,re.S); assert m, 'missing frontmatter'; lines=[l.split(':',1) for l in m.group(1).splitlines() if ':' in l]; keys=[k.strip() for k,_ in lines]; kv={k.strip():v.strip() for k,v in lines}; assert keys[:7]==['type','title','description','tags','timestamp','provenance','status'], f'bad order {keys}'; assert kv['type'] in {'concept','playbook','reference','entity','decision','spec','plan','research','report','index','contents','handoff'} and kv['status'] in {'draft','stable','stale','deprecated'}, f'bad type/status {kv}'; h1=re.search(r'^# (.+)$',t[m.end():],re.M); assert h1 and h1.group(1).strip()==kv['title'], 'H1 mismatch'; subprocess.run(['python3','/Users/s-a-c/.gemini/config/skills/asd-ste100/scripts/ste-lint.py',str(adr)],check=True); print('DOCS_STRICT_OK')"
-  EXPECT: DOCS_STRICT_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=36a70d8bd8ea610876346d31f95596b2a01595fda15a895f6904cc602f43b961; exit=0; EXPECT=matched; output-sha256=b33b93532ca987f64db2a8229af2beb80aaec48e9053db86af03e3da2c7eed73; output-bytes=159; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G1: `docs/05-architecture/0559-s2-optional-adapter-seams-decisions.md` has `type: decision`, `status: stable`, and passes `ste-lint.py` with zero hard violations.
+  CHECK: node -e "const fs=require('fs'),cp=require('child_process'); const t=fs.readFileSync('docs/05-architecture/0559-s2-optional-adapter-seams-decisions.md','utf8'); if(!/^type: decision$/m.test(t)||!/^status: stable$/m.test(t)) process.exit(1); const r=cp.spawnSync('python3',['/Users/s-a-c/.gemini/config/skills/asd-ste100/scripts/ste-lint.py','docs/05-architecture/0559-s2-optional-adapter-seams-decisions.md'],{stdio:'inherit'}); if(r.status!==0) process.exit(1); console.log('GATE_G1_PASS');"
+  EXPECT: GATE_G1_PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=3612932988dd5718c607801214c69c2024027cf0cab0d42ee6751b085f4a5e1f; exit=0; EXPECT=matched; output-sha256=3c60e2826cd241c053646a43bfde300088110b40d941cde5e8044d3695402558; output-bytes=157; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G2: Core zero-impact invariant holds for infra/pg19-harness/Dockerfile.pg19 and sql/kernel/ (zero diff vs main and zero optional seam references)
-  CHECK: node -e "const fs=require('fs'),p=require('path'),cp=require('child_process'); const diff=cp.execFileSync('git',['diff','main','--','infra/pg19-harness/Dockerfile.pg19','sql/kernel'],{encoding:'utf8'}).trim(); if(diff){console.error('Core files modified:\n'+diff);process.exit(1);} const banned=['pgaudit','pgvector','pg_partman','auto_explain','pgcrypto','ltree','seam_vector','seam_partman','seam_audit','seam_contrib']; const files=['infra/pg19-harness/Dockerfile.pg19',...fs.readdirSync('sql/kernel').filter(f=>f.endsWith('.sql')).map(f=>p.join('sql/kernel',f))]; const hits=[]; for(const f of files){const txt=fs.readFileSync(f,'utf8').toLowerCase(); for(const b of banned){if(txt.includes(b)) hits.push(f+':'+b);}} if(hits.length){console.error('Banned seam refs:',hits);process.exit(1);} console.log('CORE_ZERO_IMPACT_OK',files.length);"
-  EXPECT: CORE_ZERO_IMPACT_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=be93d143294ccf8e409d8fcad458b4cfed35ceec2c5c66ccc9e55227a28297c3; exit=0; EXPECT=matched; output-sha256=73c1adb16135444105562d4b9785f2212ca789696c8c9b52d69f747f082943a1; output-bytes=22; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G2: Static checks, Core + permissive zero-impact guards, Forma drift, cargo-deny, and Archify gate pass.
+  CHECK: ./scripts/local-ci.sh --lane static --lane archify
+  EXPECT: TOTAL        | PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=63136b9efff8063f2e401b93cca23b135472d52f05e0ddbe3b11bcb199a39c6c; exit=0; EXPECT=matched; output-sha256=ee9df366849942bada1ff41437f7a6934272507be9f5f8cbfcfb66293d5fdd7d; output-bytes=34453; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G3: Static and Archify lanes pass cleanly
-  CHECK: ./scripts/local-ci.sh --lane static --lane archify && echo STATIC_ARCHIFY_OK
-  EXPECT: STATIC_ARCHIFY_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=9558a90419ad0489602b31c0db330e56a88c08cb3fe2c30da637c9f478a1e298; exit=0; EXPECT=matched; output-sha256=841ac793f99cca8d7df331272c6bfc3ea280193c7ebfe79d9676da5f9294496c; output-bytes=35838; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G3: Wave 1 permissive optional seams lane passes cleanly against fresh Docker container.
+  CHECK: ./scripts/local-ci.sh --lane seams --fresh-docker
+  EXPECT: TOTAL        | PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=9195905123c04bdcababc511c4a917c3868d8e81a91fde8afd1c8d8f8defdffc; exit=0; EXPECT=matched; output-sha256=7eab763499badc99588b5363f7f612264d7c724156006a9fb06e41cc0d408e9b; output-bytes=1448; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G4: Optional seams lane passes all Gate 4 and Gate 5 executable falsifiers on a fresh seams container
-  CHECK: ./scripts/local-ci.sh --lane seams --fresh-docker && echo SEAMS_LANE_OK
-  EXPECT: SEAMS_LANE_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=e2f843ab17bb965f527841a4555ffae2900689e2f495781188cc2046a03a77a0; exit=0; EXPECT=matched; output-sha256=f4d84564bf93d5470a2ce5d394bd984e1c18c2ed7c00260fa3a94dad10e0f154; output-bytes=1634; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G4: Isolated GPL-2.0+ PostGIS 3.7.1 seam lane passes Gate 4/5 falsifiers against fresh Docker container.
+  CHECK: ./scripts/local-ci.sh --lane postgis --fresh-docker
+  EXPECT: TOTAL        | PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=6d38f2caee959db958b4100508bdbcd5133900c34bcf2ddc7f9418a5e4f52338; exit=0; EXPECT=matched; output-sha256=e94dde155833a551dff4a0062b560a92b575d3c7208d026b9009eddee4a59519; output-bytes=1350; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G5: Rebuilt graphify-out/graph.json has zero dangling edges and zero self-loops
-  CHECK: node -e "const fs=require('fs'); const g=JSON.parse(fs.readFileSync('graphify-out/graph.json','utf8')); const nodes=g.nodes||[]; const links=g.links||g.edges||[]; const ids=new Set(nodes.map(n=>n.id)); const dangling=links.filter(e=>!ids.has(e.source)||!ids.has(e.target)).length; const selfLoops=links.filter(e=>e.source===e.target).length; if(dangling!==0||selfLoops!==0){console.error({dangling,selfLoops});process.exit(1);} console.log('GRAPHIFY_INTEGRITY_OK',nodes.length,links.length);"
-  EXPECT: GRAPHIFY_INTEGRITY_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=21c29ff97a4fd381bbb6caeca6c31d63c6c95b653f2f85858abfdc31f9af475e; exit=0; EXPECT=matched; output-sha256=21f12bd76e4b4d0b512c8c29dad31a8f4f344fe7aad0e678b4c26e36605dccb1; output-bytes=33; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G5: Docker Compose configs for Core, permissive seams, and isolated PostGIS all validate.
+  CHECK: node -e "const cp=require('child_process'); for(const f of ['docker-compose.yml','docker-compose.seams.yml','docker-compose.postgis.yml']){ const r=cp.spawnSync('docker',['compose','-f','infra/pg19-harness/'+f,'config','-q'],{stdio:'inherit'}); if(r.status!==0) process.exit(1); } console.log('GATE_G5_PASS');"
+  EXPECT: GATE_G5_PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=cca73785f916a5a4c83253553c18e16def73a50ccf1a502f2976f1aa443a2e99; exit=0; EXPECT=matched; output-sha256=09e8fc8207c355a9fae8ee3508f87728bb0261fb16a18f32b08029ccca4c13f6; output-bytes=13; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G6: Linear S-1029 has all 4 S1 child tasks labeled strictly wayfinder:task and closed as Done
-  CHECK: node -e "const cp=require('child_process'); const d=JSON.parse(cp.execFileSync('linear',['show','S-1029','--json'],{encoding:'utf8'})); const kids=d.children.nodes; const s1=kids.filter(k=>['S-1102','S-1103','S-1104','S-1105'].includes(k.identifier)); if(s1.length!==4){console.error('Expected 4 S1 children, got',s1.length);process.exit(1);} console.log('LINEAR_CHILDREN_COUNT_OK',s1.length);" && linear show S-1102 --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const ls=d.labels.nodes.map(l=>l.name); if(ls.length!==1||ls[0]!=='wayfinder:task'||d.state.type!=='completed'){console.error(d.identifier,ls,d.state);process.exit(1);}" && linear show S-1103 --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const ls=d.labels.nodes.map(l=>l.name); if(ls.length!==1||ls[0]!=='wayfinder:task'||d.state.type!=='completed'){console.error(d.identifier,ls,d.state);process.exit(1);}" && linear show S-1104 --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const ls=d.labels.nodes.map(l=>l.name); if(ls.length!==1||ls[0]!=='wayfinder:task'||d.state.type!=='completed'){console.error(d.identifier,ls,d.state);process.exit(1);}" && linear show S-1105 --json | node -e "const d=JSON.parse(require('fs').readFileSync(0,'utf8')); const ls=d.labels.nodes.map(l=>l.name); if(ls.length!==1||ls[0]!=='wayfinder:task'||d.state.type!=='completed'){console.error(d.identifier,ls,d.state);process.exit(1);}" && echo LINEAR_S1_DONE_OK
-  EXPECT: LINEAR_S1_DONE_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=7737381ae1959a45d549bf746d5c75774e10ea1a9a988d3b894eebb02a9285e8; exit=0; EXPECT=matched; output-sha256=32e516cd204c41eec2e5df44aceeef6302e119f675eae5017abf6917b3eb8150; output-bytes=45; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G6: Strict documentation-structure check passes on `docs/`.
+  CHECK: documentation-structure check --strict docs
+  EXPECT: compliant: docs
+  EVIDENCE: automatic-evidence=v1; definition-sha256=07670cb2d55e86af67e2fb07062ba04193ab90501f487968588479059cb718ef; exit=0; EXPECT=matched; output-sha256=d7f39f68354556215e31555aaa061ff256a045e411976e794000681988a4327f; output-bytes=16; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
 
-- [x] G7: Working tree has zero unapproved commits relative to main
-  CHECK: node -e "const cp=require('child_process'); const head=cp.execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(); const main=cp.execFileSync('git',['rev-parse','main'],{encoding:'utf8'}).trim(); if(head!==main){console.error({head,main});process.exit(1);} console.log('NO_UNAPPROVED_COMMITS_OK',head.slice(0,7));"
-  EXPECT: NO_UNAPPROVED_COMMITS_OK
-  EVIDENCE: automatic-evidence=v1; definition-sha256=05fff4fcbe135dfb8077782987fd2f4214da75dd2e2a6fa4b9b8bed11f58d9a1; exit=0; EXPECT=matched; output-sha256=747409c1d3667d8e30713a28bef6f949a9fde756a6072dd8a59a08d438824fc6; output-bytes=33; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s1-optional-seams; path=0a00be8a25ff/55 entries
+- [x] G7: `graphify update .` succeeds and `graphify-out/graph.json` is non-empty.
+  CHECK: node -e "const fs=require('fs'),cp=require('child_process'); const r=cp.spawnSync('graphify',['update','.'],{stdio:'inherit'}); if(r.status!==0) process.exit(1); if(!fs.statSync('graphify-out/graph.json').size) process.exit(1); console.log('GATE_G7_PASS');"
+  EXPECT: GATE_G7_PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=6ac09518c3d9073af2f6795bd0f35e6e95fef0fcdd189a376f58072161afa0eb; exit=0; EXPECT=matched; output-sha256=f291c723e285830a9dc465f643ee2f57f9927dc3675a94ab1f4fef19549043bf; output-bytes=588; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries
+
+- [x] G8: Zero staged or committed git mutations exist (HEAD equals main, staged index is empty).
+  CHECK: node -e "const cp=require('child_process'); const sh=(a)=>cp.execFileSync('git',a,{encoding:'utf8'}).trim(); if(sh(['diff','--cached','--name-only'])!=='') process.exit(1); if(sh(['rev-parse','HEAD'])!==sh(['rev-parse','main'])) process.exit(1); console.log('GATE_G8_PASS');"
+  EXPECT: GATE_G8_PASS
+  EVIDENCE: automatic-evidence=v1; definition-sha256=a6a126e92cefe926dfec732ea404f8b796d5c48ecc03337028ddf411607fdf38; exit=0; EXPECT=matched; output-sha256=66d27e9b5b0a99d6746687ff10db2fe59f991e4d37a73ed86510dd5c1036a8d4; output-bytes=13; shell=/bin/sh; cwd=/Users/s-a-c/Projects/s-a-c/PGaAF/feat-s2-optional-seams; path=705541f8f876/55 entries

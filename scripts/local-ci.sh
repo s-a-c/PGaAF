@@ -15,12 +15,13 @@ Lanes (default: static, archify, gui-slint, pg19):
   gui-slint   Isolated Slint clippy, headless Slint tests, and full 19-crate cargo-deny check.
   pg19        Two-node PG 19 conformance suites (tier1, tier2, waves 1-7, m8.1) with --test-threads=1.
   seams       Opt-in S-1014 optional adapter seams (Gate 4 & Gate 5) on PG 19 port 55434.
+  postgis     Opt-in S-1029 isolated GPL-2.0+ PostGIS 3.7.1 seam (Gate 4 & Gate 5) on PG 19 port 55435.
   chaos       Dedicated 3-node PG 19 failover, 7-surface 503 chaos (ADR-061), and M9.1 PITR/repack/quota/offboard suite (ADR-064..067).
   pitr        Standalone M9.1 PITR backup/verify/drill, REPACK, quota, and offboarding suite (ADR-064..067) on PG 19 port 55452.
 
 Options:
   --fast                 Run static + archify lanes only (no Slint, no Docker/PG 19).
-  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|chaos|pitr).
+  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|postgis|chaos|pitr).
   --with-seams           Append the opt-in seams lane to the default lanes.
   --manage-docker        Force docker compose up/down for PG 19 lanes even if ports are open.
   --fresh-docker         Reset PG 19 / seams Docker Compose volumes (down -v) before starting.
@@ -38,9 +39,11 @@ fi
 # Default PG 19 harness environment matching `.github/workflows/ci.yml`
 export PGAAF_PG19_IMAGE="${PGAAF_PG19_IMAGE:-pgaaf/postgres19-plpgsql-check:19.0-2.11.1}"
 export PGAAF_PG19_SEAMS_IMAGE="${PGAAF_PG19_SEAMS_IMAGE:-pgaaf/postgres19-seams:19.0-wave1}"
+export PGAAF_PG19_POSTGIS_IMAGE="${PGAAF_PG19_POSTGIS_IMAGE:-pgaaf/postgres19-postgis:19.0-3.7.1}"
 export PGAAF_PRIMARY_DSN="${PGAAF_PRIMARY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55432/postgres}"
 export PGAAF_STANDBY_DSN="${PGAAF_STANDBY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55433/postgres}"
 export PGAAF_SEAMS_DSN="${PGAAF_SEAMS_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55434/postgres}"
+export PGAAF_POSTGIS_DSN="${PGAAF_POSTGIS_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55435/postgres}"
 export PGAAF_CHAOS_PRIMARY_DSN="${PGAAF_CHAOS_PRIMARY_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55442/postgres}"
 export PGAAF_CHAOS_STANDBY1_DSN="${PGAAF_CHAOS_STANDBY1_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55443/postgres}"
 export PGAAF_CHAOS_STANDBY2_DSN="${PGAAF_CHAOS_STANDBY2_DSN:-postgres://postgres:pgaaf_test_pw@127.0.0.1:55444/postgres}"
@@ -60,6 +63,7 @@ MANAGE_DOCKER=0
 FRESH_DOCKER=0
 STARTED_PG19_COMPOSE=0
 STARTED_SEAMS_COMPOSE=0
+STARTED_POSTGIS_COMPOSE=0
 STARTED_CHAOS_COMPOSE=0
 STARTED_PITR_COMPOSE=0
 
@@ -119,6 +123,10 @@ cleanup_docker() {
     if [ "$STARTED_SEAMS_COMPOSE" -eq 1 ]; then
         echo "[local-ci] Tearing down PG 19 optional seams container started by this run..."
         docker compose -f infra/pg19-harness/docker-compose.seams.yml down -v >/dev/null 2>&1 || true
+    fi
+    if [ "$STARTED_POSTGIS_COMPOSE" -eq 1 ]; then
+        echo "[local-ci] Tearing down PG 19 isolated PostGIS container started by this run..."
+        docker compose -f infra/pg19-harness/docker-compose.postgis.yml down -v >/dev/null 2>&1 || true
     fi
     if [ "$STARTED_CHAOS_COMPOSE" -eq 1 ]; then
         echo "[local-ci] Tearing down 3-node PG 19 chaos harness started by this run..."
@@ -427,6 +435,45 @@ run_seams_lane() {
     cargo test --package pgaaf-conformance --test optional_seams -- --ignored --test-threads=1 --nocapture
 }
 
+ensure_postgis_images() {
+    if ! docker image inspect "$PGAAF_PG19_IMAGE" >/dev/null 2>&1; then
+        echo ">>> [postgis] Building Core PG 19 base image $PGAAF_PG19_IMAGE"
+        docker build -f infra/pg19-harness/Dockerfile.pg19 \
+            -t "$PGAAF_PG19_IMAGE" \
+            infra/pg19-harness || return $?
+    fi
+    if ! docker image inspect "$PGAAF_PG19_POSTGIS_IMAGE" >/dev/null 2>&1; then
+        echo ">>> [postgis] Building isolated PostGIS image $PGAAF_PG19_POSTGIS_IMAGE"
+        docker build -f infra/pg19-harness/Dockerfile.pg19-postgis \
+            --build-arg "PGAAF_BASE_IMAGE=${PGAAF_PG19_IMAGE}" \
+            -t "$PGAAF_PG19_POSTGIS_IMAGE" \
+            infra/pg19-harness || return $?
+    fi
+}
+
+ensure_postgis_harness() {
+    ensure_postgis_images || return $?
+    if [ "$FRESH_DOCKER" -eq 1 ]; then
+        echo ">>> [postgis] Resetting PG 19 isolated PostGIS container volumes (--fresh-docker)"
+        docker compose -f infra/pg19-harness/docker-compose.postgis.yml down -v >/dev/null 2>&1 || true
+        STARTED_POSTGIS_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.postgis.yml up -d --wait || return $?
+    elif [ "$MANAGE_DOCKER" -eq 0 ] && port_open 127.0.0.1 55435; then
+        echo ">>> [postgis] Reusing healthy PG 19 isolated PostGIS container (55435)"
+    else
+        echo ">>> [postgis] Starting PG 19 isolated PostGIS container via Docker Compose"
+        STARTED_POSTGIS_COMPOSE=1
+        docker compose -f infra/pg19-harness/docker-compose.postgis.yml up -d --wait || return $?
+    fi
+}
+
+run_postgis_lane() {
+    echo ">>> [postgis] cargo build --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-bin-dba-ops
+    echo ">>> [postgis] cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture"
+    cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture
+}
+
 ensure_pitr_harness() {
     echo ">>> [pitr] Starting fresh PG 19 PITR harness via Docker Compose"
     docker compose -f infra/pg19-harness/docker-compose.pitr.yml down -v >/dev/null 2>&1 || true
@@ -471,10 +518,11 @@ run_lane_body() {
         gui-slint) run_gui_slint_lane ;;
         pg19)      run_pg19_lane ;;
         seams)     run_seams_lane ;;
+        postgis)   run_postgis_lane ;;
         chaos)     run_chaos_lane ;;
         pitr)      run_pitr_lane ;;
         *)
-            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams|chaos|pitr)" >&2
+            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr)" >&2
             return 2
             ;;
     esac
@@ -490,9 +538,9 @@ for lane in "${SELECTED_LANES[@]}"; do
     start_ts="$(date +%s)"
     rc=0
     case "$lane" in
-        static|archify|gui-slint|pg19|seams|chaos|pitr) ;;
+        static|archify|gui-slint|pg19|seams|postgis|chaos|pitr) ;;
         *)
-            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams|chaos|pitr)" >&2
+            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr)" >&2
             exit 2
             ;;
     esac
@@ -501,6 +549,8 @@ for lane in "${SELECTED_LANES[@]}"; do
         ensure_pg19_harness || rc=$?
     elif [ "$lane" = "seams" ]; then
         ensure_seams_harness || rc=$?
+    elif [ "$lane" = "postgis" ]; then
+        ensure_postgis_harness || rc=$?
     elif [ "$lane" = "chaos" ]; then
         ensure_chaos_harness || rc=$?
         if [ "$rc" -eq 0 ]; then

@@ -1,0 +1,21 @@
+services:
+  pg19-postgis:
+    image: ${PGAAF_PG19_POSTGIS_IMAGE:-pgaaf/postgres19-postgis:19.0-3.7.1}
+    container_name: pgaaf-pg19-postgis
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PGAAF_PG_PASSWORD:-pgaaf_test_pw}
+      POSTGRES_DB: postgres
+    ports:
+      - "${PGAAF_POSTGIS_PORT:-55435}:5432"
+    volumes:
+      - ./init-primary-postgis.sh:/docker-entrypoint-initdb.d/01-postgis.sh:ro
+      - pg19_postgis_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  pg19_postgis_data:
