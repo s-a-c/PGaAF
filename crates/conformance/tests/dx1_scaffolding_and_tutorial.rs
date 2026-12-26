@@ -713,6 +713,73 @@ async fn dx1_dba_ops_dev_bootstrap_and_atelier_tutorial_end_to_end_live_pg19() {
         "discover_surface() must expose deployed temporal inventory contracts"
     );
 
+    // 6. Verify unauthenticated /healthz, /readyz, and `pgaaf init --probe-gateway --dry-run` (S-1116)
+    let health_resp = http
+        .get(format!("{}/healthz", gw.public_base_url))
+        .send()
+        .await
+        .expect("GET /healthz");
+    assert_eq!(health_resp.status(), 200);
+    assert_eq!(
+        health_resp
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let health_json: Value = health_resp.json().await.expect("healthz json");
+    assert_eq!(health_json["status"], "ok");
+    assert_eq!(health_json["service"], "pgaaf-gateway");
+
+    let ready_resp = http
+        .get(format!("{}/readyz", gw.public_base_url))
+        .send()
+        .await
+        .expect("GET /readyz");
+    assert_eq!(ready_resp.status(), 200);
+    assert_eq!(
+        ready_resp
+            .headers()
+            .get("cache-control")
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    let ready_json: Value = ready_resp.json().await.expect("readyz json");
+    assert_eq!(ready_json["status"], "ready");
+    assert_eq!(ready_json["service"], "pgaaf-gateway");
+
+    let probe_state_dir = tmp.join("probe-state");
+    let init_probe_out = run_bin(
+        "pgaaf-bin-cli",
+        &[
+            "--state-dir",
+            probe_state_dir.to_str().unwrap(),
+            "--no-keyring",
+            "--output",
+            "json",
+            "init",
+            "--gateway-url",
+            &gw.public_base_url,
+            "--probe-gateway",
+            "--dry-run",
+        ],
+    );
+    assert!(
+        init_probe_out.status.success(),
+        "pgaaf init --probe-gateway --dry-run failed: {}",
+        String::from_utf8_lossy(&init_probe_out.stderr)
+    );
+    let init_probe_json: Value =
+        serde_json::from_slice(&init_probe_out.stdout).expect("parse init probe json");
+    let gp = &init_probe_json["gateway_probe"];
+    assert_eq!(gp["checked"], true);
+    assert_eq!(gp["healthy"], true);
+    assert_eq!(gp["ready"], true);
+    assert_eq!(gp["reachable"], true);
+    assert_eq!(gp["health"]["http_status"], 200);
+    assert_eq!(gp["readiness"]["http_status"], 200);
+    assert_eq!(gp["surface"]["http_status"], 401);
+
     // Teardown ephemeral DB and role
     gw.shutdown();
     idp.shutdown();

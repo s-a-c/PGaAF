@@ -30,14 +30,91 @@ use pgaaf_surface_http::{
 use pgaaf_surface_mcp::McpServer;
 use pgaaf_surface_web::{WebSurfaceState, build_web_router};
 use serde_json::Value;
+use std::future::Future;
 use std::net::SocketAddr;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Mutex, oneshot, watch};
 
 /// Default loopback bind address for admin `/metrics` when `PGAAF_METRICS_BIND=default`.
 pub const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1:9090";
+
+/// Default cache TTL for unauthenticated `GET /readyz` probes to protect the primary pool.
+pub const DEFAULT_READINESS_CACHE_TTL: Duration = Duration::from_secs(1);
+const READINESS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Boxed async readiness probe callback returning `true` when the gateway can serve traffic.
+pub type ReadinessProbe =
+    Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
+
+#[derive(Clone)]
+struct HealthRouteState {
+    probe: ReadinessProbe,
+    cache_ttl: Duration,
+    cached: Arc<Mutex<Option<(Instant, bool)>>>,
+}
+
+/// Builds the unauthenticated `/healthz` (liveness) and `/readyz` (cached readiness) router (`S-1116`).
+pub fn build_health_router(probe: ReadinessProbe, cache_ttl: Duration) -> Router {
+    let state = HealthRouteState {
+        probe,
+        cache_ttl,
+        cached: Arc::new(Mutex::new(None)),
+    };
+    Router::new()
+        .route("/healthz", get(handle_healthz))
+        .route("/readyz", get(handle_readyz))
+        .with_state(state)
+}
+
+fn health_json_response(status: StatusCode, body: Value) -> Response {
+    let mut resp = (status, Json(body)).into_response();
+    resp.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+async fn handle_healthz() -> Response {
+    health_json_response(
+        StatusCode::OK,
+        serde_json::json!({
+            "status": "ok",
+            "service": "pgaaf-gateway",
+        }),
+    )
+}
+
+async fn handle_readyz(State(state): State<HealthRouteState>) -> Response {
+    let mut guard = state.cached.lock().await;
+    let ready = match *guard {
+        Some((ts, prev)) if !state.cache_ttl.is_zero() && ts.elapsed() < state.cache_ttl => prev,
+        _ => {
+            let fresh = (state.probe)().await;
+            *guard = Some((Instant::now(), fresh));
+            fresh
+        }
+    };
+    drop(guard);
+    if ready {
+        health_json_response(
+            StatusCode::OK,
+            serde_json::json!({
+                "status": "ready",
+                "service": "pgaaf-gateway",
+            }),
+        )
+    } else {
+        health_json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            serde_json::json!({
+                "status": "unavailable",
+                "service": "pgaaf-gateway",
+            }),
+        )
+    }
+}
 
 /// Parses `PGAAF_METRICS_BIND`:
 /// - `None` or empty => disabled (`Ok(None)`)
@@ -546,7 +623,19 @@ impl GatewayServer {
                 public_base_url: public_base_url.clone(),
             });
 
+        let readiness_router = router.clone();
+        let readiness_probe: ReadinessProbe = Arc::new(move || {
+            let r = readiness_router.clone();
+            Box::pin(async move {
+                r.sample_primary_causal_token(READINESS_PROBE_TIMEOUT)
+                    .await
+                    .is_some()
+            })
+        });
+        let health_router = build_health_router(readiness_probe, DEFAULT_READINESS_CACHE_TTL);
+
         let app = http_router
+            .merge(health_router)
             .merge(mcp_router)
             .merge(web_router)
             .merge(a2ui_router);
@@ -832,6 +921,128 @@ mod tests {
         assert!(body.contains("pgaaf_otel_spans_dropped_total 2\n"));
 
         handle.shutdown_and_wait().await;
+    }
+
+    #[tokio::test]
+    async fn health_router_serves_liveness_readiness_and_caches_within_ttl() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        let client = reqwest::Client::new();
+
+        // 1. Zero-TTL router reflects live readiness flips while /healthz stays 200.
+        let is_ready = Arc::new(AtomicBool::new(true));
+        let ready_flag = Arc::clone(&is_ready);
+        let uncached = build_health_router(
+            Arc::new(move || {
+                let flag = Arc::clone(&ready_flag);
+                Box::pin(async move { flag.load(Ordering::SeqCst) })
+            }),
+            Duration::ZERO,
+        );
+        let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind health listener");
+        let addr = listener.local_addr().expect("health local addr");
+        let (tx, rx) = oneshot::channel::<()>();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, uncached)
+                .with_graceful_shutdown(async move {
+                    let _ = rx.await;
+                })
+                .await;
+        });
+
+        let r_ok = client
+            .get(format!("http://{addr}/readyz"))
+            .send()
+            .await
+            .expect("GET /readyz ok");
+        assert_eq!(r_ok.status(), StatusCode::OK);
+        assert_eq!(
+            r_ok.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let r_ok_json: Value = r_ok.json().await.expect("readyz ok json");
+        assert_eq!(r_ok_json["status"], "ready");
+        assert_eq!(r_ok_json["service"], "pgaaf-gateway");
+
+        is_ready.store(false, Ordering::SeqCst);
+        let r_fail = client
+            .get(format!("http://{addr}/readyz"))
+            .send()
+            .await
+            .expect("GET /readyz fail");
+        assert_eq!(r_fail.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            r_fail
+                .headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let r_fail_json: Value = r_fail.json().await.expect("readyz fail json");
+        assert_eq!(r_fail_json["status"], "unavailable");
+        assert_eq!(r_fail_json["service"], "pgaaf-gateway");
+
+        let live = client
+            .get(format!("http://{addr}/healthz"))
+            .send()
+            .await
+            .expect("GET /healthz");
+        assert_eq!(live.status(), StatusCode::OK);
+        assert_eq!(
+            live.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let live_json: Value = live.json().await.expect("healthz json");
+        assert_eq!(live_json["status"], "ok");
+        assert_eq!(live_json["service"], "pgaaf-gateway");
+
+        let _ = tx.send(());
+        let _ = server.await;
+
+        // 2. Cached router coalesces/caches repeated /readyz calls within TTL.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let cached = build_health_router(
+            Arc::new(move || {
+                let c = Arc::clone(&calls_ref);
+                Box::pin(async move {
+                    c.fetch_add(1, Ordering::SeqCst);
+                    true
+                })
+            }),
+            Duration::from_secs(60),
+        );
+        let listener2 = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("bind cached health listener");
+        let addr2 = listener2.local_addr().expect("cached health local addr");
+        let (tx2, rx2) = oneshot::channel::<()>();
+        let server2 = tokio::spawn(async move {
+            let _ = axum::serve(listener2, cached)
+                .with_graceful_shutdown(async move {
+                    let _ = rx2.await;
+                })
+                .await;
+        });
+
+        for _ in 0..3 {
+            let resp = client
+                .get(format!("http://{addr2}/readyz"))
+                .send()
+                .await
+                .expect("GET cached /readyz");
+            assert_eq!(resp.status(), StatusCode::OK);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+        let _ = tx2.send(());
+        let _ = server2.await;
     }
 
     #[test]

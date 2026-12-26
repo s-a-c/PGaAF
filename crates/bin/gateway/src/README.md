@@ -7,6 +7,7 @@ It serves HTTP/OpenAPI, MCP 2026-07-28 (`/v3/mcp`), Web, A2UI, and SSE surfaces 
 ## Interface
 - `registry`: [./registry/README.md](./registry/README.md) - `AtelierDomainModule` and `B3zlDomainModule` adapters re-exported alongside `LedgerDeskDomainModule`, `DomainModule`, and `DomainRegistry` [`registry.rs`].
 - Server library [`lib.rs`]: `GatewayConfig`, `GatewayHandle` (`sample_outbox_lag_now`, `shutdown`), `GatewayServer` (`start`, `start_with_required_schemas`, `start_with_required_schemas_and_kek`, `start_with_required_schemas_and_kek_ring`).
+- Health endpoints [`lib.rs`]: `DEFAULT_READINESS_CACHE_TTL`, `ReadinessProbe`, `build_health_router` serving unauthenticated `GET /healthz` (liveness) and cached `GET /readyz` (readiness).
 - Metrics listener [`lib.rs`]: `DEFAULT_METRICS_BIND_ADDR`, `parse_metrics_bind`, `build_metrics_router`, `MetricsListenerHandle`, `start_metrics_listener`.
 - Authentication [`auth.rs`]: `Ed25519JwksAuthenticator` implementing `BearerTokenVerifier` and `RequestAuthenticator`.
 - Backend [`backend.rs`, `backend_sse.rs`]: `PgGatewayBackend` (`new`, `new_with_registry`, `new_with_telemetry`, `new_with_telemetry_and_catalog`, `with_kek_ring`, `with_master_kek`, `load_error_catalog`, `decode_fact_payload_for_tenant`) implementing `SurfaceBackend`.
@@ -29,7 +30,7 @@ It serves HTTP/OpenAPI, MCP 2026-07-28 (`/v3/mcp`), Web, A2UI, and SSE surfaces 
 ## Side Effects
 - Opens primary and standby connection pools (`CausalReadRouter`), runs `PolicyEpochCoordinator` `LISTEN`, and executes SQL queries and commands [`lib.rs`, `backend.rs`, `backend_sse.rs`].
 - Fetches JWKS documents over HTTP with a 5-second timeout and caches Ed25519 keys in memory [`auth.rs:refresh_jwks`].
-- Binds TCP listeners for Axum HTTP/MCP/Web/A2UI/SSE routes and optional Prometheus `/metrics` endpoints [`lib.rs:GatewayServer::start_with_required_schemas_and_kek_ring`, `lib.rs:start_metrics_listener`].
+- Binds TCP listeners for Axum HTTP/health (`/healthz`, `/readyz`)/MCP/Web/A2UI/SSE routes and optional Prometheus `/metrics` endpoints [`lib.rs:GatewayServer::start_with_required_schemas_and_kek_ring`, `lib.rs:build_health_router`, `lib.rs:start_metrics_listener`].
 - Spawns background Tokio tasks for event fan-out, rate-limit cache clearing, MCP eviction, 10-second outbox lag sampling, and `spawn_blocking` Forma Preview Seam calls [`lib.rs`, `backend.rs`, `backend_sse.rs`].
 - Exports OTLP spans via `OtlpTracer` and polls `OutboxFifoWorker::run_once` in `worker` mode [`main.rs:run_worker`, `lib.rs`].
 
