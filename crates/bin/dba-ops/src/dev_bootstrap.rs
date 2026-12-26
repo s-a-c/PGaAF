@@ -623,7 +623,7 @@ async fn existing_cluster_roles(
 }
 
 async fn apply_kernel_and_bundles(
-    target: &tokio_postgres::Client,
+    target: &mut tokio_postgres::Client,
     sql_dir: &Path,
     pw: &RolePasswords,
 ) -> Result<(Vec<String>, Vec<String>), OperatorError> {
@@ -684,22 +684,29 @@ async fn apply_kernel_and_bundles(
             skipped.push(fname);
             continue;
         }
-        target
-            .batch_execute(&sql)
-            .await
-            .map_err(|e| OperatorError::query_failed(format!("apply {fname}: {e}")))?;
         let sha_wire = PgWire(
             Sha256Digest::from_hex(&sha_hex)
                 .map_err(|e| OperatorError::invalid_args(format!("invalid sha in {fname}: {e}")))?,
         );
-        target
-            .execute(
-                "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver, action) \
-                 VALUES ($1, $2, $3, 'apply'::runtime.migration_action)",
-                &[&sha_wire, &schema, &FORMA_IR_VERSION],
-            )
+        // Apply the bundle DDL and record its ledger row atomically so an interruption
+        // cannot leave an installed schema without a matching runtime.schema_migrations row.
+        let tx = target
+            .transaction()
             .await
-            .map_err(|e| OperatorError::query_failed(format!("record migration {schema}: {e}")))?;
+            .map_err(|e| OperatorError::query_failed(format!("begin tx for {fname}: {e}")))?;
+        tx.batch_execute(&sql)
+            .await
+            .map_err(|e| OperatorError::query_failed(format!("apply {fname}: {e}")))?;
+        tx.execute(
+            "INSERT INTO runtime.schema_migrations (package_sha256, schema_name, forma_ir_ver, action) \
+             VALUES ($1, $2, $3, 'apply'::runtime.migration_action)",
+            &[&sha_wire, &schema, &FORMA_IR_VERSION],
+        )
+        .await
+        .map_err(|e| OperatorError::query_failed(format!("record migration {schema}: {e}")))?;
+        tx.commit()
+            .await
+            .map_err(|e| OperatorError::query_failed(format!("commit {fname}: {e}")))?;
         applied.push(fname);
     }
     Ok((applied, skipped))
@@ -906,11 +913,11 @@ pub async fn run_dev_bootstrap_command(args: &[String]) -> Result<InspectOutput,
     }
     drop(admin);
 
-    let target = connect_checked(&target_dsn)
+    let mut target = connect_checked(&target_dsn)
         .await
         .map_err(OperatorError::connect_failed)?;
     let (applied_bundles, skipped_bundles) =
-        apply_kernel_and_bundles(&target, &opts.sql_dir, &pw).await?;
+        apply_kernel_and_bundles(&mut target, &opts.sql_dir, &pw).await?;
     let roles_verified_non_superuser = provision_dev_migrator_and_verify_roles(
         &target,
         &opts.target_db,
