@@ -383,20 +383,22 @@ verify_oci_images() {
         --env-out "$env_file" >/dev/null
 
     local gw_pw wk_pw
-    gw_pw="$(python3 -c '
+    read_env_value() {
+        python3 -c '
 import shlex, sys
+prefix = sys.argv[2] + "="
 for line in open(sys.argv[1], encoding="utf-8"):
-    if line.startswith("PGAAF_GATEWAY_PASSWORD="):
+    if line.startswith(prefix):
         print(shlex.split(line.split("=", 1)[1])[0])
         break
-' "$env_file")"
-    wk_pw="$(python3 -c '
-import shlex, sys
-for line in open(sys.argv[1], encoding="utf-8"):
-    if line.startswith("PGAAF_WORKER_PASSWORD="):
-        print(shlex.split(line.split("=", 1)[0])[0])
-        break
-' "$env_file")"
+' "$1" "$2"
+    }
+    gw_pw="$(read_env_value "$env_file" "PGAAF_GATEWAY_PASSWORD")"
+    wk_pw="$(read_env_value "$env_file" "PGAAF_WORKER_PASSWORD")"
+    if [ -z "$gw_pw" ] || [ -z "$wk_pw" ] || [ "$wk_pw" = "PGAAF_WORKER_PASSWORD" ] || [ "$gw_pw" = "PGAAF_GATEWAY_PASSWORD" ]; then
+        echo "error: failed to extract generated role passwords from dev-bootstrap env file" >&2
+        return 1
+    fi
 
     docker run -d --name "$VERIFY_GW" --network "container:${VERIFY_PG}" \
         -e "PGAAF_BIND_ADDR=0.0.0.0:8080" \

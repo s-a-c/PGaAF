@@ -218,9 +218,15 @@ fn adr087_and_adr089_release_workflow_sha_pins_keyless_signing_and_dry_run() {
         "aarch64-unknown-linux-gnu",
         "aarch64-apple-darwin",
         "cyclonedx-json@1.5",
+        "pgaaf-headless-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.cdx.json",
+        "pgaaf-desktop-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.cdx.json",
     ] {
         assert!(workflow.contains(required), "release.yml missing `{required}`");
     }
+    assert!(
+        !workflow.contains("subject-path: dist/merged/*.tar.gz"),
+        "release.yml must not attest all archives against a single SBOM file"
+    );
 }
 
 #[test]

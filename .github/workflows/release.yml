@@ -85,6 +85,10 @@ jobs:
     name: Build Headless Release Archive (${{ matrix.target }})
     needs: preflight-audit
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -133,10 +137,21 @@ jobs:
           path: dist/headless/*
           if-no-files-found: error
 
+      - name: Attest headless CycloneDX 1.5 SBOM (${{ matrix.target }})
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # actions/attest-sbom@v2
+        with:
+          subject-path: dist/headless/pgaaf-headless-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.tar.gz
+          sbom-path: dist/headless/pgaaf-headless-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.cdx.json
+
   build-desktop:
     name: Build Isolated A8 Desktop Archive (${{ matrix.target }})
     needs: preflight-audit
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     strategy:
       fail-fast: false
       matrix:
@@ -195,6 +210,13 @@ jobs:
           name: desktop-${{ matrix.target }}
           path: dist/desktop/*
           if-no-files-found: error
+
+      - name: Attest desktop CycloneDX 1.5 SBOM (${{ matrix.target }})
+        if: needs.preflight-audit.outputs.publish == 'true'
+        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # actions/attest-sbom@v2
+        with:
+          subject-path: dist/desktop/pgaaf-desktop-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.tar.gz
+          sbom-path: dist/desktop/pgaaf-desktop-${{ needs.preflight-audit.outputs.version }}-${{ matrix.target }}.cdx.json
 
   build-oci:
     name: Build & Sign Distroless OCI Image (${{ matrix.name }})
@@ -360,13 +382,6 @@ jobs:
             dist/merged/*.tar.gz
             dist/merged/*.cdx.json
             dist/merged/SHA256SUMS
-
-      - name: Attest headless and desktop CycloneDX 1.5 SBOMs
-        if: needs.preflight-audit.outputs.publish == 'true'
-        uses: actions/attest-sbom@bd218ad0dbcb3e146bd073d1d9c6d78e08aa8a0b # actions/attest-sbom@v2
-        with:
-          subject-path: dist/merged/*.tar.gz
-          sbom-path: dist/merged/pgaaf-headless-${{ needs.preflight-audit.outputs.version }}-x86_64-unknown-linux-gnu.cdx.json
 
       - name: Publish GitHub Release
         if: needs.preflight-audit.outputs.publish == 'true'
