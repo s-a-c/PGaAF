@@ -57,6 +57,8 @@ jobs:
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/ledgerdesk/forma.toml --out forma/dist --rust-out crates/decisions/ledgerdesk/src/generated/mod.rs --sql-bundle-out sql/kernel/03_ledgerdesk_reference.sql
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/atelier/forma.toml --out forma/dist --rust-out crates/decisions/atelier/src/generated/mod.rs --sql-bundle-out sql/kernel/04_atelier_app.sql
           cargo run -p pgaaf-forma --bin forma -- check --drift --manifest forma/b3zl/forma.toml --out forma/dist --rust-out crates/decisions/b3zl/src/generated/mod.rs --sql-bundle-out sql/kernel/05_b3zl_app.sql
+          cargo build --package pgaaf-bin-gateway --bin pgaaf-gateway
+          cargo test --package pgaaf-conformance --test dx2_release_packaging
           cargo test --package pgaaf-conformance --test static_dag_and_purity
           shellcheck -S warning scripts/*.sh infra/pg19-harness/*.sh
           python3 -c '

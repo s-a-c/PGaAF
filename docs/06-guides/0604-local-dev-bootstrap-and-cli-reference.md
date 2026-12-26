@@ -71,7 +71,7 @@ forma new <app> [--schema <schema>] [--entity <entity>] [--template minimal|temp
 pgaaf init [app] [--schema <schema>] [--entity <entity>] [--template minimal|temporal] [--out-dir <dir>] [--rust-crate <path>] [--gateway-url <url>] [--probe-gateway] [--force] [--dry-run]
 ```
 
-`pgaaf init` (binary name `pgaaf-bin-cli`) links driver-free `pgaaf-forma` directly (zero PostgreSQL drivers). It loads `<state_dir>/config.json` fail-closed and exits `65` on malformed JSON.
+`pgaaf init` (canonical binary name `pgaaf`; compatibility alias `pgaaf-bin-cli`) links driver-free `pgaaf-forma` directly (zero PostgreSQL drivers). It loads `<state_dir>/config.json` fail-closed and exits `65` on malformed JSON.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |

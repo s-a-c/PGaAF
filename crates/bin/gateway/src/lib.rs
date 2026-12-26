@@ -2,6 +2,8 @@
 
 pub mod auth;
 pub mod backend;
+pub mod cli;
+pub mod health;
 pub mod registry;
 
 pub use registry::{DomainModule, DomainRegistry};
@@ -34,9 +36,9 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::net::TcpListener;
-use tokio::sync::{Mutex, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 
 /// Default loopback bind address for admin `/metrics` when `PGAAF_METRICS_BIND=default`.
 pub const DEFAULT_METRICS_BIND_ADDR: &str = "127.0.0.1:9090";
@@ -49,71 +51,9 @@ const READINESS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 pub type ReadinessProbe =
     Arc<dyn Fn() -> Pin<Box<dyn Future<Output = bool> + Send>> + Send + Sync>;
 
-#[derive(Clone)]
-struct HealthRouteState {
-    probe: ReadinessProbe,
-    cache_ttl: Duration,
-    cached: Arc<Mutex<Option<(Instant, bool)>>>,
-}
-
 /// Builds the unauthenticated `/healthz` (liveness) and `/readyz` (cached readiness) router (`S-1116`).
 pub fn build_health_router(probe: ReadinessProbe, cache_ttl: Duration) -> Router {
-    let state = HealthRouteState {
-        probe,
-        cache_ttl,
-        cached: Arc::new(Mutex::new(None)),
-    };
-    Router::new()
-        .route("/healthz", get(handle_healthz))
-        .route("/readyz", get(handle_readyz))
-        .with_state(state)
-}
-
-fn health_json_response(status: StatusCode, body: Value) -> Response {
-    let mut resp = (status, Json(body)).into_response();
-    resp.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    resp
-}
-
-async fn handle_healthz() -> Response {
-    health_json_response(
-        StatusCode::OK,
-        serde_json::json!({
-            "status": "ok",
-            "service": "pgaaf-gateway",
-        }),
-    )
-}
-
-async fn handle_readyz(State(state): State<HealthRouteState>) -> Response {
-    let mut guard = state.cached.lock().await;
-    let ready = match *guard {
-        Some((ts, prev)) if !state.cache_ttl.is_zero() && ts.elapsed() < state.cache_ttl => prev,
-        _ => {
-            let fresh = (state.probe)().await;
-            *guard = Some((Instant::now(), fresh));
-            fresh
-        }
-    };
-    drop(guard);
-    if ready {
-        health_json_response(
-            StatusCode::OK,
-            serde_json::json!({
-                "status": "ready",
-                "service": "pgaaf-gateway",
-            }),
-        )
-    } else {
-        health_json_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            serde_json::json!({
-                "status": "unavailable",
-                "service": "pgaaf-gateway",
-            }),
-        )
-    }
+    health::build_service_health_router("pgaaf-gateway", probe, cache_ttl)
 }
 
 /// Parses `PGAAF_METRICS_BIND`:
@@ -122,18 +62,7 @@ async fn handle_readyz(State(state): State<HealthRouteState>) -> Response {
 /// - explicit `SocketAddr` (e.g. `127.0.0.1:0`, `127.0.0.1:9090`) => `Ok(Some(addr))`
 /// - malformed => fail closed (`Err`)
 pub fn parse_metrics_bind(raw: Option<&str>) -> Result<Option<SocketAddr>, String> {
-    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    if val.eq_ignore_ascii_case("default") {
-        let addr: SocketAddr = DEFAULT_METRICS_BIND_ADDR
-            .parse()
-            .map_err(|e| format!("invalid default metrics bind address: {e}"))?;
-        return Ok(Some(addr));
-    }
-    val.parse::<SocketAddr>()
-        .map(Some)
-        .map_err(|e| format!("invalid PGAAF_METRICS_BIND '{val}': {e}"))
+    health::parse_optional_bind(raw, DEFAULT_METRICS_BIND_ADDR, "PGAAF_METRICS_BIND")
 }
 
 /// Builds the dedicated admin Prometheus `/metrics` Axum router (`ADR-059`).
@@ -144,62 +73,15 @@ pub fn build_metrics_router(telemetry_sink: Arc<TelemetrySink>) -> Router {
 }
 
 /// Handle to a running admin Prometheus `/metrics` listener (`ADR-059`).
-pub struct MetricsListenerHandle {
-    pub addr: SocketAddr,
-    shutdown_tx: Option<oneshot::Sender<()>>,
-    task: Option<tokio::task::JoinHandle<()>>,
-}
-
-impl MetricsListenerHandle {
-    pub fn shutdown(mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-    }
-
-    pub async fn shutdown_and_wait(mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-        if let Some(task) = self.task.take() {
-            let _ = task.await;
-        }
-    }
-}
-
-impl Drop for MetricsListenerHandle {
-    fn drop(&mut self) {
-        if let Some(tx) = self.shutdown_tx.take() {
-            let _ = tx.send(());
-        }
-    }
-}
+pub type MetricsListenerHandle = health::ListenerHandle;
 
 /// Starts the dedicated admin Prometheus `/metrics` listener (`ADR-059`) for gateway or worker mode.
 pub async fn start_metrics_listener(
     bind_addr: SocketAddr,
     telemetry_sink: Arc<TelemetrySink>,
 ) -> Result<MetricsListenerHandle, String> {
-    let listener = TcpListener::bind(bind_addr)
-        .await
-        .map_err(|e| format!("failed to bind admin metrics listener on {bind_addr}: {e}"))?;
-    let addr = listener
-        .local_addr()
-        .map_err(|e| format!("failed to inspect metrics local addr: {e}"))?;
     let app = build_metrics_router(telemetry_sink);
-    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-    let task = tokio::spawn(async move {
-        let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(async move {
-                let _ = shutdown_rx.await;
-            })
-            .await;
-    });
-    Ok(MetricsListenerHandle {
-        addr,
-        shutdown_tx: Some(shutdown_tx),
-        task: Some(task),
-    })
+    health::start_axum_listener(bind_addr, "admin metrics", app).await
 }
 
 async fn handle_admin_metrics(State(sink): State<Arc<TelemetrySink>>) -> Response {

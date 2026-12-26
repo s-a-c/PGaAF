@@ -18,10 +18,12 @@ Lanes (default: static, archify, gui-slint, pg19):
   postgis     Opt-in S-1029 isolated GPL-2.0+ PostGIS 3.7.1 seam (Gate 4 & Gate 5) on PG 19 port 55435.
   chaos       Dedicated 3-node PG 19 failover, 7-surface 503 chaos (ADR-061), and M9.1 PITR/repack/quota/offboard suite (ADR-064..067).
   pitr        Standalone M9.1 PITR backup/verify/drill, REPACK, quota, and offboarding suite (ADR-064..067) on PG 19 port 55452.
+  release     DX2 dry-run release packaging: auditable binaries, CycloneDX 1.5 SBOM, SHA256SUMS,
+              stripped-symbol & secret scan, and distroless OCI /healthz + /readyz probes (ADR-086..089).
 
 Options:
   --fast                 Run static + archify lanes only (no Slint, no Docker/PG 19).
-  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|postgis|chaos|pitr).
+  --lane <name>          Run specific lane(s); repeatable (static|archify|gui-slint|pg19|seams|postgis|chaos|pitr|release).
   --with-seams           Append the opt-in seams lane to the default lanes.
   --manage-docker        Force docker compose up/down for PG 19 lanes even if ports are open.
   --fresh-docker         Reset PG 19 / seams Docker Compose volumes (down -v) before starting.
@@ -238,6 +240,10 @@ run_static_lane() {
         echo "error: expected exactly 3 active forma/dist hash directories, found $dist_count" >&2
         return 1
     fi
+
+    echo ">>> [static] cargo build --package pgaaf-bin-gateway --bin pgaaf-gateway && dx2_release_packaging"
+    cargo build --package pgaaf-bin-gateway --bin pgaaf-gateway
+    cargo test --package pgaaf-conformance --test dx2_release_packaging
 
     echo ">>> [static] cargo test --package pgaaf-conformance --test static_dag_and_purity"
     cargo test --package pgaaf-conformance --test static_dag_and_purity
@@ -513,6 +519,11 @@ run_chaos_lane() {
     run_pitr_lane
 }
 
+run_release_lane() {
+    echo ">>> [release] bash scripts/release-package.sh --dry-run --out-dir $OUT_DIR/release-dry-run"
+    bash scripts/release-package.sh --dry-run --out-dir "$OUT_DIR/release-dry-run"
+}
+
 run_lane_body() {
     case "$1" in
         static)    run_static_lane ;;
@@ -523,8 +534,9 @@ run_lane_body() {
         postgis)   run_postgis_lane ;;
         chaos)     run_chaos_lane ;;
         pitr)      run_pitr_lane ;;
+        release)   run_release_lane ;;
         *)
-            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr)" >&2
+            echo "error: unknown lane '$1' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr|release)" >&2
             return 2
             ;;
     esac
@@ -540,9 +552,9 @@ for lane in "${SELECTED_LANES[@]}"; do
     start_ts="$(date +%s)"
     rc=0
     case "$lane" in
-        static|archify|gui-slint|pg19|seams|postgis|chaos|pitr) ;;
+        static|archify|gui-slint|pg19|seams|postgis|chaos|pitr|release) ;;
         *)
-            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr)" >&2
+            echo "error: unknown lane '$lane' (expected: static|archify|gui-slint|pg19|seams|postgis|chaos|pitr|release)" >&2
             exit 2
             ;;
     esac

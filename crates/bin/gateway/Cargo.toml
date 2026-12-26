@@ -3,6 +3,15 @@ name = "pgaaf-bin-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+default-run = "pgaaf-gateway"
+
+[[bin]]
+name = "pgaaf-bin-gateway"
+path = "src/main.rs"
+
+[[bin]]
+name = "pgaaf-gateway"
+path = "src/bin/pgaaf-gateway.rs"
 
 [dependencies]
 async-trait = "0.1"

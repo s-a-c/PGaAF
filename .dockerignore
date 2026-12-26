@@ -1,0 +1,12 @@
+.git
+target
+docs
+graphify-out
+build
+.unlazy
+.pgaaf-state
+.claude
+.vscode
+*.log
+.DS_Store
+GATES.md

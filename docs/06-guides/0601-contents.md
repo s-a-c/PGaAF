@@ -6,7 +6,7 @@ tags: [documentation, guides, tutorials, contents, dx1]
 timestamp: 2026-12-26
 provenance: agent
 status: stable
-related: [docs/01, docs/0561, docs/0602, docs/0604, docs/0698]
+related: [docs/01, docs/0561, docs/0562, docs/0602, docs/0604, docs/0607, docs/0698]
 ---
 
 # Guides Documentation Contents
@@ -33,4 +33,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 
 1. [Build Your First Consumer App in Atelier](0602-build-your-first-consumer-app-in-atelier.md) — Tutorial covering local PostgreSQL 19 bootstrap, app scaffolding, `Atelier` registration, live deployment, surface discovery, and compatibility checks.
 2. [Local Dev Bootstrap and CLI Reference](0604-local-dev-bootstrap-and-cli-reference.md) — Side-by-side Homebrew `postgresql@19` and Docker Compose setup plus flag references for `forma new`, `pgaaf init`, and `dba-ops dev-bootstrap`.
-3. [Guides Semantic Index and Glossary](0698-index.md) — Alphabetical topic index and glossary for developer guides.
+3. [Signed Releases, OCI Images, and SBOM Verification](0607-signed-releases-oci-and-sbom-verification.md) — Operator guide for checking release archives, keyless Sigstore `cosign` bundles, SLSA v1 attestations, CycloneDX 1.5 SBOMs, and distroless OCI images.
+4. [Guides Semantic Index and Glossary](0698-index.md) — Alphabetical topic index and glossary for developer guides.
