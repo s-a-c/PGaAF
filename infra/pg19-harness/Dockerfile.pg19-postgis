@@ -10,6 +10,8 @@ FROM ${PGAAF_BASE_IMAGE}
 ARG POSTGIS_VERSION=3.7.1
 ARG POSTGIS_SHA256=2ea6a877939b9c9dcaad640d588f47e3e691b65df2159bfea55d5c910a213aad
 
+# Serialize make (-j1): PostGIS 3.7.1 utils/ triggers a parallel topology.sql.tmp
+# race in topology/Makefile under make -j"$(nproc)" even with --without-topology (S-1115).
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
@@ -33,7 +35,7 @@ RUN set -eux; \
     tar -xzf postgis.tar.gz; \
     cd "postgis-${POSTGIS_VERSION}"; \
     ./configure --without-raster --without-topology --without-sfcgal; \
-    make -j"$(nproc)"; \
+    make -j1; \
     make install; \
     cd /; \
     rm -rf /tmp/postgis-build /var/lib/apt/lists/*
