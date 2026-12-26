@@ -357,6 +357,7 @@ jobs:
 
       - name: Run S2 PostGIS Gate 4 & Gate 5 Falsifiers
         run: |
+          cargo build --package pgaaf-bin-dba-ops
           cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture
 
       - name: Tear down PG 19 Isolated PostGIS container

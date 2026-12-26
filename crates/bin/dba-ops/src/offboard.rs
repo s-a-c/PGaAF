@@ -454,6 +454,10 @@ async fn execute_offboard(opts: &TenantOffboardOptions) -> Result<InspectOutput,
             "b3zl.bead_ownership",
             "UPDATE b3zl.bead_ownership SET owner = '[SHREDDED]' WHERE tenant_id = $1",
         ),
+        (
+            "seam_spatial.geo_asset",
+            "DELETE FROM seam_spatial.geo_asset WHERE tenant_id = $1",
+        ),
     ];
 
     for (tbl, sql) in head_scrubs {

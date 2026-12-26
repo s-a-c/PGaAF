@@ -33,6 +33,57 @@ CREATE INDEX IF NOT EXISTS geo_asset_tenant_geom_gist_idx
 GRANT SELECT, INSERT ON seam_spatial.geo_asset TO pgaaf_gateway_role, pgaaf_direct_operator;
 GRANT USAGE, SELECT ON SEQUENCE seam_spatial.geo_asset_id_seq TO pgaaf_gateway_role, pgaaf_direct_operator;
 
+-- Serialize spatial writes against tenant offboarding (exclusive lock in offboard.rs)
+-- and fail closed with P0016 once the tenant or app instance is marked offboarded.
+CREATE OR REPLACE FUNCTION seam_spatial.enforce_tenant_active()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+    v_lifecycle_state text;
+    v_inst_status runtime.instance_status;
+BEGIN
+    PERFORM pg_catalog.pg_advisory_xact_lock_shared(
+        pg_catalog.hashtextextended('pgaaf:tenant_lifecycle:' || NEW.tenant_id::text, 0)
+    );
+
+    SELECT te.lifecycle_state
+      INTO v_lifecycle_state
+      FROM runtime.tenant_entitlements te
+     WHERE te.tenant_id = NEW.tenant_id;
+
+    IF FOUND AND v_lifecycle_state = 'offboarded' THEN
+        RAISE EXCEPTION 'Tenant % is offboarded and spatial writes are blocked.', NEW.tenant_id
+            USING ERRCODE = 'P0016';
+    END IF;
+
+    SELECT ai.status
+      INTO v_inst_status
+      FROM runtime.app_instances ai
+     WHERE ai.tenant_id = NEW.tenant_id
+       AND ai.app_instance_id = NEW.app_instance_id;
+
+    IF FOUND AND v_inst_status = 'offboarded'::runtime.instance_status THEN
+        RAISE EXCEPTION 'Tenant instance % is offboarded and spatial writes are blocked.', NEW.app_instance_id
+            USING ERRCODE = 'P0016';
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+ALTER FUNCTION seam_spatial.enforce_tenant_active() OWNER TO pgaaf_migration_owner;
+
+REVOKE ALL ON FUNCTION seam_spatial.enforce_tenant_active() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION seam_spatial.enforce_tenant_active() TO pgaaf_gateway_role, pgaaf_direct_operator;
+
+DROP TRIGGER IF EXISTS trg_geo_asset_enforce_tenant_active ON seam_spatial.geo_asset;
+CREATE TRIGGER trg_geo_asset_enforce_tenant_active
+    BEFORE INSERT OR UPDATE ON seam_spatial.geo_asset
+    FOR EACH ROW
+    EXECUTE FUNCTION seam_spatial.enforce_tenant_active();
+
 -- SECURITY INVOKER radius lookup wrapper enforces caller FORCE RLS and validates finite bounds.
 CREATE OR REPLACE FUNCTION seam_spatial.find_within_degrees(
     p_lon double precision,

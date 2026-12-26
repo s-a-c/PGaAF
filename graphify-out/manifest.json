@@ -6,9 +6,9 @@
     "semantic_hash": "30a11de310c350f2dd3f4f179a0f597a"
   },
   ".github/workflows/ci.yml": {
-    "mtime": 1798242092.3049524,
-    "seen": 1798242808.286657,
-    "ast_hash": "9f2f7e494d4ca79aab786d413e63aafc",
+    "mtime": 1798243813.1531837,
+    "seen": 1798243882.647718,
+    "ast_hash": "61b35180efdc0e26804cf1bdaeb63a1e",
     "semantic_hash": ""
   },
   ".github/workflows/gemini-review.yml": {
@@ -96,10 +96,10 @@
     "semantic_hash": "13ca169344da5baf0b69c127cb66936c"
   },
   "crates/bin/dba-ops/src/offboard.rs": {
-    "mtime": 1798240881.3474312,
-    "seen": 1798242808.2866728,
-    "ast_hash": "439833f47cc40a04cc3945e0bc1f5731",
-    "semantic_hash": "439833f47cc40a04cc3945e0bc1f5731"
+    "mtime": 1798243811.2856998,
+    "seen": 1798243882.647739,
+    "ast_hash": "ab41f244a58c6628acdc8cda4707feb9",
+    "semantic_hash": ""
   },
   "crates/bin/dba-ops/src/partition.rs": {
     "mtime": 1798240881.347694,
@@ -906,9 +906,9 @@
     "semantic_hash": "2b80e79183eefe06f3fc15fd469630fe"
   },
   "scripts/local-ci.sh": {
-    "mtime": 1798242091.6684735,
-    "seen": 1798242808.286792,
-    "ast_hash": "5e8ba2dc11729d4a611a86a5da232c36",
+    "mtime": 1798243812.6931164,
+    "seen": 1798243882.6478841,
+    "ast_hash": "f28592011857bc9de640c21ee27831a4",
     "semantic_hash": ""
   },
   "sql/kernel/01_roles_and_extensions.sql": {
@@ -1680,9 +1680,9 @@
     "semantic_hash": ""
   },
   "GATES.md": {
-    "mtime": 1798242809.0267084,
-    "seen": 1798242859.359941,
-    "ast_hash": "f8836e6f16c6c1e70259151e1b260af8",
+    "mtime": 1798242860.085915,
+    "seen": 1798243882.6479008,
+    "ast_hash": "b782360df8922d2082c7686aefe0b08b",
     "semantic_hash": ""
   },
   "docs/05-architecture/0534-graphify-modularity-redesign-decisions.md": {
@@ -1776,9 +1776,9 @@
     "semantic_hash": ""
   },
   "crates/conformance/tests/optional_postgis.rs": {
-    "mtime": 1798242746.661647,
-    "seen": 1798242808.2866938,
-    "ast_hash": "07020aadfcd8344600483bc0f7badede",
+    "mtime": 1798243812.2125735,
+    "seen": 1798243882.647765,
+    "ast_hash": "a5f388c141843b5c46bab28ce357cb4a",
     "semantic_hash": ""
   },
   "infra/pg19-harness/docker-compose.postgis.yml": {
@@ -1794,9 +1794,9 @@
     "semantic_hash": ""
   },
   "sql/seams/06_postgis_spatial_seam.sql": {
-    "mtime": 1798242046.3866274,
-    "seen": 1798242808.286804,
-    "ast_hash": "ab704ac3d3264c3809525f3b6f3326b4",
+    "mtime": 1798243811.740897,
+    "seen": 1798243882.6478982,
+    "ast_hash": "dd3d25f1246c14e66e72aa85605eb120",
     "semantic_hash": ""
   },
   "docs/05-architecture/0559-s2-optional-adapter-seams-decisions.md": {

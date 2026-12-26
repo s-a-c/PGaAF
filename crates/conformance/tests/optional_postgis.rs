@@ -3,6 +3,7 @@
 use pgaaf_conformance::{gateway_password, operator_password, worker_password};
 use serde_json::Value;
 use std::path::PathBuf;
+use std::process::Command;
 use tokio_postgres::{Client, NoTls};
 use uuid::Uuid;
 
@@ -14,6 +15,16 @@ fn workspace_root() -> PathBuf {
         .and_then(|p| p.parent())
         .expect("workspace root")
         .to_path_buf()
+}
+
+fn dba_ops_bin() -> PathBuf {
+    let bin = workspace_root().join("target").join("debug").join("dba-ops");
+    assert!(
+        bin.is_file(),
+        "dba-ops binary missing at {} (build pgaaf-bin-dba-ops first)",
+        bin.display()
+    );
+    bin
 }
 
 fn postgis_dsn() -> String {
@@ -148,6 +159,7 @@ async fn verify_isolation_and_plpgsql_check(db_admin: &Client) {
     for sql in [
         "SELECT message FROM public.plpgsql_check_function_tb('seam_spatial.find_within_degrees(double precision, double precision, double precision, integer)'::regprocedure)",
         "SELECT message FROM public.plpgsql_check_function_tb('seam_spatial.find_in_bbox(double precision, double precision, double precision, double precision, integer)'::regprocedure)",
+        "SELECT message FROM public.plpgsql_check_function_tb('seam_spatial.enforce_tenant_active()'::regprocedure, 'seam_spatial.geo_asset'::regclass)",
     ] {
         let issues: Vec<String> = db_admin
             .query(sql, &[])
@@ -548,12 +560,98 @@ async fn verify_gate5_clean_removal(
         .expect("cleanup post-drop b3zl tx");
 }
 
+async fn verify_offboarding_clears_and_blocks_spatial(
+    db_admin: &Client,
+    gw: &Client,
+    migration_dsn: &str,
+    tenant_b: Uuid,
+    inst: Uuid,
+    principal: Uuid,
+) {
+    let victim = Uuid::now_v7();
+    gw.batch_execute("BEGIN;").await.expect("begin victim seed");
+    set_pooled_ctx(gw, victim, inst, principal).await;
+    gw.execute(
+        "INSERT INTO seam_spatial.geo_asset (tenant_id, app_instance_id, label, geom)
+         VALUES
+             ($1, $2, 'victim-home', public.ST_SetSRID(public.ST_MakePoint(-122.42, 37.77), 4326)),
+             ($1, $2, 'victim-work', public.ST_SetSRID(public.ST_MakePoint(-122.40, 37.79), 4326))",
+        &[&victim, &inst],
+    )
+    .await
+    .expect("seed victim spatial rows");
+    gw.batch_execute("COMMIT; RESET ALL;")
+        .await
+        .expect("commit victim seed");
+
+    let out = Command::new(dba_ops_bin())
+        .args([
+            "tenant",
+            "offboard",
+            "--dsn",
+            migration_dsn,
+            "--tenant-id",
+            &victim.to_string(),
+            "--confirm-shred",
+        ])
+        .output()
+        .expect("invoke dba-ops tenant offboard");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "dba-ops tenant offboard failed: stdout={stdout}\nstderr={stderr}"
+    );
+    let cert: Value = serde_json::from_str(&stdout).expect("parse OffboardingCertificate JSON");
+    assert_eq!(cert["ok"], Value::Bool(true));
+    assert!(
+        cert["heads_scrubbed"].as_i64().unwrap_or(0) >= 2,
+        "expected >= 2 scrubbed spatial rows, got: {cert}"
+    );
+
+    let victim_left: i64 = db_admin
+        .query_one(
+            "SELECT count(*) FROM seam_spatial.geo_asset WHERE tenant_id = $1",
+            &[&victim],
+        )
+        .await
+        .expect("count victim spatial rows after offboard")
+        .get(0);
+    assert_eq!(victim_left, 0, "offboarding must remove all victim spatial rows");
+
+    let tenant_b_left: i64 = db_admin
+        .query_one(
+            "SELECT count(*) FROM seam_spatial.geo_asset WHERE tenant_id = $1",
+            &[&tenant_b],
+        )
+        .await
+        .expect("count tenant_b spatial rows after offboard")
+        .get(0);
+    assert_eq!(tenant_b_left, 2, "offboarding victim must not affect other tenants");
+
+    gw.batch_execute("BEGIN;").await.expect("begin post-offboard write");
+    set_pooled_ctx(gw, victim, inst, principal).await;
+    let err = gw
+        .execute(
+            "INSERT INTO seam_spatial.geo_asset (tenant_id, app_instance_id, label, geom)
+             VALUES ($1, $2, 'restored-home', public.ST_SetSRID(public.ST_MakePoint(-122.42, 37.77), 4326))",
+            &[&victim, &inst],
+        )
+        .await
+        .expect_err("offboarded tenant must not write new spatial rows");
+    assert_eq!(err.code().map(|c| c.code()), Some("P0016"));
+    gw.batch_execute("ROLLBACK; RESET ALL;")
+        .await
+        .expect("rollback post-offboard write");
+}
+
 #[tokio::test]
 #[ignore = "opt-in S-1029 PostGIS GPL-2.0+ seam lane (run with --ignored against PGAAF_POSTGIS_DSN)"]
 async fn s1029_postgis_gpl_seam_gate4_and_gate5_falsifiers() {
     let base_dsn = postgis_dsn();
     let admin = connect(&base_dsn).await;
     let db_admin = setup_postgis_db(&admin, &base_dsn).await;
+    let migration_dsn = dsn_for_db(&base_dsn, POSTGIS_DB);
     let gw_dsn = dsn_for_role(&base_dsn, "pgaaf_gateway_role", &gateway_password(), POSTGIS_DB);
     let gw = connect(&gw_dsn).await;
 
@@ -566,5 +664,6 @@ async fn s1029_postgis_gpl_seam_gate4_and_gate5_falsifiers() {
     verify_invalid_bounds_and_srid_privileges(&gw, tenant_b, inst, principal).await;
     let bead_a = seed_spatial_and_b3zl_fixtures(&db_admin, &gw, tenant_a, tenant_b, inst, principal).await;
     verify_rls_and_composite_gist(&gw, tenant_b, inst, principal).await;
+    verify_offboarding_clears_and_blocks_spatial(&db_admin, &gw, &migration_dsn, tenant_b, inst, principal).await;
     verify_gate5_clean_removal(&db_admin, &gw, tenant_a, inst, principal, bead_a).await;
 }

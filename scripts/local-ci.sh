@@ -468,6 +468,8 @@ ensure_postgis_harness() {
 }
 
 run_postgis_lane() {
+    echo ">>> [postgis] cargo build --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-bin-dba-ops
     echo ">>> [postgis] cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture"
     cargo test --package pgaaf-conformance --test optional_postgis -- --ignored --test-threads=1 --nocapture
 }
