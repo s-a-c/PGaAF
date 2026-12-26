@@ -1080,19 +1080,27 @@ async fn async_main(
     let client = reqwest::Client::new();
     let base = gateway_url.trim_end_matches('/').to_string();
     let is_auth_cmd = matches!(target, DispatchTarget::Static(Commands::Auth { .. }));
-    let bearer = match resolve_bearer_from_store(
-        &client,
-        &base,
-        &profile,
-        &profile_cfg,
-        store.as_ref(),
-        &hygiene,
-        is_auth_cmd,
-    )
-    .await
-    {
-        Ok(tok) => tok,
-        Err(code) => return code,
+    let skip_auth_refresh = matches!(
+        &target,
+        DispatchTarget::Static(Commands::Init(args)) if !args.probe_gateway || args.dry_run
+    );
+    let bearer = if skip_auth_refresh {
+        None
+    } else {
+        match resolve_bearer_from_store(
+            &client,
+            &base,
+            &profile,
+            &profile_cfg,
+            store.as_ref(),
+            &hygiene,
+            is_auth_cmd,
+        )
+        .await
+        {
+            Ok(tok) => tok,
+            Err(code) => return code,
+        }
     };
 
     let mut rt = CliRuntime {

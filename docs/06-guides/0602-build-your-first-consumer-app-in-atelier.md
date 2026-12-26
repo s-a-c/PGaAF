@@ -82,9 +82,8 @@ Diagram summary: Start with `dba-ops dev-bootstrap`, scaffold and compile the ap
 Build the three headless workspace binaries from the repository root:
 
 ```sh
-cargo build --package pgaaf-forma --bin forma \
-  --package pgaaf-bin-cli \
-  --package pgaaf-bin-dba-ops
+cargo build --package pgaaf-forma --bin forma
+cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
 export PATH="$PWD/target/debug:$PATH"
 alias pgaaf=pgaaf-bin-cli
 ```

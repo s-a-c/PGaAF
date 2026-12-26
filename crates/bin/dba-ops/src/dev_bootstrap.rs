@@ -30,6 +30,15 @@ const REQUIRED_CORE_EXTENSIONS: &[&str] = &[
 
 const RESERVED_DATABASES: &[&str] = &["template0", "template1"];
 
+const RESERVED_MIGRATOR_ROLES: &[&str] = &[
+    "pgaaf_gateway_role",
+    "pgaaf_outbox_worker",
+    "pgaaf_direct_operator",
+    "pgaaf_migration_owner",
+    "pgaaf_kernel_exec",
+    "postgres",
+];
+
 const DEV_TENANT_ID: &str = "01940000-0000-7000-8000-000000000001";
 const DEV_APP_INSTANCE_ID: &str = "01940000-0000-7000-8000-000000000002";
 const DEV_PRINCIPAL_ID: &str = "01940000-0000-7000-8000-000000000003";
@@ -174,6 +183,27 @@ fn shell_single_quote(raw: &str) -> String {
     raw.replace('\'', "'\\''")
 }
 
+fn sanitize_query_params(query: Option<&str>, drop_keys: &[&str]) -> Option<String> {
+    let raw = query?;
+    let kept: Vec<&str> = raw
+        .split('&')
+        .filter(|pair| !pair.is_empty())
+        .filter(|pair| {
+            let key = pair
+                .split_once('=')
+                .map(|(k, _)| k)
+                .unwrap_or(pair)
+                .to_ascii_lowercase();
+            !drop_keys.iter().any(|d| *d == key)
+        })
+        .collect();
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join("&"))
+    }
+}
+
 fn format_dsn_for_role(ep: &ParsedDsn, role: &str, password: &str, db: &str) -> String {
     let host = if ep.host.contains(':') {
         format!("[{}]", ep.host)
@@ -181,9 +211,7 @@ fn format_dsn_for_role(ep: &ParsedDsn, role: &str, password: &str, db: &str) -> 
         ep.host.clone()
     };
     let encoded_pw = percent_encode_dsn_component(password);
-    let q = ep
-        .query
-        .as_deref()
+    let q = sanitize_query_params(ep.query.as_deref(), &["dbname", "user", "password"])
         .map(|s| format!("?{s}"))
         .unwrap_or_default();
     format!(
@@ -200,7 +228,9 @@ fn format_dsn_with_db(dsn: &str, db: &str) -> Result<String, OperatorError> {
     let slash_idx = without_q
         .rfind('/')
         .ok_or_else(|| OperatorError::invalid_args("invalid --admin-dsn: missing /dbname"))?;
-    let suffix = query.map(|q| format!("?{q}")).unwrap_or_default();
+    let suffix = sanitize_query_params(query, &["dbname"])
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
     Ok(format!("{}/{db}{suffix}", &without_q[..slash_idx]))
 }
 
@@ -236,16 +266,15 @@ pub fn parse_dev_bootstrap_args(args: &[String]) -> Result<Option<DevBootstrapOp
             "invalid --dev-migrator-role '{dev_migrator_role}'; use lowercase ASCII snake_case"
         )));
     }
+    if RESERVED_MIGRATOR_ROLES.contains(&dev_migrator_role.as_str())
+        || dev_migrator_role.starts_with("pg_")
+    {
+        return Err(OperatorError::invalid_args(format!(
+            "refusing --dev-migrator-role '{dev_migrator_role}': collides with reserved runtime, kernel, or system role"
+        )));
+    }
     let sql_dir = PathBuf::from(flag_value(args, "--sql-dir").unwrap_or_else(|| "sql/kernel".to_string()));
-    let format = match flag_value(args, "--format").as_deref() {
-        None | Some("json") => OutputFormat::Json,
-        Some("table") => OutputFormat::Table,
-        Some(other) => {
-            return Err(OperatorError::invalid_args(format!(
-                "invalid --format '{other}' (expected json or table)"
-            )));
-        }
-    };
+    let format = crate::inspect::parse_format_with(args, OperatorError::invalid_args)?;
     Ok(Some(DevBootstrapOptions {
         admin_dsn,
         target_db,
@@ -296,6 +325,8 @@ fn load_existing_env_passwords(env_out: Option<&Path>) -> BTreeMap<String, Strin
 
 fn resolve_password(
     env_key: &str,
+    role_name: &str,
+    role_exists: bool,
     existing: &BTreeMap<String, String>,
     allow_generate: bool,
 ) -> Result<String, OperatorError> {
@@ -309,6 +340,11 @@ fn resolve_password(
     {
         return Ok(prev.clone());
     }
+    if role_exists {
+        return Err(OperatorError::invalid_args(format!(
+            "cluster role '{role_name}' already exists; refusing to generate a random password that would break existing logins. Set {env_key} or reuse the existing --env-out file"
+        )));
+    }
     if allow_generate {
         return read_os_entropy_hex(24);
     }
@@ -317,14 +353,42 @@ fn resolve_password(
     )))
 }
 
-fn resolve_role_passwords(env_out: Option<&Path>) -> Result<RolePasswords, OperatorError> {
+fn resolve_role_passwords(
+    env_out: Option<&Path>,
+    existing_roles: &BTreeSet<String>,
+    migrator_role: &str,
+) -> Result<RolePasswords, OperatorError> {
     let allow_generate = env_out.is_some();
     let existing = load_existing_env_passwords(env_out);
     Ok(RolePasswords {
-        gateway: resolve_password("PGAAF_GATEWAY_PASSWORD", &existing, allow_generate)?,
-        worker: resolve_password("PGAAF_WORKER_PASSWORD", &existing, allow_generate)?,
-        operator: resolve_password("PGAAF_OPERATOR_PASSWORD", &existing, allow_generate)?,
-        dev_migrator: resolve_password("PGAAF_DEV_MIGRATOR_PASSWORD", &existing, allow_generate)?,
+        gateway: resolve_password(
+            "PGAAF_GATEWAY_PASSWORD",
+            "pgaaf_gateway_role",
+            existing_roles.contains("pgaaf_gateway_role"),
+            &existing,
+            allow_generate,
+        )?,
+        worker: resolve_password(
+            "PGAAF_WORKER_PASSWORD",
+            "pgaaf_outbox_worker",
+            existing_roles.contains("pgaaf_outbox_worker"),
+            &existing,
+            allow_generate,
+        )?,
+        operator: resolve_password(
+            "PGAAF_OPERATOR_PASSWORD",
+            "pgaaf_direct_operator",
+            existing_roles.contains("pgaaf_direct_operator"),
+            &existing,
+            allow_generate,
+        )?,
+        dev_migrator: resolve_password(
+            "PGAAF_DEV_MIGRATOR_PASSWORD",
+            migrator_role,
+            existing_roles.contains(migrator_role),
+            &existing,
+            allow_generate,
+        )?,
     })
 }
 
@@ -517,7 +581,32 @@ fn require_pg19_preflight_ok(check: &DevBootstrapCheckReport) -> Result<(), Oper
             check.missing_extensions.join(", ")
         )));
     }
+    if !check.pg_stat_statements_preloaded {
+        return Err(OperatorError::invalid_args(
+            "pg_stat_statements is not in shared_preload_libraries; add `shared_preload_libraries = 'pg_stat_statements'` to postgresql.conf and restart PostgreSQL 19",
+        ));
+    }
     Ok(())
+}
+
+async fn existing_cluster_roles(
+    admin: &tokio_postgres::Client,
+    migrator_role: &str,
+) -> Result<BTreeSet<String>, OperatorError> {
+    let names = vec![
+        "pgaaf_gateway_role".to_string(),
+        "pgaaf_outbox_worker".to_string(),
+        "pgaaf_direct_operator".to_string(),
+        migrator_role.to_string(),
+    ];
+    let rows = admin
+        .query(
+            "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY($1)",
+            &[&names],
+        )
+        .await
+        .map_err(|e| OperatorError::query_failed(format!("query existing pg_roles failed: {e}")))?;
+    Ok(rows.into_iter().map(|r| r.get(0)).collect())
 }
 
 async fn apply_kernel_and_bundles(
@@ -675,7 +764,9 @@ async fn bind_operator_system_user(
     drop(op_client);
 
     let Some(sys_user_dn) = sys_user else {
-        return Ok(false);
+        return Err(OperatorError::invalid_args(
+            "pgaaf_direct_operator authenticated with SYSTEM_USER = NULL (likely `trust` auth in pg_hba.conf). Switch to `scram-sha-256` or mTLS `cert` auth so Atelier RLS bindings work.",
+        ));
     };
     let tenant = Uuid::parse_str(DEV_TENANT_ID).expect("valid dev tenant uuid");
     let instance = Uuid::parse_str(DEV_APP_INSTANCE_ID).expect("valid dev instance uuid");
@@ -770,7 +861,20 @@ pub async fn run_dev_bootstrap_command(args: &[String]) -> Result<InspectOutput,
     }
     require_pg19_preflight_ok(&preflight)?;
 
-    let pw = resolve_role_passwords(opts.env_out.as_deref())?;
+    // Reject trust/identity-less admin sessions before creating databases or installing schemas.
+    let admin_sys_user: Option<String> = admin
+        .query_one("SELECT SYSTEM_USER", &[])
+        .await
+        .map_err(|e| OperatorError::query_failed(format!("read admin SYSTEM_USER failed: {e}")))?
+        .get(0);
+    if admin_sys_user.is_none() {
+        return Err(OperatorError::invalid_args(
+            "admin connection has SYSTEM_USER = NULL (likely `trust` auth in pg_hba.conf). Configure `scram-sha-256` or mTLS `cert` auth before running dev-bootstrap.",
+        ));
+    }
+
+    let existing_roles = existing_cluster_roles(&admin, &opts.dev_migrator_role).await?;
+    let pw = resolve_role_passwords(opts.env_out.as_deref(), &existing_roles, &opts.dev_migrator_role)?;
     if !preflight.target_db_exists {
         admin
             .batch_execute(&format!("CREATE DATABASE {};", opts.target_db))
@@ -869,13 +973,56 @@ mod tests {
         ];
         assert!(parse_dev_bootstrap_args(&bad_db).is_err());
 
-        let bad_role = vec![
-            "--admin-dsn".to_string(),
-            "postgres://postgres@127.0.0.1:5432/postgres".to_string(),
-            "--dev-migrator-role".to_string(),
-            "bad-role;drop".to_string(),
-        ];
-        assert!(parse_dev_bootstrap_args(&bad_role).is_err());
+        for bad in [
+            "bad-role;drop",
+            "pgaaf_gateway_role",
+            "pgaaf_migration_owner",
+            "pgaaf_kernel_exec",
+            "pgaaf_direct_operator",
+            "postgres",
+            "pg_monitor",
+        ] {
+            let bad_role = vec![
+                "--admin-dsn".to_string(),
+                "postgres://postgres@127.0.0.1:5432/postgres".to_string(),
+                "--dev-migrator-role".to_string(),
+                bad.to_string(),
+            ];
+            assert!(
+                parse_dev_bootstrap_args(&bad_role).is_err(),
+                "expected --dev-migrator-role {bad} to fail"
+            );
+        }
+    }
+
+    #[test]
+    fn strips_dbname_user_password_query_overrides() {
+        let retargeted = format_dsn_with_db(
+            "postgres://postgres@127.0.0.1:5432/postgres?dbname=postgres&sslmode=disable",
+            "pgaaf_dev",
+        )
+        .expect("retarget");
+        assert_eq!(
+            retargeted,
+            "postgres://postgres@127.0.0.1:5432/pgaaf_dev?sslmode=disable"
+        );
+
+        let ep = parse_dsn_endpoint(
+            "postgres://postgres@127.0.0.1:5432/postgres?dbname=postgres&user=postgres&password=adminpw&sslmode=prefer",
+        )
+        .expect("ep");
+        let role_dsn = format_dsn_for_role(&ep, "pgaaf_gateway_role", "gw_pw", "pgaaf_dev");
+        assert_eq!(
+            role_dsn,
+            "postgres://pgaaf_gateway_role:gw_pw@127.0.0.1:5432/pgaaf_dev?sslmode=prefer"
+        );
+    }
+
+    #[test]
+    fn refuses_random_password_for_existing_cluster_role() {
+        let empty = BTreeMap::new();
+        let err = resolve_password("PGAAF_DEV_NONEXISTENT_KEY", "pgaaf_gateway_role", true, &empty, true);
+        assert!(err.is_err(), "existing role without password must fail closed");
     }
 
     #[test]

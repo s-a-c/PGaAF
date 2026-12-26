@@ -68,6 +68,10 @@ async fn probe_gateway_surface(client: &reqwest::Client, base: &str, bearer: Opt
     }
 }
 
+fn shell_quote(raw: &str) -> String {
+    format!("'{}'", raw.replace('\'', "'\\''"))
+}
+
 fn build_next_steps(app: Option<&str>, out_dir: &Path) -> Vec<String> {
     let mut steps = vec![
         "dba-ops dev-bootstrap --admin-dsn postgres://postgres@127.0.0.1:5432/postgres --check-only".to_string(),
@@ -76,8 +80,9 @@ fn build_next_steps(app: Option<&str>, out_dir: &Path) -> Vec<String> {
     if let Some(name) = app {
         let manifest = out_dir.join(name).join("forma.toml");
         steps.push(format!(
-            "forma build --manifest {} --out /tmp/pgaaf-dist --rust-out /tmp/pgaaf-gen/mod.rs --sql-bundle-out /tmp/pgaaf-gen/{name}.sql",
-            manifest.display()
+            "forma build --manifest {} --out /tmp/pgaaf-dist --rust-out /tmp/pgaaf-gen/mod.rs --sql-bundle-out {}",
+            shell_quote(&manifest.display().to_string()),
+            shell_quote(&format!("/tmp/pgaaf-gen/{name}.sql"))
         ));
     }
     steps.push("pgaaf surface refresh && pgaaf surface inspect".to_string());
@@ -208,5 +213,18 @@ mod tests {
             .expect("compile scaffolded app");
         assert_eq!(pkg.manifest.package_sha256, res.package_sha256);
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn build_next_steps_quotes_paths_with_spaces() {
+        let steps = build_next_steps(Some("orders"), Path::new("/tmp/my apps"));
+        let build_cmd = steps
+            .iter()
+            .find(|s| s.starts_with("forma build"))
+            .expect("forma build step");
+        assert!(
+            build_cmd.contains("'/tmp/my apps/orders/forma.toml'"),
+            "expected shell-quoted manifest path, got: {build_cmd}"
+        );
     }
 }

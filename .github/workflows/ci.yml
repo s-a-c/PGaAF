@@ -131,7 +131,8 @@ jobs:
 
       - name: Run Milestone DX1 Scaffolding and Atelier Tutorial Conformance (0561)
         run: |
-          cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
+          cargo build --package pgaaf-forma --bin forma
+          cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
           cargo test --package pgaaf-conformance --test dx1_scaffolding_and_tutorial -- --test-threads=1 --nocapture
 
       - name: Run Wave 7 Telemetry, DBA Ops, and Pool/Breaker Conformance (0549)

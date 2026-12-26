@@ -143,12 +143,13 @@ fn render_manifest_toml(opts: &ScaffoldOptions) -> String {
         .rust_crate
         .clone()
         .unwrap_or_else(|| format!("crates/decisions/{}", opts.app_name));
+    let rust_crate_toml = toml::Value::String(rust_crate).to_string();
     format!(
         r#"[package]
 name = "{app}"
 schema = "{schema}"
 forma_ir_version = "{ir_ver}"
-rust_crate = "{rust_crate}"
+rust_crate = {rust_crate_toml}
 
 [domains.{entity}_title]
 base = "text"
@@ -561,6 +562,19 @@ mod tests {
         let mut forced = real.clone();
         forced.force = true;
         scaffold_app(&forced, &tmp).expect("forced overwrite ok");
+
+        let mut escaped = ScaffoldOptions::new("quoted_paths", ScaffoldTemplate::Minimal);
+        escaped.rust_crate = Some(r#"crates\decisions\my "app""#.to_string());
+        let escaped_res = render_scaffold(&escaped, &tmp).expect("escaped rust_crate ok");
+        let parsed: FormaIR = FormaIR::load_from_toml_strings(
+            &escaped_res.files[0].content,
+            &[(
+                "quoted_paths.toml",
+                &escaped_res.files[1].content,
+            )],
+        )
+        .expect("parse escaped manifest");
+        assert_eq!(parsed.package.rust_crate, r#"crates\decisions\my "app""#);
 
         let _ = fs::remove_dir_all(&tmp);
     }

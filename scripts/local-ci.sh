@@ -390,8 +390,9 @@ ensure_pg19_harness() {
 }
 
 run_pg19_lane() {
-    echo ">>> [pg19] cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops"
-    cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
+    echo ">>> [pg19] cargo build --package pgaaf-forma --bin forma && cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-forma --bin forma
+    cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
     local suite
     for suite in \
         tier1_axioms \
