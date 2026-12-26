@@ -390,8 +390,8 @@ ensure_pg19_harness() {
 }
 
 run_pg19_lane() {
-    echo ">>> [pg19] cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops"
-    cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
+    echo ">>> [pg19] cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops"
+    cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
     local suite
     for suite in \
         tier1_axioms \
@@ -403,6 +403,7 @@ run_pg19_lane() {
         wave5_interactive_atelier \
         wave6_b3zl_and_atelier_ast \
         m8_1_self_upgrade_compat \
+        dx1_scaffolding_and_tutorial \
         wave7_telemetry \
         wave7_dba_ops_inspect \
         wave7_dba_ops_partition \

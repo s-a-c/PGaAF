@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod contract;
+mod init;
 mod oauth;
 mod rex_live;
 
@@ -87,6 +88,8 @@ enum AuthFlow {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Initialize CLI profile config and optionally scaffold a starter consumer app (zero PG drivers)
+    Init(init::InitArgs),
     /// OAuth 2.1 login, logout, and credential status (OS keyring or --no-keyring)
     Auth {
         #[command(subcommand)]
@@ -1111,6 +1114,7 @@ async fn async_main(
 
     match target {
         DispatchTarget::Dynamic(dyn_inv) => handle_dynamic_dispatch(&rt, dyn_inv).await,
+        DispatchTarget::Static(Commands::Init(args)) => init::handle_init(&mut rt, args).await,
         DispatchTarget::Static(Commands::Auth { action }) => handle_auth_action(&rt, action).await,
         DispatchTarget::Static(Commands::Config { action }) => {
             handle_config_action(&mut rt, action)

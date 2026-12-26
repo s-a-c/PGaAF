@@ -129,6 +129,11 @@ jobs:
         run: |
           cargo test --package pgaaf-conformance --test m8_1_self_upgrade_compat -- --test-threads=1 --nocapture
 
+      - name: Run Milestone DX1 Scaffolding and Atelier Tutorial Conformance (0561)
+        run: |
+          cargo build --package pgaaf-forma --bin forma --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
+          cargo test --package pgaaf-conformance --test dx1_scaffolding_and_tutorial -- --test-threads=1 --nocapture
+
       - name: Run Wave 7 Telemetry, DBA Ops, and Pool/Breaker Conformance (0549)
         run: |
           cargo test --package pgaaf-conformance --test wave7_telemetry -- --test-threads=1 --nocapture

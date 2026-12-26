@@ -4645,6 +4645,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "keyring",
+ "pgaaf-forma",
  "pgaaf-foundation",
  "pgaaf-surface-cli",
  "pgaaf-surface-rex",

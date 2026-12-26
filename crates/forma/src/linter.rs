@@ -282,9 +282,13 @@ fn contains_plpgsql_dynamic_execute(normalized_lower: &str) -> bool {
     let tokens: Vec<&str> = normalized_lower.split(' ').collect();
     for (i, tok) in tokens.iter().enumerate() {
         if *tok == "execute" {
+            let prev = i.checked_sub(1).and_then(|j| tokens.get(j)).copied().unwrap_or("");
             let next = tokens.get(i + 1).copied().unwrap_or("");
-            // Allow `EXECUTE FUNCTION` / `EXECUTE PROCEDURE` inside CREATE TRIGGER DDL.
-            if next != "function" && next != "procedure" {
+            // Allow `EXECUTE FUNCTION` / `EXECUTE PROCEDURE` inside CREATE TRIGGER DDL,
+            // and `GRANT|REVOKE EXECUTE ON` privilege DDL.
+            let is_trigger_ddl = next == "function" || next == "procedure";
+            let is_privilege_ddl = (prev == "grant" || prev == "revoke") && next == "on";
+            if !is_trigger_ddl && !is_privilege_ddl {
                 return true;
             }
         }

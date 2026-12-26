@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-25
+timestamp: 2026-12-26
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -48,6 +48,7 @@ None
 - **Headless CI Partition (`default-members`)**: [A8 Headless CI Partitioning and cargo-deny Governance (q4)](0502-axiom-core-rejection-gate-and-workspace-dag.md#44-a8-headless-ci-partitioning-and-cargo-deny-governance-q4)
 - **HTTP/OpenAPI 3.1 and Causal Headers**: [HTTP/OpenAPI 3.1 Routes, Causal Headers, and CLI Persistence](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#62-httpopenapi-31-routes-causal-headers-and-cli-persistence)
 - **LedgerDesk Reference Domain (`A1`–`A8`)**: [LedgerDesk Minimal Reference Domain Schema](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#64-ledgerdesk-minimal-reference-domain-schema)
+- **Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and `Atelier` Tutorials (`S-1030`, `ADR-081`–`ADR-085`)**: [Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#4-locked-decisions)
 - **Milestone M2 Implementation Seams (`q1`–`q5`)**: [Milestone M2 Forma Implementation Seam Decisions](0516-m2-forma-implementation-decisions.md#4-locked-decisions)
 - **Milestone M3 Wave 1 Implementation Seams (`q1`–`q4`)**: [Milestone M3 Wave 1 Implementation Seam Decisions](0517-m3-wave1-implementation-decisions.md#4-locked-decisions)
 - **Milestone M4 Wave 2 Implementation Seams (`q1`–`q5`)**: [Milestone M4 Wave 2 Implementation Seam Decisions](0541-m4-wave2-implementation-decisions.md#4-locked-decisions)
@@ -96,11 +97,13 @@ None
 - **Crypto-Shredding Envelope**: Per-tenant pure-Rust AEAD DEK/KEK wrapping of PII payloads. Destroying the tenant DEK renders historical `A3` Fact Ledger PII unrecoverable without mutating ledger rows ([Terms](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#2-terms)).
 - **DAG Spine Type**: A foundational contract type intentionally shared across crate layers in `archify.config.json` (`CausalToken`, `SurfaceError`, `FormaIR`) ([Terms](0534-graphify-modularity-redesign-decisions.md#2-terms)).
 - **DecisionSlice**: The minimal typed read-only snapshot inspected by a pure Rust `Decide` function ([Terms](0504-gather-decide-commit-abi-and-outbox-rls.md#2-terms)).
+- **Dev Bootstrap**: Idempotent local PostgreSQL 19 kernel and non-superuser role setup performed by `dba-ops dev-bootstrap` against loopback Homebrew PostgreSQL 19 or Docker Compose ([Terms](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#2-terms)).
 - **Derived AST Projection**: Normalized read-only projection table and invoker-scoped view derived atomically from a canonical `FormaIR` revision in `Atelier` with direct writes revoked ([Terms](0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions.md#2-terms)).
 - **Derived Surface Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event` via `runtime.contract_task_bindings`) projected in the Surface Discovery Envelope ([Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
 - **Direct Operator Introspection**: Least-privilege PostgreSQL 19 telemetry and integrity inspection executed solely by `pgaaf_direct_operator` through `dba-ops` over mTLS ([Terms](0549-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
 - **DomainModule**: The deep-module gateway seam encapsulating a compiled consumer app's `FORMA_IR_SHA256`, pure `Decide` dispatch, and PG 19 routine bindings ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes across all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
+- **Executable Tutorial Conformance**: An automated `cargo test` suite verifying that every documented `DX1` scaffolding, bootstrap, and `Atelier` tutorial command runs cleanly against live PostgreSQL 19 ([Terms](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#2-terms)).
 - **Expand/Contract Upgrade Plan**: Deterministic multi-phase DDL sequence computed from two `FormaIR` versions preserving `NOT NULL`, `FORCE RLS`, and two-transaction PG 19 enum rules ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest and ordered PG 19 SQL units (including pre-commit enum-only `01_types.sql`). It also generates Rust enum ADTs, validated domain newtypes, and slice/command/fact structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
@@ -136,6 +139,7 @@ None
 - **Schema Switcher**: Surface control selecting an active discovered schema from `DiscoveryEnvelope` and rebinding list queries, command dispatch, and SSE refresh without per-app hardcoding ([Terms](0523-wave5-interactive-surfaces-and-atelier-loop-decisions.md#2-terms)).
 - **Sidecar Migration Table**: A temporary 1:1 primary-keyed `NOT NULL` table in `migration_staging` used for mandatory backfills without nullable domain columns ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
 - **SseBackfillCursor**: Canonical `(tli, lsn, seq)` event cursor carried in SSE `id` frames and HTTP `Last-Event-ID` headers to replay missed events under `FORCE RLS` and detect timeline jumps ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).
+- **Starter App Template**: A deterministic `Forma` TOML and `GLOSSARY.md` blueprint generated by `forma new` that satisfies `A1` through `A8` and compiles with zero drift ([Terms](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#2-terms)).
 - **SSE Eviction Classifier**: Pure `match_eviction_epoch()` helper in `foundation::sse_router` mapping `(principal_id, initial_epoch, recv_result)` to an eviction epoch with `saturating_add(1)` ([Terms](0534-graphify-modularity-redesign-decisions.md#2-terms)).
 - **Surface Discovery Envelope**: The versioned `jsonb` document (`3.3`) returned by `runtime.discover_surface()`. It contains operations, `types` for `TypeCatalog`, derived surface projections, and error mappings for all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **TelemetrySink**: The pure-Rust observability seam in `Strata` exposing admin `/metrics` Prometheus metrics and OTLP/HTTP JSON spans over `reqwest-rustls` ([Terms](0549-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
