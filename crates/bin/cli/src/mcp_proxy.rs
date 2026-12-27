@@ -15,6 +15,12 @@ pub(crate) async fn handle_mcp_serve(rt: &CliRuntime) -> ExitCode {
     run_mcp_proxy(rt.client.clone(), url, rt.bearer.clone(), stdin, stdout).await
 }
 
+struct SseRelayChannels {
+    shutdown_rx: watch::Receiver<bool>,
+    revoked_tx: watch::Sender<bool>,
+    ready_tx: tokio::sync::oneshot::Sender<()>,
+}
+
 pub(crate) async fn run_mcp_proxy<R, W>(
     client: reqwest::Client,
     url: String,
@@ -30,6 +36,7 @@ where
     let session_id = Arc::new(RwLock::new(None::<String>));
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let (revoked_tx, mut revoked_rx) = watch::channel(false);
+    let (sse_ready_tx, sse_ready_rx) = tokio::sync::oneshot::channel::<()>();
     let mut in_flight = tokio::task::JoinSet::new();
 
     let sse_handle = tokio::spawn(subscribe_mcp_sse_notifications(
@@ -38,16 +45,26 @@ where
         bearer.clone(),
         Arc::clone(&writer),
         Arc::clone(&session_id),
-        shutdown_rx,
-        revoked_tx,
+        SseRelayChannels {
+            shutdown_rx,
+            revoked_tx,
+            ready_tx: sse_ready_tx,
+        },
     ));
 
+    // Wait briefly for GET /v3/mcp to establish its subscription before dispatching POSTs
+    // so fast tasks cannot publish notifications before subscribe_task_notifications() runs.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), sse_ready_rx).await;
+
+    let mut sse_watch_active = true;
     loop {
         tokio::select! {
             biased;
-            revoked = revoked_rx.changed() => {
-                if revoked.is_ok() && *revoked_rx.borrow() {
-                    break;
+            revoked = revoked_rx.changed(), if sse_watch_active => {
+                match revoked {
+                    Ok(()) if *revoked_rx.borrow() => break,
+                    Ok(()) => {}
+                    Err(_) => sse_watch_active = false,
                 }
             }
             next = lines.next_line() => {
@@ -138,9 +155,13 @@ async fn subscribe_mcp_sse_notifications<W: AsyncWrite + Unpin>(
     bearer: Option<String>,
     writer: Arc<Mutex<W>>,
     session_id: Arc<RwLock<Option<String>>>,
-    mut shutdown_rx: watch::Receiver<bool>,
-    revoked_tx: watch::Sender<bool>,
+    channels: SseRelayChannels,
 ) {
+    let SseRelayChannels {
+        mut shutdown_rx,
+        revoked_tx,
+        ready_tx: sse_ready_tx,
+    } = channels;
     let mut req = client.get(&url).header("accept", "text/event-stream");
     if let Some(tok) = &bearer {
         req = req.bearer_auth(tok);
@@ -152,22 +173,26 @@ async fn subscribe_mcp_sse_notifications<W: AsyncWrite + Unpin>(
     let mut resp = tokio::select! {
         biased;
         _ = shutdown_rx.changed() => {
+            let _ = sse_ready_tx.send(());
             return;
         }
-        sent = req.send() => match sent {
-            Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                if r.status() == reqwest::StatusCode::CONFLICT
-                    || r.status() == reqwest::StatusCode::UNAUTHORIZED
-                {
-                    let _ = revoked_tx.send_replace(true);
+        sent = req.send() => {
+            let _ = sse_ready_tx.send(());
+            match sent {
+                Ok(r) if r.status().is_success() => r,
+                Ok(r) => {
+                    if r.status() == reqwest::StatusCode::CONFLICT
+                        || r.status() == reqwest::StatusCode::UNAUTHORIZED
+                    {
+                        let _ = revoked_tx.send_replace(true);
+                    }
+                    eprintln!("mcp sse relay closed: gateway returned HTTP {}", r.status());
+                    return;
                 }
-                eprintln!("mcp sse relay closed: gateway returned HTTP {}", r.status());
-                return;
-            }
-            Err(err) => {
-                eprintln!("mcp sse relay connect error: {err}");
-                return;
+                Err(err) => {
+                    eprintln!("mcp sse relay connect error: {err}");
+                    return;
+                }
             }
         }
     };
@@ -473,6 +498,77 @@ mod tests {
         let exit = tokio::time::timeout(std::time::Duration::from_secs(5), proxy_task)
             .await
             .expect("proxy must exit cleanly on stdin EOF")
+            .unwrap();
+        assert_eq!(exit, ExitCode::SUCCESS);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn sse_non_revocation_failure_disables_watch_and_keeps_stdin_responsive() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((sock, _)) = listener.accept().await else {
+                    break;
+                };
+                let (r, mut w) = tokio::io::split(sock);
+                let mut br = BufReader::new(r);
+                let (req_line, content_len) = read_http_head(&mut br).await;
+                if req_line.starts_with("GET ") {
+                    let _ = w
+                        .write_all(b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                        .await;
+                    let _ = w.flush().await;
+                } else {
+                    let mut buf = vec![0u8; content_len];
+                    if content_len > 0 {
+                        let _ = tokio::io::AsyncReadExt::read_exact(&mut br, &mut buf).await;
+                    }
+                    let req: Value = serde_json::from_slice(&buf).unwrap_or(Value::Null);
+                    let id = req.get("id").cloned().unwrap_or(Value::Null);
+                    let body = json!({ "jsonrpc": "2.0", "id": id, "result": { "alive": true } }).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = w.write_all(resp.as_bytes()).await;
+                    let _ = w.flush().await;
+                }
+            }
+        });
+
+        let (stdin_server, mut stdin_client) = tokio::io::duplex(2048);
+        let (stdout_server, stdout_client) = tokio::io::duplex(2048);
+        let proxy_task = tokio::spawn(run_mcp_proxy(
+            reqwest::Client::new(),
+            format!("http://{addr}/v3/mcp"),
+            None,
+            BufReader::new(stdin_server),
+            Arc::new(Mutex::new(stdout_server)),
+        ));
+
+        stdin_client
+            .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"ping\"}\n")
+            .await
+            .unwrap();
+        stdin_client.flush().await.unwrap();
+        drop(stdin_client);
+
+        let mut out_lines = BufReader::new(stdout_client).lines();
+        let line = tokio::time::timeout(std::time::Duration::from_secs(5), out_lines.next_line())
+            .await
+            .expect("stdin POST must not starve after SSE channel closes")
+            .unwrap()
+            .unwrap();
+        let parsed: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(parsed["id"], 7);
+        assert_eq!(parsed["result"]["alive"], true);
+
+        let exit = tokio::time::timeout(std::time::Duration::from_secs(5), proxy_task)
+            .await
+            .expect("proxy must exit cleanly on stdin EOF after SSE error")
             .unwrap();
         assert_eq!(exit, ExitCode::SUCCESS);
         server.abort();

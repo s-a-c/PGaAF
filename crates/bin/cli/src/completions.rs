@@ -181,7 +181,9 @@ mod tests {
     use pgaaf_foundation::{
         DiscoveredOperation, OperationArgSpec, TypeCatalog, TypeCatalogEntry,
     };
-    use pgaaf_surface_cli::{STATIC_RESERVED_SUBCOMMANDS, augment_with_dynamic_subcommands};
+    use pgaaf_surface_cli::{
+        STATIC_RESERVED_SUBCOMMANDS, augment_with_dynamic_subcommands_for_completion,
+    };
     use serde_json::Map;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -261,7 +263,11 @@ mod tests {
             .subcommand(clap::Command::new("surface"))
             .subcommand(clap::Command::new("completions"));
         match env {
-            Some(e) => augment_with_dynamic_subcommands(root, e, STATIC_RESERVED_SUBCOMMANDS),
+            Some(e) => augment_with_dynamic_subcommands_for_completion(
+                root,
+                e,
+                STATIC_RESERVED_SUBCOMMANDS,
+            ),
             None => root,
         }
     }

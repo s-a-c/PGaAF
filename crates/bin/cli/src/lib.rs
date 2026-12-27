@@ -17,7 +17,8 @@ use pgaaf_foundation::{DiscoveryEnvelope, parse_causal_token_header};
 use pgaaf_surface_cli::{
     CausalTokenCache, CliConfig, DynamicInvocation, MemoryTokenStore, OutputFormat,
     STATIC_RESERVED_SUBCOMMANDS, StoredCredentials, TokenStore, augment_with_dynamic_subcommands,
-    extract_dynamic_invocation, render_output, resolve_bearer_token,
+    augment_with_dynamic_subcommands_for_completion, extract_dynamic_invocation, render_output,
+    resolve_bearer_token,
 };
 use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
 use rex_live::{handle_rex_status, handle_rex_watch};
@@ -336,7 +337,11 @@ pub fn run_cli() -> ExitCode {
     if let Some(code) = completions::try_handle_dynamic_complete_env(|env| {
         let mut cmd = Cli::command();
         if let Some(env) = env {
-            cmd = augment_with_dynamic_subcommands(cmd, env, STATIC_RESERVED_SUBCOMMANDS);
+            cmd = augment_with_dynamic_subcommands_for_completion(
+                cmd,
+                env,
+                STATIC_RESERVED_SUBCOMMANDS,
+            );
         }
         cmd
     }) {
@@ -1119,7 +1124,11 @@ async fn async_main(
             completions::handle_completions(args, &rt.state_dir, |env| {
                 let mut cmd = Cli::command();
                 if let Some(env) = env {
-                    cmd = augment_with_dynamic_subcommands(cmd, env, STATIC_RESERVED_SUBCOMMANDS);
+                    cmd = augment_with_dynamic_subcommands_for_completion(
+                        cmd,
+                        env,
+                        STATIC_RESERVED_SUBCOMMANDS,
+                    );
                 }
                 cmd
             })

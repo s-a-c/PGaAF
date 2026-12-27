@@ -370,10 +370,32 @@ pub(crate) fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, Stri
 
 /// Augments an existing `clap::Command` with nested `<schema> <proc>` subcommands from `DiscoveryEnvelope`.
 /// Any schema colliding with `reserved` is skipped so static bootstrap subcommands cannot be shadowed.
+/// Cached enum labels are NOT enforced as a strict parser allowlist here so newly added server labels
+/// remain callable before fresh discovery runs; use [`augment_with_dynamic_subcommands_for_completion`]
+/// when generating shell completions.
 pub fn augment_with_dynamic_subcommands(
+    root: Command,
+    envelope: &DiscoveryEnvelope,
+    reserved: &[&str],
+) -> Command {
+    augment_with_dynamic_subcommands_inner(root, envelope, reserved, false)
+}
+
+/// Augments an existing `clap::Command` with nested `<schema> <proc>` subcommands and attaches
+/// cached `envelope.type_catalog` enum labels via `PossibleValuesParser` for shell completion.
+pub fn augment_with_dynamic_subcommands_for_completion(
+    root: Command,
+    envelope: &DiscoveryEnvelope,
+    reserved: &[&str],
+) -> Command {
+    augment_with_dynamic_subcommands_inner(root, envelope, reserved, true)
+}
+
+fn augment_with_dynamic_subcommands_inner(
     mut root: Command,
     envelope: &DiscoveryEnvelope,
     reserved: &[&str],
+    attach_enum_completions: bool,
 ) -> Command {
     let mut by_schema: BTreeMap<&str, Vec<&DiscoveredOperation>> = BTreeMap::new();
     for op in &envelope.operations {
@@ -420,7 +442,8 @@ pub fn augment_with_dynamic_subcommands(
             }
             for (param_name, flag) in operation_arg_specs(op) {
                 let mut arg = Arg::new(flag.clone()).long(flag);
-                if let Some(spec) = op.arg_specs.iter().find(|s| s.name == param_name)
+                if attach_enum_completions
+                    && let Some(spec) = op.arg_specs.iter().find(|s| s.name == param_name)
                     && let Some(labels) = completions::enum_possible_values_for_arg(
                         &envelope.type_catalog,
                         &spec.type_ref,
@@ -817,5 +840,83 @@ mod tests {
                 ("priority".to_string(), "priority".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn cached_enum_labels_do_not_reject_normal_invocations_but_populate_completions() {
+        let mut catalog = TypeCatalog::default();
+        catalog.insert(
+            "desk.work_status".to_string(),
+            pgaaf_foundation::TypeCatalogEntry {
+                kind: "enum".to_string(),
+                base: None,
+                enum_labels: Some(vec!["open".to_string(), "done".to_string()]),
+                facets: serde_json::Map::new(),
+            },
+        );
+        let env = DiscoveryEnvelope {
+            schema_version: "3.3".into(),
+            surface: "cli".into(),
+            policy_epoch: 1,
+            operations: vec![DiscoveredOperation {
+                contract_id: "desk.set_status".into(),
+                schema: "desk".into(),
+                proc: "set_status".into(),
+                primitive: "command".into(),
+                summary: "Set status".into(),
+                args: "p_idempotency_key text, p_status desk.work_status".into(),
+                arg_specs: vec![
+                    pgaaf_foundation::OperationArgSpec {
+                        name: "idempotency_key".into(),
+                        type_ref: "text".into(),
+                        required: true,
+                    },
+                    pgaaf_foundation::OperationArgSpec {
+                        name: "status".into(),
+                        type_ref: "desk.work_status".into(),
+                        required: true,
+                    },
+                ],
+                returns: "runtime.strict_command_receipt_v1".into(),
+                idempotent: true,
+                read_only: false,
+                is_resource: false,
+                resource_key_columns: vec![],
+                is_task: false,
+                mcp_tier: "core".into(),
+            }],
+            type_catalog: catalog,
+            error_catalog: vec![],
+        };
+
+        // Normal CLI parser accepts newly-added server enum labels absent from cached surface.json.
+        let normal_cmd = augment_with_dynamic_subcommands(
+            Command::new("pgaaf"),
+            &env,
+            STATIC_RESERVED_SUBCOMMANDS,
+        );
+        let parsed = normal_cmd
+            .try_get_matches_from(["pgaaf", "desk", "set_status", "--status", "blocked"])
+            .expect("normal invocation must not reject uncached enum label");
+        let inv = extract_dynamic_invocation(&parsed, &env).expect("dynamic invocation");
+        assert_eq!(inv.args, vec!["status=blocked"]);
+
+        // Completion command attaches cached PossibleValuesParser labels for Tab suggestions.
+        let completion_cmd = augment_with_dynamic_subcommands_for_completion(
+            Command::new("pgaaf"),
+            &env,
+            STATIC_RESERVED_SUBCOMMANDS,
+        );
+        let status_arg = completion_cmd
+            .find_subcommand("desk")
+            .unwrap()
+            .find_subcommand("set_status")
+            .unwrap()
+            .get_arguments()
+            .find(|a| a.get_id() == "status")
+            .unwrap();
+        let pvs = status_arg.get_possible_values();
+        let vals: Vec<&str> = pvs.iter().map(|v| v.get_name()).collect();
+        assert_eq!(vals, vec!["open", "done"]);
     }
 }

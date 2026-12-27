@@ -408,7 +408,11 @@ mod tests {
             vec!["--item-status=open"]
         );
 
-        let cmd = crate::build_dynamic_cli(&env);
+        let cmd = crate::augment_with_dynamic_subcommands_for_completion(
+            clap::Command::new("pgaaf"),
+            &env,
+            crate::STATIC_RESERVED_SUBCOMMANDS,
+        );
         assert!(cmd.find_subcommand("completions").is_none());
         let desk = cmd.find_subcommand("desk").expect("desk subcommand");
         let proc_cmd = desk
