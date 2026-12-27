@@ -140,8 +140,16 @@ pub fn pack_core_tools(
             total_core_candidates,
             token_cap,
         );
-        if packed.budget.used_tokens <= token_cap || accepted.is_empty() {
+        if packed.budget.used_tokens <= token_cap {
             return packed;
+        }
+        if accepted.is_empty() {
+            return trim_overflow_schemas_to_fit(
+                &reserved_tools,
+                packed,
+                total_core_candidates,
+                token_cap,
+            );
         }
         if let Some((op, _)) = accepted.pop() {
             overflow.push(op);
@@ -248,6 +256,49 @@ fn sorted_overflow_schemas(overflow_ops: &[&DiscoveredOperation]) -> Vec<String>
         set.insert(op.schema.clone());
     }
     set.into_iter().collect()
+}
+
+fn trim_overflow_schemas_to_fit(
+    reserved_tools: &[Value],
+    initial: PackedCoreTools,
+    total_core_candidates: usize,
+    token_cap: usize,
+) -> PackedCoreTools {
+    if initial.budget.overflow_schemas.is_empty() {
+        return initial;
+    }
+    let all_schemas = initial.budget.overflow_schemas;
+    let empty_packed = converge_packed(
+        reserved_tools,
+        &[],
+        Vec::new(),
+        total_core_candidates,
+        token_cap,
+    );
+    if empty_packed.budget.used_tokens > token_cap {
+        return empty_packed;
+    }
+
+    let mut lo = 0usize;
+    let mut hi = all_schemas.len();
+    let mut best = empty_packed;
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let candidate = converge_packed(
+            reserved_tools,
+            &[],
+            all_schemas[..mid].to_vec(),
+            total_core_candidates,
+            token_cap,
+        );
+        if candidate.budget.used_tokens <= token_cap {
+            best = candidate;
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    best
 }
 
 fn converge_packed(
@@ -468,9 +519,9 @@ mod tests {
         assert_eq!(packed.budget.included_count, 0);
         assert_eq!(packed.budget.overflow_count, 3);
         assert_eq!(packed.budget.total_core_candidates, 3);
-        assert_eq!(
-            packed.budget.overflow_schemas,
-            vec!["alpha", "beta", "desk"]
+        assert!(
+            packed.budget.overflow_schemas.is_empty(),
+            "overflowSchemas must be trimmed under a cap smaller than reserved meta-tools"
         );
         assert_eq!(packed.budget.used_tokens, estimate_mcp_tokens(&result));
     }
@@ -524,5 +575,35 @@ mod tests {
         assert_eq!(max_lim["totalMatches"], 120);
         assert_eq!(max_lim["truncated"], true);
         assert_eq!(max_lim["tools"].as_array().unwrap().len(), MAX_DISCOVER_LIMIT);
+    }
+
+    #[test]
+    fn overflow_schemas_are_trimmed_when_many_long_schemas_exceed_token_cap() {
+        let ops: Vec<DiscoveredOperation> = (0..250)
+            .map(|idx| {
+                let schema = format!("s{idx:03}_{}", "x".repeat(58));
+                assert_eq!(schema.len(), 63);
+                make_op(&schema, "op", "command", false, "Overflowing schema op")
+            })
+            .collect();
+        let envelope = make_envelope(ops);
+        let reserved = vec![builtin_discover_tools_schema(), builtin_invoke_tool_schema()];
+        let packed = pack_core_tools(&envelope, reserved, 4_000);
+        let result = build_tools_list_result(&packed);
+        let tokens = estimate_mcp_tokens(&result);
+
+        assert!(
+            tokens <= 4_000,
+            "expected trimmed overflowSchemas listing <= 4,000 tokens, got {tokens}"
+        );
+        assert_eq!(packed.budget.used_tokens, tokens);
+        assert_eq!(packed.budget.total_core_candidates, 250);
+        assert_eq!(
+            packed.budget.included_count + packed.budget.overflow_count,
+            250
+        );
+        assert_eq!(packed.budget.included_count, 0);
+        assert_eq!(packed.budget.overflow_count, 250);
+        assert!(packed.budget.overflow_schemas.len() < 250);
     }
 }
