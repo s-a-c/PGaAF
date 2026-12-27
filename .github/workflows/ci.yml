@@ -149,6 +149,11 @@ jobs:
           cargo build --package pgaaf-bin-cli --package pgaaf-bin-dba-ops
           cargo test --package pgaaf-conformance --test m10_wave8_ux_sse_rex_kek -- --test-threads=1 --nocapture
 
+      - name: Run Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Conformance (0564)
+        run: |
+          cargo build --package pgaaf-bin-cli --bin pgaaf
+          cargo test --package pgaaf-conformance --test m11_mcp_tasks_and_completions -- --test-threads=1 --nocapture
+
       - name: Tear down PG 19 Harness
         if: always()
         run: |

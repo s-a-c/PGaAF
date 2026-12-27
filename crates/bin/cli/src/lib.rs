@@ -1,7 +1,9 @@
 #![forbid(unsafe_code)]
 
+pub mod completions;
 mod contract;
 mod init;
+mod mcp_proxy;
 mod oauth;
 mod rex_live;
 
@@ -11,11 +13,12 @@ use oauth::{
     KeyringTokenStore, OAuthEndpoints, discover_oauth_endpoints, run_client_credentials_login,
     run_device_login, run_pkce_login, run_refresh_token_grant,
 };
-use pgaaf_foundation::{DiscoveryEnvelope, MCP_SESSION_ID_HEADER, parse_causal_token_header};
+use pgaaf_foundation::{DiscoveryEnvelope, parse_causal_token_header};
 use pgaaf_surface_cli::{
     CausalTokenCache, CliConfig, DynamicInvocation, MemoryTokenStore, OutputFormat,
     STATIC_RESERVED_SUBCOMMANDS, StoredCredentials, TokenStore, augment_with_dynamic_subcommands,
-    extract_dynamic_invocation, render_output, resolve_bearer_token,
+    augment_with_dynamic_subcommands_for_completion, extract_dynamic_invocation, render_output,
+    resolve_bearer_token,
 };
 use pgaaf_surface_rex::{Osc7501Frame, RexSecretHygiene, emit_lua};
 use rex_live::{handle_rex_status, handle_rex_watch};
@@ -23,7 +26,6 @@ use serde_json::{Value, json};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[derive(Parser)]
 #[command(name = "pgaaf", version = "3.0", about = "PGaAF v3 Zero-Driver Surface CLI")]
@@ -144,6 +146,8 @@ enum Commands {
         #[command(subcommand)]
         action: RexAction,
     },
+    /// Generate static or dynamic shell completion scripts for pgaaf
+    Completions(completions::CompletionsArgs),
 }
 
 #[derive(Subcommand)]
@@ -280,7 +284,7 @@ fn prescan_state_dir(args: &[String]) -> PathBuf {
     PathBuf::from(".pgaaf-state")
 }
 
-fn load_cached_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
+pub(crate) fn load_cached_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
     let raw = std::fs::read_to_string(state_dir.join("surface.json")).ok()?;
     serde_json::from_str::<DiscoveryEnvelope>(&raw).ok()
 }
@@ -330,6 +334,19 @@ pub fn run_cli() -> ExitCode {
     // 0519 q3: capture secrets into Zeroizing buffers and scrub process env strictly
     // single-threaded BEFORE constructing the multi-threaded Tokio runtime.
     let hygiene = RexSecretHygiene::capture_and_scrub();
+    if let Some(code) = completions::try_handle_dynamic_complete_env(|env| {
+        let mut cmd = Cli::command();
+        if let Some(env) = env {
+            cmd = augment_with_dynamic_subcommands_for_completion(
+                cmd,
+                env,
+                STATIC_RESERVED_SUBCOMMANDS,
+            );
+        }
+        cmd
+    }) {
+        return code;
+    }
     let raw_args: Vec<String> = std::env::args().collect();
     let pre_state_dir = prescan_state_dir(&raw_args);
     let cached_surface = load_cached_surface(&pre_state_dir);
@@ -852,92 +869,6 @@ async fn handle_surface_action(rt: &CliRuntime, action: SurfaceAction) -> ExitCo
     }
 }
 
-async fn handle_mcp_serve(rt: &CliRuntime) -> ExitCode {
-    let stdin = BufReader::new(tokio::io::stdin());
-    let mut lines = stdin.lines();
-    let stdout = std::sync::Arc::new(tokio::sync::Mutex::new(tokio::io::stdout()));
-    let session_id = std::sync::Arc::new(tokio::sync::RwLock::new(None::<String>));
-    let mut in_flight = tokio::task::JoinSet::new();
-
-    while let Ok(Some(line)) = lines.next_line().await {
-        let trimmed = line.trim().to_string();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let client = rt.client.clone();
-        let url = format!("{}/v3/mcp", rt.base);
-        let bearer = rt.bearer.clone();
-        let stdout = std::sync::Arc::clone(&stdout);
-        let session_id = std::sync::Arc::clone(&session_id);
-
-        // Dispatch each JSON-RPC request concurrently so `tasks/cancel` never stalls behind `tasks/result`.
-        in_flight.spawn(async move {
-            proxy_mcp_line(client, url, bearer, stdout, session_id, trimmed).await;
-        });
-    }
-    while in_flight.join_next().await.is_some() {}
-    ExitCode::SUCCESS
-}
-
-async fn proxy_mcp_line(
-    client: reqwest::Client,
-    url: String,
-    bearer: Option<String>,
-    stdout: std::sync::Arc<tokio::sync::Mutex<tokio::io::Stdout>>,
-    session_id: std::sync::Arc<tokio::sync::RwLock<Option<String>>>,
-    trimmed: String,
-) {
-    let body: Value = match serde_json::from_str(&trimmed) {
-        Ok(v) => v,
-        Err(err) => {
-            let err_json = json!({
-                "jsonrpc": "2.0",
-                "id": null,
-                "error": { "code": -32700, "message": format!("Parse error: {err}") }
-            });
-            write_stdout_line(&stdout, &err_json.to_string()).await;
-            return;
-        }
-    };
-    let mut req = client.post(&url).json(&body);
-    if let Some(tok) = &bearer {
-        req = req.bearer_auth(tok);
-    }
-    if let Some(sid) = session_id.read().await.as_deref() {
-        req = req.header(MCP_SESSION_ID_HEADER, sid);
-    }
-    match req.send().await {
-        Ok(resp) => {
-            if let Some(new_sid) = resp
-                .headers()
-                .get(MCP_SESSION_ID_HEADER)
-                .and_then(|v| v.to_str().ok())
-            {
-                *session_id.write().await = Some(new_sid.to_string());
-            }
-            let text = resp.text().await.unwrap_or_default();
-            write_stdout_line(&stdout, &text).await;
-        }
-        Err(err) => {
-            let err_json = json!({
-                "jsonrpc": "2.0",
-                "id": body.get("id").cloned().unwrap_or(Value::Null),
-                "error": { "code": -32000, "message": format!("Gateway MCP proxy error: {err}") }
-            });
-            write_stdout_line(&stdout, &err_json.to_string()).await;
-        }
-    }
-}
-
-async fn write_stdout_line(
-    stdout: &std::sync::Arc<tokio::sync::Mutex<tokio::io::Stdout>>,
-    line: &str,
-) {
-    let mut out = stdout.lock().await;
-    let _ = out.write_all(format!("{line}\n").as_bytes()).await;
-    let _ = out.flush().await;
-}
-
 async fn handle_tui_action(
     rt: &CliRuntime,
     smoke: bool,
@@ -1083,7 +1014,7 @@ async fn async_main(
     let skip_auth_refresh = matches!(
         &target,
         DispatchTarget::Static(Commands::Init(args)) if !args.probe_gateway || args.dry_run
-    );
+    ) || matches!(&target, DispatchTarget::Static(Commands::Completions(_)));
     let bearer = if skip_auth_refresh {
         None
     } else {
@@ -1168,7 +1099,7 @@ async fn async_main(
         }
         DispatchTarget::Static(Commands::Mcp {
             action: McpAction::Serve { stdio: _ },
-        }) => handle_mcp_serve(&rt).await,
+        }) => mcp_proxy::handle_mcp_serve(&rt).await,
         DispatchTarget::Static(Commands::Tui {
             smoke,
             title,
@@ -1189,6 +1120,19 @@ async fn async_main(
         DispatchTarget::Static(Commands::Rex {
             action: RexAction::Status { schema },
         }) => handle_rex_status(&rt, &schema).await,
+        DispatchTarget::Static(Commands::Completions(args)) => {
+            completions::handle_completions(args, &rt.state_dir, |env| {
+                let mut cmd = Cli::command();
+                if let Some(env) = env {
+                    cmd = augment_with_dynamic_subcommands_for_completion(
+                        cmd,
+                        env,
+                        STATIC_RESERVED_SUBCOMMANDS,
+                    );
+                }
+                cmd
+            })
+        }
     }
 }
 

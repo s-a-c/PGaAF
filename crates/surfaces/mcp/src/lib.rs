@@ -1,25 +1,35 @@
 #![forbid(unsafe_code)]
 
+pub mod budget;
+mod tasks;
 mod types;
 
+pub use budget::{
+    DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_LIMIT, MCP_BUDGET_META_KEY, McpBudgetSummary,
+    PackedCoreTools, build_tools_list_result, builtin_discover_tools_schema,
+    builtin_invoke_tool_schema, filter_discover_tools, pack_core_tools,
+};
+pub use tasks::{
+    ATELIER_PREVIEW_CONTRACT_ID, builtin_atelier_preview_tool, is_atelier_authorized,
+    is_atelier_staged_contract,
+};
 pub use types::{
     CAUSAL_TOKEN_META_KEY, McpDispatchResult, McpSession, McpTaskStatus, ScopedTaskNotification,
 };
 use types::{
-    McpTaskRecord, extract_causal_token, iso_utc_now, jsonrpc_error, jsonrpc_ok,
-    operation_to_mcp_tool, task_status_notification, tool_error_result,
+    McpTaskRecord, extract_causal_token, extract_progress_token, jsonrpc_error, jsonrpc_ok,
+    tool_error_result,
 };
 
 use pgaaf_foundation::{CausalToken, IdempotencyKey, PrincipalId};
 use pgaaf_foundation::{
     AuthContext, CommandRequest, ProblemDetails, QueryRequest, SurfaceBackend,
-    SurfaceEnvelope, SurfaceError, estimate_mcp_tokens, format_causal_token_header,
+    SurfaceEnvelope, SurfaceError, format_causal_token_header,
 };
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::{RwLock, broadcast, watch};
+use tokio::sync::{RwLock, broadcast};
 use uuid::Uuid;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
@@ -70,41 +80,6 @@ impl McpServer {
     /// Subscribes to `(principal_id, min_epoch)` eviction events so active SSE streams close immediately.
     pub fn subscribe_policy_evictions(&self) -> broadcast::Receiver<(PrincipalId, i64)> {
         self.policy_evictions.subscribe()
-    }
-
-    async fn prune_expired_tasks(&self) {
-        let now = Instant::now();
-        let mut guard = self.tasks.write().await;
-        guard.retain(|_, rec| !rec.is_expired(now));
-    }
-
-    /// Evicts every active MCP session and cancels/removes tasks for `principal_id` whose `policy_epoch < min_epoch`.
-    pub async fn evict_principal_below_epoch(
-        &self,
-        principal_id: PrincipalId,
-        min_epoch: i64,
-    ) -> usize {
-        let evicted_sessions = {
-            let mut guard = self.sessions.write().await;
-            let before = guard.len();
-            guard.retain(|_, s| !(s.principal_id == principal_id && s.policy_epoch < min_epoch));
-            before.saturating_sub(guard.len())
-        };
-        let mut tasks = self.tasks.write().await;
-        tasks.retain(|_, task| {
-            let should_evict =
-                task.principal_id == principal_id && task.policy_epoch < min_epoch;
-            if should_evict {
-                if let Some(handle) = task.abort_handle.take() {
-                    handle.abort();
-                }
-                task.status = McpTaskStatus::Cancelled;
-                task.status_tx.send_replace(McpTaskStatus::Cancelled);
-            }
-            !should_evict
-        });
-        let _ = self.policy_evictions.send((principal_id, min_epoch));
-        evicted_sessions
     }
 
     pub async fn active_session_count(&self) -> usize {
@@ -247,55 +222,13 @@ impl McpServer {
             }
         };
 
-        let mut tools: Vec<Value> = envelope
-            .operations
-            .iter()
-            .filter(|op| op.primitive == "command" || op.primitive == "query")
-            .map(|op| operation_to_mcp_tool(op, &envelope.type_catalog))
-            .collect();
-
-        tools.push(json!({
-            "name": "pgaaf_discover_tools",
-            "description": "Search authorized extended-tier PGaAF contracts by keyword.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string" }
-                }
-            },
-            "annotations": { "readOnlyHint": true, "idempotentHint": true }
-        }));
-
-        tools.push(json!({
-            "name": "pgaaf_invoke_tool",
-            "description": "Invoke an authorized extended-tier PGaAF contract by contract_id.",
-            "inputSchema": {
-                "type": "object",
-                "properties": {
-                    "contract_id": { "type": "string" },
-                    "arguments": { "type": "object" },
-                    "idempotency_key": { "type": "string" }
-                },
-                "required": ["contract_id"]
-            },
-            "annotations": { "readOnlyHint": false, "idempotentHint": false }
-        }));
-
-        let result = json!({ "tools": tools });
-        let tokens = estimate_mcp_tokens(&result);
-        if tokens > MCP_CORE_TOKEN_CAP {
-            return McpDispatchResult {
-                response: jsonrpc_error(
-                    id,
-                    -32603,
-                    format!(
-                        "MCP core tools/list payload ({tokens} tokens) exceeded {MCP_CORE_TOKEN_CAP} token budget"
-                    ),
-                ),
-                session_id: session_id.map(str::to_string),
-                http_status: 500,
-            };
+        let mut reserved_tools = vec![builtin_discover_tools_schema(), builtin_invoke_tool_schema()];
+        if is_atelier_authorized(&envelope) {
+            reserved_tools.push(builtin_atelier_preview_tool());
         }
+
+        let packed = pack_core_tools(&envelope, reserved_tools, MCP_CORE_TOKEN_CAP);
+        let result = build_tools_list_result(&packed);
 
         McpDispatchResult {
             response: jsonrpc_ok(id, result),
@@ -331,26 +264,20 @@ impl McpServer {
         };
 
         if name == "pgaaf_discover_tools" {
-            let filter = args
-                .get("query")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_ascii_lowercase();
+            let filter = args.get("query").and_then(Value::as_str).unwrap_or("");
+            let schema_filter = args.get("schema").and_then(Value::as_str);
+            let limit = args.get("limit").and_then(|v| {
+                if let Some(n) = v.as_u64() {
+                    Some(usize::try_from(n).unwrap_or(usize::MAX))
+                } else {
+                    v.as_i64().map(|_| 1usize)
+                }
+            });
             let envelope = match self.backend.discover(auth, "mcp", 3, "all").await {
                 Ok(env) => env,
                 Err(err) => return tool_error_result(id, session_id, &err),
             };
-            let matches: Vec<Value> = envelope
-                .operations
-                .iter()
-                .filter(|op| {
-                    filter.is_empty()
-                        || op.contract_id.to_ascii_lowercase().contains(&filter)
-                        || op.summary.to_ascii_lowercase().contains(&filter)
-                })
-                .map(|op| operation_to_mcp_tool(op, &envelope.type_catalog))
-                .collect();
-            let structured = json!({ "tools": matches });
+            let structured = filter_discover_tools(&envelope, filter, schema_filter, limit);
             return McpDispatchResult {
                 response: jsonrpc_ok(
                     id,
@@ -398,6 +325,11 @@ impl McpServer {
             Ok(env) => env,
             Err(err) => return tool_error_result(id, session_id, &err),
         };
+        if contract_id == ATELIER_PREVIEW_CONTRACT_ID && is_atelier_authorized(&envelope) {
+            return self
+                .handle_atelier_preview_call(auth, id, session_id, &inner_args, &params)
+                .await;
+        }
         let Some(op) = envelope
             .operations
             .iter()
@@ -438,7 +370,14 @@ impl McpServer {
                     };
                 }
                 return self
-                    .spawn_mcp_task(auth, id, session_id, req, task_spec)
+                    .spawn_mcp_task(
+                        auth,
+                        id,
+                        session_id,
+                        req,
+                        task_spec,
+                        extract_progress_token(&params),
+                    )
                     .await;
             }
 
@@ -651,316 +590,6 @@ impl McpServer {
                 session_id: session_id.map(str::to_string),
                 http_status: err.problem.status,
             },
-        }
-    }
-
-    async fn spawn_mcp_task(
-        &self,
-        auth: &AuthContext,
-        id: Value,
-        session_id: Option<&str>,
-        req: CommandRequest,
-        task_spec: &Value,
-    ) -> McpDispatchResult {
-        self.prune_expired_tasks().await;
-        let task_id = Uuid::now_v7().to_string();
-        let now = iso_utc_now();
-        let ttl_ms = task_spec
-            .get("ttl")
-            .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_TASK_TTL_MS)
-            .clamp(1_000, MAX_TASK_TTL_MS);
-        let (status_tx, _) = watch::channel(McpTaskStatus::Working);
-        let contract_id = req.contract_id.clone();
-
-        let record = McpTaskRecord {
-            task_id: task_id.clone(),
-            contract_id: contract_id.clone(),
-            tenant_id: auth.tenant_id,
-            app_instance_id: auth.app_instance_id,
-            principal_id: auth.principal_id,
-            policy_epoch: auth.policy_epoch,
-            status: McpTaskStatus::Working,
-            status_message: Some(format!("Executing {contract_id}")),
-            created_at: now.clone(),
-            last_updated_at: now,
-            ttl_ms,
-            poll_interval_ms: DEFAULT_TASK_POLL_INTERVAL_MS,
-            expires_at: Instant::now() + Duration::from_millis(ttl_ms),
-            result: None,
-            status_tx,
-            abort_handle: None,
-        };
-        let wire = record.to_wire_json();
-        let init_notif = record.scoped_notification(task_status_notification(&wire));
-
-        {
-            self.tasks.write().await.insert(task_id.clone(), record);
-        }
-        let _ = self.task_notifications.send(init_notif);
-
-        let backend = Arc::clone(&self.backend);
-        let sessions = Arc::clone(&self.sessions);
-        let tasks = Arc::clone(&self.tasks);
-        let tx = self.task_notifications.clone();
-        let auth_owned = auth.clone();
-        let sid_owned = session_id.map(str::to_string);
-        let task_id_bg = task_id.clone();
-
-        let join = tokio::spawn(async move {
-            let outcome = backend.execute_command(&auth_owned, req).await;
-            let mut guard = tasks.write().await;
-            let Some(rec) = guard.get_mut(&task_id_bg) else {
-                return;
-            };
-            if rec.status.is_terminal() {
-                return;
-            }
-            rec.last_updated_at = iso_utc_now();
-            rec.expires_at = Instant::now() + Duration::from_millis(rec.ttl_ms);
-            rec.abort_handle = None;
-            match outcome {
-                Ok(res) => {
-                    if let Some(sid) = sid_owned.as_deref()
-                        && let Some(sess) = sessions.write().await.get_mut(sid)
-                    {
-                        sess.causal_token = Some(res.causal_token);
-                    }
-                    let token_str = format_causal_token_header(res.causal_token);
-                    rec.status = McpTaskStatus::Completed;
-                    rec.status_message = Some(format!("Completed {}", rec.contract_id));
-                    rec.result = Some(json!({
-                        "content": [{ "type": "text", "text": res.payload.to_string() }],
-                        "structuredContent": res.payload,
-                        "isError": false,
-                        "_meta": {
-                            CAUSAL_TOKEN_META_KEY: token_str,
-                            "pgaaf.policyEpoch": res.policy_epoch
-                        }
-                    }));
-                }
-                Err(err) => {
-                    rec.status = McpTaskStatus::Failed;
-                    rec.status_message = Some(err.problem.detail.clone());
-                    rec.result = Some(json!({
-                        "content": [{ "type": "text", "text": err.problem.detail }],
-                        "structuredContent": err.problem,
-                        "isError": err.problem.mcp_is_error
-                    }));
-                }
-            }
-            let updated_wire = rec.to_wire_json();
-            let scoped = rec.scoped_notification(task_status_notification(&updated_wire));
-            rec.status_tx.send_replace(rec.status);
-            drop(guard);
-            let _ = tx.send(scoped);
-        });
-
-        {
-            let mut guard = self.tasks.write().await;
-            if let Some(rec) = guard.get_mut(&task_id)
-                && !rec.status.is_terminal()
-            {
-                rec.abort_handle = Some(join.abort_handle());
-            }
-        }
-
-        McpDispatchResult {
-            response: jsonrpc_ok(id, json!({ "task": wire })),
-            session_id: session_id.map(str::to_string),
-            http_status: 200,
-        }
-    }
-
-    async fn handle_tasks_get(
-        &self,
-        auth: &AuthContext,
-        id: Value,
-        session_id: Option<&str>,
-        params: Value,
-    ) -> McpDispatchResult {
-        self.prune_expired_tasks().await;
-        let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
-            return McpDispatchResult {
-                response: jsonrpc_error(id, -32602, "tasks/get requires params.taskId"),
-                session_id: session_id.map(str::to_string),
-                http_status: 400,
-            };
-        };
-        let guard = self.tasks.read().await;
-        match guard.get(task_id).filter(|rec| rec.owned_by(auth)) {
-            Some(rec) => McpDispatchResult {
-                response: jsonrpc_ok(id, rec.to_wire_json()),
-                session_id: session_id.map(str::to_string),
-                http_status: 200,
-            },
-            None => McpDispatchResult {
-                response: jsonrpc_error(id, -32602, format!("Task not found: {task_id}")),
-                session_id: session_id.map(str::to_string),
-                http_status: 404,
-            },
-        }
-    }
-
-    async fn handle_tasks_list(
-        &self,
-        auth: &AuthContext,
-        id: Value,
-        session_id: Option<&str>,
-    ) -> McpDispatchResult {
-        self.prune_expired_tasks().await;
-        let guard = self.tasks.read().await;
-        let mut owned: Vec<&McpTaskRecord> =
-            guard.values().filter(|rec| rec.owned_by(auth)).collect();
-        owned.sort_by(|a, b| a.task_id.cmp(&b.task_id));
-        let tasks: Vec<Value> = owned.into_iter().map(McpTaskRecord::to_wire_json).collect();
-        McpDispatchResult {
-            response: jsonrpc_ok(id, json!({ "tasks": tasks })),
-            session_id: session_id.map(str::to_string),
-            http_status: 200,
-        }
-    }
-
-    async fn handle_tasks_result(
-        &self,
-        auth: &AuthContext,
-        id: Value,
-        session_id: Option<&str>,
-        params: Value,
-    ) -> McpDispatchResult {
-        self.prune_expired_tasks().await;
-        let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
-            return McpDispatchResult {
-                response: jsonrpc_error(id, -32602, "tasks/result requires params.taskId"),
-                session_id: session_id.map(str::to_string),
-                http_status: 400,
-            };
-        };
-
-        // Subscribe to watch::Receiver while holding the read lock so zero wakeups can be lost.
-        // Also short-circuit immediately if the task is already terminal.
-        let mut status_rx = {
-            let guard = self.tasks.read().await;
-            let Some(rec) = guard.get(task_id).filter(|r| r.owned_by(auth)) else {
-                return McpDispatchResult {
-                    response: jsonrpc_error(id, -32602, format!("Task not found: {task_id}")),
-                    session_id: session_id.map(str::to_string),
-                    http_status: 404,
-                };
-            };
-            if rec.status.is_terminal() {
-                return match rec.status {
-                    McpTaskStatus::Cancelled => McpDispatchResult {
-                        response: jsonrpc_error(
-                            id,
-                            -32000,
-                            format!("Task {task_id} was cancelled"),
-                        ),
-                        session_id: session_id.map(str::to_string),
-                        http_status: 409,
-                    },
-                    McpTaskStatus::Completed | McpTaskStatus::Failed => McpDispatchResult {
-                        response: jsonrpc_ok(id, rec.result.clone().unwrap_or_else(|| json!({}))),
-                        session_id: session_id.map(str::to_string),
-                        http_status: 200,
-                    },
-                    McpTaskStatus::Working => unreachable!(),
-                };
-            }
-            rec.status_tx.subscribe()
-        };
-
-        while !status_rx.borrow().is_terminal() {
-            if status_rx.changed().await.is_err() {
-                break;
-            }
-        }
-
-        let guard = self.tasks.read().await;
-        match guard.get(task_id).filter(|rec| rec.owned_by(auth)) {
-            Some(rec) => match rec.status {
-                McpTaskStatus::Cancelled => McpDispatchResult {
-                    response: jsonrpc_error(id, -32000, format!("Task {task_id} was cancelled")),
-                    session_id: session_id.map(str::to_string),
-                    http_status: 409,
-                },
-                McpTaskStatus::Completed | McpTaskStatus::Failed => {
-                    let body = rec.result.clone().unwrap_or_else(|| json!({}));
-                    McpDispatchResult {
-                        response: jsonrpc_ok(id, body),
-                        session_id: session_id.map(str::to_string),
-                        http_status: 200,
-                    }
-                }
-                McpTaskStatus::Working => McpDispatchResult {
-                    response: jsonrpc_error(id, -32000, format!("Task {task_id} did not complete")),
-                    session_id: session_id.map(str::to_string),
-                    http_status: 500,
-                },
-            },
-            None => McpDispatchResult {
-                response: jsonrpc_error(id, -32602, format!("Task not found: {task_id}")),
-                session_id: session_id.map(str::to_string),
-                http_status: 404,
-            },
-        }
-    }
-
-    async fn handle_tasks_cancel(
-        &self,
-        auth: &AuthContext,
-        id: Value,
-        session_id: Option<&str>,
-        params: Value,
-    ) -> McpDispatchResult {
-        self.prune_expired_tasks().await;
-        let Some(task_id) = params.get("taskId").and_then(Value::as_str) else {
-            return McpDispatchResult {
-                response: jsonrpc_error(id, -32602, "tasks/cancel requires params.taskId"),
-                session_id: session_id.map(str::to_string),
-                http_status: 400,
-            };
-        };
-        let (updated, scoped) = {
-            let mut guard = self.tasks.write().await;
-            let Some(rec) = guard.get_mut(task_id).filter(|r| r.owned_by(auth)) else {
-                return McpDispatchResult {
-                    response: jsonrpc_error(id, -32602, format!("Task not found: {task_id}")),
-                    session_id: session_id.map(str::to_string),
-                    http_status: 404,
-                };
-            };
-            if rec.status.is_terminal() {
-                return McpDispatchResult {
-                    response: jsonrpc_error(
-                        id,
-                        -32602,
-                        format!(
-                            "Cannot cancel task {task_id} in terminal status '{}'",
-                            rec.status.as_str()
-                        ),
-                    ),
-                    session_id: session_id.map(str::to_string),
-                    http_status: 409,
-                };
-            }
-            if let Some(handle) = rec.abort_handle.take() {
-                handle.abort();
-            }
-            rec.status = McpTaskStatus::Cancelled;
-            rec.status_message = Some("Cancelled by caller".to_string());
-            rec.last_updated_at = iso_utc_now();
-            rec.expires_at = Instant::now() + Duration::from_millis(rec.ttl_ms);
-            rec.status_tx.send_replace(McpTaskStatus::Cancelled);
-            let wire = rec.to_wire_json();
-            let scoped = rec.scoped_notification(task_status_notification(&wire));
-            (wire, scoped)
-        };
-        let _ = self.task_notifications.send(scoped);
-        McpDispatchResult {
-            response: jsonrpc_ok(id, updated),
-            session_id: session_id.map(str::to_string),
-            http_status: 200,
         }
     }
 }
