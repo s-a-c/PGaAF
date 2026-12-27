@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-26
+timestamp: 2026-12-27
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -57,6 +57,7 @@ None
 - **Milestone M8.1 `Atelier` Self-Upgrade and Compatibility Reports (`S-1037`, `ADR-022`, `ADR-032`, `ADR-033`)**: [Milestone M8.1 Atelier Self-Upgrade and Compatibility Reports Decisions](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#4-locked-decisions)
 - **Milestone M9.1 Automated PITR Drills, `REPACK (CONCURRENTLY)` Runbooks, Quotas, and Tenant Offboarding (`ADR-064`–`ADR-067`)**: [Milestone M9.1 Automated PITR Drills, REPACK Runbooks, Quotas, and Tenant Offboarding Decisions](0531-m9-1-pitr-repack-and-tenant-offboarding-decisions.md#4-locked-decisions)
 - **Milestone M10 Wave 8 (`ADR-068`–`ADR-071`)**: [M10 Conflict UX, SSE Backfill, Rex Live Panes, and Online KEK Rotation](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#4-locked-decisions)
+- **Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions (`S-1030`, `ADR-091`–`ADR-095`)**: [Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Decisions](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md#4-locked-decisions)
 - **Milestone S1 Optional Adapter Seams (`S-1029`, `ADR-072`–`ADR-075`)**: [Milestone S1 Optional Adapter Seams Decisions](0537-s1-optional-adapter-seams-decisions.md#4-locked-decisions)
 - **Milestone S2 Optional Adapter Seams and Rejection Gate Queue (`S-1029`, `ADR-076`–`ADR-080`)**: [Milestone S2 Optional Adapter Seams and Rejection Gate Decisions](0559-s2-optional-adapter-seams-decisions.md#4-locked-decisions)
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0538-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
@@ -104,6 +105,7 @@ None
 - **Derived Surface Projection**: A surface concept (`Resource` from keyed `Query`, or `Task` from `Command` plus `Event` via `runtime.contract_task_bindings`) projected in the Surface Discovery Envelope ([Reconciliation](0528-glossary-and-adr-reconciliation-decisions.md#4-locked-decisions)).
 - **Direct Operator Introspection**: Least-privilege PostgreSQL 19 telemetry and integrity inspection executed solely by `pgaaf_direct_operator` through `dba-ops` over mTLS ([Terms](0549-wave7-production-ops-failover-and-telemetry-decisions.md#2-terms)).
 - **DomainModule**: The deep-module gateway seam encapsulating a compiled consumer app's `FORMA_IR_SHA256`, pure `Decide` dispatch, and PG 19 routine bindings ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
+- **Dynamic MCP Core Budget**: Deterministic schema-fair round-robin packing in `pgaaf-surface-mcp` that keeps `tools/list` within `4,000` tokens across `N` mounted apps and demotes overflow to `pgaaf_discover_tools` ([Terms](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md#2-terms)).
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes across all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **Executable Tutorial Conformance**: An automated `cargo test` suite verifying that every documented `DX1` scaffolding, bootstrap, and `Atelier` tutorial command runs cleanly against live PostgreSQL 19 ([Terms](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#2-terms)).
 - **Expand/Contract Upgrade Plan**: Deterministic multi-phase DDL sequence computed from two `FormaIR` versions preserving `NOT NULL`, `FORCE RLS`, and two-transaction PG 19 enum rules ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
@@ -117,12 +119,14 @@ None
 - **GPL-2.0+ Isolation Layer**: A dedicated container profile (`Dockerfile.pg19-postgis`) that keeps `GPL-2.0-or-later` native binaries strictly outside both Core `Dockerfile.pg19` and permissive `Dockerfile.pg19-seams` ([Terms](0559-s2-optional-adapter-seams-decisions.md#2-terms)).
 - **Headless Release Archive**: A permissive (`MIT OR Apache-2.0`) target archive containing `pgaaf`, `pgaaf-gateway`, `dba-ops`, and `forma`, separate from `pgaaf-desktop` under Axiom `A8` ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **Hybrid Shell Completions**: `pgaaf completions <shell>` static script generation plus live `surface.json`-backed dynamic Tab completion for `<schema> <proc>` subcommands and `--arg` flags ([Terms](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0538`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
 - **KekRing**: Pure-Rust multi-version master key ring in `Strata` holding active and historical master keys in zeroized memory for online KEK rotation ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).
 - **Keyless Provenance Attestation**: A Sigstore `cosign` bundle and GitHub SLSA or SBOM attestation minted from short-lived GitHub OIDC credentials without static signing keys ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Leaf Consumer App**: A first-party domain application (`Atelier`, `B3ZL`) compiled by `Forma` and executed solely over public PG 19 `A1`–`A8` contracts without core backdoors or glossary leakage ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
 - **Leaf Immutability Guard**: Independent `tgparentid = 0` `ENABLE ALWAYS` (`tgenabled = 'A'`) triggers for `BEFORE UPDATE OR DELETE FOR EACH ROW` and `BEFORE TRUNCATE FOR EACH STATEMENT` raising `P0007` ([Terms](0537-s1-optional-adapter-seams-decisions.md#2-terms)).
 - **Leaf Surface Crate**: A library crate under `crates/surfaces/*` depending only on `crates/foundation` with zero PG drivers ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **MCP Task Stage Stream**: Live `notifications/tasks/status` stream over `GET /v3/mcp` SSE (`foundation::sse_router`) and `pgaaf mcp serve --stdio` reporting build stages, cancellation, and `policy_epoch` eviction ([Terms](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md#2-terms)).
 - **Minimal OCI Runtime Image**: A non-root (`UID 65532`), shell-free distroless container image for `pgaaf-gateway` or `pgaaf-outbox-worker` isolated from `GPL-2.0+` PostGIS images ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Normative Baseline**: An early ratified specification (`0502`, `0504`, `0507`, `0508`, `0511`, `0513`, `0514`) defining target invariants and wire contracts ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
 - **Null-Impossible Domain**: A domain attribute forbidding `NULL` at type and column level so absence projects through Rust `Option<T>` and `Result<T, E>` ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).

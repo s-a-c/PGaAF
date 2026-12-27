@@ -3,10 +3,10 @@ type: playbook
 title: Local Dev Bootstrap and CLI Reference
 description: Reference for Homebrew PostgreSQL 19 vs Docker Compose setup and flags for forma new, pgaaf init, and dba-ops dev-bootstrap.
 tags: [guides, reference, cli, forma, dba-ops, pg19, dx1]
-timestamp: 2026-12-26
+timestamp: 2026-12-27
 provenance: agent
 status: stable
-related: [docs/0502, docs/0508, docs/0561, docs/0601, docs/0602, docs/0698]
+related: [docs/0502, docs/0508, docs/0561, docs/0564, docs/0601, docs/0602, docs/0608, docs/0698]
 ---
 
 # Local Dev Bootstrap and CLI Reference
@@ -21,7 +21,8 @@ related: [docs/0502, docs/0508, docs/0561, docs/0601, docs/0602, docs/0698]
 - [3. forma new Flags](#3-forma-new-flags)
 - [4. pgaaf init Flags](#4-pgaaf-init-flags)
 - [5. dba-ops dev-bootstrap Flags](#5-dba-ops-dev-bootstrap-flags)
-- [6. Navigation](#6-navigation)
+- [6. pgaaf completions Flags](#6-pgaaf-completions-flags)
+- [7. Navigation](#7-navigation)
 
 </details>
 
@@ -71,7 +72,7 @@ forma new <app> [--schema <schema>] [--entity <entity>] [--template minimal|temp
 pgaaf init [app] [--schema <schema>] [--entity <entity>] [--template minimal|temporal] [--out-dir <dir>] [--rust-crate <path>] [--gateway-url <url>] [--probe-gateway] [--force] [--dry-run]
 ```
 
-`pgaaf init` (canonical binary name `pgaaf`; compatibility alias `pgaaf-bin-cli`) links driver-free `pgaaf-forma` directly (zero PostgreSQL drivers). It loads `<state_dir>/config.json` fail-closed and exits `65` on malformed JSON.
+`pgaaf init` (canonical binary name `pgaaf`, compatibility alias `pgaaf-bin-cli`) links driver-free `pgaaf-forma` directly (zero PostgreSQL drivers). It loads `<state_dir>/config.json` fail-closed and exits `65` on malformed JSON.
 
 | Flag | Default | Purpose |
 | --- | --- | --- |
@@ -103,7 +104,21 @@ dba-ops dev-bootstrap --admin-dsn <DSN> [--target-db <name>] [--sql-dir <dir>] [
 | `--check-only` | false | Run version and extension preflight without modifying PostgreSQL. |
 | `--format` | `json` | Output format (`json` or `table`). |
 
-## 6. Navigation
+## 6. pgaaf completions Flags
+
+```sh
+pgaaf completions <bash|zsh|fish|powershell|elvish> [--dynamic] [--surface-json <PATH>]
+```
+
+| Flag | Default | Purpose |
+| --- | --- | --- |
+| `<shell>` | required | Target shell (`bash`, `zsh`, `fish`, `powershell`, or `elvish`). |
+| `--dynamic` | false | Emit a `CompleteEnv` registration hook that reads `<state_dir>/surface.json` on Tab with zero network calls. |
+| `--surface-json` | `<state_dir>/surface.json` | Explicit `DiscoveryEnvelope` JSON fixture path for static scripts. Exits `66` if missing and `65` if malformed. |
+
+See [Multi-App MCP Budgets, Task Streaming, and Shell Completions](0608-mcp-budgets-task-streaming-and-shell-completions.md#4-configure-pgaaf-shell-completions) for shell installation snippets.
+
+## 7. Navigation
 
 - Up: [Guides Documentation Contents](0601-contents.md)
 - Previous: [Build Your First Consumer App in Atelier](0602-build-your-first-consumer-app-in-atelier.md)

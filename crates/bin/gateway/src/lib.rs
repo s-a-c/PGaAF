@@ -4,21 +4,21 @@ pub mod auth;
 pub mod backend;
 pub mod cli;
 pub mod health;
+pub mod mcp_routes;
 pub mod registry;
 
 pub use registry::{DomainModule, DomainRegistry};
 
 use auth::Ed25519JwksAuthenticator;
 use axum::extract::State;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::routing::get;
+use axum::Router;
 use backend::PgGatewayBackend;
-use pgaaf_core_axioms::PrincipalId;
+use mcp_routes::{McpRouteState, build_mcp_router, spawn_mcp_policy_eviction_bridge};
 use pgaaf_decision_ledgerdesk::generated::FORMA_SCHEMA_NAME;
-use pgaaf_foundation::{BearerTokenVerifier, MCP_SESSION_ID_HEADER, SurfaceBackend};
+use pgaaf_foundation::{BearerTokenVerifier, SurfaceBackend};
 use pgaaf_strata::{
     CausalReadRouter, DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, KekRing, MasterKek, OtlpTracer,
     OutboxFifoWorker, PROMETHEUS_CONTENT_TYPE, PolicyEpochCoordinator, PoolBudgetConfig,
@@ -26,12 +26,9 @@ use pgaaf_strata::{
     verify_schema_hash,
 };
 use pgaaf_surface_a2ui::{A2uiSurfaceState, build_a2ui_router};
-use pgaaf_surface_http::{
-    HttpSurfaceState, RequestAuthenticator, build_http_router, problem_response,
-};
+use pgaaf_surface_http::{HttpSurfaceState, RequestAuthenticator, build_http_router};
 use pgaaf_surface_mcp::McpServer;
 use pgaaf_surface_web::{WebSurfaceState, build_web_router};
-use serde_json::Value;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -188,13 +185,6 @@ impl GatewayHandle {
         }
         self.otlp_tracer.shutdown();
     }
-}
-
-#[derive(Clone)]
-struct McpRouteState {
-    mcp: Arc<McpServer>,
-    authenticator: Arc<dyn RequestAuthenticator>,
-    public_base_url: String,
 }
 
 async fn verify_runtime_m9_1_compat(
@@ -452,21 +442,7 @@ impl GatewayServer {
         let mcp_server = Arc::new(McpServer::new(backend.clone()));
 
         // Wire LISTEN pgaaf_policy_epoch directly into MCP session eviction.
-        let mut evict_rx = coordinator.subscribe_policy_evictions();
-        let mcp_bg = mcp_server.clone();
-        tokio::spawn(async move {
-            loop {
-                match evict_rx.recv().await {
-                    Ok((pid, epoch)) => {
-                        let _ = mcp_bg
-                            .evict_principal_below_epoch(PrincipalId(pid), epoch)
-                            .await;
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
+        spawn_mcp_policy_eviction_bridge(coordinator.clone(), mcp_server.clone());
 
         let listener = TcpListener::bind(cfg.bind_addr)
             .await
@@ -488,22 +464,16 @@ impl GatewayServer {
         });
 
         let a2ui_router = build_a2ui_router(A2uiSurfaceState {
-            backend,
+            backend: backend.clone(),
             verifier: bearer_verifier,
         });
 
-        let mcp_router = Router::new()
-            .route(
-                "/v3/mcp",
-                post(handle_mcp_post)
-                    .get(handle_mcp_get_sse)
-                    .delete(handle_mcp_delete),
-            )
-            .with_state(McpRouteState {
-                mcp: mcp_server.clone(),
-                authenticator,
-                public_base_url: public_base_url.clone(),
-            });
+        let mcp_router = build_mcp_router(McpRouteState {
+            mcp: mcp_server.clone(),
+            authenticator,
+            backend,
+            public_base_url: public_base_url.clone(),
+        });
 
         let readiness_router = router.clone();
         let readiness_probe: ReadinessProbe = Arc::new(move || {
@@ -639,116 +609,11 @@ async fn connect_writable_primary(
     .await
 }
 
-async fn handle_mcp_post(
-    State(state): State<McpRouteState>,
-    headers: HeaderMap,
-    payload: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
-) -> Response {
-    let auth = match state.authenticator.authenticate(&headers).await {
-        Ok(a) => a,
-        Err(err) => return problem_response(&err.problem, &state.public_base_url),
-    };
-    let body = match payload {
-        Ok(Json(v)) => v,
-        Err(rej) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(serde_json::json!({
-                    "jsonrpc": "2.0",
-                    "id": null,
-                    "error": { "code": -32700, "message": format!("Parse error: {rej}") }
-                })),
-            )
-                .into_response();
-        }
-    };
-    let session_id = headers
-        .get(MCP_SESSION_ID_HEADER)
-        .and_then(|v| v.to_str().ok());
-
-    let result = state.mcp.handle_jsonrpc(&auth, session_id, body).await;
-    let status = StatusCode::from_u16(result.http_status).unwrap_or(StatusCode::OK);
-    let mut resp = (status, Json(result.response)).into_response();
-    if status == StatusCode::SERVICE_UNAVAILABLE {
-        resp.headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
-    }
-    if let Some(sid) = result.session_id
-        && let (Ok(hname), Ok(hval)) = (
-            HeaderName::from_bytes(MCP_SESSION_ID_HEADER.as_bytes()),
-            HeaderValue::from_str(&sid),
-        )
-    {
-        resp.headers_mut().insert(hname, hval);
-    }
-    resp
-}
-
-async fn handle_mcp_get_sse(State(state): State<McpRouteState>, headers: HeaderMap) -> Response {
-    let auth = match state.authenticator.authenticate(&headers).await {
-        Ok(a) => a,
-        Err(err) => return problem_response(&err.problem, &state.public_base_url),
-    };
-    let rx = state.mcp.subscribe_task_notifications();
-    let evict_rx = state.mcp.subscribe_policy_evictions();
-    let stream = futures_util::stream::unfold(
-        (rx, evict_rx, auth),
-        |(mut rx, mut evict_rx, auth)| async move {
-            loop {
-                tokio::select! {
-                    evict = evict_rx.recv() => {
-                        match evict {
-                            Ok((principal_id, min_epoch))
-                                if principal_id == auth.principal_id && auth.policy_epoch < min_epoch =>
-                            {
-                                // Close SSE stream immediately when caller's policy_epoch is revoked.
-                                return None;
-                            }
-                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-                        }
-                    }
-                    msg = rx.recv() => {
-                        match msg {
-                            Ok(notif) if notif.matches_auth(&auth) => {
-                                let ev = Event::default()
-                                    .event("message")
-                                    .data(notif.payload.to_string());
-                                return Some((
-                                    Ok::<Event, std::convert::Infallible>(ev),
-                                    (rx, evict_rx, auth),
-                                ));
-                            }
-                            Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                            Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-                        }
-                    }
-                }
-            }
-        },
-    );
-    Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(std::time::Duration::from_secs(15)))
-        .into_response()
-}
-
-async fn handle_mcp_delete(State(state): State<McpRouteState>, headers: HeaderMap) -> Response {
-    if let Err(err) = state.authenticator.authenticate(&headers).await {
-        return problem_response(&err.problem, &state.public_base_url);
-    }
-    if let Some(sid) = headers
-        .get(MCP_SESSION_ID_HEADER)
-        .and_then(|v| v.to_str().ok())
-    {
-        state.mcp.close_session(sid).await;
-    }
-    StatusCode::NO_CONTENT.into_response()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use pgaaf_strata::{OutboxState, PoolRole, PoolWaitOutcome, WaitForLsnOutcome};
+    use serde_json::Value;
 
     #[test]
     fn parse_metrics_bind_handles_unset_default_explicit_and_malformed() {

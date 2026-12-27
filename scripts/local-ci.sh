@@ -415,7 +415,8 @@ run_pg19_lane() {
         wave7_dba_ops_inspect \
         wave7_dba_ops_partition \
         wave7_pool_and_breaker \
-        m10_wave8_ux_sse_rex_kek; do
+        m10_wave8_ux_sse_rex_kek \
+        m11_mcp_tasks_and_completions; do
         echo ">>> [pg19] cargo test --package pgaaf-conformance --test $suite -- --test-threads=1"
         cargo test --package pgaaf-conformance --test "$suite" -- --test-threads=1
     done

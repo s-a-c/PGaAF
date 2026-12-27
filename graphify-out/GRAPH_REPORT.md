@@ -1,17 +1,17 @@
-# Graph Report - feat-dx2-signed-releases-oci-sbom  (2026-12-26)
+# Graph Report - feat-m11-mcp-budgets-streaming-completions  (2026-12-27)
 
 ## Corpus Check
-- 318 files · ~453,361 words
+- 327 files · ~467,516 words
 - Verdict: corpus is large enough that graph structure adds value.
 - Unclassified: 24 file(s) not represented in the graph (top: .toml 11, (none) 7, .slint 1)
 
 ## Summary
-- 5788 nodes · 15101 edges · 238 communities (194 shown, 44 thin omitted)
-- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 1108 edges (avg confidence: 0.84)
+- 6048 nodes · 15974 edges · 260 communities (215 shown, 45 thin omitted)
+- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 1159 edges (avg confidence: 0.84)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `de118109`
+- Built from commit: `723142ce`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
@@ -26,7 +26,7 @@
 - DBA-Ops PITR
 - crypto.rs
 - WarpStrand
-- wave2_surfaces.rs
+- .start
 - Core Axioms Core
 - rex_live.rs
 - Forma IR Validate
@@ -37,23 +37,23 @@
 - outbox.rs
 - forma/src/lib.rs
 - Strata Epoch
-- gateway_password
+- tier2_distributed.rs
 - dev_bootstrap.rs
 - Strata Wire
-- CLI Surface Core
-- b3zl/src/lib.rs
+- surfaces/cli/src/lib.rs
+- PgTstzRange
 - Strata Core (CausalToken)
 - pool.rs
-- wave7_ops_failover_telemetry.rs
+- m9_1_pitr_repack_quota_offboard.rs
 - Forma Compat
 - DBA-Ops Repack
 - Atelier Generated Types (TempWireStatus)
 - TUI Surface UI
-- Foundation Core (foundation src)
+- TypeCatalog
 - Conformance Static DAG And Purity
-- CausalToken
+- foundation/src/lib.rs
 - dx1_scaffolding_and_tutorial.rs
-- offboard.rs
+- TelemetrySink
 - Slint Desktop Surface Core
 - with
 - a2ui/src/router.rs
@@ -65,17 +65,17 @@
 - health.rs
 - B3ZL Decision Module (AggregateKey)
 - Rex Surface OSC
-- ledgerdesk/src/lib.rs
+- deserialize
 - Commands
-- DomainModule
-- DBA-Ops Offboard
+- ErrorCatalogEntry
+- b3zl/src/lib.rs
 - Forma IR (commands rs)
 - runtime.enforce_tenant_quota
 - CLI Oauth
 - PG19 Harness Docker Compose.Pitr
 - Script Local CI
 - MasterKek
-- Conformance Wave3 Surfaces
+- wave1_surfaces.rs
 - PG19 Harness Docker Compose
 - http/src/lib.rs
 - views.rs
@@ -84,26 +84,26 @@
 - Conformance Wave1 Surfaces
 - a2ui/src/lib.rs
 - Forma Upgrade Plan
-- duration
+- uuid
 - Strata Pool Tests
 - Strata Quota
 - A2UI Surface Regex
 - Rex Surface OSC (osc 7501)
-- TelemetrySink
+- WaitForLsnOutcome
 - 0601-contents.md
 - Conformance Wave5 Interactive Atelier
 - Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and KEK Rotation Decisions
 - Research 0398 Index
 - SQL Runtime Schema (pg catalog)
 - SQL B3ZL Schema
-- AuthContext
-- RexSecretHygiene
+- PgGatewayBackend
+- hygiene.rs
 - SQL B3ZL Schema (05 b3zl)
 - CLI Contract
-- mcp/src/lib.rs
+- types.rs
 - m8_1_self_upgrade_compat.rs
-- registry.rs
-- sse_router.rs
+- backend.rs
+- PrincipalId
 - Bin Cargo
 - PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions
 - DBA-Ops Binary Docs
@@ -117,7 +117,7 @@
 - Forma Compat (ChangeCategory)
 - CryptoError
 - MCP Surface Tests
-- tier1_axioms.rs
+- gateway_password
 - gateway/src/lib.rs
 - desk.unassign_work_item
 - http/src/router.rs
@@ -134,10 +134,10 @@
 - pg19-postgis
 - PGaAF v3 Architecture Drift Reconciliation Decisions
 - CI CI a8-headless-ci
-- DiscoveryEnvelope
+- HttpError
 - Glossary: DecisionOutput
 - ADR 0504 Gather Decide Commit
-- optional_postgis.rs
+- m11_mcp_tasks_and_completions.rs
 - Ledgerdesk Decision Docs
 - Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)
 - Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)
@@ -177,10 +177,10 @@
 - CI Gemini Review id
 - seam_partman.enforce_leaf_immutability_triggers
 - A2UI Surface Docs
-- FormaIR
+- codegen_rust.rs
 - Graphify Modularity and Bridge Audit Redesign Decisions
 - WorkItemStatus
-- harness.rs
+- spawn_sse_reader
 - cli.rs
 - init-primary-postgis.sh
 - CI CI optional-seams-lan
@@ -192,7 +192,7 @@
 - Glossary: CommandReceiptV1
 - Core Axioms Docs
 - Atelier Generated Types (PgEnumLabel PgDomainValue)
-- CliConfig
+- bin/cli/src/completions.rs
 - Research 0398 Index (Model B)
 - Glossary: Gate 5 Optional
 - Bounded Context Glossary Map
@@ -217,28 +217,28 @@
 - Schema Switcher
 - 01_contrib_optin.sql
 - 02_pgaudit_seam.sql
-- StandbySlot
-- build-oci
+- wave7_ops_failover_telemetry.rs
+- jobs
 - router/commands.rs
 - Core PG 19 Kernel SQL README (01-05)
 - TUI Surface Core (src)
-- TokenStore
+- tasks.rs
 - Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions (ADR-081 to ADR-085)
 - Rex Surface Core (src)
 - init.rs
 - Domain FORCE RLS Hardening (Drop pgaaf_kernel_exec Bypass) and P0013 Quota
-- OtlpTracer
+- mcp_routes.rs
 - ReadRoute
 - generate-sbom.py
 - GatewayHandle
 - Milestone DX2 Signed Release Binaries, OCI Images, and SBOM Decisions (ADR-086 to ADR-090)
 - steps
-- deserialize
+- dba-ops/src/upgrade.rs
 - dry_run
 - build-desktop
 - release-package.sh
-- Build Your First Consumer App in Atelier
-- include
+- .handle_tools_call
+- build-oci
 - outputs
 - AuthAction
 - RexStatusState
@@ -246,52 +246,74 @@
 - cli/src/main.rs
 - pgaaf-gateway.rs
 - gateway/src/main.rs
+- A2uiOptional<T>
+- DiscoveredOperation
+- budget.rs
+- codec.rs
+- AgentToRendererEnvelope
+- execute_register_revision_staged
+- project_components
+- Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Decisions (ADR-091 to ADR-095)
+- ir_schema.rs
+- RexError
+- Multi-App MCP Budgets, Task Streaming, and Shell Completions
+- Ed25519JwksAuthenticator
+- McpServer
+- permissions
+- Gateway Semaphore, Sharded LISTEN & Causal Routing (S-1002)
+- Local Dev Bootstrap and CLI Reference
+- Signed Releases, OCI Images, and SBOM Verification
+- Web Surface Core (src)
+- PG 19 Server-Only Relational Invariants & PGlite Excision
+- PG 19 Custom Datatypes Grill Decisions (q1-q8)
+- Wave 3 Foreign-Host Wire Contracts (Slint, A2UI v1.0, Rex / S-1007)
+- LedgerDeskError
 
 ## God Nodes (most connected - your core abstractions)
-1. `SurfaceError` - 160 edges
-2. `AuthContext` - 146 edges
+1. `SurfaceError` - 180 edges
+2. `AuthContext` - 178 edges
 3. `OperatorError` - 141 edges
-4. `FormaIR` - 97 edges
-5. `TenantId` - 82 edges
-6. `DiscoveryEnvelope` - 77 edges
+4. `DiscoveryEnvelope` - 109 edges
+5. `FormaIR` - 97 edges
+6. `TenantId` - 77 edges
 7. `FormaError` - 75 edges
-8. `CausalToken` - 74 edges
-9. `EntityDef` - 70 edges
-10. `PrincipalId` - 69 edges
+8. `EntityDef` - 70 edges
+9. `CausalToken` - 68 edges
+10. `PrincipalId` - 65 edges
 
 ## Surprising Connections (you probably didn't know these)
 - `2. Why` --references--> `run_interactive()`  [EXTRACTED]
   docs/05-architecture/0546-archify-findings-resolution-design.md → crates/surfaces/tui/src/client.rs
 - `Rex Surface Core (src)` --implements--> `Rex OSC 7501/7577 & Pure-Rust init.lua Contract`  [INFERRED]
   crates/surfaces/rex/src/README.md → docs/03-research/0322-wave3-foreign-host-wire-contracts-slint-a2ui-rex.md
+- `build_web_router` --conceptually_related_to--> `Sharded Rust Listener Coordinator`  [INFERRED]
+  crates/surfaces/web/src/README.md → docs/03-research/0319-gateway-semaphore-listen-and-causal-routing.md
 - `CommandPromptState` --references--> `PG 19 Custom Datatypes Grill Decisions (q1-q8)`  [INFERRED]
   crates/surfaces/tui/src/README.md → docs/03-research/0328-pg19-custom-datatypes-grill-decisions.md
 - `TUI Surface Core (src)` --implements--> `Goldfish Blocker Clusters B1-B5`  [INFERRED]
   crates/surfaces/tui/src/README.md → docs/03-research/0316-stage2-egm-goldfish-synthesis.md
-- `CLI & Transport Hygiene Standards` --rationale_for--> `Zero-Driver Surface CLI (pgaaf)`  [INFERRED]
-  CODING_STANDARDS.md → crates/bin/cli/src/README.md
 
 ## Import Cycles
 - 1-file cycle: `crates/foundation/src/gateway_client.rs -> crates/foundation/src/gateway_client.rs`
+- 1-file cycle: `crates/strata/src/telemetry.rs -> crates/strata/src/telemetry.rs`
 - 1-file cycle: `crates/surfaces/http/src/openapi.rs -> crates/surfaces/http/src/openapi.rs`
 - 1-file cycle: `crates/forma/src/ir.rs -> crates/forma/src/ir.rs`
-- 1-file cycle: `crates/strata/src/telemetry.rs -> crates/strata/src/telemetry.rs`
 - 1-file cycle: `crates/forma/src/ir_schema.rs -> crates/forma/src/ir_schema.rs`
 - 2-file cycle: `crates/foundation/src/lib.rs -> crates/foundation/src/sse.rs -> crates/foundation/src/lib.rs`
+- 2-file cycle: `crates/foundation/src/gateway_client.rs -> crates/foundation/src/lib.rs -> crates/foundation/src/gateway_client.rs`
+- 2-file cycle: `crates/bin/gateway/src/lib.rs -> crates/bin/gateway/src/mcp_routes.rs -> crates/bin/gateway/src/lib.rs`
+- 2-file cycle: `crates/bin/gateway/src/lib.rs -> crates/bin/gateway/src/registry.rs -> crates/bin/gateway/src/lib.rs`
 - 2-file cycle: `crates/bin/gateway/src/registry.rs -> crates/bin/gateway/src/registry/atelier.rs -> crates/bin/gateway/src/registry.rs`
 - 2-file cycle: `crates/bin/gateway/src/registry.rs -> crates/bin/gateway/src/registry/b3zl.rs -> crates/bin/gateway/src/registry.rs`
+- 2-file cycle: `crates/strata/src/crypto.rs -> crates/strata/src/lib.rs -> crates/strata/src/crypto.rs`
+- 2-file cycle: `crates/strata/src/lib.rs -> crates/strata/src/telemetry.rs -> crates/strata/src/lib.rs`
+- 2-file cycle: `crates/strata/src/lib.rs -> crates/strata/src/wire.rs -> crates/strata/src/lib.rs`
+- 2-file cycle: `crates/strata/src/lib.rs -> crates/strata/src/quota.rs -> crates/strata/src/lib.rs`
+- 2-file cycle: `crates/strata/src/lib.rs -> crates/strata/src/outbox.rs -> crates/strata/src/lib.rs`
+- 2-file cycle: `crates/strata/src/lib.rs -> crates/strata/src/tls.rs -> crates/strata/src/lib.rs`
+- 2-file cycle: `crates/surfaces/mcp/src/lib.rs -> crates/surfaces/mcp/src/tasks.rs -> crates/surfaces/mcp/src/lib.rs`
+- 2-file cycle: `crates/surfaces/mcp/src/budget.rs -> crates/surfaces/mcp/src/lib.rs -> crates/surfaces/mcp/src/budget.rs`
 - 2-file cycle: `crates/surfaces/web/src/router/commands.rs -> crates/surfaces/web/src/router/mod.rs -> crates/surfaces/web/src/router/commands.rs`
-- 2-file cycle: `crates/surfaces/web/src/router/mod.rs -> crates/surfaces/web/src/router/sse.rs -> crates/surfaces/web/src/router/mod.rs`
-- 2-file cycle: `crates/surfaces/web/src/router/mod.rs -> crates/surfaces/web/src/router/pages.rs -> crates/surfaces/web/src/router/mod.rs`
-- 2-file cycle: `crates/foundation/src/gateway_client.rs -> crates/foundation/src/lib.rs -> crates/foundation/src/gateway_client.rs`
-- 2-file cycle: `crates/surfaces/desktop-slint/src/client.rs -> crates/surfaces/desktop-slint/src/lib.rs -> crates/surfaces/desktop-slint/src/client.rs`
-- 2-file cycle: `crates/surfaces/rex/src/lib.rs -> crates/surfaces/rex/src/osc.rs -> crates/surfaces/rex/src/lib.rs`
-- 2-file cycle: `crates/surfaces/rex/src/lib.rs -> crates/surfaces/rex/src/lua.rs -> crates/surfaces/rex/src/lib.rs`
-- 2-file cycle: `crates/forma/src/ir.rs -> crates/forma/src/ir_schema.rs -> crates/forma/src/ir.rs`
-- 2-file cycle: `crates/forma/src/ir.rs -> crates/forma/src/ir_validate.rs -> crates/forma/src/ir.rs`
-- 2-file cycle: `crates/forma/src/lib.rs -> crates/forma/src/package.rs -> crates/forma/src/lib.rs`
-- 2-file cycle: `crates/forma/src/lib.rs -> crates/forma/src/linter.rs -> crates/forma/src/lib.rs`
-- 2-file cycle: `crates/forma/src/upgrade.rs -> crates/forma/src/upgrade_rollback.rs -> crates/forma/src/upgrade.rs`
 
 ## Hyperedges (group relationships)
 - **Atelier-to-B3ZL Authoring, Compilation, Deployment, and Self-Upgrade Loop** — docs_05_architecture_0522_wave4_atelier_b3zl_design_decisions_atelier_consumer, docs_05_architecture_0522_wave4_atelier_b3zl_design_decisions_b3zl_consumer, docs_05_architecture_0523_wave5_interactive_surfaces_and_atelier_loop_decisions_forma_preview_seam, docs_05_architecture_0523_wave5_interactive_surfaces_and_atelier_loop_decisions_apply_atelier, docs_05_architecture_0529_m8_1_atelier_self_upgrade_and_compatibility_reports_decisions_plan_upgrade [EXTRACTED 1.00]
@@ -308,39 +330,39 @@
 - **Gateway-Only Zero-PG-Driver Surface Isolation (Axiom A7)** — crates_surfaces_rex_src_readme_rex_core, crates_surfaces_tui_src_readme_tui_core, crates_surfaces_web_src_readme_web_core, docs_03_research_0319_gateway_semaphore_listen_and_causal_routing_bounded_manager, docs_03_research_0316_stage2_egm_goldfish_synthesis_blocker_b1_b5 [INFERRED 0.95]
 - **SSE Backfill, Coalescing, and Policy-Epoch Eviction Surfaces** — crates_foundation_src_readme_coalesce_event_stream, crates_foundation_src_readme_sse_backfill_cursor, crates_surfaces_a2ui_src_readme_a2ui_router, crates_surfaces_http_src_readme_http_router, crates_surfaces_desktop_slint_src_bin_readme_pgaaf_desktop_bin [INFERRED 0.95]
 
-## Communities (238 total, 44 thin omitted)
+## Communities (260 total, 45 thin omitted)
 
 ### Community 0 - "bin/cli/src/lib.rs"
-Cohesion: 0.11
-Nodes (23): handle_init(), async_main(), CliRuntime, contract_osc_frame(), contract_osc_frame_emits_conflict_on_precondition_conflict(), emit_contract_osc_outcome(), emit_rex_osc(), GlobalOpts (+15 more)
+Cohesion: 0.09
+Nodes (29): async_main(), CliRuntime, contract_osc_frame(), contract_osc_frame_emits_conflict_on_precondition_conflict(), DispatchTarget, Dynamic, Static, dynamic_cli_parses_nested_schema_proc_input_stdin_and_auth_config() (+21 more)
 
 ### Community 1 - "SurfaceError"
-Cohesion: 0.04
-Nodes (19): CommandRequest, CommandResponse, FormaPreviewResult, MinimalBackendStub, QueryRequest, QueryResponse, SurfaceError, EventNotification (+11 more)
+Cohesion: 0.06
+Nodes (23): StubBackend, StubMcpBackend, AuthContext, CommandRequest, CommandResponse, DiscoveryEnvelope, FormaPreviewRequest, FormaPreviewResult (+15 more)
 
 ### Community 2 - "telemetry.rs"
-Cohesion: 0.05
-Nodes (22): BlockingMockExporter, ControlMsg, Flush, Shutdown, DEFAULT_OTLP_EXPORT_TIMEOUT, DEFAULT_OTLP_MAX_EXPORT_BATCH_SIZE, DEFAULT_OTLP_MAX_QUEUE_SIZE, DEFAULT_OTLP_SCHEDULE_DELAY (+14 more)
+Cohesion: 0.04
+Nodes (30): ActiveSpan, AtomicHistogram, BlockingMockExporter, ControlMsg, Flush, Shutdown, DEFAULT_OTLP_EXPORT_TIMEOUT, DEFAULT_OTLP_MAX_EXPORT_BATCH_SIZE (+22 more)
 
 ### Community 3 - "strata/src/lib.rs"
-Cohesion: 0.08
-Nodes (26): PgLsn, causal_timeline_fence_and_bogus_token_quarantine_guard_fail_closed(), classify_wait_for_lsn_messages(), clean_manager_config(), clean_pool_config(), clean_recycling_method(), current_commit_token(), current_observed_token() (+18 more)
+Cohesion: 0.12
+Nodes (19): causal_timeline_fence_and_bogus_token_quarantine_guard_fail_closed(), classify_wait_for_lsn_messages(), clean_manager_config(), clean_pool_config(), clean_recycling_method(), current_commit_token(), current_observed_token(), is_read_only_sql_error() (+11 more)
 
 ### Community 4 - "DBA-Ops Partition"
 Cohesion: 0.05
-Nodes (81): format_json_envelope(), OperatorError, A3_TRIGGER_SELECT_COLS, add_months(), classify_partition_state(), DEFAULT_DAYS_AHEAD, DEFAULT_MONTHS_AHEAD, DEFAULT_STATUS_SCHEMAS (+73 more)
+Nodes (79): format_json_envelope(), OperatorError, A3_TRIGGER_SELECT_COLS, add_months(), classify_partition_state(), DEFAULT_DAYS_AHEAD, DEFAULT_MONTHS_AHEAD, DEFAULT_STATUS_SCHEMAS (+71 more)
 
 ### Community 5 - "Forma Linter"
-Cohesion: 0.07
-Nodes (37): sql_linter_rejects_3vl_dynamic_execute_and_reverted_beta4_constructs(), any_expr_references_aliases(), check_select_item(), contains_plpgsql_dynamic_execute(), expr_compound_children_reference_aliases(), expr_references_aliases(), function_references_aliases(), has_dollar_quote_opener() (+29 more)
+Cohesion: 0.06
+Nodes (45): forma_dual_projection_drift_and_3vl_linter_gates(), sql_linter_rejects_3vl_dynamic_execute_and_reverted_beta4_constructs(), any_expr_references_aliases(), check_select_item(), contains_plpgsql_dynamic_execute(), expr_compound_children_reference_aliases(), expr_references_aliases(), function_references_aliases() (+37 more)
 
 ### Community 6 - "DBA-Ops Binary Core"
-Cohesion: 0.06
-Nodes (75): acquire_schema_migration_lock(), apply_compiled_sql_units(), ApplyAtelierArgs, atelier_core_units(), bump_schema_type_epoch(), check_target_schema_allowed(), CLI_USAGE, cmd_backfill() (+67 more)
+Cohesion: 0.07
+Nodes (51): ApplyAtelierArgs, atelier_core_units(), check_target_schema_allowed(), CLI_USAGE, cmd_backfill(), cmd_epoch_sync(), cmd_idempotency_ensure_partitions(), cmd_migrate_rollback() (+43 more)
 
 ### Community 7 - "DBA-Ops PITR"
 Cohesion: 0.07
-Nodes (53): EXIT_CORRUPTION_DETECTED, canonicalize_or_abs(), DEFAULT_MAX_RTO_SECS, DEFAULT_PG19_IMAGE, DEFAULT_RESTORE_PORT, EphemeralContainerGuard, err_exec_failed(), err_invalid_args() (+45 more)
+Nodes (55): DEFAULT_APP_SCHEMAS, EXIT_CORRUPTION_DETECTED, render_ascii_table(), canonicalize_or_abs(), DEFAULT_MAX_RTO_SECS, DEFAULT_PG19_IMAGE, DEFAULT_RESTORE_PORT, EphemeralContainerGuard (+47 more)
 
 ### Community 8 - "crypto.rs"
 Cohesion: 0.12
@@ -350,33 +372,33 @@ Nodes (19): InvalidEnvelope, decode_payload_fields(), DecodedField, Plaintext, R
 Cohesion: 0.10
 Nodes (14): BeadState, Active, Archived, Done, Open, .TYPE_NAME, .TYPE_SCHEMA, WarpStrand (+6 more)
 
-### Community 10 - "wave2_surfaces.rs"
-Cohesion: 0.12
-Nodes (14): CLUSTER_DDL_LOCK, connect(), dsn_for_db(), dsn_for_role(), extract_inline_script_bytes(), MockIdp, policy_epoch_bump_emits_revoked_and_closes_web_and_tui_sse_streams(), spawn_sse_reader() (+6 more)
+### Community 10 - ".start"
+Cohesion: 0.13
+Nodes (11): connect(), dsn_for_db(), dsn_for_role(), extract_inline_script_bytes(), MockIdp, policy_epoch_bump_emits_revoked_and_closes_web_and_tui_sse_streams(), spawn_sse_reader(), SseFrame (+3 more)
 
 ### Community 11 - "Core Axioms Core"
-Cohesion: 0.04
-Nodes (37): CommandReceiptV1, decode_hex_nibble(), DomainValidationError, EmptyValue, IntOutOfRange, InvalidDigestHex, InvalidRangeBounds, JsonDepthExceeded (+29 more)
+Cohesion: 0.06
+Nodes (23): CommandReceiptV1, decode_hex_nibble(), LsnError, InvalidFormat, InvalidHex, MAX_JSONB_COMPACT_BYTES, MAX_JSONB_DEPTH, OutboxOrdering (+15 more)
 
 ### Community 12 - "rex_live.rs"
-Cohesion: 0.12
+Cohesion: 0.13
 Nodes (31): build_rex_resume_argv(), connect_rex_watch_stream(), delta_matches_schema(), effective_rex_profile(), emit_osc_stderr(), emit_rex_7501(), emit_rex_osc7577_resume(), finalize_rex_watch_smoke() (+23 more)
 
 ### Community 13 - "Forma IR Validate"
-Cohesion: 0.09
-Nodes (42): extract_ast_projection_and_bounded_ident_work(), FormaError, Drift, Io, ParseToml, SqlLint, Validation, FormaTypeRef (+34 more)
+Cohesion: 0.11
+Nodes (38): extract_ast_projection_and_bounded_ident_work(), FormaError, Drift, Io, ParseToml, SqlLint, Validation, load_from_manifest_and_toml_strings_produce_identical_ir() (+30 more)
 
 ### Community 14 - "DBA-Ops Inspect"
 Cohesion: 0.06
-Nodes (46): apply_operator_session_timeouts(), BloatOptions, BloatRow, DEFAULT_APP_SCHEMAS, DIRECT_OPERATOR_ROLE, ERR_INSPECT_CONNECT_FAILED, ERR_INSPECT_INVALID_ARGS, ERR_INSPECT_QUERY_FAILED (+38 more)
+Nodes (60): apply_operator_session_timeouts(), BloatOptions, BloatRow, DEFAULT_STATEMENT_TIMEOUT_MS, DIRECT_OPERATOR_ROLE, ERR_INSPECT_CONNECT_FAILED, ERR_INSPECT_INVALID_ARGS, ERR_INSPECT_QUERY_FAILED (+52 more)
 
 ### Community 15 - "Forma Upgrade"
-Cohesion: 0.12
-Nodes (60): bounded_pg_ident(), format_arg_types(), temporal_fk_constraint_name(), emit_query_function(), emit_sidecar_phases(), emit_entity_table(), emit_ledger_table(), emit_live_sidecar_table() (+52 more)
+Cohesion: 0.14
+Nodes (46): bounded_pg_ident(), temporal_fk_constraint_name(), bundle_core_sql(), emit_types_sql(), generate_sql_units(), GeneratedSqlUnit, emit_sidecar_phases(), emit_entity_table() (+38 more)
 
 ### Community 16 - "TUI Surface Client"
-Cohesion: 0.10
-Nodes (33): apply_desk_command_result(), apply_sse_state_update(), apply_tui_http_error(), assign_tui_work_item(), create_tui_work_item(), handle_conflict_key_event(), handle_main_key_event(), handle_prompt_key_event() (+25 more)
+Cohesion: 0.09
+Nodes (32): CommandCallResult, apply_desk_command_result(), apply_tui_http_error(), assign_tui_work_item(), create_tui_work_item(), GatewayClient, handle_conflict_key_event(), handle_main_key_event() (+24 more)
 
 ### Community 17 - "build_web_router"
 Cohesion: 0.19
@@ -384,107 +406,107 @@ Nodes (19): build_web_router(), atelier_preview_endpoint_returns_diagnostics_enf
 
 ### Community 18 - "outbox.rs"
 Cohesion: 0.07
-Nodes (22): candidate_probe_order(), candidate_probe_order_wraps_from_active_index(), DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, DispatchedIntent, DomainNotifyMessage, is_undefined_function_error(), is_undefined_function_sqlstate(), LISTEN_SETUP_SQL (+14 more)
+Nodes (22): candidate_probe_order(), candidate_probe_order_wraps_from_active_index(), DEFAULT_NOTIFY_QUEUE_POLL_INTERVAL, DomainNotifyMessage, is_undefined_function_error(), is_undefined_function_sqlstate(), LISTEN_SETUP_SQL, ListenContext (+14 more)
 
 ### Community 19 - "forma/src/lib.rs"
 Cohesion: 0.06
-Nodes (43): AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow, extract_ast_projection(), COMPAT_REPORT_SCHEMA_VERSION, CheckConstraintDef (+35 more)
+Nodes (48): VerifiedFormaRevision, AstColumnRow, AstEntityRow, AstOperationRow, AstProjectionBundle, AstTypeRow, extract_ast_projection(), COMPAT_REPORT_SCHEMA_VERSION (+40 more)
 
 ### Community 20 - "Strata Epoch"
-Cohesion: 0.06
-Nodes (21): build_epoch_manager(), build_epoch_pool(), build_epoch_pool_with_coordinator(), EpochAwareClient, EpochAwareManager, execute_with_type_cache_retry(), execute_with_type_cache_retry_on(), is_retryable_type_cache_error() (+13 more)
+Cohesion: 0.07
+Nodes (20): PgLsn, build_epoch_manager(), build_epoch_pool(), build_epoch_pool_with_coordinator(), EpochAwareClient, EpochAwareManager, execute_with_type_cache_retry(), execute_with_type_cache_retry_on() (+12 more)
 
-### Community 21 - "gateway_password"
-Cohesion: 0.14
-Nodes (42): DEFAULT_PRIMARY_DSN, DEFAULT_STANDBY_DSN, gateway_password(), GATEWAY_PASSWORD_ENV, operator_password(), OPERATOR_PASSWORD_ENV, primary_dsn(), PRIMARY_DSN_ENV (+34 more)
+### Community 21 - "tier2_distributed.rs"
+Cohesion: 0.25
+Nodes (14): standby_dsn(), a4_midnight_cross_partition_command_idempotency_7day_probe(), a4_outbox_seq_strict_fifo_relaxed_lease_fencing_dlq_and_operator_skip(), a6_listen_notify_policy_epoch_invalidation(), a6_wait_for_lsn_standby_primary_sqli_and_timeline_fence(), connect(), create_ephemeral_db(), drop_ephemeral_db() (+6 more)
 
 ### Community 22 - "dev_bootstrap.rs"
 Cohesion: 0.08
-Nodes (47): apply_kernel_and_bundles(), bind_operator_system_user(), CONNECT_TIMEOUT, DEV_APP_INSTANCE_ID, DEV_PRINCIPAL_ID, DEV_TENANT_ID, DevBootstrapCheckReport, DevBootstrapOptions (+39 more)
+Nodes (46): apply_kernel_and_bundles(), bind_operator_system_user(), CONNECT_TIMEOUT, DEV_APP_INSTANCE_ID, DEV_PRINCIPAL_ID, DEV_TENANT_ID, DevBootstrapCheckReport, DevBootstrapOptions (+38 more)
 
 ### Community 23 - "Strata Wire"
 Cohesion: 0.07
-Nodes (22): command_receipt_wire_roundtrips_through_domain_over_composite_and_rejects_null_field(), composite_receipt_fields(), PG_RANGE_LB_INC, PgDomainWire<T>, PgEnumWire<T>, PgWire<CommandReceiptV1>, PgWire<PgTstzRange>, PgWire<Sha256Digest> (+14 more)
+Nodes (23): command_receipt_wire_roundtrips_through_domain_over_composite_and_rejects_null_field(), composite_receipt_fields(), enum_and_domain_wire_wrappers_roundtrip_and_reject_invalid_values(), PG_RANGE_LB_INC, PgDomainWire<T>, PgEnumWire<T>, PgWire<CommandReceiptV1>, PgWire<PgTstzRange> (+15 more)
 
-### Community 24 - "CLI Surface Core"
-Cohesion: 0.10
-Nodes (20): DispatchTarget, Dynamic, Static, dynamic_cli_parses_nested_schema_proc_input_stdin_and_auth_config(), parse_cli_with_surface(), accepts_envelope(), augment_with_dynamic_subcommands(), BEARER_ENV_VAR (+12 more)
+### Community 24 - "surfaces/cli/src/lib.rs"
+Cohesion: 0.07
+Nodes (26): accepts_envelope(), augment_with_dynamic_subcommands(), BEARER_ENV_VAR, build_dynamic_cli(), causal_cache_persists_and_reloads(), CausalTokenCache, CliConfig, coerce_arg_value() (+18 more)
 
-### Community 25 - "b3zl/src/lib.rs"
-Cohesion: 0.06
-Nodes (53): PgTstzRange, PreconditionProof, BeadFact, BeadLabel, .TYPE_NAME, .TYPE_SCHEMA, BeadSlice, ClearBeadOwnerCommand (+45 more)
+### Community 25 - "PgTstzRange"
+Cohesion: 0.08
+Nodes (26): pg_tstz_range_truncates_micros_enforces_bounds_and_roundtrips(), PgTstzRange, truncate_to_utc_micros(), BeadFact, BeadLabel, .TYPE_NAME, .TYPE_SCHEMA, BeadSlice (+18 more)
 
 ### Community 26 - "Strata Core (CausalToken)"
-Cohesion: 0.13
-Nodes (16): StrataObject, CausalReadRouter, check_causal_timeline_fence(), hung_primary_probes_failover_only_when_global_permits_remain(), RecoveryCheckResult, Ok, QueryFailed, TimedOut (+8 more)
+Cohesion: 0.11
+Nodes (18): CausalToken, StrataObject, CausalReadRouter, check_causal_timeline_fence(), hung_primary_probes_failover_only_when_global_permits_remain(), PrimarySlot, RecoveryCheckResult, Ok (+10 more)
 
 ### Community 27 - "pool.rs"
-Cohesion: 0.05
-Nodes (25): BoundedClient, BoundedManager, BoundedManager<M>, BoundedPoolCoordinator<M>, BoundedPoolError, BoundedPoolError<E>, Inner, Saturated (+17 more)
+Cohesion: 0.04
+Nodes (30): BoundedClient, BoundedManager, BoundedManager<M>, BoundedPoolCoordinator<M>, BoundedPoolError, BoundedPoolError<E>, Inner, Saturated (+22 more)
 
-### Community 28 - "wave7_ops_failover_telemetry.rs"
-Cohesion: 0.05
-Nodes (36): adr064_pitr_backup_verify_tamper_and_restore_point_drill(), adr065_least_privilege_repack_maintain_bloat_and_negatives(), adr066_hybrid_quotas_pg19_gateway_p0013_and_bounded_metrics(), adr067_tenant_offboarding_crypto_shredding_a3_and_force_rls(), create_m9_1_db(), dba_ops_bin(), drop_m9_1_db(), pitr_archive_dir() (+28 more)
+### Community 28 - "m9_1_pitr_repack_quota_offboard.rs"
+Cohesion: 0.09
+Nodes (21): err_migration_role_required(), adr064_pitr_backup_verify_tamper_and_restore_point_drill(), adr065_least_privilege_repack_maintain_bloat_and_negatives(), adr066_hybrid_quotas_pg19_gateway_p0013_and_bounded_metrics(), adr067_tenant_offboarding_crypto_shredding_a3_and_force_rls(), create_m9_1_db(), dba_ops_bin(), drop_m9_1_db() (+13 more)
 
 ### Community 29 - "Forma Compat"
-Cohesion: 0.09
-Nodes (47): ChangeSeverity, Breaking, ExpandContract, NonBreaking, classify_domain_constraint_change(), collect_set_expr_branches(), CompatibilityChange, CompatibilityReport (+39 more)
+Cohesion: 0.08
+Nodes (48): ChangeSeverity, Breaking, ExpandContract, NonBreaking, classify_domain_constraint_change(), collect_set_expr_branches(), CompatibilityChange, CompatibilityReport (+40 more)
 
 ### Community 30 - "DBA-Ops Repack"
-Cohesion: 0.06
-Nodes (66): format_bloat_output(), format_integrity_output(), format_statements_output(), InspectOutput, json_and_table_formatting_and_exit_codes_match_spec(), MAX_LOCK_TIMEOUT_MS, MAX_STATEMENT_TIMEOUT_MS, OutputFormat (+58 more)
+Cohesion: 0.08
+Nodes (52): DEFAULT_LOCK_TIMEOUT_MS, InspectOutput, MAX_LOCK_TIMEOUT_MS, MAX_STATEMENT_TIMEOUT_MS, DEFAULT_REPACK_LOCK_TIMEOUT_MS, DEFAULT_REPACK_MIN_DEAD_PCT, DEFAULT_REPACK_STATEMENT_TIMEOUT_MS, err_invalid_args() (+44 more)
 
 ### Community 31 - "Atelier Generated Types (TempWireStatus)"
-Cohesion: 0.05
-Nodes (33): TempWireStatus, Done, Open, .TYPE_NAME, .TYPE_SCHEMA, PgEnumLabel, .TYPE_NAME, .TYPE_SCHEMA (+25 more)
+Cohesion: 0.04
+Nodes (45): TempWireStatus, Done, Open, .TYPE_NAME, .TYPE_SCHEMA, DomainValidationError, EmptyValue, IntOutOfRange (+37 more)
 
 ### Community 32 - "TUI Surface UI"
-Cohesion: 0.06
-Nodes (16): ConflictContext, CommandPromptState, InputArgs, SelectCommand, ConflictAction, Cancel, Continue, Reapply (+8 more)
+Cohesion: 0.05
+Nodes (25): ConflictContext, OperationArgSpec, CommandPromptState, InputArgs, SelectCommand, ConflictAction, Cancel, Continue (+17 more)
 
-### Community 33 - "Foundation Core (foundation src)"
-Cohesion: 0.08
-Nodes (21): advance_causal_token(), builtin_pg_type_to_json_schema(), causal_token_header_round_trips_and_rejects_malformed(), coerce_builtin_pg_arg(), DiscoveredOperation, estimate_mcp_tokens_uses_ceil_div_3_5(), foundation_shared_surface_helpers_cover_schemas_args_coercion_sse_and_tables(), json_to_generic_table() (+13 more)
+### Community 33 - "TypeCatalog"
+Cohesion: 0.19
+Nodes (7): builtin_pg_type_to_json_schema(), coerce_builtin_pg_arg(), foundation_shared_surface_helpers_cover_schemas_args_coercion_sse_and_tables(), json_to_generic_table(), sse_payload_matches_schema(), TypeCatalog, TypeCatalogEntry
 
 ### Community 34 - "Conformance Static DAG And Purity"
 Cohesion: 0.06
-Nodes (41): a7_surfaces_forma_and_cli_have_zero_pg_driver_dependencies(), a8_default_members_excludes_gui_slint_surface(), a8_web_surface_has_zero_js_toolchain_artifacts(), b3zl_vocabulary_isolation_from_core(), check_a4_decision_purity(), check_a7_surface_exact_edges(), check_a7_zero_pg_drivers(), check_a8_headless_partition() (+33 more)
+Nodes (40): a7_surfaces_forma_and_cli_have_zero_pg_driver_dependencies(), a8_default_members_excludes_gui_slint_surface(), a8_web_surface_has_zero_js_toolchain_artifacts(), b3zl_vocabulary_isolation_from_core(), check_a4_decision_purity(), check_a7_surface_exact_edges(), check_a7_zero_pg_drivers(), check_a8_headless_partition() (+32 more)
 
-### Community 35 - "CausalToken"
+### Community 35 - "foundation/src/lib.rs"
 Cohesion: 0.07
-Nodes (26): CausalToken, CommandCallResult, DEFAULT_SSE_CONTRACT_ID, GatewayHttpClient, HttpError, parse_http_error(), RawQueryResult, sse_line_parser_handles_split_chunks_delta_resync_and_revoked() (+18 more)
+Nodes (25): DEFAULT_SSE_CONTRACT_ID, GatewayHttpClient, parse_http_error(), RawQueryResult, sse_line_parser_handles_split_chunks_delta_resync_and_revoked(), SseLineParser, SseMessage, Delta (+17 more)
 
 ### Community 36 - "dx1_scaffolding_and_tutorial.rs"
-Cohesion: 0.10
-Nodes (22): assert_no_secrets_leaked(), bin_path(), dx1_forma_new_roundtrip_minimal_and_temporal_compile_and_drift_free(), dx1_pgaaf_init_creates_config_scaffolds_and_fails_closed_on_malformed_config(), dx1_tutorial_docs_commands_stay_in_sync_with_binaries(), parse_env_file(), run_bin(), run_bin_with_env() (+14 more)
+Cohesion: 0.12
+Nodes (23): assert_no_secrets_leaked(), bin_path(), dx1_dba_ops_dev_bootstrap_and_atelier_tutorial_end_to_end_live_pg19(), dx1_forma_new_roundtrip_minimal_and_temporal_compile_and_drift_free(), dx1_pgaaf_init_creates_config_scaffolds_and_fails_closed_on_malformed_config(), dx1_tutorial_docs_commands_stay_in_sync_with_binaries(), parse_env_file(), run_bin() (+15 more)
 
-### Community 37 - "offboard.rs"
-Cohesion: 0.10
-Nodes (30): EXIT_OK, EXIT_OPERATIONAL_ERROR, compute_shred_proof_sha256(), EMPTY_SHA256_HEX, err_invalid_args(), err_offboard_failed(), ERR_TENANT_ALREADY_OFFBOARDED, err_tenant_already_offboarded() (+22 more)
+### Community 37 - "TelemetrySink"
+Cohesion: 0.06
+Nodes (56): EXIT_OPERATIONAL_ERROR, compute_shred_proof_sha256(), EMPTY_SHA256_HEX, err_invalid_args(), err_offboard_failed(), ERR_TENANT_ALREADY_OFFBOARDED, err_tenant_already_offboarded(), ERR_TENANT_INVALID_ARGS (+48 more)
 
 ### Community 38 - "Slint Desktop Surface Core"
-Cohesion: 0.06
-Nodes (30): sse_reconnect_backoff(), SurfaceEnvelope, fetch_active_schema(), handle_desktop_sse_message(), main(), next_desktop_backoff(), refresh_active_schema(), run_sse_loop() (+22 more)
+Cohesion: 0.07
+Nodes (12): SurfaceEnvelope, accepts_envelope(), desktop_state_ignores_cross_schema_sse_deltas(), desktop_state_persists_last_event_id_across_delta_and_resync(), init_testing_backend(), PendingConflict, sample_op(), slint_conflict_dialog_supports_reload_reapply_and_reload_only_fallback() (+4 more)
 
 ### Community 39 - "with"
 Cohesion: 0.06
 Nodes (35): with, arguments, build-args, command, context, file, files, format (+27 more)
 
 ### Community 40 - "a2ui/src/router.rs"
-Cohesion: 0.09
-Nodes (29): SurfaceBackend, SseBackfillResult, a2ui_stream_evict_watch_aborts_in_flight_delta_query_and_suppresses_stale_frame(), a2ui_stream_live_delta_filters_by_schema_prefix(), A2uiSseState, A2uiStreamInputs, A2uiStreamQuery, authenticate_bearer() (+21 more)
+Cohesion: 0.08
+Nodes (33): BearerTokenVerifier, SurfaceBackend, SseBackfillCursor, SseBackfillResult, a2ui_stream_evict_watch_aborts_in_flight_delta_query_and_suppresses_stale_frame(), a2ui_stream_live_delta_filters_by_schema_prefix(), A2uiSseState, A2uiStreamInputs (+25 more)
 
 ### Community 41 - "PG19 Harness Docker Compose.Chaos"
 Cohesion: 0.06
 Nodes (42): pg19-primary, PGAAF_REPL_PASSWORD, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, interval, retries, test (+34 more)
 
 ### Community 42 - "TUI Surface Core"
-Cohesion: 0.11
-Nodes (28): GatewayClient, next_schema(), accepts_envelope(), buffer_text(), conflict_modal_renders_at_60x20_and_supports_reapply_reload_and_fallback(), generic_app_view_capability_gates_command_hint_at_60x20(), generic_app_view_renders_dynamic_headers_and_rows_for_neutral_schema(), generic_app_view_renders_open_prompt_at_60x20() (+20 more)
+Cohesion: 0.14
+Nodes (24): apply_sse_state_update(), next_schema(), sse_refresh_decision(), SseRefreshDecision, Refresh, Skip, accepts_envelope(), buffer_text() (+16 more)
 
 ### Community 43 - "TenantId"
 Cohesion: 0.06
-Nodes (55): a4_decision_crate_is_pure_deterministic_and_matches_0504_abi(), AppInstanceId, IdempotencyKey, PrincipalId, TenantId, CreateProjectCommand, FORMA_IR_SHA256, FORMA_SCHEMA_NAME (+47 more)
+Nodes (51): a4_decision_crate_is_pure_deterministic_and_matches_0504_abi(), AppInstanceId, IdempotencyKey, TenantId, CreateProjectCommand, FORMA_IR_SHA256, FORMA_SCHEMA_NAME, ModelProjectFact (+43 more)
 
 ### Community 44 - "20261223_m9_1_quotas_keys_offboarding.sql"
 Cohesion: 0.10
@@ -495,43 +517,43 @@ Cohesion: 0.11
 Nodes (22): idx_outbox_aggregate_fifo, idx_outbox_delivered_prune, runtime.caller_roles(), runtime.current_app_instance_id(), runtime.current_principal_id(), runtime.current_tenant_id(), runtime.forbid_ledger_mutation(), runtime.list_tenant_keys_for_rotation() (+14 more)
 
 ### Community 46 - "health.rs"
-Cohesion: 0.12
-Nodes (20): build_service_health_router(), DEFAULT_HEALTHCHECK_TIMEOUT_MS, DEFAULT_HEALTHCHECK_URL, DEFAULT_WORKER_HEALTH_BIND_ADDR, handle_healthz(), handle_readyz(), health_json_response(), ListenerHandle (+12 more)
+Cohesion: 0.14
+Nodes (18): build_service_health_router(), DEFAULT_HEALTHCHECK_TIMEOUT_MS, DEFAULT_HEALTHCHECK_URL, DEFAULT_WORKER_HEALTH_BIND_ADDR, handle_healthz(), handle_readyz(), health_json_response(), ListenerHandle (+10 more)
 
 ### Community 47 - "B3ZL Decision Module (AggregateKey)"
 Cohesion: 0.12
-Nodes (21): AggregateKey, DecisionContext, DecisionOutput, DecisionOutput<F>, IntentType, OutboxIntent, PureDecide, Command (+13 more)
+Nodes (21): AggregateKey, DecisionContext, DecisionOutput, IntentType, OutboxIntent, PureDecide, Command, CreateProject (+13 more)
 
 ### Community 48 - "Rex Surface OSC"
-Cohesion: 0.13
-Nodes (30): accepts_envelope(), emit_lua_adversarial_escape_and_injection_fuzz(), emit_lua_golden_sha256_determinism_and_pure_rust_ast_validation(), osc_7577_sha256_mac_signs_verifies_and_rejects_tampering(), RexError, InvalidFrame, InvalidInput, InvalidMac (+22 more)
+Cohesion: 0.17
+Nodes (20): accepts_envelope(), emit_lua_adversarial_escape_and_injection_fuzz(), emit_lua_golden_sha256_determinism_and_pure_rust_ast_validation(), hygiene_debug_redacts_secret_values(), osc_7577_sha256_mac_signs_verifies_and_rejects_tampering(), sample_ledgerdesk_envelope(), sample_operation(), surface_id() (+12 more)
 
-### Community 49 - "ledgerdesk/src/lib.rs"
+### Community 49 - "deserialize"
 Cohesion: 0.07
-Nodes (30): CreateWorkItemPayload, default_work_priority(), PgDomainValue, .TYPE_NAME, .TYPE_SCHEMA, AssigneeName, .TYPE_NAME, .TYPE_SCHEMA (+22 more)
+Nodes (24): CreateWorkItemPayload, PgDomainValue, .TYPE_NAME, .TYPE_SCHEMA, AssigneeName, .TYPE_NAME, .TYPE_SCHEMA, AssignWorkItemCommand (+16 more)
 
 ### Community 50 - "Commands"
 Cohesion: 0.07
-Nodes (29): InitArgs, Cli, CliFormat, Json, Table, Commands, Auth, Config (+21 more)
+Nodes (29): Cli, CliFormat, Json, Table, Commands, Auth, Completions, Config (+21 more)
 
-### Community 51 - "DomainModule"
-Cohesion: 0.10
-Nodes (8): default_registry_registers_three_modules_and_aggregates_scopes(), DomainModule, DomainRegistry, LedgerDeskDomainModule, .COMMANDS, .EVENTS, .QUERIES, .SCOPES
+### Community 51 - "ErrorCatalogEntry"
+Cohesion: 0.04
+Nodes (25): AtelierDomainModule, .COMMANDS, .EVENTS, .QUERIES, .SCOPES, B3zlDomainModule, .COMMANDS, .EVENTS (+17 more)
 
-### Community 52 - "DBA-Ops Offboard"
-Cohesion: 0.12
-Nodes (28): DEFAULT_LOCK_TIMEOUT_MS, DEFAULT_STATEMENT_TIMEOUT_MS, commit_rotated_key(), DEFAULT_ROTATE_BATCH_SIZE, err_invalid_args(), ERR_KEK_DIGEST_MISMATCH, err_kek_digest_mismatch(), err_kek_ring_invalid() (+20 more)
+### Community 52 - "b3zl/src/lib.rs"
+Cohesion: 0.07
+Nodes (34): DecisionOutput<F>, PreconditionProof, RelationKind, Blocks, DependsOn, Refines, RelatesTo, .TYPE_NAME (+26 more)
 
 ### Community 53 - "Forma IR (commands rs)"
-Cohesion: 0.18
-Nodes (31): emit_create_entity_function(), emit_insert_temporal_function(), emit_update_entity_function(), extension_upsert_param(), format_dag_guard_block(), format_extension_mutation_block(), escape_sql_literal(), format_command_params_sig() (+23 more)
+Cohesion: 0.17
+Nodes (43): emit_create_entity_function(), emit_insert_temporal_function(), emit_update_entity_function(), extension_upsert_param(), format_dag_guard_block(), format_extension_mutation_block(), escape_sql_literal(), format_arg_types() (+35 more)
 
 ### Community 54 - "runtime.enforce_tenant_quota"
 Cohesion: 0.13
 Nodes (12): runtime.app_instances, runtime.enforce_tenant_quota(), runtime.provision_app_instance(), runtime.tenant_entitlements, runtime.tenant_quota_usage, runtime.enforce_tenant_quota(), geo_asset_tenant_geom_gist_idx, seam_spatial.enforce_tenant_active() (+4 more)
 
 ### Community 55 - "CLI Oauth"
-Cohesion: 0.14
+Cohesion: 0.13
 Nodes (19): handle_auth_login(), AuthServerMetadata, DeviceAuthResponse, discover_oauth_endpoints(), exchange_token_form(), KEYRING_SERVICE, KeyringTokenStore, oauth_or_config_or_keyring_all_three_flows_and_discovery_work() (+11 more)
 
 ### Community 56 - "PG19 Harness Docker Compose.Pitr"
@@ -546,21 +568,21 @@ Nodes (37): discover_archify_bin(), ensure_chaos_harness(), ensure_pg19_harness(
 Cohesion: 0.22
 Nodes (4): KekProvider, MasterKek, std::sync::Arc<T>, &T
 
-### Community 59 - "Conformance Wave3 Surfaces"
-Cohesion: 0.09
-Nodes (18): a2ui_live_stream_action_and_policy_epoch_revocation(), cli_binary_path(), CLUSTER_DDL_LOCK, connect(), desktop_slint_live_discovery_3_2(), dsn_for_db(), dsn_for_role(), MockIdp (+10 more)
+### Community 59 - "wave1_surfaces.rs"
+Cohesion: 0.07
+Nodes (22): CLUSTER_DDL_LOCK, dsn_for_db(), dsn_for_role(), sql_dir(), workspace_root(), CLUSTER_DDL_LOCK, sql_dir(), workspace_root() (+14 more)
 
 ### Community 60 - "PG19 Harness Docker Compose"
 Cohesion: 0.08
 Nodes (30): pg19-primary, PGAAF_REPL_PASSWORD, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, interval, retries, test (+22 more)
 
 ### Community 61 - "http/src/lib.rs"
-Cohesion: 0.05
-Nodes (23): Ed25519JwksAuthenticator, JwkEntry, JWKS_REFRESH_COOLDOWN, JWKS_TTL, JwksCache, JwksDocument, JwtClaims, JwtHeader (+15 more)
+Cohesion: 0.08
+Nodes (12): ProblemDetails, exit_code_for_error(), accepts_envelope(), BackfillHttpBackend, http_events_rejects_invalid_last_event_id_and_stale_epoch(), http_status_for_error(), MockAuth, openapi_projection_and_command_causal_token_work() (+4 more)
 
 ### Community 62 - "views.rs"
-Cohesion: 0.16
-Nodes (14): SESSION_COOKIE_NAME, accepts_envelope(), surface_id(), CSS, INLINE_JS, INLINE_SCRIPT_MAX_BYTES, render_app_region(), render_app_region_inner() (+6 more)
+Cohesion: 0.17
+Nodes (17): render_web_sse_refresh(), sse_terminal_error_event(), CSS, render_app_region(), render_app_region_inner(), render_board(), render_generic_app_page(), render_generic_app_page_with_conflict() (+9 more)
 
 ### Community 63 - "Strata TLS"
 Cohesion: 0.14
@@ -572,55 +594,55 @@ Nodes (27): atelier.find_type_references(), atelier.get_project(), atelier.list_
 
 ### Community 65 - "Conformance Wave1 Surfaces"
 Cohesion: 0.16
-Nodes (18): check1_a7_zero_driver_boundary(), check2_oauth21_roles_and_policy_epoch_eviction(), check3_idempotency_p0010_parity_and_outbox_worker(), check4_cross_transport_tli_lsn_causality(), check5_openapi_31_and_redacted_rfc9457(), check6_mcp_2026_07_28_dual_transport_and_budget(), check7_forma_drift_and_sidecar_cutover(), cli_binary_path() (+10 more)
+Nodes (17): check1_a7_zero_driver_boundary(), check2_oauth21_roles_and_policy_epoch_eviction(), check3_idempotency_p0010_parity_and_outbox_worker(), check4_cross_transport_tli_lsn_causality(), check5_openapi_31_and_redacted_rfc9457(), check6_mcp_2026_07_28_dual_transport_and_budget(), check7_forma_drift_and_sidecar_cutover(), cli_binary_path() (+9 more)
 
 ### Community 66 - "a2ui/src/lib.rs"
-Cohesion: 0.05
-Nodes (82): AgentToRendererEnvelope, AgentToRendererMessage, CallRendererFunction, CreateSurface, DeleteSurface, UpdateComponents, UpdateDataModel, CallAgentFunctionPayload (+74 more)
+Cohesion: 0.11
+Nodes (23): canonical_json_and_sha256(), sha256_hex(), a2ui_stream_backfill_skips_bootstrap_dedups_and_handles_resync_and_errors(), a2ui_surface_emits_429_with_computed_retry_after_header(), a2ui_surface_emits_503_with_retry_after_1_when_backend_is_saturated(), accepts_envelope(), action_endpoint_rejects_uncataloged_contract_and_missing_idempotency_key(), AGENT_TO_RENDERER_SCHEMA (+15 more)
 
 ### Community 67 - "Forma Upgrade Plan"
 Cohesion: 0.17
 Nodes (22): SidecarConvergence, ShadowSwap, VerticalExtension, plan_upgrade(), shadow_swap_on_temporal_entity_reinstalls_maintain_and_quota_trigger(), catalog_fk_rebind_retained_partition_bounds_and_ident_boundary_view_matching(), deferred_domain_drop_transitive_views_and_catalog_fk_removal(), load_atelier_ir() (+14 more)
 
-### Community 68 - "duration"
-Cohesion: 0.11
-Nodes (11): a2ui_agent_to_renderer_validator(), w4_optional_extensions_force_rls_clear_and_bounded_tstzrange(), wave4_all_events_stream_filters_by_allowed_contracts(), wave4_atelier_builds_and_publishes_b3zl_live_pg19(), wave4_three_app_coexistence_and_multi_surface_projection(), Wave4Env, connect_raw(), wave6_atelier_derived_sql_ast_projections_and_read_only_isolation() (+3 more)
+### Community 68 - "uuid"
+Cohesion: 0.06
+Nodes (18): JwkEntry, JWKS_REFRESH_COOLDOWN, JWKS_TTL, JwksCache, JwksDocument, JwtClaims, JwtHeader, connect() (+10 more)
 
 ### Community 69 - "Strata Pool Tests"
 Cohesion: 0.09
-Nodes (13): build_epoch_pool_keeps_sweeper_registration_alive_until_dropped(), ReprobeShutdownGuard, bounded_manager_enforces_global_cap_primary_floor_and_cross_pool_lru_eviction(), bounded_manager_sweeper_evicts_expired_idle_connections_and_releases_permits(), coalesced_eviction_demand_reclaims_multiple_idle_connections_for_concurrent_waiters(), evictor_retries_when_connections_become_idle_shortly_after_contention(), FakeConn, FakeErr (+5 more)
+Nodes (12): build_epoch_pool_keeps_sweeper_registration_alive_until_dropped(), ReprobeShutdownGuard, bounded_manager_enforces_global_cap_primary_floor_and_cross_pool_lru_eviction(), bounded_manager_sweeper_evicts_expired_idle_connections_and_releases_permits(), coalesced_eviction_demand_reclaims_multiple_idle_connections_for_concurrent_waiters(), evictor_retries_when_connections_become_idle_shortly_after_contention(), FakeConn, FakeErr (+4 more)
 
 ### Community 70 - "Strata Quota"
 Cohesion: 0.12
 Nodes (14): BucketState, QuotaDimension, .ALL, Entities, Instances, StorageBytes, WriteRate, QuotaExceeded (+6 more)
 
 ### Community 71 - "A2UI Surface Regex"
-Cohesion: 0.05
-Nodes (21): A2uiOptional<T>, A2uiOptionalNone, A2uiOptionalSomeRef, A2uiOptionalWire, advance_char_class_open(), PORTABLE_CLIENT_REGEX_MAX_CODE_POINTS, PortableClientRegex, RegexValidationError (+13 more)
+Cohesion: 0.11
+Nodes (17): advance_char_class_open(), PORTABLE_CLIENT_REGEX_MAX_CODE_POINTS, PortableClientRegex, RegexValidationError, ContainsNul, Empty, TooLong, TrailingEscape (+9 more)
 
 ### Community 72 - "Rex Surface OSC (osc 7501)"
 Cohesion: 0.25
 Nodes (6): osc_7501_formats_all_six_states_conflict_revoked_base64_msg_and_st(), Osc7501Frame, RexStatusKind, Auth, Permission, Question
 
-### Community 73 - "TelemetrySink"
+### Community 73 - "WaitForLsnOutcome"
 Cohesion: 0.08
-Nodes (16): app_db_allowlist_validates_dedupes_caps_and_clamps_invalid_floats(), AtomicHistogram, AtomicHistogram<N>, format_prom_float(), is_valid_app_db_label(), kek_rotation_counter_enforces_closed_outcomes_and_renders_prometheus(), renders_prometheus_004_with_closed_enum_labels_and_exact_buckets(), TelemetrySink (+8 more)
+Nodes (18): app_db_allowlist_validates_dedupes_caps_and_clamps_invalid_floats(), AtomicHistogram<N>, format_prom_float(), is_valid_app_db_label(), PoolWaitOutcome, Acquired, .ALL, EvictedRetry (+10 more)
 
 ### Community 74 - "0601-contents.md"
-Cohesion: 0.09
-Nodes (21): 1. Purpose and Parent Navigation, 2. Direct Children in Reading Order, Guides Documentation Contents, 1. Local PostgreSQL 19 Options, 2. Non-Superuser Roles and Security Defaults, 3. forma new Flags, 4. pgaaf init Flags, 5. dba-ops dev-bootstrap Flags (+13 more)
+Cohesion: 0.13
+Nodes (16): 1. Purpose and Parent Navigation, 2. Direct Children in Reading Order, Guides Documentation Contents, 1. Overview, 2. Prerequisites, 3. Bootstrap Local PostgreSQL 19, 4. Scaffold and Compile a Starter App, 5. Register the Revision in Atelier (+8 more)
 
 ### Community 75 - "Conformance Wave5 Interactive Atelier"
-Cohesion: 0.13
+Cohesion: 0.12
 Nodes (12): canonical_inventory_sha256(), encode_form_body(), INVENTORY_MANIFEST_TOML, INVENTORY_MODELS_TOML, percent_encode(), register_inventory_revision(), run_dba_ops_apply_atelier(), schema_migrations_count() (+4 more)
 
 ### Community 76 - "Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and KEK Rotation Decisions"
-Cohesion: 0.12
-Nodes (22): Crypto-Shredding Envelope & OffboardingCertificate (ADR-067), Milestone M9.1 PITR, REPACK, Quotas, and Tenant Offboarding Decisions, PITR Verification Drill (ADR-064), Hardened PG 19 REPACK (CONCURRENTLY) Runbook (ADR-065), Tenant Quota Gate (ADR-066), ConflictContext & P0009 Conflict UX (ADR-068), Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and KEK Rotation Decisions, KekRing & Online KEK Rotation (ADR-071) (+14 more)
+Cohesion: 0.13
+Nodes (20): Crypto-Shredding Envelope & OffboardingCertificate (ADR-067), Milestone M9.1 PITR, REPACK, Quotas, and Tenant Offboarding Decisions, PITR Verification Drill (ADR-064), Hardened PG 19 REPACK (CONCURRENTLY) Runbook (ADR-065), Tenant Quota Gate (ADR-066), Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and KEK Rotation Decisions, KekRing & Online KEK Rotation (ADR-071), RexLivePane & OSC 7501/7577 Bridge (ADR-070) (+12 more)
 
 ### Community 77 - "Research 0398 Index"
-Cohesion: 0.13
-Nodes (21): Axiom Core (A1-A8) Glossary Definition, Research Semantic Index and Glossary (0398), Architecture Documentation Contents (0501), Ratified Axiom Core (A1-A8), Rejection Gate, and Workspace DAG (0502 / S-999), Gather-Decide-Commit ABI, Outbox RLS, and Optimistic Concurrency (0504 / S-1000), Runtime Contract Metadata, Surface Discovery, and Error Catalog DDL (0507 / S-1001), Forma Input IR, Native PG 19 DDL Target, and Sidecar Migrations (0508 / S-1004), Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28 (0511 / S-1005) (+13 more)
+Cohesion: 0.11
+Nodes (24): Candidate Core PG 19 Contrib Extensions, Top 20 PostgreSQL 19 Extensions Evaluation, Optional Adapter Seam Extensions (10), Axiom Core (A1-A8) Glossary Definition, Research Semantic Index and Glossary (0398), Architecture Documentation Contents (0501), Ratified Axiom Core (A1-A8), Rejection Gate, and Workspace DAG (0502 / S-999), Gather-Decide-Commit ABI, Outbox RLS, and Optimistic Concurrency (0504 / S-1000) (+16 more)
 
 ### Community 78 - "SQL Runtime Schema (pg catalog)"
 Cohesion: 0.16
@@ -630,37 +652,37 @@ Nodes (11): runtime.contract_metadata, runtime.contract_task_bindings, runtime.c
 Cohesion: 0.27
 Nodes (20): runtime.command_idempotency, runtime.outbox, runtime.outbox_claimed_ages(), runtime.outbox_lag_snapshot(), runtime.outbox_operator_skip(), desk.assign_work_item(), desk.create_work_item(), desk.reserve_slot() (+12 more)
 
-### Community 80 - "AuthContext"
-Cohesion: 0.12
-Nodes (11): PgGatewayBackend, canonical_event_contract_id(), PgGatewayBackend, roles_allow(), foundation_strata_and_forma_helpers_match_ratified_contracts(), AuthContext, fallback_redacted_error(), resolve_sqlstate() (+3 more)
+### Community 80 - "PgGatewayBackend"
+Cohesion: 0.13
+Nodes (7): PgGatewayBackend, canonical_event_contract_id(), PgGatewayBackend, foundation_strata_and_forma_helpers_match_ratified_contracts(), fallback_redacted_error(), resolve_sqlstate(), format_application_name()
 
-### Community 81 - "RexSecretHygiene"
-Cohesion: 0.12
-Nodes (10): OSC7577_TOKEN_ENV, PGAAF_OAUTH_BEARER_ENV, PGPASSWORD_ENV, read_non_empty_env(), RexSecretHygiene, scrub_process_env(), SCRUBBED_ENV_VARS, hygiene_debug_redacts_secret_values() (+2 more)
+### Community 81 - "hygiene.rs"
+Cohesion: 0.16
+Nodes (8): OSC7577_TOKEN_ENV, PGAAF_OAUTH_BEARER_ENV, PGPASSWORD_ENV, read_non_empty_env(), scrub_process_env(), SCRUBBED_ENV_VARS, sanitized_command_strips_secrets_from_child_process_environment(), PROBE_ENV
 
 ### Community 82 - "SQL B3ZL Schema (05 b3zl)"
 Cohesion: 0.17
 Nodes (17): b3zl.bead, b3zl.bead_ownership, b3zl.get_bead(), b3zl.lattice_link, b3zl.list_beads(), b3zl.list_links(), b3zl.list_reachable_beads(), b3zl.list_warp_links() (+9 more)
 
 ### Community 83 - "CLI Contract"
-Cohesion: 0.22
-Nodes (12): build_contract_payload(), discover_cli_envelope(), execute_command_contract(), execute_query_contract(), handle_json_response(), handle_json_response_with_code(), handle_problem_response(), refresh_surface_cache() (+4 more)
+Cohesion: 0.28
+Nodes (11): build_contract_payload(), discover_cli_envelope(), execute_command_contract(), execute_query_contract(), handle_json_response(), handle_json_response_with_code(), handle_problem_response(), refresh_surface_cache() (+3 more)
 
-### Community 84 - "mcp/src/lib.rs"
-Cohesion: 0.08
-Nodes (27): format_causal_token_header(), accepts_envelope(), DEFAULT_TASK_POLL_INTERVAL_MS, DEFAULT_TASK_TTL_MS, MAX_TASK_TTL_MS, MCP_CORE_TOKEN_CAP, MCP_PROTOCOL_VERSION, McpServer (+19 more)
+### Community 84 - "types.rs"
+Cohesion: 0.13
+Nodes (8): McpSession, McpTaskRecord, McpTaskStatus, Cancelled, Completed, Failed, Working, ScopedTaskNotification
 
 ### Community 85 - "m8_1_self_upgrade_compat.rs"
-Cohesion: 0.14
-Nodes (8): dba_ops_bin(), ensure_binaries_built(), forma_bin(), M81Env, m8_1_ddl_roundtrip_matrix_live_pg19(), m8_1_forma_compat_diff_and_breaking_gates(), m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations(), with_m81_env()
-
-### Community 86 - "registry.rs"
-Cohesion: 0.02
-Nodes (34): AtelierDomainModule, .COMMANDS, .EVENTS, .QUERIES, .SCOPES, compile_and_check(), preview_atelier_revision_forma(), atelier_preview_returns_structured_diagnostics_for_valid_3vl_and_mismatch() (+26 more)
-
-### Community 87 - "sse_router.rs"
 Cohesion: 0.19
-Nodes (14): batch_max_event_id_orders_by_timeline_lsn_then_seq(), COALESCE_WINDOW, eviction_helpers_saturate_at_i64_max_for_wildcard_and_lagged(), EvictionAction, Closed, Ignore, Revoked, match_eviction_epoch() (+6 more)
+Nodes (10): dba_ops_bin(), ensure_binaries_built(), forma_bin(), M81Env, m8_1_atelier_self_upgrade_sidecar_tx1_enum_and_rollback(), m8_1_ddl_roundtrip_matrix_live_pg19(), m8_1_forma_compat_diff_and_breaking_gates(), m8_1_standalone_kernel_migration_upgrades_pre_m8_1_schema_migrations() (+2 more)
+
+### Community 86 - "backend.rs"
+Cohesion: 0.02
+Nodes (16): DEFAULT_MAX_WRITES_PER_MINUTE, MAX_CONFLICT_SERVER_HEAD_BYTES, RATE_LIMIT_CACHE_TTL, compile_and_check(), preview_atelier_revision_forma(), atelier_preview_returns_structured_diagnostics_for_valid_3vl_and_mismatch(), atelier_register_revision_verifies_b3zl_forma_and_rejects_mismatch_or_3vl(), RegisterRevisionPayload (+8 more)
+
+### Community 87 - "PrincipalId"
+Cohesion: 0.07
+Nodes (27): PrincipalId, BROADCAST_LAG_SENTINEL, coalesce_event_stream(), coalesce_event_stream_batches_burst_within_50ms_window(), coalesce_event_stream_ignores_non_increasing_epoch_and_other_principals(), coalesce_event_stream_short_circuits_pending_window_on_revocation(), CoalesceStreamState, EventNotification (+19 more)
 
 ### Community 88 - "Bin Cargo"
 Cohesion: 0.23
@@ -675,11 +697,11 @@ Cohesion: 0.12
 Nodes (15): dba-ops Default Binary Entrypoint, OperatorIntrospector (inspect.rs), PartitionRollover (partition.rs), PITR Verification Module (pitr.rs), REPACK Module (repack.rs), dba-ops CLI Dispatch (run_cli), Tenant Offboarding Module (offboard.rs), Expand-Contract Upgrade Module (upgrade.rs) (+7 more)
 
 ### Community 91 - "m10_wave8_ux_sse_rex_kek.rs"
-Cohesion: 0.10
+Cohesion: 0.11
 Nodes (14): adr068_conflict_ux_across_desk_atelier_b3zl_web_and_tui(), adr069_eviction_first_tli_lsn_sse_backfill_and_resync(), adr070_rex_live_panes_emit_lua_status_and_watch_smoke(), cli_binary_path(), dba_ops_binary_path(), extract_html_attr(), extract_inline_module_script(), extract_reapply_hidden_inputs() (+6 more)
 
 ### Community 92 - "pages.rs"
-Cohesion: 0.15
+Cohesion: 0.14
 Nodes (15): ATELIER_PREVIEW_MAX_BODY_BYTES, authenticate_request(), handle_session_bootstrap(), LIST_WORK_ITEMS_CONTRACT, problem_response(), SessionBootstrapPayload, WebSurfaceState, handle_atelier_preview() (+7 more)
 
 ### Community 93 - "CI CI env"
@@ -695,8 +717,8 @@ Cohesion: 0.13
 Nodes (16): PGaAF Agent Router, pgaaf-bin-cli Crate, pgaaf-bin-dba-ops Crate, pgaaf-bin-gateway Crate, Ed25519JwksAuthenticator, GatewayServer, Metrics Listener, Composition Binaries Directory (+8 more)
 
 ### Community 96 - "handle_command"
-Cohesion: 0.29
-Nodes (14): MockAuth, service_unavailable_problem_response_emits_503_and_retry_after_1(), execute_query_inner(), handle_command(), handle_discover_surface(), handle_events(), handle_openapi(), handle_protected_resource_metadata() (+6 more)
+Cohesion: 0.34
+Nodes (12): service_unavailable_problem_response_emits_503_and_retry_after_1(), execute_query_inner(), handle_command(), handle_discover_surface(), handle_events(), handle_openapi(), handle_protected_resource_metadata(), handle_query() (+4 more)
 
 ### Community 97 - "Atelier Decision Docs"
 Cohesion: 0.13
@@ -710,13 +732,17 @@ Nodes (17): ChangeCategory, Column, Command, Constraint, Domain, Entity, Enum, E
 Cohesion: 0.20
 Nodes (9): CryptoError, DecryptFailed, EncryptFailed, InvalidKeyMaterial, KeyIdMismatch, decode_hex_nibble(), err_kek_ring_invalid(), kek_ring_parsing_fallback_validation_and_dual_version_unwrap() (+1 more)
 
-### Community 101 - "tier1_axioms.rs"
-Cohesion: 0.22
-Nodes (24): a1_no_stored_composite_table_columns_across_all_schemas(), a1_temporal_without_overlaps_rejects_overlap_with_23p01(), a2_rls_force_multi_instance_system_user_parity_and_quotas(), a3_ledger_immutability_dual_keys_not_null_and_4phase_sidecar_migration(), a4_idempotency_7day_on_conflict_do_select_p0010_and_p0009_concurrency(), a5_pg_depend_plpgsql_check_discover_surface_error_catalog_and_gateway_handshake(), a8_core_contrib_extensions_and_operator_only_introspection(), connect() (+16 more)
+### Community 100 - "MCP Surface Tests"
+Cohesion: 0.17
+Nodes (5): auth(), FakeBackend, mcp_lifecycle_token_cap_meta_tools_and_epoch_eviction(), mcp_tasks_lifecycle_notifications_cancel_and_epoch_eviction(), SlowCancelBackend
+
+### Community 101 - "gateway_password"
+Cohesion: 0.10
+Nodes (52): DEFAULT_PRIMARY_DSN, DEFAULT_STANDBY_DSN, gateway_password(), GATEWAY_PASSWORD_ENV, operator_password(), OPERATOR_PASSWORD_ENV, primary_dsn(), PRIMARY_DSN_ENV (+44 more)
 
 ### Community 102 - "gateway/src/lib.rs"
 Cohesion: 0.07
-Nodes (13): build_metrics_router(), DEFAULT_METRICS_BIND_ADDR, DEFAULT_READINESS_CACHE_TTL, handle_admin_metrics(), handle_mcp_delete(), handle_mcp_get_sse(), handle_mcp_post(), McpRouteState (+5 more)
+Nodes (15): admin_metrics_listener_serves_prometheus_004_and_shuts_down_cleanly(), build_health_router(), build_metrics_router(), DEFAULT_METRICS_BIND_ADDR, DEFAULT_READINESS_CACHE_TTL, handle_admin_metrics(), health_router_serves_liveness_readiness_and_caches_within_ttl(), MetricsListenerHandle (+7 more)
 
 ### Community 103 - "desk.unassign_work_item"
 Cohesion: 0.35
@@ -724,7 +750,7 @@ Nodes (9): desk.get_work_item(), desk.list_work_items(), desk.resource_reservati
 
 ### Community 104 - "http/src/router.rs"
 Cohesion: 0.07
-Nodes (12): CoalescedEvent, Delta, Resync, Revoked, HttpSseState, EventsQuery, handle_web_events(), POLICY_EPOCH_STALE_TYPE (+4 more)
+Nodes (10): CoalescedEvent, Delta, Resync, Revoked, build_http_router(), HttpSseState, EventsQuery, handle_web_events() (+2 more)
 
 ### Community 105 - "Glossary: Immediate policy_epoch Eviction"
 Cohesion: 0.13
@@ -747,16 +773,16 @@ Cohesion: 0.12
 Nodes (16): 10. Navigation, 1. Summary, 2. Terms, 3. Why, 4.1. pgvector SECURITY INVOKER iterative scan wrappers under FORCE RLS (q1, ADR-072), 4.2. pg_partman template table, zero DEFAULT partition, and A3 trigger repair (q2, ADR-073), 4.3. pg_partman_bgw removal and dba-ops atomic maintenance (q4, ADR-073), 4.4. pgaudit compliance profile and contrib opt-in bundle (q3, ADR-074) (+8 more)
 
 ### Community 110 - "Research Documentation Contents"
-Cohesion: 0.05
-Nodes (49): pgaaf-surface-web (Web Surface Crate), build_web_router, INLINE_JS (2,048 B cap), verify_same_origin / pgaaf_session, Web Surface Core (src), Research Documentation Contents, PGaAF v2 Archive Adversarial Audit, Mechanical v3 CI Guardrails (+41 more)
+Cohesion: 0.16
+Nodes (14): Research Documentation Contents, PGaAF v2 Archive Adversarial Audit, Mechanical v3 CI Guardrails, PGaAF v2 ADR Survival and Elimination Matrix, Single Cargo Workspace DAG, Rust-Only and All-UI-Surfaces Contradiction Analysis, Seven UI Surfaces Audit, Axiom Core (A1-A8) (+6 more)
 
 ### Community 111 - "Gateway Binary Docs (DomainRegistry)"
 Cohesion: 0.15
 Nodes (12): DomainRegistry, LedgerDeskDomainModule, B3zlDomainModule, Sha256Digest, pgaaf-decision-atelier Crate, Atelier Generated Slices, Facts & Commands, pgaaf-decision-b3zl Crate, B3zlError (+4 more)
 
 ### Community 112 - "optional_seams.rs"
-Cohesion: 0.19
-Nodes (23): assert_a3_p0007_replica(), AUDIT_PII_SENTINEL, connect(), dba_ops_bin(), dsn_for_db(), dsn_for_role(), ERR_PARTMAN_SEAM_ABSENT, EXPLAIN_PII_SENTINEL (+15 more)
+Cohesion: 0.11
+Nodes (41): connect(), dba_ops_bin(), dsn_for_db(), dsn_for_role(), plan_filters_predicate_post_barrier(), plan_uses_rls_gist_index(), POSTGIS_DB, postgis_dsn() (+33 more)
 
 ### Community 113 - "Strata Docs"
 Cohesion: 0.24
@@ -778,9 +804,9 @@ Nodes (16): 10. Navigation, 1. Summary, 2. Terms, 3. Why, 4.1. Pure-Rust TLS and
 Cohesion: 0.20
 Nodes (18): if, name, runs-on, steps, steps, if, name, runs-on (+10 more)
 
-### Community 118 - "DiscoveryEnvelope"
+### Community 118 - "HttpError"
 Cohesion: 0.09
-Nodes (11): DEFAULT_MAX_WRITES_PER_MINUTE, MAX_CONFLICT_SERVER_HEAD_BYTES, RATE_LIMIT_CACHE_TTL, DiscoveryEnvelope, FormaPreviewRequest, sample_discovery(), render_web_sse_refresh(), render_generic_app_page() (+3 more)
+Nodes (24): HttpError, sse_reconnect_backoff(), fetch_active_schema(), handle_desktop_sse_message(), main(), next_desktop_backoff(), refresh_active_schema(), run_sse_loop() (+16 more)
 
 ### Community 119 - "Glossary: DecisionOutput"
 Cohesion: 0.20
@@ -790,9 +816,9 @@ Nodes (10): DecisionOutput, BoundedManager, DecisionSlice, DomainModule, Event O
 Cohesion: 0.33
 Nodes (5): runtime.command_idempotency (ON CONFLICT DO SELECT), Optimistic Concurrency via ledger_seq (SQLSTATE P0009), PureDecide Trait and Gather-Decide-Commit ABI, UTC bucket_day Idempotency Partitions and 7-Day Probe, Contract-Seam Composite runtime.strict_command_receipt_v1
 
-### Community 121 - "optional_postgis.rs"
-Cohesion: 0.26
-Nodes (18): connect(), dba_ops_bin(), dsn_for_db(), dsn_for_role(), plan_filters_predicate_post_barrier(), plan_uses_rls_gist_index(), POSTGIS_DB, postgis_dsn() (+10 more)
+### Community 121 - "m11_mcp_tasks_and_completions.rs"
+Cohesion: 0.07
+Nodes (27): concurrent_post_and_sse_relay_with_revoked_shutdown(), handle_mcp_serve(), is_relayed_mcp_notification(), proxy_mcp_line(), read_http_head(), relay_sse_messages(), run_mcp_proxy(), stdin_eof_shuts_down_sse_subscriber_cleanly() (+19 more)
 
 ### Community 122 - "Ledgerdesk Decision Docs"
 Cohesion: 0.22
@@ -815,8 +841,8 @@ Cohesion: 0.20
 Nodes (10): default, description, required, type, additional_context, types, on, issue_comment (+2 more)
 
 ### Community 127 - "Wave 5 Interactive Surfaces and Live Atelier Authoring Plan"
-Cohesion: 0.12
-Nodes (16): PGaAF Documentation Contents, PGaAF Documentation Index, 1. Purpose, 2. Direct Children, Superpowers Archive Contents, 1. Subfolder Indexes, 2. Topic Index, 3. Glossary (+8 more)
+Cohesion: 0.13
+Nodes (14): PGaAF Documentation Contents, ConflictContext & P0009 Conflict UX (ADR-068), PGaAF Documentation Index, 1. Purpose, 2. Direct Children, Superpowers Archive Contents, 1. Subfolder Indexes, 2. Topic Index (+6 more)
 
 ### Community 128 - "CLI Binary Docs"
 Cohesion: 0.22
@@ -843,7 +869,7 @@ Cohesion: 0.22
 Nodes (9): review, contents, id-token, issues, pull-requests, if, permissions, runs-on (+1 more)
 
 ### Community 134 - "scaffold.rs"
-Cohesion: 0.15
+Cohesion: 0.14
 Nodes (26): cmd_build(), cmd_check(), cmd_compat(), cmd_lint_sql(), cmd_new(), cmd_schema_export(), flag_value(), main() (+18 more)
 
 ### Community 135 - "Slint Desktop Surface Docs"
@@ -915,8 +941,8 @@ Cohesion: 0.13
 Nodes (15): 1. Terms, 2. Why, 3.1. Q1. Definition of "resolved" for the 34 findings, 3.2. Q2. Linear tracker home and deliverable boundary, 3.3. Q4. Subsystem slicing of the 9 warning refactors, 3.4. Q5. Verification seams for zero behavior regression, 3.5. Q6. CI enforcement policy for Archify `code-analysis check`, 3. Locked Decisions (+7 more)
 
 ### Community 154 - "web/src/auth.rs"
-Cohesion: 0.30
-Nodes (9): AuthSource, BearerHeader, SessionCookie, build_session_cookie_header(), extract_bearer_header(), extract_session_cookie(), extract_token(), parse_origin_authority() (+1 more)
+Cohesion: 0.18
+Nodes (14): AuthSource, BearerHeader, SessionCookie, build_session_cookie_header(), extract_bearer_header(), extract_session_cookie(), extract_token(), parse_origin_authority() (+6 more)
 
 ### Community 155 - "ADR 0504 Gather Decide Commit (Dual Path)"
 Cohesion: 0.29
@@ -942,9 +968,9 @@ Nodes (3): seam_partman.audit_fact, seam_partman.audit_fact_template, seam_partm
 Cohesion: 0.50
 Nodes (5): FormaIR Semantic Validator, pgaaf-surface-a2ui Crate, A2UI v1.0 Wire Codec, A2uiOptional<T>, PortableClientRegex
 
-### Community 161 - "FormaIR"
-Cohesion: 0.13
-Nodes (35): emit_command_struct(), emit_domain_newtype(), emit_entity_fact(), emit_entity_slice(), emit_enum_adt(), generate_rust_module(), ir_uses_type(), pg_type_to_rust() (+27 more)
+### Community 161 - "codegen_rust.rs"
+Cohesion: 0.23
+Nodes (16): emit_command_struct(), emit_domain_newtype(), emit_entity_fact(), emit_entity_slice(), emit_enum_adt(), generate_rust_module(), ir_uses_type(), pg_type_to_rust() (+8 more)
 
 ### Community 162 - "Graphify Modularity and Bridge Audit Redesign Decisions"
 Cohesion: 0.13
@@ -954,13 +980,13 @@ Nodes (15): 10. Navigation, 1. Summary, 2. Terms, 3. Why, 4.1. Scope of Code Ref
 Cohesion: 0.18
 Nodes (8): WorkItemStatus, Archived, Assigned, Done, InProgress, Open, .TYPE_NAME, .TYPE_SCHEMA
 
-### Community 164 - "harness.rs"
-Cohesion: 0.09
-Nodes (11): CLUSTER_DDL_LOCK, connect(), dsn_for_db(), dsn_for_role(), MockIdp, MultiAppEnv, process_sse_line(), spawn_sse_reader() (+3 more)
+### Community 164 - "spawn_sse_reader"
+Cohesion: 0.33
+Nodes (3): process_sse_line(), spawn_sse_reader(), SseFrame
 
 ### Community 165 - "cli.rs"
-Cohesion: 0.20
-Nodes (17): record_dispatched_lag(), record_dispatched_lag_skips_missing_enqueue_lag_and_records_genuine_samples(), run_gateway_cli(), run_serve(), run_verify_schema(), run_worker(), run_worker_cycle(), shutdown_worker_listeners() (+9 more)
+Cohesion: 0.22
+Nodes (14): record_dispatched_lag(), record_dispatched_lag_skips_missing_enqueue_lag_and_records_genuine_samples(), run_gateway_cli(), run_serve(), run_verify_schema(), run_worker(), run_worker_cycle(), shutdown_worker_listeners() (+6 more)
 
 ### Community 167 - "CI CI optional-seams-lan"
 Cohesion: 0.50
@@ -982,37 +1008,37 @@ Nodes (3): CommandReceiptV1, Command Idempotency Receipt, Contract-Seam Composit
 Cohesion: 0.67
 Nodes (3): PgEnumLabel & PgDomainValue, Atelier Generated Domain Newtypes, Atelier Generated Enums
 
-### Community 176 - "CliConfig"
-Cohesion: 0.15
-Nodes (7): causal_cache_persists_and_reloads(), CausalTokenCache, CliConfig, default_profile_name(), oauth_or_config_or_keyring_models_and_pkce_work(), PkceChallenge, ProfileConfig
+### Community 176 - "bin/cli/src/completions.rs"
+Cohesion: 0.08
+Nodes (25): ALL_SHELLS, CLI_BIN_NAME, CompletionsArgs, CompletionShell, Bash, Elvish, Fish, PowerShell (+17 more)
 
 ### Community 179 - "Bounded Context Glossary Map"
 Cohesion: 1.00
 Nodes (3): Atelier Bounded Context, B3ZL Bounded Context, PGaAF v3 Platform Context
 
-### Community 208 - "StandbySlot"
-Cohesion: 0.14
-Nodes (4): MultiStandbyRing<M>, parse_opt(), StandbySlot, StandbySlot<M>
+### Community 208 - "wave7_ops_failover_telemetry.rs"
+Cohesion: 0.09
+Nodes (20): assert_http_503_problem(), assert_metric_positive(), chaos_primary_container(), chaos_primary_dsn(), chaos_standby1_dsn(), chaos_standby2_dsn(), DEFAULT_CHAOS_PRIMARY_CONTAINER, DEFAULT_CHAOS_PRIMARY_DSN (+12 more)
 
-### Community 209 - "build-oci"
-Cohesion: 0.11
-Nodes (20): name, needs, permissions, runs-on, concurrency, cancel-in-progress, group, jobs (+12 more)
+### Community 209 - "jobs"
+Cohesion: 0.20
+Nodes (9): concurrency, cancel-in-progress, group, jobs, publish-release, name, name, needs (+1 more)
 
 ### Community 210 - "router/commands.rs"
-Cohesion: 0.20
+Cohesion: 0.18
 Nodes (9): coerce_form_value(), command_takes_expected_ledger_seq(), desk_unassign_form_coerces_expected_ledger_seq_as_integer(), form_to_command_payload(), handle_web_command(), PRECONDITION_CONFLICT_TYPE, render_conflict_page_response(), ConflictDialogProps (+1 more)
 
 ### Community 211 - "Core PG 19 Kernel SQL README (01-05)"
-Cohesion: 0.16
-Nodes (15): Gate 5 Optional Seam, Derived AST Projection, Bead & Lattice Link (B3ZL), B3ZL Domain Glossary, Semantic Vector Seam (seam_vector), Warp Window & Temporal Link (B3ZL), B3ZL Consumer Application README, Forma-Generated App Schemas (03 desk, 04 atelier, 05 b3zl) (+7 more)
+Cohesion: 0.12
+Nodes (19): Gate 5 Optional Seam, dba-ops migrate apply-atelier & Forma Author-SQL Hardening, Atelier Deployment Pull, Derived AST Projection, Atelier Domain Glossary, Model Project, Model Revision & Release Window, Bead & Lattice Link (B3ZL), B3ZL Domain Glossary (+11 more)
 
 ### Community 212 - "TUI Surface Core (src)"
 Cohesion: 0.53
 Nodes (6): pgaaf-surface-tui (TUI Surface Crate), CommandPromptState, ConflictModalState, TUI Surface Core (src), TuiClient (GatewayClient), TuiState
 
-### Community 213 - "TokenStore"
-Cohesion: 0.17
-Nodes (7): maybe_refresh_stored_credentials(), proxy_mcp_line(), resolve_bearer_from_store(), write_stdout_line(), default_token_type(), resolve_bearer_token(), TokenStore
+### Community 213 - "tasks.rs"
+Cohesion: 0.09
+Nodes (30): DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_LIMIT, MCP_BUDGET_META_KEY, accepts_envelope(), DEFAULT_TASK_POLL_INTERVAL_MS, DEFAULT_TASK_TTL_MS, MAX_TASK_TTL_MS, MCP_CORE_TOKEN_CAP (+22 more)
 
 ### Community 214 - "Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions (ADR-081 to ADR-085)"
 Cohesion: 0.12
@@ -1023,12 +1049,12 @@ Cohesion: 0.40
 Nodes (6): pgaaf-surface-rex (Rex Surface Crate), emit_lua / emit_lua_sha256, Osc7501Frame, Osc7577ResumePayload, Rex Surface Core (src), RexSecretHygiene
 
 ### Community 216 - "init.rs"
-Cohesion: 0.15
-Nodes (11): build_next_steps(), build_next_steps_quotes_paths_with_spaces(), fail_closed_on_malformed_config_json(), probe_gateway(), probe_gateway_reports_health_readiness_and_auth_separation(), probe_health_endpoint(), probe_surface_endpoint(), scaffold_invoked_by_init_compiles_cleanly() (+3 more)
+Cohesion: 0.13
+Nodes (13): build_next_steps(), build_next_steps_quotes_paths_with_spaces(), fail_closed_on_malformed_config_json(), handle_init(), InitArgs, probe_gateway(), probe_gateway_reports_health_readiness_and_auth_separation(), probe_health_endpoint() (+5 more)
 
-### Community 218 - "OtlpTracer"
-Cohesion: 0.19
-Nodes (5): ActiveSpan, otlp_drop_on_full_fails_open_and_increments_dropped_counter(), otlp_flush_respects_shared_deadline_when_exporter_blocks(), OtlpTraceConfig, OtlpTracer
+### Community 218 - "mcp_routes.rs"
+Cohesion: 0.12
+Nodes (19): build_mcp_router(), build_mcp_sse_response(), eviction_bridge_triggers_wildcard_eviction_on_lagged(), handle_mcp_delete(), handle_mcp_get_sse(), handle_mcp_post(), lagged_and_wildcard_eviction_emit_revoked_with_i64_max_saturation(), make_auth() (+11 more)
 
 ### Community 220 - "ReadRoute"
 Cohesion: 0.50
@@ -1047,12 +1073,12 @@ Cohesion: 0.12
 Nodes (16): 10. Navigation, 1. Summary, 2. Terms, 3. Why, 4.1. Release binary naming, target matrix, and A8 partition packaging (q1, ADR-086), 4.2. Supply-chain provenance, SBOM format, and signing stack (q2, ADR-087), 4.3. Minimal OCI runtime image topology and distroless healthcheck wiring (q3, ADR-088), 4.4. Release workflow triggers and local dry-run verification lane (q4, ADR-089) (+8 more)
 
 ### Community 224 - "steps"
-Cohesion: 0.25
+Cohesion: 0.26
 Nodes (15): steps, steps, steps, IMAGE_REF, INPUT_DRY_RUN, INPUT_VERSION, REPO_OWNER, steps (+7 more)
 
-### Community 225 - "deserialize"
-Cohesion: 0.23
-Nodes (6): BROADCAST_LAG_SENTINEL, coalesce_event_stream(), coalesce_event_stream_batches_burst_within_50ms_window(), coalesce_event_stream_short_circuits_pending_window_on_revocation(), CoalesceStreamState, sample_notification()
+### Community 225 - "dba-ops/src/upgrade.rs"
+Cohesion: 0.22
+Nodes (27): acquire_schema_migration_lock(), apply_compiled_sql_units(), bump_schema_type_epoch(), cmd_migrate_apply(), cmd_migrate_apply_atelier(), is_safe_ident(), release_schema_migration_lock(), check_only_retained_enum_mismatches() (+19 more)
 
 ### Community 226 - "dry_run"
 Cohesion: 0.15
@@ -1063,16 +1089,16 @@ Cohesion: 0.17
 Nodes (12): env, name, needs, runs-on, env, name, needs, runs-on (+4 more)
 
 ### Community 228 - "release-package.sh"
-Cohesion: 0.35
-Nodes (9): cargo_release_build(), check_no_debug_symbols(), create_reproducible_tar(), require_arg(), scan_no_secrets(), release-package.sh script, usage(), verify_elf_auditable_section() (+1 more)
+Cohesion: 0.32
+Nodes (10): cargo_release_build(), check_no_debug_symbols(), create_reproducible_tar(), read_env_value(), require_arg(), scan_no_secrets(), release-package.sh script, usage() (+2 more)
 
-### Community 229 - "Build Your First Consumer App in Atelier"
-Cohesion: 0.20
-Nodes (10): 1. Overview, 2. Prerequisites, 3. Bootstrap Local PostgreSQL 19, 4. Scaffold and Compile a Starter App, 5. Register the Revision in Atelier, 6. Deploy with dba-ops migrate apply-atelier, 7. Discover Contracts Across Surfaces, 8. Evolve Safely with forma compat (+2 more)
+### Community 229 - ".handle_tools_call"
+Cohesion: 0.25
+Nodes (9): McpServer, task_terminal_response(), extract_causal_token(), extract_progress_token(), jsonrpc_error(), jsonrpc_ok(), McpDispatchResult, parse_forma_preview_request() (+1 more)
 
-### Community 230 - "include"
-Cohesion: 0.24
-Nodes (10): strategy, strategy, strategy, dockerfile, name, os, target, include (+2 more)
+### Community 230 - "build-oci"
+Cohesion: 0.16
+Nodes (14): strategy, strategy, name, needs, runs-on, strategy, dockerfile, name (+6 more)
 
 ### Community 231 - "outputs"
 Cohesion: 0.22
@@ -1086,25 +1112,105 @@ Nodes (8): AuthAction, Login, Logout, Status, AuthFlow, ClientCredentials, Devic
 Cohesion: 0.25
 Nodes (7): RexStatusState, Blocked, Clear, Done, Error, Idle, Working
 
+### Community 238 - "A2uiOptional<T>"
+Cohesion: 0.09
+Nodes (7): A2uiOptional, A2uiOptional<T>, A2uiOptionalNone, A2uiOptionalSomeRef, A2uiOptionalWire, assert_no_raw_null(), Option<T>
+
+### Community 239 - "DiscoveredOperation"
+Cohesion: 0.21
+Nodes (20): DiscoveredOperation, complete_operation_args(), dynamic_completion_candidates(), enum_possible_values_for_arg(), enum_values_are_suggested_and_attached_via_possible_values_parser(), enum_values_for_flag(), find_operation(), flag_candidates_respect_command_resource_and_idempotency_exclusion() (+12 more)
+
+### Community 240 - "budget.rs"
+Cohesion: 0.24
+Nodes (23): estimate_mcp_tokens(), estimate_mcp_tokens_uses_ceil_div_3_5(), build_tools_list_result(), builtin_discover_tools_schema(), builtin_invoke_tool_schema(), builtin_schemas_match_contract(), converge_packed(), filter_discover_tools() (+15 more)
+
+### Community 241 - "codec.rs"
+Cohesion: 0.14
+Nodes (20): CallAgentFunctionPayload, CallBinding, DataModelOp, DeleteKey, Set, decode_and_validate_action(), LEDGERDESK_CATALOG_ID, LEDGERDESK_SURFACE_ID (+12 more)
+
+### Community 242 - "AgentToRendererEnvelope"
+Cohesion: 0.19
+Nodes (17): AgentToRendererEnvelope, AgentToRendererMessage, CallRendererFunction, CreateSurface, DeleteSurface, UpdateDataModel, CallRendererFunctionPayload, CreateSurfacePayload (+9 more)
+
+### Community 243 - "execute_register_revision_staged"
+Cohesion: 0.23
+Nodes (11): build_task_record(), error_tool_result(), execute_plain_command_task(), execute_preview_revision_staged(), execute_register_revision_staged(), format_preview_failure_message(), preview_tool_result(), TaskEventContext (+3 more)
+
+### Community 244 - "project_components"
+Cohesion: 0.14
+Nodes (18): UpdateComponents, ComponentNode, ComponentType, Badge, Button, Card, Column, List (+10 more)
+
+### Community 245 - "Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Decisions (ADR-091 to ADR-095)"
+Cohesion: 0.12
+Nodes (16): 10. Navigation, 1. Summary, 2. Terms, 3. Why, 4.1. Dynamic 4,000-token MCP tier budgeting across N mounted apps (q1, ADR-091), 4.2. Live MCP 2026-07-28 Task streaming for Atelier builds (q2, ADR-092), 4.3. Hybrid clap_complete shell completions for static and dynamic subcommands (q3, ADR-093), 4.4. Rust module boundaries and file-cap plan (q4, ADR-094) (+8 more)
+
+### Community 246 - "ir_schema.rs"
+Cohesion: 0.21
+Nodes (13): FORMA_IR_VERSION, ascii_pattern_rejects_malformed_quantifiers_and_accepts_valid_ones(), ascii_pattern_validator_enforces_pg_rust_parity_subset(), consume_quantifier_braces(), forma_ir_json_schema(), is_bare_pg_type(), is_bare_pg_type_accepts_bare_types_only(), scan_ascii_pattern_tokens() (+5 more)
+
+### Community 247 - "RexError"
+Cohesion: 0.21
+Nodes (11): RexError, InvalidFrame, InvalidInput, InvalidMac, MissingToken, emit_lua(), emit_lua_sha256(), escape_lua_string() (+3 more)
+
+### Community 248 - "Multi-App MCP Budgets, Task Streaming, and Shell Completions"
+Cohesion: 0.14
+Nodes (14): 1. Overview, 2.1. Read budget metadata from tools/list, 2.2. Discover overflow operations with pgaaf_discover_tools, 2. Inspect Multi-App MCP Core Budgets, 3.1. Start a preview or revision task over HTTP and SSE, 3.2. Stream tasks concurrently over pgaaf mcp serve --stdio, 3.3. Cancel active tasks and handle policy revocation, 3. Stream Staged Atelier Build Tasks (+6 more)
+
+### Community 251 - "permissions"
+Cohesion: 0.39
+Nodes (9): permissions, permissions, permissions, permissions, attestations, contents, id-token, packages (+1 more)
+
+### Community 252 - "Gateway Semaphore, Sharded LISTEN & Causal Routing (S-1002)"
+Cohesion: 0.29
+Nodes (8): Two-Plane Reactivity Core (q4=A), BoundedManager & RecyclingMethod::Clean, Gateway Semaphore, Sharded LISTEN & Causal Routing (S-1002), Sharded Rust Listener Coordinator, Failover-Safe (TLI, LSN) Causal Routing, W3C traceparent application_name & Partitioned A3 Triggers, tokio-postgres OID Cache Staleness, schema_type_epoch & PolicyEpochCoordinator Reuse
+
+### Community 253 - "Local Dev Bootstrap and CLI Reference"
+Cohesion: 0.25
+Nodes (8): 1. Local PostgreSQL 19 Options, 2. Non-Superuser Roles and Security Defaults, 3. forma new Flags, 4. pgaaf init Flags, 5. dba-ops dev-bootstrap Flags, 6. pgaaf completions Flags, 7. Navigation, Local Dev Bootstrap and CLI Reference
+
+### Community 254 - "Signed Releases, OCI Images, and SBOM Verification"
+Cohesion: 0.25
+Nodes (8): 1. Release Artifact Layout and Axiom A8 Partition, 2. Verify Archives, Signatures, and Attestations, 3. Inspect cargo-auditable Metadata and CycloneDX 1.5 SBOMs, 4. Deploy Non-Root Distroless OCI Images, 5. Run Local and CI Release Dry-Runs, 6. Refresh Base Digests and Action Pins, 7. Navigation, Signed Releases, OCI Images, and SBOM Verification
+
+### Community 255 - "Web Surface Core (src)"
+Cohesion: 0.38
+Nodes (6): pgaaf-surface-web (Web Surface Crate), build_web_router, INLINE_JS (2,048 B cap), verify_same_origin / pgaaf_session, Web Surface Core (src), Five TRIZ Inventive Transforms
+
+### Community 256 - "PG 19 Server-Only Relational Invariants & PGlite Excision"
+Cohesion: 0.29
+Nodes (5): PG 19 Server-Only Relational Invariants & PGlite Excision, PG 19 Role Isolation & FORCE RLS, Reverted PG 19 Beta 4 Features, Verified PG 19.0 Features, PG 19 Custom Datatypes Evaluation
+
+### Community 257 - "PG 19 Custom Datatypes Grill Decisions (q1-q8)"
+Cohesion: 0.29
+Nodes (7): 01_types.sql Pre-Commit Migration Unit, PG 19 Custom Datatypes Grill Decisions (q1-q8), FormaTypeRef, runtime.sha256_bytes, runtime.command_receipt_v1, PG 19 Custom Datatypes EGM Resolution (q1-q6), SidecarConvergence::VerticalExtension
+
+### Community 258 - "Wave 3 Foreign-Host Wire Contracts (Slint, A2UI v1.0, Rex / S-1007)"
+Cohesion: 0.33
+Nodes (6): Stage 3 Linear Initiative & Wayfinder Map Report, Linear Wayfinder Map S-998 (I-2 / S-999..S-1007), Google A2UI v1.0 Wire Contract, Wave 3 Foreign-Host Wire Contracts (Slint, A2UI v1.0, Rex / S-1007), Rex OSC 7501/7577 & Pure-Rust init.lua Contract, Slint Triple-License & cargo-deny Isolation
+
+### Community 259 - "LedgerDeskError"
+Cohesion: 0.40
+Nodes (3): LedgerDeskError, EmptyHolder, PreconditionMismatch
+
 ## Knowledge Gaps
-- **409 isolated node(s):** `PGPASSWORD`, `PGAAF_PG19_IMAGE`, `PGAAF_PG19_SEAMS_IMAGE`, `PGAAF_PG19_POSTGIS_IMAGE`, `PGAAF_PRIMARY_DSN` (+404 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1709 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **44 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **415 isolated node(s):** `Bash`, `Zsh`, `Fish`, `PowerShell`, `Elvish` (+410 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 1761 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **45 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
 - **Why does `PGaAF v3 Archify Findings Resolution Design` connect `PGaAF v3 Archify Findings Resolution Design` to `Research 0398 Index`?**
-  _High betweenness centrality (0.151) - this node is a cross-community bridge._
+  _High betweenness centrality (0.203) - this node is a cross-community bridge._
 - **Are the 12 inferred relationships involving `OperatorError` (e.g. with `emit_operator_output()` and `.connect_migration()`) actually correct?**
   _`OperatorError` has 12 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `PGPASSWORD`, `PGAAF_PG19_IMAGE`, `PGAAF_PG19_SEAMS_IMAGE` to the rest of the system?**
-  _409 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **What connects `Bash`, `Zsh`, `Fish` to the rest of the system?**
+  _415 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `bin/cli/src/lib.rs` be split into smaller, more focused modules?**
-  _Cohesion score 0.1073170731707317 - nodes in this community are weakly interconnected._
-- **Why does `run_interactive()` connect `TUI Surface Client` to `TUI Surface Core`, `PGaAF v3 Archify Findings Resolution Design`?**
-  _High betweenness centrality (0.149) - this node is a cross-community bridge._
-- **Are the 14 inferred relationships involving `TenantId` (e.g. with `process_rotation_row()` and `.verify_token()`) actually correct?**
-  _`TenantId` has 14 INFERRED edges - model-reasoned connections that need verification._
+  _Cohesion score 0.09183673469387756 - nodes in this community are weakly interconnected._
+- **Why does `run_interactive()` connect `TUI Surface Client` to `TUI Surface UI`, `TUI Surface Core`, `PGaAF v3 Archify Findings Resolution Design`?**
+  _High betweenness centrality (0.202) - this node is a cross-community bridge._
 - **Should `SurfaceError` be split into smaller, more focused modules?**
-  _Cohesion score 0.04298335032279987 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.05899925317401045 - nodes in this community are weakly interconnected._
+- **Why does `2. Why` connect `PGaAF v3 Archify Findings Resolution Design` to `TUI Surface Client`?**
+  _High betweenness centrality (0.202) - this node is a cross-community bridge._

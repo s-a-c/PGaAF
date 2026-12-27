@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+pub mod completions;
+
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use clap::{Arg, ArgMatches, Command};
@@ -17,8 +19,17 @@ use std::path::Path;
 use std::sync::Mutex;
 
 pub const BEARER_ENV_VAR: &str = "PGAAF_OAUTH_BEARER";
-pub const STATIC_RESERVED_SUBCOMMANDS: &[&str] =
-    &["auth", "config", "surface", "run", "mcp", "tui", "rex", "init"];
+pub const STATIC_RESERVED_SUBCOMMANDS: &[&str] = &[
+    "auth",
+    "config",
+    "surface",
+    "run",
+    "mcp",
+    "tui",
+    "rex",
+    "init",
+    "completions",
+];
 
 pub fn surface_id() -> &'static str {
     "cli"
@@ -324,7 +335,7 @@ pub struct DynamicInvocation {
     pub resource_key: Option<String>,
 }
 
-fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
+pub(crate) fn operation_arg_specs(op: &DiscoveredOperation) -> Vec<(String, String)> {
     if !op.arg_specs.is_empty() {
         return op
             .arg_specs
@@ -407,8 +418,17 @@ pub fn augment_with_dynamic_subcommands(
                         .help("Resource key for /v3/resources/{contract_id}/{key}"),
                 );
             }
-            for (_param_name, flag) in operation_arg_specs(op) {
-                proc_cmd = proc_cmd.arg(Arg::new(flag.clone()).long(flag));
+            for (param_name, flag) in operation_arg_specs(op) {
+                let mut arg = Arg::new(flag.clone()).long(flag);
+                if let Some(spec) = op.arg_specs.iter().find(|s| s.name == param_name)
+                    && let Some(labels) = completions::enum_possible_values_for_arg(
+                        &envelope.type_catalog,
+                        &spec.type_ref,
+                    )
+                {
+                    arg = arg.value_parser(clap::builder::PossibleValuesParser::new(labels));
+                }
+                proc_cmd = proc_cmd.arg(arg);
             }
             schema_cmd = schema_cmd.subcommand(proc_cmd);
         }

@@ -1,6 +1,6 @@
 use pgaaf_foundation::{
-    AppInstanceId, AuthContext, CausalToken, DiscoveredOperation, PrincipalId, SurfaceError,
-    TenantId, TypeCatalog, parse_causal_token_header,
+    AppInstanceId, AuthContext, CausalToken, DiscoveredOperation, FormaPreviewRequest,
+    PrincipalId, SurfaceError, TenantId, TypeCatalog, parse_causal_token_header,
 };
 use serde_json::{Map, Value, json};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -76,6 +76,7 @@ pub(crate) struct McpTaskRecord {
     pub(crate) principal_id: PrincipalId,
     pub(crate) policy_epoch: i64,
     pub(crate) status: McpTaskStatus,
+    pub(crate) stage: Option<&'static str>,
     pub(crate) status_message: Option<String>,
     pub(crate) created_at: String,
     pub(crate) last_updated_at: String,
@@ -123,13 +124,16 @@ impl McpTaskRecord {
         );
         obj.insert("ttl".into(), json!(self.ttl_ms));
         obj.insert("pollInterval".into(), json!(self.poll_interval_ms));
-        obj.insert(
-            "_meta".into(),
-            json!({
-                "pgaaf.contractId": self.contract_id,
-                "pgaaf.policyEpoch": self.policy_epoch
-            }),
+        let mut meta = Map::new();
+        meta.insert(
+            "pgaaf.contractId".into(),
+            Value::String(self.contract_id.clone()),
         );
+        meta.insert("pgaaf.policyEpoch".into(), json!(self.policy_epoch));
+        if let Some(stage) = self.stage {
+            meta.insert("pgaaf.stage".into(), Value::String(stage.into()));
+        }
+        obj.insert("_meta".into(), Value::Object(meta));
         Value::Object(obj)
     }
 }
@@ -139,6 +143,55 @@ pub(crate) fn task_status_notification(task: &Value) -> Value {
         "jsonrpc": "2.0",
         "method": "notifications/tasks/status",
         "params": task
+    })
+}
+
+pub(crate) fn progress_notification(
+    token: &Value,
+    progress: u64,
+    total: u64,
+    message: &str,
+) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/progress",
+        "params": {
+            "progressToken": token,
+            "progress": progress,
+            "total": total,
+            "message": message
+        }
+    })
+}
+
+pub(crate) fn extract_progress_token(params: &Value) -> Option<Value> {
+    params
+        .get("_meta")
+        .and_then(|m| m.get("progressToken"))
+        .filter(|v| !v.is_null())
+        .cloned()
+}
+
+pub(crate) fn parse_forma_preview_request(args: &Value) -> Result<FormaPreviewRequest, String> {
+    let manifest_toml = args
+        .get("manifest_toml")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "atelier.preview_revision requires string arguments.manifest_toml".to_string())?
+        .to_string();
+    let models_toml = args
+        .get("models_toml")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "atelier.preview_revision requires string arguments.models_toml".to_string())?
+        .to_string();
+    let expected_sha256 = args
+        .get("expected_sha256")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok(FormaPreviewRequest {
+        manifest_toml,
+        models_toml,
+        expected_sha256,
     })
 }
 

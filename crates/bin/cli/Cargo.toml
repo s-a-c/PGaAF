@@ -15,6 +15,7 @@ path = "src/bin/pgaaf.rs"
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = { version = "4", features = ["unstable-dynamic"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "linux-native"] }
 pgaaf-forma = { path = "../../forma" }
 pgaaf-foundation = { path = "../../foundation", features = ["http-client"] }
