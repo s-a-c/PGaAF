@@ -284,7 +284,7 @@ fn prescan_state_dir(args: &[String]) -> PathBuf {
     PathBuf::from(".pgaaf-state")
 }
 
-fn load_cached_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
+pub(crate) fn load_cached_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
     let raw = std::fs::read_to_string(state_dir.join("surface.json")).ok()?;
     serde_json::from_str::<DiscoveryEnvelope>(&raw).ok()
 }

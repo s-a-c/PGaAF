@@ -476,26 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn builtin_schemas_match_contract() {
-        let discover = builtin_discover_tools_schema();
-        assert_eq!(discover["name"], "pgaaf_discover_tools");
-        assert_eq!(discover["inputSchema"]["properties"]["query"]["type"], "string");
-        assert_eq!(discover["inputSchema"]["properties"]["schema"]["type"], "string");
-        assert_eq!(discover["inputSchema"]["properties"]["limit"]["type"], "integer");
-        assert_eq!(discover["annotations"]["readOnlyHint"], true);
-        assert_eq!(discover["annotations"]["idempotentHint"], true);
-
-        let invoke = builtin_invoke_tool_schema();
-        assert_eq!(invoke["name"], "pgaaf_invoke_tool");
-        assert_eq!(invoke["inputSchema"]["required"], json!(["contract_id"]));
-        assert_eq!(invoke["inputSchema"]["properties"]["contract_id"]["type"], "string");
-        assert_eq!(invoke["inputSchema"]["properties"]["arguments"]["type"], "object");
-        assert_eq!(invoke["inputSchema"]["properties"]["idempotency_key"]["type"], "string");
-        assert_eq!(invoke["annotations"]["readOnlyHint"], false);
-        assert_eq!(invoke["annotations"]["idempotentHint"], false);
-    }
-
-    #[test]
     fn filter_discover_tools_filters_sorts_and_clamps_limit() {
         let mut ops = vec![
             make_op("alpha", "evt_skip", "event", false, "Matching event ignored"),

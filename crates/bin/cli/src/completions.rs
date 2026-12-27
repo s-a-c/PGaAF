@@ -67,8 +67,7 @@ fn prescan_state_dir_os(args: &[OsString]) -> PathBuf {
 }
 
 fn load_optional_surface(state_dir: &Path) -> Option<DiscoveryEnvelope> {
-    let raw = std::fs::read_to_string(state_dir.join("surface.json")).ok()?;
-    serde_json::from_str::<DiscoveryEnvelope>(&raw).ok()
+    super::load_cached_surface(state_dir)
 }
 
 fn load_explicit_surface(path: &Path) -> Result<DiscoveryEnvelope, ExitCode> {
