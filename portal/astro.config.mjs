@@ -4,8 +4,10 @@ import starlight from '@astrojs/starlight';
 import { unified } from '@astrojs/markdown-remark';
 import starlightImageZoom from 'starlight-image-zoom';
 import starlightLinksValidator from 'starlight-links-validator';
+import starlightSidebarTopics from 'starlight-sidebar-topics';
 import removeSourceH1 from './src/plugins/remark-remove-source-h1.mjs';
 import rewriteInternalLinks from './src/plugins/remark-rewrite-internal-links.mjs';
+import { sidebarTopics, sidebarTopicOptions } from './src/config/sidebar-lenses.mjs';
 
 const themeBootstrapScript = `
 (() => {
@@ -52,41 +54,12 @@ export default defineConfig({
         ThemeSelect: './src/components/chrome/ThemeSwitcher.astro',
       },
       plugins: [
+        starlightSidebarTopics(sidebarTopics, sidebarTopicOptions),
         starlightImageZoom(),
         starlightLinksValidator({
           errorOnRelativeLinks: false,
           errorOnLocalLinks: false,
         }),
-      ],
-      sidebar: [
-        {
-          label: 'Overview',
-          items: [
-            { label: 'Portal Home', link: '/' },
-            { label: 'Docs Contents', slug: 'docs/01-contents' },
-            { label: 'Docs Index', slug: 'docs/98-index' },
-          ],
-        },
-        {
-          label: 'Architecture',
-          collapsed: false,
-          items: [{ autogenerate: { directory: 'docs/05-architecture', collapsed: true } }],
-        },
-        {
-          label: 'Guides',
-          collapsed: false,
-          items: [{ autogenerate: { directory: 'docs/06-guides', collapsed: true } }],
-        },
-        {
-          label: 'Research',
-          collapsed: true,
-          items: [{ autogenerate: { directory: 'docs/03-research', collapsed: true } }],
-        },
-        {
-          label: 'Agents',
-          collapsed: true,
-          items: [{ autogenerate: { directory: 'docs/agents', collapsed: true } }],
-        },
       ],
     }),
   ],
