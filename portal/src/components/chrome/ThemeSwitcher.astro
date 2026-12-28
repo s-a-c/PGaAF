@@ -1,0 +1,208 @@
+---
+/**
+ * Keyboard-accessible Theme Token Matrix switcher, HC AAA quick toggle,
+ * and reduced-motion toggle persisted in localStorage.
+ */
+---
+
+<div class="pgaaf-theme-controls" role="group" aria-label="Theme and motion settings">
+  <label class="pgaaf-sr-only" for="pgaaf-theme-select">Color theme</label>
+  <select id="pgaaf-theme-select" class="pgaaf-theme-select" data-theme-select>
+    <optgroup label="Catppuccin (WCAG AA)">
+      <option value="catppuccin-mocha">Catppuccin Mocha</option>
+      <option value="catppuccin-macchiato">Catppuccin Macchiato</option>
+      <option value="catppuccin-frappe">Catppuccin Frappe</option>
+      <option value="catppuccin-latte">Catppuccin Latte</option>
+    </optgroup>
+    <optgroup label="Archify Dark (WCAG AA)">
+      <option value="archify-blueprint-dark">Blueprint Dark</option>
+      <option value="archify-classic-dark">Classic Dark</option>
+      <option value="archify-editorial-dark">Editorial Dark</option>
+      <option value="archify-notebook-dark">Notebook Dark</option>
+      <option value="archify-pastel-dark">Pastel Dark</option>
+      <option value="archify-playbook-dark">Playbook Dark</option>
+      <option value="archify-signal-flow-dark">Signal Flow Dark</option>
+      <option value="archify-sketch-dark">Sketch Dark</option>
+    </optgroup>
+    <optgroup label="Archify Light (WCAG AA)">
+      <option value="archify-blueprint-light">Blueprint Light</option>
+      <option value="archify-classic-light">Classic Light</option>
+      <option value="archify-editorial-light">Editorial Light</option>
+      <option value="archify-notebook-light">Notebook Light</option>
+      <option value="archify-pastel-light">Pastel Light</option>
+      <option value="archify-playbook-light">Playbook Light</option>
+      <option value="archify-signal-flow-light">Signal Flow Light</option>
+      <option value="archify-sketch-light">Sketch Light</option>
+    </optgroup>
+    <optgroup label="High Contrast (WCAG AAA)">
+      <option value="hc-dark">HC Dark (AAA)</option>
+      <option value="hc-light">HC Light (AAA)</option>
+    </optgroup>
+  </select>
+
+  <button
+    type="button"
+    class="pgaaf-chip-btn"
+    data-hc-toggle
+    aria-pressed="false"
+    title="Toggle high-contrast WCAG AAA mode"
+  >
+    HC
+  </button>
+
+  <button
+    type="button"
+    class="pgaaf-chip-btn"
+    data-motion-toggle
+    aria-pressed="false"
+    title="Toggle reduced motion"
+  >
+    Still
+  </button>
+</div>
+
+<script is:inline>
+  (() => {
+    const THEME_KEY = 'pgaaf-portal-theme';
+    const PREV_KEY = 'pgaaf-portal-prev-theme';
+    const MOTION_KEY = 'pgaaf-portal-reduced-motion';
+
+    const isLightTheme = (t) => t.endsWith('-light') || t === 'catppuccin-latte';
+
+    function applyTheme(theme) {
+      document.documentElement.dataset.portalTheme = theme;
+      document.documentElement.dataset.theme = isLightTheme(theme) ? 'light' : 'dark';
+      try {
+        localStorage.setItem(THEME_KEY, theme);
+      } catch {}
+      document.querySelectorAll('[data-theme-select]').forEach((el) => {
+        if (el.value !== theme) el.value = theme;
+      });
+      const isHc = theme === 'hc-dark' || theme === 'hc-light';
+      document.querySelectorAll('[data-hc-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(isHc));
+      });
+      window.dispatchEvent(new CustomEvent('pgaaf:theme-change', { detail: { theme } }));
+    }
+
+    function applyMotion(reduced) {
+      if (reduced) {
+        document.documentElement.dataset.reducedMotion = 'true';
+      } else {
+        delete document.documentElement.dataset.reducedMotion;
+      }
+      try {
+        localStorage.setItem(MOTION_KEY, String(reduced));
+      } catch {}
+      document.querySelectorAll('[data-motion-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(reduced));
+      });
+      window.dispatchEvent(new CustomEvent('pgaaf:motion-change', { detail: { reduced } }));
+    }
+
+    function syncControls() {
+      const currentTheme = document.documentElement.dataset.portalTheme || 'catppuccin-mocha';
+      document.querySelectorAll('[data-theme-select]').forEach((el) => {
+        el.value = currentTheme;
+        if (!el.dataset.bound) {
+          el.dataset.bound = '1';
+          el.addEventListener('change', (e) => applyTheme(e.target.value));
+        }
+      });
+
+      const isHc = currentTheme === 'hc-dark' || currentTheme === 'hc-light';
+      document.querySelectorAll('[data-hc-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(isHc));
+        if (!btn.dataset.bound) {
+          btn.dataset.bound = '1';
+          btn.addEventListener('click', () => {
+            const cur = document.documentElement.dataset.portalTheme || 'catppuccin-mocha';
+            if (cur === 'hc-dark' || cur === 'hc-light') {
+              let prev = 'catppuccin-mocha';
+              try {
+                prev = localStorage.getItem(PREV_KEY) || prev;
+              } catch {}
+              applyTheme(prev);
+            } else {
+              try {
+                localStorage.setItem(PREV_KEY, cur);
+              } catch {}
+              applyTheme(isLightTheme(cur) ? 'hc-light' : 'hc-dark');
+            }
+          });
+        }
+      });
+
+      const prefersReduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let storedReduce = null;
+      try {
+        storedReduce = localStorage.getItem(MOTION_KEY);
+      } catch {}
+      const initialReduced = storedReduce !== null ? storedReduce === 'true' : prefersReduce;
+      if (initialReduced) document.documentElement.dataset.reducedMotion = 'true';
+
+      document.querySelectorAll('[data-motion-toggle]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(initialReduced));
+        if (!btn.dataset.bound) {
+          btn.dataset.bound = '1';
+          btn.addEventListener('click', () => {
+            const next = document.documentElement.dataset.reducedMotion !== 'true';
+            applyMotion(next);
+          });
+        }
+      });
+    }
+
+    syncControls();
+    document.addEventListener('astro:after-swap', syncControls);
+  })();
+</script>
+
+<style>
+  .pgaaf-theme-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .pgaaf-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  .pgaaf-theme-select,
+  .pgaaf-chip-btn {
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-family: var(--pgaaf-font-sans);
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.32rem 0.55rem;
+    min-height: 32px;
+    cursor: pointer;
+    transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out), transform 120ms var(--ease-out);
+  }
+
+  .pgaaf-theme-select {
+    max-width: 11.5rem;
+  }
+
+  .pgaaf-chip-btn[aria-pressed="true"] {
+    background: var(--pgaaf-accent);
+    color: var(--pgaaf-accent-contrast);
+    border-color: var(--pgaaf-accent);
+  }
+
+  .pgaaf-chip-btn:active {
+    transform: scale(0.97);
+  }
+</style>

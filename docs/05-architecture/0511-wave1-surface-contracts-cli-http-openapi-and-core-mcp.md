@@ -1,6 +1,6 @@
 ---
 type: spec
-title: Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28
+title: "Wave 1 Surface Contracts: CLI, HTTP/OpenAPI, and Core MCP 2026-07-28"
 description: Normative PGaAF v3 spec for Wave 1 OAuth 2.1 Bearer auth, HTTP/OpenAPI 3.1, CLI clap dispatch, Core MCP 2026-07-28, and the LedgerDesk reference domain.
 tags: [architecture, wave1, cli, http, openapi, mcp, oauth21, ledgerdesk, s-1005]
 timestamp: 2026-12-14

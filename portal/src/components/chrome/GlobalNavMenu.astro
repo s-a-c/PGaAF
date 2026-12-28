@@ -1,0 +1,591 @@
+---
+import { buildGlobalNavTree } from '../../lib/nav-tree';
+import NavTreeBranch from './NavTreeBranch.astro';
+
+const tree = buildGlobalNavTree();
+const currentPath = Astro.url.pathname;
+---
+
+<button
+  type="button"
+  class="pgaaf-nav-edge"
+  data-global-nav-edge
+  data-side="left"
+  aria-label="Reveal universal navigation menu"
+  title="Open navigation menu"
+>
+  <span class="pgaaf-nav-edge-pill" aria-hidden="true"></span>
+</button>
+
+<div class="pgaaf-nav-backdrop" data-global-nav-backdrop hidden></div>
+
+<aside
+  id="pgaaf-global-nav"
+  class="pgaaf-global-nav"
+  data-global-nav
+  data-side="left"
+  data-open="false"
+  aria-label="Universal site navigation"
+  aria-hidden="true"
+>
+  <div class="pgaaf-global-nav-head">
+    <div class="pgaaf-global-nav-title-row">
+      <strong class="pgaaf-global-nav-title">Navigation</strong>
+      <button
+        type="button"
+        class="pgaaf-chip-btn pgaaf-nav-close-btn"
+        data-global-nav-close
+        aria-label="Hide navigation menu"
+      >
+        Hide
+      </button>
+    </div>
+
+    <div class="pgaaf-nav-prefs" role="group" aria-label="Navigation placement and behavior">
+      <div class="pgaaf-nav-seg" role="group" aria-label="Dock side">
+        <button
+          type="button"
+          class="pgaaf-chip-btn pgaaf-seg-btn"
+          data-nav-side-btn="left"
+          aria-pressed="true"
+        >
+          Left
+        </button>
+        <button
+          type="button"
+          class="pgaaf-chip-btn pgaaf-seg-btn"
+          data-nav-side-btn="right"
+          aria-pressed="false"
+        >
+          Right
+        </button>
+      </div>
+
+      <button
+        type="button"
+        class="pgaaf-chip-btn"
+        data-nav-hover-toggle
+        aria-pressed="false"
+        title="Automatically expand menu when hovering the active screen edge"
+      >
+        Hover
+      </button>
+    </div>
+
+    <div class="pgaaf-nav-filter-row">
+      <label class="pgaaf-nav-sr" for="pgaaf-nav-filter">Filter navigation pages</label>
+      <input
+        id="pgaaf-nav-filter"
+        type="search"
+        class="pgaaf-nav-filter"
+        placeholder="Filter pages..."
+        data-nav-filter
+      />
+      <div class="pgaaf-nav-tree-actions">
+        <button type="button" class="pgaaf-mini-btn" data-nav-expand-all>Expand</button>
+        <button type="button" class="pgaaf-mini-btn" data-nav-collapse-all>Collapse</button>
+      </div>
+    </div>
+  </div>
+
+  <nav class="pgaaf-global-nav-body" aria-label="Expandable portal and docs tree">
+    <NavTreeBranch nodes={tree} currentPath={currentPath} />
+  </nav>
+</aside>
+
+<script is:inline>
+  (() => {
+    const SIDE_KEY = 'pgaaf-nav-side';
+    const HOVER_KEY = 'pgaaf-nav-hover';
+    const OPEN_KEY = 'pgaaf-nav-open';
+
+    const nav = document.querySelector('[data-global-nav]');
+    const edge = document.querySelector('[data-global-nav-edge]');
+    const backdrop = document.querySelector('[data-global-nav-backdrop]');
+    if (!nav || !edge || !backdrop || nav.dataset.bound) return;
+    nav.dataset.bound = '1';
+
+    const closeBtn = nav.querySelector('[data-global-nav-close]');
+    const hoverBtn = nav.querySelector('[data-nav-hover-toggle]');
+    const sideBtns = nav.querySelectorAll('[data-nav-side-btn]');
+    const filterInput = nav.querySelector('[data-nav-filter]');
+    const expandAllBtn = nav.querySelector('[data-nav-expand-all]');
+    const collapseAllBtn = nav.querySelector('[data-nav-collapse-all]');
+    const toggles = document.querySelectorAll('[data-global-nav-toggle]');
+
+    let pinnedOpen = false;
+    let hoverOpen = false;
+    let hoverEnabled = false;
+    let closeTimer = null;
+    let lastTrigger = null;
+
+    const canHover = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+
+    function getSide() {
+      try {
+        const s = localStorage.getItem(SIDE_KEY);
+        return s === 'right' ? 'right' : 'left';
+      } catch {
+        return 'left';
+      }
+    }
+
+    function applySide(side) {
+      const normalized = side === 'right' ? 'right' : 'left';
+      nav.dataset.side = normalized;
+      edge.dataset.side = normalized;
+      try {
+        localStorage.setItem(SIDE_KEY, normalized);
+      } catch {}
+      sideBtns.forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(btn.dataset.navSideBtn === normalized));
+      });
+    }
+
+    function applyHoverPref(enabled) {
+      hoverEnabled = Boolean(enabled);
+      nav.dataset.hoverExpand = String(hoverEnabled);
+      edge.dataset.hoverExpand = String(hoverEnabled);
+      try {
+        localStorage.setItem(HOVER_KEY, String(hoverEnabled));
+      } catch {}
+      if (hoverBtn) {
+        hoverBtn.setAttribute('aria-pressed', String(hoverEnabled));
+        hoverBtn.textContent = hoverEnabled ? 'Hover: On' : 'Hover: Off';
+      }
+    }
+
+    function renderOpenState() {
+      const isOpen = pinnedOpen || hoverOpen;
+      nav.dataset.open = String(isOpen);
+      nav.setAttribute('aria-hidden', String(!isOpen));
+      backdrop.hidden = !pinnedOpen;
+      toggles.forEach((btn) => {
+        btn.setAttribute('aria-expanded', String(isOpen));
+      });
+      try {
+        localStorage.setItem(OPEN_KEY, String(pinnedOpen));
+      } catch {}
+    }
+
+    function openPinned(trigger) {
+      clearTimeout(closeTimer);
+      lastTrigger = trigger || lastTrigger;
+      pinnedOpen = true;
+      hoverOpen = false;
+      renderOpenState();
+    }
+
+    function closeAll(restoreFocus = false) {
+      clearTimeout(closeTimer);
+      pinnedOpen = false;
+      hoverOpen = false;
+      renderOpenState();
+      if (restoreFocus && lastTrigger && typeof lastTrigger.focus === 'function') {
+        lastTrigger.focus();
+      }
+    }
+
+    function scheduleHoverClose() {
+      if (!hoverOpen || pinnedOpen) return;
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (nav.contains(document.activeElement)) return;
+        hoverOpen = false;
+        renderOpenState();
+      }, 220);
+    }
+
+    // Open top-level section and any ancestor containing current page.
+    const groups = nav.querySelectorAll('details.pgaaf-tree-group');
+    if (groups.length > 0) groups[0].open = true;
+    const activeLink = nav.querySelector('.pgaaf-tree-link[aria-current="page"]');
+    if (activeLink) {
+      let node = activeLink.parentElement;
+      while (node && node !== nav) {
+        if (node.tagName === 'DETAILS') node.open = true;
+        node = node.parentElement;
+      }
+    }
+
+    // Restore saved prefs.
+    applySide(getSide());
+    let savedHover = false;
+    let savedOpen = false;
+    try {
+      savedHover = localStorage.getItem(HOVER_KEY) === 'true';
+      savedOpen = localStorage.getItem(OPEN_KEY) === 'true';
+    } catch {}
+    applyHoverPref(savedHover);
+    pinnedOpen = savedOpen;
+    renderOpenState();
+
+    // Header toggles
+    toggles.forEach((btn) => {
+      if (btn.dataset.navToggleBound) return;
+      btn.dataset.navToggleBound = '1';
+      btn.addEventListener('click', () => {
+        if (pinnedOpen || hoverOpen) {
+          closeAll(false);
+        } else {
+          openPinned(btn);
+        }
+      });
+    });
+
+    closeBtn?.addEventListener('click', () => closeAll(true));
+    backdrop.addEventListener('click', () => closeAll(true));
+
+    sideBtns.forEach((btn) => {
+      btn.addEventListener('click', () => applySide(btn.dataset.navSideBtn));
+    });
+
+    hoverBtn?.addEventListener('click', () => applyHoverPref(!hoverEnabled));
+
+    edge.addEventListener('click', () => {
+      if (pinnedOpen) closeAll(false);
+      else openPinned(edge);
+    });
+
+    edge.addEventListener('pointerenter', (e) => {
+      if (!hoverEnabled || !canHover() || e.pointerType !== 'mouse') return;
+      clearTimeout(closeTimer);
+      if (!pinnedOpen) {
+        hoverOpen = true;
+        renderOpenState();
+      }
+    });
+
+    nav.addEventListener('pointerenter', () => {
+      clearTimeout(closeTimer);
+    });
+
+    nav.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      scheduleHoverClose();
+    });
+
+    edge.addEventListener('pointerleave', (e) => {
+      if (e.pointerType !== 'mouse') return;
+      scheduleHoverClose();
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && (pinnedOpen || hoverOpen)) {
+        closeAll(true);
+      }
+    });
+
+    expandAllBtn?.addEventListener('click', () => {
+      nav.querySelectorAll('details.pgaaf-tree-group').forEach((d) => {
+        d.open = true;
+      });
+    });
+
+    collapseAllBtn?.addEventListener('click', () => {
+      nav.querySelectorAll('details.pgaaf-tree-group').forEach((d) => {
+        d.open = false;
+      });
+    });
+
+    filterInput?.addEventListener('input', () => {
+      const q = filterInput.value.trim().toLowerCase();
+      const items = nav.querySelectorAll('a.pgaaf-tree-link');
+      items.forEach((a) => {
+        const li = a.closest('li');
+        if (!li) return;
+        const match = !q || (a.dataset.navLabel || '').includes(q);
+        li.hidden = !match;
+      });
+      nav.querySelectorAll('details.pgaaf-tree-group').forEach((details) => {
+        const parentLi = details.closest('li');
+        if (!q) {
+          if (parentLi) parentLi.hidden = false;
+          return;
+        }
+        const hasVisible = Boolean(details.querySelector('a.pgaaf-tree-link') && Array.from(details.querySelectorAll('a.pgaaf-tree-link')).some((a) => !a.closest('li')?.hidden));
+        if (parentLi) parentLi.hidden = !hasVisible;
+        if (hasVisible) details.open = true;
+      });
+    });
+  })();
+</script>
+
+<style is:global>
+  .pgaaf-nav-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .pgaaf-nav-edge {
+    position: fixed;
+    top: calc(var(--pgaaf-header-h) + 1rem);
+    bottom: calc(var(--pgaaf-audio-bar-h) + 1rem);
+    width: 14px;
+    z-index: 840;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .pgaaf-nav-edge[data-side="left"] {
+    left: 0;
+  }
+
+  .pgaaf-nav-edge[data-side="right"] {
+    right: 0;
+  }
+
+  .pgaaf-nav-edge-pill {
+    width: 4px;
+    height: 64px;
+    border-radius: 999px;
+    background: var(--pgaaf-border);
+    opacity: 0.72;
+    transition: background-color 160ms var(--ease-out), opacity 160ms var(--ease-out), box-shadow 200ms var(--ease-out), transform 160ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-nav-edge:hover .pgaaf-nav-edge-pill {
+      background: var(--pgaaf-accent);
+      opacity: 1;
+      transform: scaleY(1.18);
+      box-shadow: 0 0 12px var(--pgaaf-glow);
+    }
+  }
+
+  .pgaaf-nav-backdrop {
+    position: fixed;
+    inset: var(--pgaaf-header-h) 0 var(--pgaaf-audio-bar-h) 0;
+    background: color-mix(in srgb, var(--pgaaf-bg) 52%, transparent);
+    z-index: 845;
+  }
+
+  .pgaaf-global-nav {
+    position: fixed;
+    top: var(--pgaaf-header-h);
+    bottom: var(--pgaaf-audio-bar-h);
+    width: min(320px, 88vw);
+    z-index: 850;
+    display: flex;
+    flex-direction: column;
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    box-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.45);
+    visibility: hidden;
+    transition: transform 220ms var(--ease-drawer), visibility 0s linear 220ms;
+  }
+
+  .pgaaf-global-nav[data-side="left"] {
+    left: 0;
+    border-right: 1px solid var(--pgaaf-border);
+    transform: translateX(-100%);
+  }
+
+  .pgaaf-global-nav[data-side="right"] {
+    right: 0;
+    border-left: 1px solid var(--pgaaf-border);
+    transform: translateX(100%);
+  }
+
+  .pgaaf-global-nav[data-open="true"] {
+    transform: translateX(0);
+    visibility: visible;
+    transition: transform 240ms var(--ease-drawer), visibility 0s linear 0s;
+    box-shadow: 0 0 0 1px var(--pgaaf-border), 0 18px 44px -14px var(--pgaaf-glow);
+  }
+
+  .pgaaf-global-nav-head {
+    padding: 0.8rem 0.85rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    background: var(--pgaaf-surface);
+  }
+
+  .pgaaf-global-nav-title-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .pgaaf-global-nav-title {
+    font-size: 0.9rem;
+    letter-spacing: 0.01em;
+    color: var(--pgaaf-text);
+  }
+
+  .pgaaf-nav-prefs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-nav-seg {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+
+  .pgaaf-nav-filter-row {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+  }
+
+  .pgaaf-nav-filter {
+    flex: 1;
+    min-width: 0;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-size: 0.78rem;
+    padding: 0.3rem 0.5rem;
+  }
+
+  .pgaaf-nav-tree-actions {
+    display: inline-flex;
+    gap: 0.25rem;
+  }
+
+  .pgaaf-mini-btn {
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text-muted);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-size: 0.72rem;
+    font-weight: 600;
+    padding: 0.24rem 0.42rem;
+    cursor: pointer;
+    transition: border-color 160ms var(--ease-out), color 160ms var(--ease-out), box-shadow 200ms var(--ease-out), transform 120ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-mini-btn:hover {
+      color: var(--pgaaf-text);
+      border-color: var(--pgaaf-accent);
+      box-shadow: 0 0 12px -4px var(--pgaaf-glow);
+    }
+  }
+
+  .pgaaf-mini-btn:active {
+    transform: scale(0.96);
+  }
+
+  .pgaaf-global-nav-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 0.65rem 0.65rem 1.25rem;
+  }
+
+  .pgaaf-tree-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .pgaaf-tree-summary {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+    list-style: none;
+    padding: 0.36rem 0.5rem;
+    border-radius: var(--pgaaf-radius-sm);
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), box-shadow 180ms var(--ease-out);
+  }
+
+  .pgaaf-tree-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-tree-summary:hover {
+      background: var(--pgaaf-surface-alt);
+      color: var(--pgaaf-accent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pgaaf-accent) 45%, transparent);
+    }
+  }
+
+  .pgaaf-tree-chevron {
+    display: inline-block;
+    font-size: 0.72rem;
+    transition: transform 160ms var(--ease-out);
+  }
+
+  details[open] > .pgaaf-tree-summary .pgaaf-tree-chevron {
+    transform: rotate(90deg);
+  }
+
+  .pgaaf-tree-children {
+    margin: 0.15rem 0 0.25rem 0.7rem;
+    padding-left: 0.55rem;
+    border-left: 1px solid var(--pgaaf-border);
+  }
+
+  .pgaaf-tree-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+    padding: 0.3rem 0.5rem;
+    border-radius: var(--pgaaf-radius-sm);
+    font-size: 0.8rem;
+    color: var(--pgaaf-text-muted);
+    text-decoration: none;
+    border: 1px solid transparent;
+    transition: background-color 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out), box-shadow 180ms var(--ease-out), transform 150ms var(--ease-out);
+  }
+
+  .pgaaf-tree-link-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .pgaaf-tree-badge {
+    font-size: 0.65rem;
+    font-weight: 700;
+    padding: 0.05rem 0.35rem;
+    border-radius: 999px;
+    border: 1px solid var(--pgaaf-border);
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    flex-shrink: 0;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-tree-link:hover {
+      background: var(--pgaaf-surface-alt);
+      color: var(--pgaaf-text);
+      border-color: var(--pgaaf-accent);
+      box-shadow: 0 0 12px -4px var(--pgaaf-glow);
+      transform: translateX(2px);
+    }
+  }
+
+  .pgaaf-tree-link[aria-current="page"] {
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-accent);
+    border-color: var(--pgaaf-accent);
+    font-weight: 700;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--pgaaf-accent) 45%, transparent);
+  }
+</style>

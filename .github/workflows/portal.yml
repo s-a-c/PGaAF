@@ -1,0 +1,71 @@
+name: PGaAF Documentation Portal
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'portal/**'
+      - 'docs/**'
+      - '.archify/**'
+      - 'graphify-out/**'
+      - '.github/workflows/portal.yml'
+  pull_request:
+    paths:
+      - 'portal/**'
+      - 'docs/**'
+      - '.archify/**'
+      - 'graphify-out/**'
+      - '.github/workflows/portal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-and-verify:
+    name: Build and Verify Portal (Isolated from A8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install portal dependencies
+        working-directory: portal
+        run: bun install --frozen-lockfile
+
+      - name: Type-check portal
+        working-directory: portal
+        run: bun run check
+
+      - name: Build portal
+        working-directory: portal
+        run: bun run build
+
+      - name: Verify Axiom A8 isolation
+        run: node portal/scripts/verify-a8-isolation.mjs
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: portal/dist
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

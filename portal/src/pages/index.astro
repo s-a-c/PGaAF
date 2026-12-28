@@ -1,0 +1,253 @@
+---
+import PortalLayout from '../layouts/PortalLayout.astro';
+
+const base = '/PGaAF';
+
+const routes = [
+  {
+    title: 'Docs',
+    href: `${base}/docs/01-contents/`,
+    status: 'Wave 1 live',
+    desc: 'Single-source OKF Markdown specs, architecture records, and developer guides.',
+  },
+  {
+    title: 'Architecture Lenses',
+    href: `${base}/architecture/`,
+    status: 'Wave 2',
+    desc: 'Four role-curated navigation lenses across Layered Architecture, Admin, Developer, and User tracks.',
+  },
+  {
+    title: '20 Animated Diagrams',
+    href: `${base}/diagrams/`,
+    status: 'Wave 3',
+    desc: 'Canonical PGaAF v3 Accessible Diagram Pairs with reduced-motion fallbacks and keyboard steps.',
+  },
+  {
+    title: '10 Explainer Episodes',
+    href: `${base}/explainers/`,
+    status: 'Wave 3',
+    desc: 'Six Core Arc and four Deep-Dive interactive episodes paired with Narration Bundles.',
+  },
+  {
+    title: '3 Infographic Sheets',
+    href: `${base}/infographics/`,
+    status: 'Wave 3',
+    desc: 'Interactive cards, static SVG fallbacks, and semantic HTML tables for A1–A8, P0001–P0016, and 5 PG roles.',
+  },
+  {
+    title: 'Archify Viewer',
+    href: `${base}/archify/`,
+    status: 'Wave 4',
+    desc: 'Curated PGaAF/main/.archify/ packs and story walkthroughs using the shared Theme Token Matrix.',
+  },
+  {
+    title: 'Graphify Explorer',
+    href: `${base}/graphify/`,
+    status: 'Wave 4',
+    desc: 'Chunked, lazy-loaded explorer over graphify-out/graph.json with keyboard search.',
+  },
+  {
+    title: 'Understand-Anything',
+    href: `${base}/understand/`,
+    status: 'Wave 4',
+    desc: 'Static token-free viewer backed by .ua/knowledge-graph.json for GitHub Pages.',
+  },
+];
+---
+
+<PortalLayout title="Documentation Portal">
+  <section class="hero">
+    <p class="eyebrow">Linear Initiative I-3 · Canonical PGaAF v3</p>
+    <h1>PGaAF v3 Documentation Portal</h1>
+    <p class="lede">
+      One unified Astro 7, Starlight, and Bun portal for the server-only PostgreSQL 19.0 and
+      19-crate Rust 2024 platform, isolated strictly outside the Axiom <code>A8</code> Rust CI boundary.
+    </p>
+    <div class="cta-row">
+      <a class="cta primary" href={`${base}/docs/01-contents/`}>Read Docs</a>
+      <a class="cta" href={`${base}/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/`}>Axiom Core (A1–A8)</a>
+      <a class="cta" href={`${base}/docs/06-guides/0601-contents/`}>Role Guides</a>
+    </div>
+  </section>
+
+  <section aria-labelledby="routes-heading" class="section">
+    <h2 id="routes-heading">Portal Routes</h2>
+    <div class="card-grid">
+      {routes.map((route) => (
+        <a class="pgaaf-card-button" href={route.href}>
+          <div class="card-head">
+            <h3 class="card-title">{route.title}</h3>
+            <span class="badge">{route.status}</span>
+          </div>
+          <p>{route.desc}</p>
+          <span class="pgaaf-card-arrow" aria-hidden="true">Open →</span>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <section aria-labelledby="principles-heading" class="section">
+    <h2 id="principles-heading">Accessibility &amp; Isolation Guarantees</h2>
+    <div class="mini-grid">
+      <div class="mini-card">
+        <h3>22 Themes</h3>
+        <p>4 Catppuccin flavors, 8 Archify presets (dark and light), and 2 WCAG AAA high-contrast modes persisted in <code>localStorage</code>.</p>
+      </div>
+      <div class="mini-card">
+        <h3>Muted by Default</h3>
+        <p>The persistent bottom audio bar starts muted with optional UI sound cues disabled until explicitly enabled.</p>
+      </div>
+      <div class="mini-card">
+        <h3>Single Source of Truth</h3>
+        <p>Markdown files in <code>docs/</code> are symlinked directly into Starlight without copying authored docs.</p>
+      </div>
+    </div>
+  </section>
+</PortalLayout>
+
+<style>
+  .hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 2rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .eyebrow {
+    margin: 0 0 0.5rem;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  h1 {
+    margin: 0 0 0.75rem;
+    font-size: clamp(1.8rem, 3.8vw, 2.75rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .lede {
+    margin: 0 0 1.25rem;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+    font-size: 1.05rem;
+  }
+
+  .cta-row {
+    display: flex;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .cta {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.55rem 1rem;
+    border-radius: var(--pgaaf-radius-sm);
+    border: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text);
+    text-decoration: none;
+    font-weight: 650;
+    font-size: 0.9rem;
+    transition: border-color 160ms var(--ease-out), transform 120ms var(--ease-out);
+  }
+
+  .cta.primary {
+    background: var(--pgaaf-accent);
+    color: var(--pgaaf-accent-contrast);
+    border-color: var(--pgaaf-accent);
+  }
+
+  .cta:active {
+    transform: scale(0.97);
+  }
+
+  .section {
+    margin-top: 2rem;
+  }
+
+  h2 {
+    margin: 0 0 0.9rem;
+    font-size: 1.3rem;
+    color: var(--pgaaf-text);
+  }
+
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 1rem;
+  }
+
+  .card,
+  .mini-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem 1.15rem;
+  }
+
+  .card-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+
+  h3 {
+    margin: 0;
+    font-size: 1rem;
+  }
+
+  .card h3 a {
+    text-decoration: none;
+    color: var(--pgaaf-accent);
+  }
+
+  .card-title {
+    color: var(--pgaaf-accent);
+  }
+
+  .card p,
+  .mini-card p,
+  .pgaaf-card-button p {
+    margin: 0.35rem 0 0;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .mini-card {
+    transition: border-color 180ms var(--ease-out), box-shadow 220ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .mini-card:hover {
+      border-color: var(--pgaaf-accent);
+      box-shadow: 0 0 20px -10px var(--pgaaf-glow);
+    }
+  }
+
+  .badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+    white-space: nowrap;
+  }
+
+  .mini-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1rem;
+  }
+</style>

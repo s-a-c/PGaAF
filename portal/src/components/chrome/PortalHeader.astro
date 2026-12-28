@@ -1,0 +1,118 @@
+---
+import ThemeSwitcher from './ThemeSwitcher.astro';
+
+const base = '/PGaAF';
+const currentPath = Astro.url.pathname;
+
+const navLinks = [
+  { label: 'Docs', href: `${base}/docs/01-contents/` },
+  { label: 'Architecture', href: `${base}/architecture/` },
+  { label: 'Diagrams', href: `${base}/diagrams/` },
+  { label: 'Explainers', href: `${base}/explainers/` },
+  { label: 'Infographics', href: `${base}/infographics/` },
+  { label: 'Archify', href: `${base}/archify/` },
+  { label: 'Graphify', href: `${base}/graphify/` },
+  { label: 'Understand', href: `${base}/understand/` },
+];
+---
+
+<header class="pgaaf-header">
+  <div class="pgaaf-header-inner">
+    <div class="pgaaf-brand-row">
+      <button
+        type="button"
+        class="pgaaf-chip-btn pgaaf-nav-toggle-btn"
+        data-global-nav-toggle
+        aria-expanded="false"
+        aria-controls="pgaaf-global-nav"
+      >
+        Nav
+      </button>
+      <a href={`${base}/`} class="pgaaf-brand">PGaAF v3</a>
+    </div>
+
+    <nav class="pgaaf-nav" aria-label="Primary portal navigation">
+      {navLinks.map((item) => (
+        <a
+          href={item.href}
+          aria-current={currentPath.startsWith(item.href) ? 'page' : undefined}
+        >
+          {item.label}
+        </a>
+      ))}
+    </nav>
+
+    <ThemeSwitcher />
+  </div>
+</header>
+
+<style>
+  .pgaaf-header {
+    position: sticky;
+    top: 0;
+    z-index: 800;
+    background: var(--pgaaf-surface);
+    border-bottom: 1px solid var(--pgaaf-border);
+    min-height: var(--pgaaf-header-h);
+  }
+
+  .pgaaf-header-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 0.55rem 1.25rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-brand-row {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+  }
+
+  .pgaaf-brand {
+    font-family: var(--pgaaf-font-sans);
+    font-size: 1.05rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    color: var(--pgaaf-text);
+    text-decoration: none;
+  }
+
+  .pgaaf-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-nav a {
+    color: var(--pgaaf-text-muted);
+    text-decoration: none;
+    font-size: 0.84rem;
+    font-weight: 600;
+    padding: 0.32rem 0.6rem;
+    border-radius: var(--pgaaf-radius-sm);
+    border: 1px solid transparent;
+    transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out), transform 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-nav a:hover {
+      color: var(--pgaaf-text);
+      background: var(--pgaaf-surface-alt);
+      border-color: var(--pgaaf-accent);
+      box-shadow: 0 0 14px -4px var(--pgaaf-glow);
+      transform: translateY(-1px);
+    }
+  }
+
+  .pgaaf-nav a[aria-current="page"] {
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border-color: var(--pgaaf-border);
+  }
+</style>

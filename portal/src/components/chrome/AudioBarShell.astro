@@ -1,0 +1,244 @@
+---
+/**
+ * Persistent bottom audio bar shell. Starts muted by default.
+ * Wave 5 (leaf 1.5.2) wires live Narration Bundles and Web Audio API cues.
+ */
+---
+
+<aside
+  class="pgaaf-audio-bar"
+  role="region"
+  aria-label="Narration audio player"
+  data-audio-shell
+  data-muted="true"
+>
+  <div class="pgaaf-audio-inner">
+    <button
+      type="button"
+      class="pgaaf-audio-btn"
+      data-audio-play
+      aria-pressed="false"
+      aria-label="Play narration"
+      disabled
+    >
+      Play
+    </button>
+
+    <div class="pgaaf-audio-meta">
+      <span class="pgaaf-audio-title" data-audio-title>Narration idle (muted by default)</span>
+      <input
+        type="range"
+        class="pgaaf-audio-scrub"
+        min="0"
+        max="100"
+        value="0"
+        aria-label="Narration progress"
+        data-audio-scrub
+        disabled
+      />
+    </div>
+
+    <div class="pgaaf-audio-controls">
+      <label class="pgaaf-audio-sr" for="pgaaf-audio-speed">Playback speed</label>
+      <select id="pgaaf-audio-speed" class="pgaaf-audio-select" data-audio-speed aria-label="Playback speed">
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+      </select>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn"
+        data-audio-mute
+        aria-pressed="true"
+        aria-label="Unmute narration"
+      >
+        Muted
+      </button>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn"
+        data-audio-captions
+        aria-pressed="true"
+        aria-label="Toggle captions"
+      >
+        CC
+      </button>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn"
+        data-audio-cues
+        aria-pressed="false"
+        aria-label="Toggle UI sound cues"
+      >
+        Cues
+      </button>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn"
+        data-audio-transcript-toggle
+        aria-expanded="false"
+        aria-controls="pgaaf-transcript-drawer"
+      >
+        Transcript
+      </button>
+    </div>
+  </div>
+
+  <div id="pgaaf-transcript-drawer" class="pgaaf-transcript-drawer" hidden>
+    <p data-audio-transcript-body>
+      No narration clip is active on this route yet. Narration bundles arrive in Wave 5 with synced WebVTT captions.
+    </p>
+  </div>
+</aside>
+
+<script is:inline>
+  (() => {
+    const shell = document.querySelector('[data-audio-shell]');
+    if (!shell || shell.dataset.bound) return;
+    shell.dataset.bound = '1';
+
+    const muteBtn = shell.querySelector('[data-audio-mute]');
+    const ccBtn = shell.querySelector('[data-audio-captions]');
+    const cuesBtn = shell.querySelector('[data-audio-cues]');
+    const txBtn = shell.querySelector('[data-audio-transcript-toggle]');
+    const txDrawer = shell.querySelector('#pgaaf-transcript-drawer');
+
+    muteBtn?.addEventListener('click', () => {
+      const nextMuted = shell.dataset.muted !== 'true';
+      shell.dataset.muted = String(nextMuted);
+      muteBtn.setAttribute('aria-pressed', String(nextMuted));
+      muteBtn.setAttribute('aria-label', nextMuted ? 'Unmute narration' : 'Mute narration');
+      muteBtn.textContent = nextMuted ? 'Muted' : 'Sound';
+    });
+
+    ccBtn?.addEventListener('click', () => {
+      const next = ccBtn.getAttribute('aria-pressed') !== 'true';
+      ccBtn.setAttribute('aria-pressed', String(next));
+    });
+
+    cuesBtn?.addEventListener('click', () => {
+      const next = cuesBtn.getAttribute('aria-pressed') !== 'true';
+      cuesBtn.setAttribute('aria-pressed', String(next));
+    });
+
+    txBtn?.addEventListener('click', () => {
+      const open = txBtn.getAttribute('aria-expanded') !== 'true';
+      txBtn.setAttribute('aria-expanded', String(open));
+      if (txDrawer) txDrawer.hidden = !open;
+    });
+  })();
+</script>
+
+<style>
+  .pgaaf-audio-bar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 900;
+    background: var(--pgaaf-surface);
+    border-top: 1px solid var(--pgaaf-border);
+    color: var(--pgaaf-text);
+    font-family: var(--pgaaf-font-sans);
+    min-height: var(--pgaaf-audio-bar-h);
+  }
+
+  .pgaaf-audio-inner {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 0.45rem 1rem;
+  }
+
+  .pgaaf-audio-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    flex: 1;
+    min-width: 140px;
+  }
+
+  .pgaaf-audio-title {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--pgaaf-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .pgaaf-audio-scrub {
+    width: 100%;
+    accent-color: var(--pgaaf-accent);
+  }
+
+  .pgaaf-audio-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: nowrap;
+  }
+
+  .pgaaf-audio-btn,
+  .pgaaf-audio-select {
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 0.28rem 0.5rem;
+    min-height: 30px;
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), transform 120ms var(--ease-out);
+  }
+
+  .pgaaf-audio-btn[aria-pressed="true"] {
+    background: var(--pgaaf-accent);
+    color: var(--pgaaf-accent-contrast);
+    border-color: var(--pgaaf-accent);
+  }
+
+  .pgaaf-audio-btn:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .pgaaf-audio-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .pgaaf-transcript-drawer {
+    border-top: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-bg);
+    padding: 0.75rem 1rem;
+    font-size: 0.85rem;
+    color: var(--pgaaf-text-muted);
+    max-height: 180px;
+    overflow-y: auto;
+  }
+
+  .pgaaf-audio-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  @media (max-width: 720px) {
+    .pgaaf-audio-meta {
+      display: none;
+    }
+    .pgaaf-audio-inner {
+      justify-content: space-between;
+    }
+  }
+</style>

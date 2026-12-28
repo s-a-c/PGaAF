@@ -1,0 +1,50 @@
+---
+import Search from '@astrojs/starlight/components/Search.astro';
+import SiteTitle from '@astrojs/starlight/components/SiteTitle.astro';
+import ThemeSwitcher from './ThemeSwitcher.astro';
+
+const base = '/PGaAF';
+const currentPath = Astro.url.pathname;
+
+const navLinks = [
+  { label: 'Docs', href: `${base}/docs/01-contents/` },
+  { label: 'Architecture', href: `${base}/architecture/` },
+  { label: 'Diagrams', href: `${base}/diagrams/` },
+  { label: 'Explainers', href: `${base}/explainers/` },
+  { label: 'Infographics', href: `${base}/infographics/` },
+  { label: 'Archify', href: `${base}/archify/` },
+  { label: 'Graphify', href: `${base}/graphify/` },
+  { label: 'Understand', href: `${base}/understand/` },
+];
+---
+
+<div class="pgaaf-sl-header">
+  <div style="display:flex;align-items:center;gap:0.6rem;">
+    <button
+      type="button"
+      class="pgaaf-chip-btn pgaaf-nav-toggle-btn"
+      data-global-nav-toggle
+      aria-expanded="false"
+      aria-controls="pgaaf-global-nav"
+    >
+      Nav
+    </button>
+    <SiteTitle />
+  </div>
+
+  <nav class="pgaaf-sl-nav" aria-label="Portal sections">
+    {navLinks.map((item) => (
+      <a
+        href={item.href}
+        aria-current={currentPath.startsWith(item.href) ? 'page' : undefined}
+      >
+        {item.label}
+      </a>
+    ))}
+  </nav>
+
+  <div class="pgaaf-sl-controls">
+    <Search />
+    <ThemeSwitcher />
+  </div>
+</div>

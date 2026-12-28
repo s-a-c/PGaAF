@@ -1,0 +1,131 @@
+/* Maps Starlight CSS custom properties directly onto the PGaAF Theme Token Matrix. */
+
+:root,
+:root[data-theme="dark"],
+:root[data-theme="light"] {
+  --sl-color-bg: var(--pgaaf-bg);
+  --sl-color-bg-nav: var(--pgaaf-surface);
+  --sl-color-bg-sidebar: var(--pgaaf-surface);
+  --sl-color-bg-inline-code: var(--pgaaf-surface-alt);
+  --sl-color-bg-accent: var(--pgaaf-accent);
+
+  --sl-color-white: var(--pgaaf-text);
+  --sl-color-gray-1: var(--pgaaf-text);
+  --sl-color-gray-2: var(--pgaaf-text-muted);
+  --sl-color-gray-3: var(--pgaaf-text-muted);
+  --sl-color-gray-4: var(--pgaaf-border);
+  --sl-color-gray-5: var(--pgaaf-surface-alt);
+  --sl-color-gray-6: var(--pgaaf-surface);
+  --sl-color-black: var(--pgaaf-bg);
+
+  --sl-color-text: var(--pgaaf-text);
+  --sl-color-text-accent: var(--pgaaf-accent);
+  --sl-color-text-invert: var(--pgaaf-accent-contrast);
+
+  --sl-color-hairline: var(--pgaaf-border);
+  --sl-color-hairline-light: var(--pgaaf-surface-alt);
+  --sl-color-hairline-shade: var(--pgaaf-border);
+
+  --sl-color-accent: var(--pgaaf-accent);
+  --sl-color-accent-high: var(--pgaaf-text);
+  --sl-color-accent-low: var(--pgaaf-surface-alt);
+}
+
+body {
+  background: var(--pgaaf-bg);
+  color: var(--pgaaf-text);
+  padding-bottom: calc(var(--pgaaf-audio-bar-h) + 1rem);
+  scroll-padding-bottom: calc(var(--pgaaf-audio-bar-h) + 1.5rem);
+}
+
+.sl-markdown-content a {
+  color: var(--pgaaf-accent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.sl-markdown-content a:hover {
+  color: var(--pgaaf-secondary);
+}
+
+.sl-markdown-content code {
+  color: var(--pgaaf-text);
+  background: var(--pgaaf-surface-alt);
+  border: 1px solid var(--pgaaf-border);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+
+.sl-markdown-content pre code {
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.sl-link-button.primary {
+  background: var(--pgaaf-accent);
+  color: var(--pgaaf-accent-contrast);
+  border-color: var(--pgaaf-accent);
+}
+
+/* Keep sticky sidebar above audio bar without obscuring focus. */
+.sidebar-pane {
+  padding-bottom: calc(var(--pgaaf-audio-bar-h) + 1rem);
+}
+
+/* Portal top route bar inside Starlight header */
+.pgaaf-sl-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.pgaaf-sl-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.pgaaf-sl-nav a {
+  color: var(--pgaaf-text-muted);
+  text-decoration: none;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.3rem 0.55rem;
+  border-radius: var(--pgaaf-radius-sm);
+  border: 1px solid transparent;
+  transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out), border-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pgaaf-sl-nav a:hover {
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border-color: var(--pgaaf-accent);
+    box-shadow: 0 0 14px -4px var(--pgaaf-glow);
+    transform: translateY(-1px);
+  }
+}
+
+.pgaaf-sl-nav a[aria-current="page"] {
+  color: var(--pgaaf-text);
+  background: var(--pgaaf-surface-alt);
+  border-color: var(--pgaaf-border);
+}
+
+.pgaaf-sl-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+@media (max-width: 960px) {
+  .pgaaf-sl-nav {
+    display: none;
+  }
+}

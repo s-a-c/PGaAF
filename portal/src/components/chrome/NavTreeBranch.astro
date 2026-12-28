@@ -1,0 +1,38 @@
+---
+import type { NavNode } from '../../lib/nav-tree';
+
+interface Props {
+  nodes: NavNode[];
+  currentPath: string;
+}
+
+const { nodes, currentPath } = Astro.props;
+---
+
+<ul class="pgaaf-tree-list">
+  {nodes.map((node) => (
+    <li>
+      {node.children && node.children.length > 0 ? (
+        <details class="pgaaf-tree-group">
+          <summary class="pgaaf-tree-summary">
+            <span class="pgaaf-tree-chevron" aria-hidden="true">▸</span>
+            <span class="pgaaf-tree-label">{node.label}</span>
+          </summary>
+          <div class="pgaaf-tree-children">
+            <Astro.self nodes={node.children} currentPath={currentPath} />
+          </div>
+        </details>
+      ) : (
+        <a
+          class="pgaaf-tree-link"
+          href={node.href}
+          aria-current={currentPath === node.href ? 'page' : undefined}
+          data-nav-label={node.label.toLowerCase()}
+        >
+          <span class="pgaaf-tree-link-text">{node.label}</span>
+          {node.badge && <span class="pgaaf-tree-badge">{node.badge}</span>}
+        </a>
+      )}
+    </li>
+  ))}
+</ul>

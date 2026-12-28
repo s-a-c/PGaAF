@@ -1,0 +1,79 @@
+---
+import PortalHeader from '../components/chrome/PortalHeader.astro';
+import AudioBarShell from '../components/chrome/AudioBarShell.astro';
+import GlobalNavMenu from '../components/chrome/GlobalNavMenu.astro';
+import '../styles/theme-tokens.css';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = 'PGaAF v3 server-only PostgreSQL 19 and 19-crate Rust 2024 documentation portal.',
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="en" data-portal-theme="catppuccin-mocha" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <title>{title} | PGaAF v3</title>
+    <script is:inline>
+      (() => {
+        try {
+          const saved = localStorage.getItem('pgaaf-portal-theme');
+          const prefersLight = window.matchMedia('(prefers-color-scheme: light)').matches;
+          const theme = saved || (prefersLight ? 'catppuccin-latte' : 'catppuccin-mocha');
+          const isLight = theme.endsWith('-light') || theme === 'catppuccin-latte';
+          document.documentElement.dataset.portalTheme = theme;
+          document.documentElement.dataset.theme = isLight ? 'light' : 'dark';
+          if (localStorage.getItem('pgaaf-portal-reduced-motion') === 'true') {
+            document.documentElement.dataset.reducedMotion = 'true';
+          }
+        } catch {}
+      })();
+    </script>
+  </head>
+  <body>
+    <a class="pgaaf-skip-link" href="#main-content">Skip to main content</a>
+    <PortalHeader />
+    <GlobalNavMenu />
+    <main id="main-content" class="pgaaf-main">
+      <slot />
+    </main>
+    <AudioBarShell />
+  </body>
+</html>
+
+<style is:global>
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    font-family: var(--pgaaf-font-sans);
+    line-height: 1.6;
+    min-height: 100vh;
+    padding-bottom: calc(var(--pgaaf-audio-bar-h) + 1.5rem);
+    scroll-padding-bottom: calc(var(--pgaaf-audio-bar-h) + 2rem);
+  }
+
+  .pgaaf-main {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 2rem 1.25rem;
+  }
+
+  a {
+    color: var(--pgaaf-accent);
+  }
+</style>

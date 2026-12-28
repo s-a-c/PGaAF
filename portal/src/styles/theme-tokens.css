@@ -1,0 +1,594 @@
+/* ============================================================================
+   PGaAF v3 Documentation Portal — Theme Token Matrix
+   Supports 4 Catppuccin flavors, 8 Archify presets (dark & light), and
+   2 High-Contrast WCAG AAA themes (HC Dark, HC Light).
+   Every Catppuccin and Archify theme targets WCAG AA (>= 4.5:1 text, >= 3:1 UI).
+   HC Dark and HC Light target WCAG AAA (>= 7:1 text, >= 8:1 borders).
+   ========================================================================== */
+
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --pgaaf-radius: 10px;
+  --pgaaf-radius-sm: 6px;
+  --pgaaf-audio-bar-h: 58px;
+  --pgaaf-header-h: 56px;
+  --pgaaf-focus-width: 2px;
+  --pgaaf-focus-offset: 2px;
+  --pgaaf-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --pgaaf-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+
+  /* Fallback defaults match Catppuccin Mocha */
+  --pgaaf-bg: #1e1e2e;
+  --pgaaf-surface: #181825;
+  --pgaaf-surface-alt: #313244;
+  --pgaaf-border: #6c7086;
+  --pgaaf-text: #cdd6f4;
+  --pgaaf-text-muted: #bac2de;
+  --pgaaf-accent: #89b4fa;
+  --pgaaf-accent-contrast: #11111b;
+  --pgaaf-secondary: #cba6f7;
+  --pgaaf-success: #94e2d5;
+  --pgaaf-warning: #f9e2af;
+  --pgaaf-danger: #f38ba8;
+  --pgaaf-focus-ring: #f9e2af;
+  --pgaaf-glow: color-mix(in srgb, var(--pgaaf-accent) 42%, transparent);
+  --pgaaf-grid: rgba(137, 180, 250, 0.08);
+}
+
+/* ── Catppuccin (4 flavors) ─────────────────────────────────────────────── */
+
+html[data-portal-theme="catppuccin-mocha"] {
+  color-scheme: dark;
+  --pgaaf-bg: #1e1e2e;
+  --pgaaf-surface: #181825;
+  --pgaaf-surface-alt: #313244;
+  --pgaaf-border: #7f849c;
+  --pgaaf-text: #cdd6f4;
+  --pgaaf-text-muted: #bac2de;
+  --pgaaf-accent: #89b4fa;
+  --pgaaf-accent-contrast: #11111b;
+  --pgaaf-secondary: #cba6f7;
+  --pgaaf-success: #94e2d5;
+  --pgaaf-warning: #f9e2af;
+  --pgaaf-danger: #f38ba8;
+  --pgaaf-focus-ring: #f9e2af;
+  --pgaaf-glow: color-mix(in srgb, var(--pgaaf-accent) 42%, transparent);
+  --pgaaf-grid: rgba(137, 180, 250, 0.08);
+}
+
+html[data-portal-theme="catppuccin-macchiato"] {
+  color-scheme: dark;
+  --pgaaf-bg: #24273a;
+  --pgaaf-surface: #1e2030;
+  --pgaaf-surface-alt: #363a4f;
+  --pgaaf-border: #8087a2;
+  --pgaaf-text: #cad3f5;
+  --pgaaf-text-muted: #b8c0e0;
+  --pgaaf-accent: #8aadf4;
+  --pgaaf-accent-contrast: #181926;
+  --pgaaf-secondary: #c6a0f6;
+  --pgaaf-success: #8bd5ca;
+  --pgaaf-warning: #eed49f;
+  --pgaaf-danger: #ed8796;
+  --pgaaf-focus-ring: #eed49f;
+  --pgaaf-grid: rgba(138, 173, 244, 0.08);
+}
+
+html[data-portal-theme="catppuccin-frappe"] {
+  color-scheme: dark;
+  --pgaaf-bg: #303446;
+  --pgaaf-surface: #292c3c;
+  --pgaaf-surface-alt: #414559;
+  --pgaaf-border: #838ba7;
+  --pgaaf-text: #c6d0f5;
+  --pgaaf-text-muted: #b5bfe2;
+  --pgaaf-accent: #8caaee;
+  --pgaaf-accent-contrast: #232634;
+  --pgaaf-secondary: #ca9ee6;
+  --pgaaf-success: #81c8be;
+  --pgaaf-warning: #e5c890;
+  --pgaaf-danger: #e78284;
+  --pgaaf-focus-ring: #e5c890;
+  --pgaaf-grid: rgba(140, 170, 238, 0.08);
+}
+
+html[data-portal-theme="catppuccin-latte"] {
+  color-scheme: light;
+  --pgaaf-bg: #eff1f5;
+  --pgaaf-surface: #e6e9ef;
+  --pgaaf-surface-alt: #dce0e8;
+  --pgaaf-border: #6c6f85;
+  --pgaaf-text: #4c4f69;
+  --pgaaf-text-muted: #555870;
+  --pgaaf-accent: #1d5bd6;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #6f2bc9;
+  --pgaaf-success: #0d6d73;
+  --pgaaf-warning: #8f4f00;
+  --pgaaf-danger: #b50c31;
+  --pgaaf-focus-ring: #1d5bd6;
+  --pgaaf-grid: rgba(29, 91, 214, 0.08);
+}
+
+/* ── Archify Presets (8 presets x Dark & Light) ─────────────────────────── */
+
+html[data-portal-theme="archify-blueprint-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #06131f;
+  --pgaaf-surface: #0a1f31;
+  --pgaaf-surface-alt: #12314a;
+  --pgaaf-border: #4d96b8;
+  --pgaaf-text: #e3f6ff;
+  --pgaaf-text-muted: #a4cbd9;
+  --pgaaf-accent: #63c5f0;
+  --pgaaf-accent-contrast: #04101a;
+  --pgaaf-secondary: #89b4fa;
+  --pgaaf-success: #5ce1c6;
+  --pgaaf-warning: #f5cf76;
+  --pgaaf-danger: #ff8e8e;
+  --pgaaf-focus-ring: #63c5f0;
+  --pgaaf-grid: #17425a;
+}
+
+html[data-portal-theme="archify-blueprint-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #edf7fa;
+  --pgaaf-surface: #f7fcfe;
+  --pgaaf-surface-alt: #dceef4;
+  --pgaaf-border: #49798c;
+  --pgaaf-text: #123344;
+  --pgaaf-text-muted: #35596b;
+  --pgaaf-accent: #0f5f87;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #374fa6;
+  --pgaaf-success: #0d6a5c;
+  --pgaaf-warning: #7f4c00;
+  --pgaaf-danger: #a31c2e;
+  --pgaaf-focus-ring: #0f5f87;
+  --pgaaf-grid: #b5d5e1;
+}
+
+html[data-portal-theme="archify-classic-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #0d1117;
+  --pgaaf-surface: #161b22;
+  --pgaaf-surface-alt: #21262d;
+  --pgaaf-border: #768390;
+  --pgaaf-text: #e6edf3;
+  --pgaaf-text-muted: #b1bac4;
+  --pgaaf-accent: #6cb6ff;
+  --pgaaf-accent-contrast: #0b1220;
+  --pgaaf-secondary: #c297ff;
+  --pgaaf-success: #6bc46d;
+  --pgaaf-warning: #e3b341;
+  --pgaaf-danger: #ff938a;
+  --pgaaf-focus-ring: #6cb6ff;
+  --pgaaf-grid: rgba(118, 131, 144, 0.14);
+}
+
+html[data-portal-theme="archify-classic-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #f4f5f7;
+  --pgaaf-surface: #ffffff;
+  --pgaaf-surface-alt: #e9edf2;
+  --pgaaf-border: #687385;
+  --pgaaf-text: #111827;
+  --pgaaf-text-muted: #434d5c;
+  --pgaaf-accent: #0f56b3;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #6330b8;
+  --pgaaf-success: #15623d;
+  --pgaaf-warning: #804800;
+  --pgaaf-danger: #a61b2b;
+  --pgaaf-focus-ring: #0f56b3;
+  --pgaaf-grid: #e2e7ec;
+}
+
+html[data-portal-theme="archify-editorial-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #181611;
+  --pgaaf-surface: #231f18;
+  --pgaaf-surface-alt: #342e23;
+  --pgaaf-border: #8b816f;
+  --pgaaf-text: #f4eddf;
+  --pgaaf-text-muted: #cfc4b0;
+  --pgaaf-accent: #e8b86d;
+  --pgaaf-accent-contrast: #1b160d;
+  --pgaaf-secondary: #c9b2ea;
+  --pgaaf-success: #86ccb5;
+  --pgaaf-warning: #f0ca75;
+  --pgaaf-danger: #f29a8d;
+  --pgaaf-focus-ring: #f0ca75;
+  --pgaaf-grid: #39342a;
+}
+
+html[data-portal-theme="archify-editorial-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #f2eee5;
+  --pgaaf-surface: #fbf8f1;
+  --pgaaf-surface-alt: #e5ddcf;
+  --pgaaf-border: #7a705f;
+  --pgaaf-text: #242018;
+  --pgaaf-text-muted: #4f473b;
+  --pgaaf-accent: #7a4b00;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #5c3687;
+  --pgaaf-success: #1f5f4d;
+  --pgaaf-warning: #7a4200;
+  --pgaaf-danger: #9a241f;
+  --pgaaf-focus-ring: #7a4b00;
+  --pgaaf-grid: #d8d0c2;
+}
+
+html[data-portal-theme="archify-notebook-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #151c27;
+  --pgaaf-surface: #1d2635;
+  --pgaaf-surface-alt: #283448;
+  --pgaaf-border: #7187a6;
+  --pgaaf-text: #f2ede2;
+  --pgaaf-text-muted: #cfc8ba;
+  --pgaaf-accent: #8fb8f0;
+  --pgaaf-accent-contrast: #101722;
+  --pgaaf-secondary: #cbb0f2;
+  --pgaaf-success: #82d1c0;
+  --pgaaf-warning: #f0cf84;
+  --pgaaf-danger: #f29699;
+  --pgaaf-focus-ring: #f0cf84;
+  --pgaaf-grid: rgba(138, 168, 204, 0.14);
+}
+
+html[data-portal-theme="archify-notebook-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #faf6ee;
+  --pgaaf-surface: #fffdf8;
+  --pgaaf-surface-alt: #ece4d3;
+  --pgaaf-border: #786e5e;
+  --pgaaf-text: #2b241d;
+  --pgaaf-text-muted: #4f4539;
+  --pgaaf-accent: #1d518f;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #5c3387;
+  --pgaaf-success: #166052;
+  --pgaaf-warning: #7d4900;
+  --pgaaf-danger: #9e202c;
+  --pgaaf-focus-ring: #1d518f;
+  --pgaaf-grid: rgba(120, 148, 170, 0.16);
+}
+
+html[data-portal-theme="archify-pastel-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #171920;
+  --pgaaf-surface: #1f222c;
+  --pgaaf-surface-alt: #2b3040;
+  --pgaaf-border: #778099;
+  --pgaaf-text: #f1f3f7;
+  --pgaaf-text-muted: #c6cde0;
+  --pgaaf-accent: #9cc4f8;
+  --pgaaf-accent-contrast: #12151c;
+  --pgaaf-secondary: #d4b8f8;
+  --pgaaf-success: #8edbc8;
+  --pgaaf-warning: #f2d594;
+  --pgaaf-danger: #f599a8;
+  --pgaaf-focus-ring: #f2d594;
+  --pgaaf-grid: rgba(156, 196, 248, 0.08);
+}
+
+html[data-portal-theme="archify-pastel-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #f7f8fb;
+  --pgaaf-surface: #ffffff;
+  --pgaaf-surface-alt: #e9ecf3;
+  --pgaaf-border: #6c7585;
+  --pgaaf-text: #1f2328;
+  --pgaaf-text-muted: #46505c;
+  --pgaaf-accent: #2254a8;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #6835a3;
+  --pgaaf-success: #136355;
+  --pgaaf-warning: #7e4b00;
+  --pgaaf-danger: #a31f3a;
+  --pgaaf-focus-ring: #2254a8;
+  --pgaaf-grid: rgba(34, 84, 168, 0.08);
+}
+
+html[data-portal-theme="archify-playbook-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #13161d;
+  --pgaaf-surface: #1b202b;
+  --pgaaf-surface-alt: #272e3d;
+  --pgaaf-border: #728099;
+  --pgaaf-text: #f8fafc;
+  --pgaaf-text-muted: #cbd5e1;
+  --pgaaf-accent: #7cb5ff;
+  --pgaaf-accent-contrast: #0e131b;
+  --pgaaf-secondary: #c9abfa;
+  --pgaaf-success: #6ed6bd;
+  --pgaaf-warning: #f5ce73;
+  --pgaaf-danger: #ff9494;
+  --pgaaf-focus-ring: #f5ce73;
+  --pgaaf-grid: rgba(124, 181, 255, 0.08);
+}
+
+html[data-portal-theme="archify-playbook-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #fcfcfd;
+  --pgaaf-surface: #ffffff;
+  --pgaaf-surface-alt: #f1f3f7;
+  --pgaaf-border: #697280;
+  --pgaaf-text: #111827;
+  --pgaaf-text-muted: #414b59;
+  --pgaaf-accent: #184fad;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #622da8;
+  --pgaaf-success: #0e6352;
+  --pgaaf-warning: #804a00;
+  --pgaaf-danger: #a81c2b;
+  --pgaaf-focus-ring: #184fad;
+  --pgaaf-grid: rgba(24, 79, 173, 0.08);
+}
+
+html[data-portal-theme="archify-signal-flow-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #030711;
+  --pgaaf-surface: #071224;
+  --pgaaf-surface-alt: #0f2340;
+  --pgaaf-border: #4a78a8;
+  --pgaaf-text: #f5fbff;
+  --pgaaf-text-muted: #adc2db;
+  --pgaaf-accent: #4dd8ff;
+  --pgaaf-accent-contrast: #02101a;
+  --pgaaf-secondary: #b99cff;
+  --pgaaf-success: #4be8be;
+  --pgaaf-warning: #ffd45e;
+  --pgaaf-danger: #ff8599;
+  --pgaaf-focus-ring: #4dd8ff;
+  --pgaaf-grid: #15233a;
+}
+
+html[data-portal-theme="archify-signal-flow-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #f4f9fc;
+  --pgaaf-surface: #ffffff;
+  --pgaaf-surface-alt: #e3f0f7;
+  --pgaaf-border: #55768a;
+  --pgaaf-text: #102638;
+  --pgaaf-text-muted: #385569;
+  --pgaaf-accent: #005b8f;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #5831a3;
+  --pgaaf-success: #006652;
+  --pgaaf-warning: #7a4700;
+  --pgaaf-danger: #a61436;
+  --pgaaf-focus-ring: #005b8f;
+  --pgaaf-grid: #d4e5ee;
+}
+
+html[data-portal-theme="archify-sketch-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #162922;
+  --pgaaf-surface: #1e352c;
+  --pgaaf-surface-alt: #28453a;
+  --pgaaf-border: #769c8c;
+  --pgaaf-text: #f4f1e6;
+  --pgaaf-text-muted: #cfd9d1;
+  --pgaaf-accent: #8be0c1;
+  --pgaaf-accent-contrast: #0f1f19;
+  --pgaaf-secondary: #cfb8f2;
+  --pgaaf-success: #7ee3a8;
+  --pgaaf-warning: #f5d882;
+  --pgaaf-danger: #ff9c94;
+  --pgaaf-focus-ring: #f5d882;
+  --pgaaf-grid: rgba(139, 224, 193, 0.08);
+}
+
+html[data-portal-theme="archify-sketch-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #ffffff;
+  --pgaaf-surface: #f8f9fa;
+  --pgaaf-surface-alt: #ebeff2;
+  --pgaaf-border: #687078;
+  --pgaaf-text: #1e1e1e;
+  --pgaaf-text-muted: #454c54;
+  --pgaaf-accent: #145c44;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #5c3094;
+  --pgaaf-success: #16613a;
+  --pgaaf-warning: #7d4a00;
+  --pgaaf-danger: #9e1c28;
+  --pgaaf-focus-ring: #145c44;
+  --pgaaf-grid: #dee2e6;
+}
+
+/* ── High-Contrast WCAG AAA (locked in docs/0567 q4) ────────────────────── */
+
+html[data-portal-theme="hc-dark"] {
+  color-scheme: dark;
+  --pgaaf-bg: #000000;
+  --pgaaf-surface: #0c0c14;
+  --pgaaf-surface-alt: #161622;
+  --pgaaf-border: #a6adc8;
+  --pgaaf-text: #ffffff;
+  --pgaaf-text-muted: #e6edf7;
+  --pgaaf-accent: #7cc4ff;
+  --pgaaf-accent-contrast: #000000;
+  --pgaaf-secondary: #d8b4fe;
+  --pgaaf-success: #5eead4;
+  --pgaaf-warning: #fde047;
+  --pgaaf-danger: #ff8080;
+  --pgaaf-focus-ring: #fde047;
+  --pgaaf-focus-width: 3px;
+  --pgaaf-focus-offset: 2px;
+  --pgaaf-grid: rgba(166, 173, 200, 0.22);
+}
+
+html[data-portal-theme="hc-light"] {
+  color-scheme: light;
+  --pgaaf-bg: #ffffff;
+  --pgaaf-surface: #f4f6fa;
+  --pgaaf-surface-alt: #e4e8f0;
+  --pgaaf-border: #3b4052;
+  --pgaaf-text: #000000;
+  --pgaaf-text-muted: #222530;
+  --pgaaf-accent: #003d99;
+  --pgaaf-accent-contrast: #ffffff;
+  --pgaaf-secondary: #5b1996;
+  --pgaaf-success: #005a46;
+  --pgaaf-warning: #6b3f00;
+  --pgaaf-danger: #9b0014;
+  --pgaaf-focus-ring: #003d99;
+  --pgaaf-focus-width: 3px;
+  --pgaaf-focus-offset: 2px;
+  --pgaaf-grid: rgba(59, 64, 82, 0.16);
+}
+
+html[data-portal-theme] {
+  --pgaaf-glow: color-mix(in srgb, var(--pgaaf-accent) 44%, transparent);
+}
+
+/* ── Global Accessibility, Glow Interactions & Motion Baseline ──────────── */
+
+.pgaaf-interactive-btn,
+.pgaaf-chip-btn,
+.pgaaf-audio-btn,
+.cta,
+.sl-link-button {
+  transition:
+    transform 160ms var(--ease-out),
+    box-shadow 200ms var(--ease-out),
+    border-color 160ms var(--ease-out),
+    background-color 160ms var(--ease-out),
+    color 160ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pgaaf-interactive-btn:hover:not(:disabled),
+  .pgaaf-chip-btn:hover:not(:disabled),
+  .pgaaf-audio-btn:hover:not(:disabled),
+  .cta:hover,
+  .sl-link-button:hover {
+    transform: translateY(-2px);
+    border-color: var(--pgaaf-accent);
+    box-shadow:
+      0 0 0 1px var(--pgaaf-accent),
+      0 8px 22px -6px var(--pgaaf-glow);
+  }
+}
+
+.pgaaf-interactive-btn:active:not(:disabled),
+.pgaaf-chip-btn:active:not(:disabled),
+.pgaaf-audio-btn:active:not(:disabled),
+.cta:active,
+.sl-link-button:active {
+  transform: scale(0.97);
+}
+
+/* Single-link cards rendered as semantic <a> card-buttons */
+.pgaaf-card-button {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  background: var(--pgaaf-surface);
+  border: 1px solid var(--pgaaf-border);
+  border-radius: var(--pgaaf-radius);
+  padding: 1rem 1.15rem;
+  transition:
+    transform 180ms var(--ease-out),
+    box-shadow 220ms var(--ease-out),
+    border-color 180ms var(--ease-out),
+    background-color 180ms var(--ease-out);
+}
+
+.pgaaf-card-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    420px 140px at 50% -20%,
+    color-mix(in srgb, var(--pgaaf-accent) 20%, transparent),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 220ms var(--ease-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pgaaf-card-button:hover {
+    transform: translateY(-3px);
+    border-color: var(--pgaaf-accent);
+    box-shadow:
+      0 0 0 1px var(--pgaaf-accent),
+      0 14px 32px -10px var(--pgaaf-glow);
+  }
+
+  .pgaaf-card-button:hover::before,
+  .pgaaf-card-button:focus-visible::before {
+    opacity: 1;
+  }
+
+  .pgaaf-card-button:hover .pgaaf-card-arrow {
+    transform: translateX(4px);
+    color: var(--pgaaf-accent);
+  }
+}
+
+.pgaaf-card-button:active {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.pgaaf-card-arrow {
+  display: inline-block;
+  margin-top: auto;
+  padding-top: 0.65rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--pgaaf-accent);
+  transition: transform 160ms var(--ease-out), color 160ms var(--ease-out);
+}
+
+:focus-visible {
+  outline: var(--pgaaf-focus-width) solid var(--pgaaf-focus-ring);
+  outline-offset: var(--pgaaf-focus-offset);
+}
+
+.pgaaf-skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 2000;
+  background: var(--pgaaf-accent);
+  color: var(--pgaaf-accent-contrast);
+  padding: 0.75rem 1rem;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 0 0 var(--pgaaf-radius-sm) 0;
+}
+.pgaaf-skip-link:focus-visible {
+  left: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
