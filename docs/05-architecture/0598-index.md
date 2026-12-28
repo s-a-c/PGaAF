@@ -6,7 +6,7 @@ tags: [architecture, documentation, index, glossary]
 timestamp: 2026-12-27
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564, docs/0565]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -38,6 +38,7 @@ None
 - **Command Idempotency (`ON CONFLICT DO SELECT`)**: [Commit Precondition Check and Command Idempotency DDL](0504-gather-decide-commit-abi-and-outbox-rls.md#62-commit-precondition-check-and-command-idempotency-ddl)
 - **Contract Metadata and Derived Surface Projections**: [Contract Metadata Table and FORCE RLS](0507-contract-metadata-discover-surface-and-error-catalog.md#52-contract-metadata-table-and-force-rls)
 - **Core MCP `2026-07-28` (`<= 4,000` Tokens)**: [Core MCP 2026-07-28 Transports and Two-Tier Tool Discovery](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#63-core-mcp-2026-07-28-transports-and-two-tier-tool-discovery)
+- **Documentation Initiative Orchestrator (`I-3`, `portal/`, 20 v3 Diagrams)**: [Documentation Initiative Orchestrator Design Decisions](0565-documentation-initiative-orchestrator-design.md#4-locked-decisions)
 - **Drift Reconciliation Decisions (`q1`–`q6`)**: [PGaAF v3 Architecture Drift Reconciliation Decisions](0543-drift-reconciliation-decisions.md#4-locked-decisions)
 - **Dual `BIGINT` + `uuidv7()` Keys**: [Entity Key Strategy: Dual BIGINT PK + Universal UUIDv7 (q7)](0538-alignment-and-reconciliation-decisions.md#46-entity-key-strategy-dual-bigint-pk--universal-uuidv7-q7)
 - **Error Catalog (Pruned v3 `RFC 9457`)**: [Pruned v3 Error Catalog DDL and Mapping Table](0507-contract-metadata-discover-surface-and-error-catalog.md#54-pruned-v3-error-catalog-ddl-and-mapping-table)
