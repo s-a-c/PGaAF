@@ -2,7 +2,7 @@
 
 Context pointers for `PGaAF` v3 (Rust 2024 19-crate workspace — 18 headless `default-members` + `desktop-slint` — + PostgreSQL 19):
 
-- **Issue tracker (`linear` only, Initiative `I-2`):** [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) — read before filing, moving, or closing issues.
+- **Issue tracker (`linear` only, Initiative `I-2` Completed / Initiative `I-3` Active):** [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md) — read before filing, moving, or closing issues.
 - **Axioms (`A1`–`A8`), Rejection Gate, Workspace DAG:** [docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md](docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md) — read before adding crates, dependencies, or DDL.
 - **Architecture index:** [docs/05-architecture/0501-contents.md](docs/05-architecture/0501-contents.md) and [GLOSSARY.md](GLOSSARY.md).
 - **Review standards:** [CODING_STANDARDS.md](CODING_STANDARDS.md) — read during `/code-review`.
