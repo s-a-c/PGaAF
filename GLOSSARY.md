@@ -281,3 +281,53 @@ _Avoid_: soft client cap, per-tenant Prometheus label
 **Two-Transaction Type Upgrade**:
 The session-locked migration split committing enum-only DDL in Transaction 1 before applying domains, tables, routines, and facets in Transaction 2. It prevents PostgreSQL `55P04` errors and bumps **Schema Type Epoch**.
 _Avoid_: single-transaction enum migration, ALTER TYPE IF NOT EXISTS hack
+
+### Documentation Portal & Governance
+
+**A8 Boundary**:
+The governance rule that keeps non-Rust toolchains out of the core Rust workspace and headless verification container.
+_Avoid_: docs-in-core
+
+**Accessible Diagram Pair**:
+An animated interactive diagram delivered with a reduced-motion static fallback, keyboard-navigable steps, and a text summary.
+_Avoid_: animation-only diagram, mouse-only SVG
+
+**Canonical v3 Architecture**:
+The verified server-only PostgreSQL 19 and Rust platform delivered under completed Initiative `I-2`, excluding excised v2 technologies.
+_Avoid_: v2 polyglot stack, PGlite architecture
+
+**Documentation Portal**:
+The published static site and companion views presenting platform docs, architecture graphs, explainers, and infographics under one navigation shell.
+_Avoid_: core runtime, v2 wiki
+
+**Dual-Mode Graph Viewer**:
+A graph or architecture view published statically for public reading and paired with an optional local refresh workflow.
+_Avoid_: localhost-only docs, static-only dump
+
+**Explainer Episode**:
+An interactive walkthrough pairing step controls, animated visuals, and a **Narration Bundle** for one core platform mechanism.
+_Avoid_: blog post, static slide deck
+
+**High-Contrast Token Pair**:
+Dedicated dark and light high-contrast presentation palettes inside the **Theme Token Matrix** delivering WCAG AAA text legibility.
+_Avoid_: inverted theme, OS-only override
+
+**Infographic Sheet**:
+A high-contrast interactive reference visual paired with a static reduced-motion fallback and a semantic reference table.
+_Avoid_: PNG poster, table-only page
+
+**Narration Bundle**:
+A paired spoken audio clip, caption track, and transcript generated from one controlled script within a fixed size budget.
+_Avoid_: raw audio dump, uncaptioned clip
+
+**Portal CI Lane**:
+The dedicated verification and deployment pipeline for the **Documentation Portal**, kept separate from the **A8 Boundary**.
+_Avoid_: A8 docs step
+
+**Theme Token Matrix**:
+The single semantic color contract governing portal chrome, diagrams, and companion views across Catppuccin, Archify, and high-contrast themes.
+_Avoid_: per-page theme, hardcoded hex
+
+**Unified Portal**:
+A single site serving documentation, architecture diagrams, explainers, infographics, and graph viewers under one theme, navigation, and audio bar.
+_Avoid_: multi-site sprawl, disconnected viewers

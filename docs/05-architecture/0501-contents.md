@@ -3,10 +3,10 @@ type: contents
 title: Architecture Documentation Contents
 description: Structural contents page and reading order for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, contents]
-timestamp: 2026-12-27
+timestamp: 2026-12-28
 provenance: agent
 status: stable
-related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564, docs/0565, docs/0598]
+related: [docs/01, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564, docs/0565, docs/0567, docs/0598]
 ---
 
 # Architecture Documentation Contents
@@ -65,4 +65,5 @@ Parent folder: [PGaAF Documentation Contents](../01-contents.md).
 32. [Milestone DX2 Signed Release Binaries, OCI Images, and SBOM Decisions (ADR-086 to ADR-090)](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md) — Locked `DX2` (`S-1030`, `P-S-17`, `ADR-086`–`ADR-090`) decisions for binary aliases, stripped release profile, `cargo-auditable` CycloneDX 1.5 SBOMs, keyless `cosign` and SLSA v1 attestations, distroless OCI images, and release dry-run verification.
 33. [Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Decisions (ADR-091 to ADR-095)](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md) — Locked `M11` (`S-1030`, `P-S-17`, `ADR-091`–`ADR-095`) decisions for schema-fair `4,000`-token MCP packing, staged `Atelier` task streaming over SSE and stdio, `foundation::sse_router` eviction, hybrid `clap_complete` shell completions, disjoint module boundaries, and `P-S-17` closeout criteria.
 34. [Documentation Initiative Orchestrator Design Decisions](0565-documentation-initiative-orchestrator-design.md) — Locked `grill-with-ui` decisions for Linear Initiative `I-3`: isolated `portal/` Astro 7 + Starlight + Bun site, 20-diagram v3 remapping, Theme Token Matrix, Dual-Mode Graph Viewers, Narration Bundles, and Portal CI Lane.
-35. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.
+35. [Portal UI, Editorial, Narration, and Token Design Decisions](0567-portal-ui-and-editorial-design-decisions.md) — Locked Stage 2 `grill-with-ui` decisions for `I-3`: 10-episode two-tier Explainer Episode arc, three-view Infographic Sheets, `uvx edge-tts` Opus/MP3 narration pipeline, `HC Dark`/`HC Light` WCAG AAA tokens, lean `portal/` dependency pins, and `PGaAF/main/.archify/` tracking.
+36. [Architecture Semantic Index and Glossary](0598-index.md) — Alphabetical topic index and glossary for ratified architecture specifications.

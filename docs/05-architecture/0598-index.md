@@ -3,10 +3,10 @@ type: index
 title: Architecture Semantic Index and Glossary
 description: Alphabetical topic index and glossary for ratified PGaAF v3 architecture specifications.
 tags: [architecture, documentation, index, glossary]
-timestamp: 2026-12-27
+timestamp: 2026-12-28
 provenance: agent
 status: stable
-related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564, docs/0565]
+related: [docs/98, docs/0501, docs/0502, docs/0504, docs/0507, docs/0508, docs/0511, docs/0513, docs/0514, docs/0516, docs/0517, docs/0519, docs/0522, docs/0523, docs/0526, docs/0528, docs/0529, docs/0531, docs/0532, docs/0534, docs/0537, docs/0538, docs/0541, docs/0543, docs/0544, docs/0546, docs/0547, docs/0549, docs/0559, docs/0561, docs/0562, docs/0564, docs/0565, docs/0567]
 ---
 
 # Architecture Semantic Index and Glossary
@@ -64,6 +64,7 @@ None
 - **Multi-Instance Subscription Tenancy**: [Multi-Tenant Multi-Instance Database Architecture (q8)](0538-alignment-and-reconciliation-decisions.md#47-multi-tenant-multi-instance-database-architecture-q8)
 - **OAuth 2.1 Bearer Flow (Zero `libpq`)**: [OAuth 2.1 Bearer and Policy Epoch Revocation Flow](0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp.md#61-oauth-21-bearer-and-policy-epoch-revocation-flow)
 - **Outbox RLS and Lease Recovery**: [Zero-NULL Outbox DDL, FORCE RLS, and Worker Routines](0504-gather-decide-commit-abi-and-outbox-rls.md#63-zero-null-outbox-ddl-force-rls-and-worker-routines)
+- **Portal UI, Editorial, Narration, and AAA Tokens (`I-3`, `q1`–`q6`)**: [Portal UI, Editorial, Narration, and Token Design Decisions](0567-portal-ui-and-editorial-design-decisions.md#4-locked-decisions)
 - **PostgreSQL 19 Custom Datatypes Architecture**: [PostgreSQL 19 Custom Datatypes Architecture for PGaAF v3](0526-pg19-custom-datatypes-architecture-design.md#7-technical-plan-architecture)
 - **Post-M5 Backlog Wave (`S-1015`–`S-1018`: OAuth CLI, Dynamic `clap`, MCP Tasks, `PERIOD` FKs)**: [Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)](0544-post-m5-backlog-wave-decisions.md#4-locked-decisions)
 - **Principal Policy Epoch (`pgaaf_policy_epoch`)**: [Principal Bindings and Policy Epoch Trigger](0507-contract-metadata-discover-surface-and-error-catalog.md#51-principal-bindings-and-policy-epoch-trigger)
@@ -110,6 +111,7 @@ None
 - **Error Catalog**: The pruned v3 table `runtime.error_catalog` mapping PostgreSQL `SQLSTATE` codes to CLI, HTTP `RFC 9457`, and MCP wire outcomes across all eight surfaces ([Terms](0507-contract-metadata-discover-surface-and-error-catalog.md#2-terms)).
 - **Executable Tutorial Conformance**: An automated `cargo test` suite verifying that every documented `DX1` scaffolding, bootstrap, and `Atelier` tutorial command runs cleanly against live PostgreSQL 19 ([Terms](0561-dx1-app-scaffolding-and-atelier-tutorials-decisions.md#2-terms)).
 - **Expand/Contract Upgrade Plan**: Deterministic multi-phase DDL sequence computed from two `FormaIR` versions preserving `NOT NULL`, `FORCE RLS`, and two-transaction PG 19 enum rules ([Terms](0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions.md#2-terms)).
+- **Explainer Episode**: Interactive Astro Island walkthrough pairing step controls, animated visuals, and a Narration Bundle for one core PGaAF v3 mechanism ([Terms](0567-portal-ui-and-editorial-design-decisions.md#2-terms)).
 - **FormaIR**: Canonical typed intermediate representation parsed from declarative TOML model sources before PG 19 SQL and Rust codegen ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaPackage**: Content-addressed deterministic bundle containing a `sha256` manifest and ordered PG 19 SQL units (including pre-commit enum-only `01_types.sql`). It also generates Rust enum ADTs, validated domain newtypes, and slice/command/fact structs ([Terms](0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations.md#2-terms)).
 - **FormaTypeRef**: Resolved `FormaIR` type reference (`Builtin | Domain | Enum`) compiling the 4-constraint app domain algebra and `[enums]` into PG 19 DDL, Rust ADTs, and `TypeCatalog` JSON Schema facets ([Design](0526-pg19-custom-datatypes-architecture-design.md#74-minimal-formatyperef-algebra-and-two-transaction-01_typessql)).
@@ -120,8 +122,10 @@ None
 - **GPL-2.0+ Isolation Layer**: A dedicated container profile (`Dockerfile.pg19-postgis`) that keeps `GPL-2.0-or-later` native binaries strictly outside both Core `Dockerfile.pg19` and permissive `Dockerfile.pg19-seams` ([Terms](0559-s2-optional-adapter-seams-decisions.md#2-terms)).
 - **Headless Release Archive**: A permissive (`MIT OR Apache-2.0`) target archive containing `pgaaf`, `pgaaf-gateway`, `dba-ops`, and `forma`, separate from `pgaaf-desktop` under Axiom `A8` ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Headless Workspace Partition**: The Cargo root `default-members` set covering all non-GUI crates for `A8` CI ([Terms](0502-axiom-core-rejection-gate-and-workspace-dag.md#2-terms)).
+- **High-Contrast Token Pair**: Dedicated `HC Dark` and `HC Light` CSS custom-property palettes meeting WCAG AAA (`>= 7:1` text, `>= 8:1` borders) inside the Theme Token Matrix ([Terms](0567-portal-ui-and-editorial-design-decisions.md#2-terms)).
 - **Hybrid Shell Completions**: `pgaaf completions <shell>` static script generation plus live `surface.json`-backed dynamic Tab completion for `<schema> <proc>` subcommands and `--arg` flags ([Terms](0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions.md#2-terms)).
 - **Implementation Seam Record**: A milestone decision doc (`0538`–`0519`) locking concrete implementation adaptations against live PG 19 and workspace constraints ([Terms](0543-drift-reconciliation-decisions.md#2-terms)).
+- **Infographic Sheet**: High-contrast interactive reference visual paired with a static reduced-motion SVG fallback and semantic HTML table under `/infographics/` ([Terms](0567-portal-ui-and-editorial-design-decisions.md#2-terms)).
 - **KekRing**: Pure-Rust multi-version master key ring in `Strata` holding active and historical master keys in zeroized memory for online KEK rotation ([Terms](0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions.md#2-terms)).
 - **Keyless Provenance Attestation**: A Sigstore `cosign` bundle and GitHub SLSA or SBOM attestation minted from short-lived GitHub OIDC credentials without static signing keys ([Terms](0562-dx2-signed-releases-oci-images-and-sboms-decisions.md#2-terms)).
 - **Leaf Consumer App**: A first-party domain application (`Atelier`, `B3ZL`) compiled by `Forma` and executed solely over public PG 19 `A1`–`A8` contracts without core backdoors or glossary leakage ([Terms](0522-wave4-atelier-b3zl-design-decisions.md#2-terms)).
