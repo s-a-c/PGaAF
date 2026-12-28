@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 384" width="960" height="384" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Infographic: 5-Role Dual-Path Session Trust &amp; FORCE RLS</title>
+  <desc id="d">Least-privilege PostgreSQL 19 roles and dual-path RLS resolution (sql/kernel/01_roles_and_extensions.sql).</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .card { fill: #181825; stroke: #7f849c; stroke-width: 1.2; }
+    .row-alt { fill: #313244; }
+    .title { fill: #cdd6f4; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .sub { fill: #bac2de; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #89b4fa; font: 700 12px ui-monospace, Menlo, monospace; }
+    .label { fill: #cdd6f4; font: 700 12px ui-sans-serif, system-ui, sans-serif; }
+    .muted { fill: #bac2de; font: 500 11px ui-sans-serif, system-ui, sans-serif; }
+    .accent { fill: #94e2d5; font: 700 11px ui-monospace, Menlo, monospace; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .card { fill: #e6e9ef; stroke: #6c6f85; }
+      .row-alt { fill: #dce0e8; }
+      .title { fill: #4c4f69; }
+      .sub { fill: #555870; }
+      .code { fill: #1d5bd6; }
+      .label { fill: #4c4f69; }
+      .muted { fill: #555870; }
+      .accent { fill: #0d6d73; }
+    }
+  </style>
+  <rect x="0" y="0" width="960" height="384" rx="12" class="bg" />
+  <text x="28" y="42" class="title">PGaAF v3 Infographic: 5-Role Dual-Path Session Trust &amp; FORCE RLS</text>
+  <text x="28" y="64" class="sub">Least-privilege PostgreSQL 19 roles and dual-path RLS resolution (sql/kernel/01_roles_and_extensions.sql).</text>
+  <rect x="28" y="84" width="904" height="272" rx="8" class="card" />
+  <text x="48" y="122" class="code">gateway</text>
+  <text x="138" y="122" class="label">pgaaf_gateway_role</text>
+  <text x="368" y="122" class="accent">LOGIN</text>
+  <text x="463" y="122" class="muted">is_trusted_pooled_session() · set_config(..., true) · FORCE RLS</text>
+  <rect x="34" y="146" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="174" class="code">kernel</text>
+  <text x="138" y="174" class="label">pgaaf_kernel_exec</text>
+  <text x="368" y="174" class="accent">NOLOGIN</text>
+  <text x="463" y="174" class="muted">NOSUPERUSER NOBYPASSRLS · owns 0 tables · FORCE RLS</text>
+  <text x="48" y="226" class="code">outbox</text>
+  <text x="138" y="226" class="label">pgaaf_outbox_worker</text>
+  <text x="368" y="226" class="accent">LOGIN</text>
+  <text x="463" y="226" class="muted">FOR UPDATE SKIP LOCKED runtime.outbox only · FORCE RLS</text>
+  <rect x="34" y="250" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="278" class="code">migrate</text>
+  <text x="138" y="278" class="label">pgaaf_migration_owner</text>
+  <text x="368" y="278" class="accent">NOLOGIN</text>
+  <text x="463" y="278" class="muted">Isolated DDL owner · blocked by P0007 triggers · FORCE RLS</text>
+  <text x="48" y="330" class="code">operator</text>
+  <text x="138" y="330" class="label">pgaaf_direct_operator</text>
+  <text x="368" y="330" class="accent">LOGIN</text>
+  <text x="463" y="330" class="muted">sslmode=verify-full mTLS SYSTEM_USER · amcheck · FORCE RLS</text>
+</svg>

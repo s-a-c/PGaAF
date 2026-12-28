@@ -1,0 +1,40 @@
+{
+  "number": 14,
+  "slug": "14-sidecar-two-tx-upgrade",
+  "category": "Reactivity",
+  "title": "Four-Phase Sidecar & Two-Transaction Upgrade Swimlane",
+  "summary": "Safe zero-downtime PG 19 schema evolution commits enums alone in Tx 1, applies DDL in Tx 2, and uses 1:1 NOT NULL migration_staging sidecars plus REPACK.",
+  "width": 680,
+  "height": 620,
+  "anchors": ["docs/0508", "docs/0526", "docs/0529", "docs/0531"],
+  "relatedDocs": [
+    { "label": "0529 Atelier Self-Upgrade", "href": "/PGaAF/docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions/" },
+    { "label": "0508 Forma Sidecar Migrations", "href": "/PGaAF/docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations/" }
+  ],
+  "groups": [
+    { "id": "tx", "label": "Two-Transaction Type Upgrade", "x": 36, "y": 58, "w": 288, "h": 534, "tone": "secondary" },
+    { "id": "sc", "label": "Four-Phase 1:1 NOT NULL Sidecar", "x": 356, "y": 58, "w": 288, "h": 534, "tone": "accent" }
+  ],
+  "nodes": [
+    { "id": "tx1", "label": "Tx 1: Enums Only", "sublabel": "01_types.sql commit", "role": "Enum Safety", "x": 62, "y": 118, "w": 236, "h": 88, "tone": "secondary", "detail": "PG 19 forbids referencing newly added enum labels within the same transaction." },
+    { "id": "tx2", "label": "Tx 2: DDL & Facets", "sublabel": "contract_type_facets", "role": "Schema Update", "x": 62, "y": 258, "w": 236, "h": 88, "tone": "secondary", "detail": "Installs tables, routines, and validated NOT NULL constraints referencing new types." },
+    { "id": "epoch", "label": "Bump schema_type_epoch", "sublabel": "pg_notify discovery", "role": "Client Sync", "x": 62, "y": 398, "w": 236, "h": 88, "tone": "success", "detail": "Signals clients and gateways to refresh discover_surface() 3.3 catalogs." },
+    { "id": "exp", "label": "1. Expand Sidecar", "sublabel": "1:1 PK · NOT NULL", "role": "Zero Allowlists", "x": 382, "y": 100, "w": 236, "h": 88, "tone": "accent", "detail": "Creates migration_staging table with FORCE RLS and zero nullable columns." },
+    { "id": "bf", "label": "2. Backfill", "sublabel": "Dual-write batches", "role": "Bounded I/O", "x": 382, "y": 222, "w": 236, "h": 88, "tone": "accent", "detail": "Writes new rows to both tables while backfilling historical keys. Zero LEFT JOIN reads." },
+    { "id": "cut", "label": "3. Cutover", "sublabel": "Atomic swap / ext", "role": "Zero Downtime", "x": 382, "y": 344, "w": 236, "h": 88, "tone": "success", "detail": "Swaps shadow table or promotes permanent 1:1 vertical extension after 100% fill." },
+    { "id": "con", "label": "4. Contract & REPACK", "sublabel": "REPACK (CONCURRENTLY)", "role": "Bloat Reclaim", "x": 382, "y": 466, "w": 236, "h": 88, "tone": "warning", "detail": "Removes retired staging artifacts and reclaims storage without write stalls." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "tx1", "to": "tx2", "label": "commit", "tone": "secondary" },
+    { "id": "e2", "from": "tx2", "to": "epoch", "label": "bump", "tone": "success" },
+    { "id": "e3", "from": "epoch", "to": "exp", "label": "start", "dashed": true, "tone": "accent" },
+    { "id": "e4", "from": "exp", "to": "bf", "tone": "accent" },
+    { "id": "e5", "from": "bf", "to": "cut", "label": "100%", "tone": "success" },
+    { "id": "e6", "from": "cut", "to": "con", "label": "cleanup", "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Split enum creation into Tx 1", "caption": "01_types.sql commits enum additions alone before Tx 2 binds tables and facets.", "focusNodes": ["tx1", "tx2", "epoch"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Expand without nullable columns", "caption": "migration_staging creates a 1:1 primary-keyed NOT NULL sidecar under FORCE RLS.", "focusNodes": ["exp", "bf"], "focusEdges": ["e3", "e4"] },
+    { "id": "s3", "title": "Cut over atomically and contract", "caption": "After 100% backfill, Forma swaps atomically and schedules REPACK (CONCURRENTLY).", "focusNodes": ["cut", "con"], "focusEdges": ["e5", "e6"] }
+  ]
+}

@@ -2,6 +2,7 @@
 import PortalHeader from '../components/chrome/PortalHeader.astro';
 import AudioBarShell from '../components/chrome/AudioBarShell.astro';
 import GlobalNavMenu from '../components/chrome/GlobalNavMenu.astro';
+import MermaidHydrator from '../components/chrome/MermaidHydrator.astro';
 import '../styles/theme-tokens.css';
 
 interface Props {
@@ -46,6 +47,7 @@ const {
       <slot />
     </main>
     <AudioBarShell />
+    <MermaidHydrator />
   </body>
 </html>
 

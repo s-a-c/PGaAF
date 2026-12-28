@@ -1,0 +1,166 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import AccessibleDiagramPair from './AccessibleDiagramPair.astro';
+import { getAllDiagrams, getDiagramBySlug } from './diagrams-catalog';
+
+interface Props {
+  slug: string;
+  stillSrc: string;
+}
+
+const { slug, stillSrc } = Astro.props;
+const base = '/PGaAF';
+const diagram = getDiagramBySlug(slug);
+const all = getAllDiagrams();
+const idx = all.findIndex((d) => d.slug === slug);
+const prev = idx > 0 ? all[idx - 1] : null;
+const next = idx >= 0 && idx < all.length - 1 ? all[idx + 1] : null;
+---
+
+<PortalLayout title={`Diagram #${diagram.number}: ${diagram.title}`} description={diagram.summary}>
+  <nav class="ddv-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/diagrams/`}>All 20 Diagrams</a>
+    <span aria-hidden="true">/</span>
+    <span>{diagram.category}</span>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">#{diagram.number}</span>
+  </nav>
+
+  <header class="ddv-head">
+    <h1>{diagram.title}</h1>
+    <p class="ddv-summary">{diagram.summary}</p>
+    <div class="ddv-anchors">
+      <span class="ddv-anchor-label">Repo anchors:</span>
+      {diagram.anchors.map((a) => <code>{a}</code>)}
+    </div>
+  </header>
+
+  <AccessibleDiagramPair diagram={diagram} stillSrc={stillSrc} />
+
+  {diagram.relatedDocs.length > 0 && (
+    <section class="ddv-section" aria-labelledby="ddv-docs-heading">
+      <h2 id="ddv-docs-heading">Source Specifications</h2>
+      <div class="ddv-grid">
+        {diagram.relatedDocs.map((doc) => (
+          <a class="pgaaf-card-button" href={doc.href}>
+            <span class="ddv-doc-title">{doc.label}</span>
+            <span class="pgaaf-card-arrow" aria-hidden="true">Read spec →</span>
+          </a>
+        ))}
+      </div>
+    </section>
+  )}
+
+  <nav class="ddv-pager" aria-label="Previous and next diagrams">
+    {prev ? (
+      <a class="pgaaf-card-button" href={`${base}/diagrams/${prev.slug}/`}>
+        <span class="ddv-pager-meta">Previous (#{prev.number})</span>
+        <strong class="ddv-pager-title">{prev.title}</strong>
+        <span class="pgaaf-card-arrow" aria-hidden="true">← Open</span>
+      </a>
+    ) : (
+      <div></div>
+    )}
+    {next && (
+      <a class="pgaaf-card-button ddv-pager-next" href={`${base}/diagrams/${next.slug}/`}>
+        <span class="ddv-pager-meta">Next (#{next.number})</span>
+        <strong class="ddv-pager-title">{next.title}</strong>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open →</span>
+      </a>
+    )}
+  </nav>
+</PortalLayout>
+
+<style>
+  .ddv-crumb {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .ddv-crumb a {
+    color: var(--pgaaf-accent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .ddv-head {
+    margin-bottom: 1.25rem;
+  }
+
+  .ddv-head h1 {
+    margin: 0 0 0.45rem;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    line-height: 1.18;
+    color: var(--pgaaf-text);
+  }
+
+  .ddv-summary {
+    margin: 0 0 0.75rem;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ddv-anchors {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ddv-anchors code {
+    font-family: var(--pgaaf-font-mono);
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.1rem 0.4rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ddv-section {
+    margin-top: 2rem;
+  }
+
+  .ddv-section h2 {
+    margin: 0 0 0.75rem;
+    font-size: 1.15rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ddv-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.85rem;
+  }
+
+  .ddv-doc-title {
+    font-size: 0.92rem;
+    font-weight: 650;
+    color: var(--pgaaf-text);
+  }
+
+  .ddv-pager {
+    margin-top: 2rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .ddv-pager-meta {
+    font-size: 0.76rem;
+    font-family: var(--pgaaf-font-mono);
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ddv-pager-title {
+    margin-top: 0.2rem;
+    font-size: 0.95rem;
+    color: var(--pgaaf-text);
+  }
+</style>

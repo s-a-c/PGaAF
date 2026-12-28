@@ -1,0 +1,42 @@
+{
+  "number": 10,
+  "slug": "10-forma-compiler-pipeline",
+  "category": "Data & Types",
+  "title": "Compiler Pipeline (FormaIR to Artifacts)",
+  "summary": "Deterministic build pipeline compiling TOML models through FormaIR and a 3VL SQL AST linter into FormaPackage SQL, Rust ADTs, and surface manifests.",
+  "width": 680,
+  "height": 640,
+  "anchors": ["docs/0508", "crates/forma/", "forma/dist/"],
+  "relatedDocs": [
+    { "label": "0508 Forma Input IR & DDL", "href": "/PGaAF/docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations/" },
+    { "label": "0516 M2 Forma Decisions", "href": "/PGaAF/docs/05-architecture/0516-m2-forma-implementation-decisions/" }
+  ],
+  "groups": [
+    { "id": "in", "label": "Authoring & Static Analysis", "x": 36, "y": 58, "w": 608, "h": 244, "tone": "secondary" },
+    { "id": "out", "label": "Generated Artifacts & Runtime Verification", "x": 36, "y": 324, "w": 608, "h": 290, "tone": "accent" }
+  ],
+  "nodes": [
+    { "id": "toml", "label": "TOML Models", "sublabel": "forma/atelier · forma/b3zl", "role": "Source Input", "x": 64, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Declarative entities, enums, domains, relations, and invariants." },
+    { "id": "ir", "label": "FormaIR", "sublabel": "Validated graph AST", "role": "Compiler IR", "x": 366, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Normalizes naming, dependency order, and null-impossible rules." },
+    { "id": "lint", "label": "3VL SQL AST Linter", "sublabel": "Rejects NULL traps & missing RLS", "role": "Static Gate", "x": 190, "y": 202, "w": 300, "h": 76, "tone": "warning", "detail": "Blocks NOT IN subqueries, unguarded NULL comparisons, and missing FORCE RLS." },
+    { "id": "sql", "label": "FormaPackage SQL", "sublabel": "01_types.sql .. 05_*.sql", "role": "PG 19 Output", "x": 64, "y": 364, "w": 250, "h": 76, "tone": "success", "detail": "Emits two-transaction enum-first DDL plus P0007 trigger guards." },
+    { "id": "rust", "label": "Rust ADTs & Codecs", "sublabel": "crates/decisions · foundation", "role": "Rust Output", "x": 366, "y": 364, "w": 250, "h": 76, "tone": "accent", "detail": "Generates strongly typed domain structs, error enums, and codecs." },
+    { "id": "check", "label": "plpgsql_check v2.11+", "sublabel": "Live PG 19 verifier", "role": "Runtime Proof", "x": 64, "y": 494, "w": 250, "h": 76, "tone": "warning", "detail": "Catches type mismatches, dead branches, and missing bindings in PL/pgSQL." },
+    { "id": "spec", "label": "Manifests & Specs", "sublabel": "discover 3.3 · OpenAPI · MCP", "role": "Wire Artifacts", "x": 366, "y": 494, "w": 250, "h": 76, "tone": "accent", "detail": "Publishes OpenAPI 3.1, MCP tool schemas, and parity hashes." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "toml", "to": "ir", "label": "parse", "tone": "secondary" },
+    { "id": "e2", "from": "ir", "to": "lint", "label": "analyze", "tone": "warning" },
+    { "id": "e3", "from": "lint", "to": "sql", "label": "emit", "tone": "success" },
+    { "id": "e4", "from": "lint", "to": "rust", "label": "codegen", "tone": "accent" },
+    { "id": "e5", "from": "sql", "to": "check", "label": "verify", "tone": "warning" },
+    { "id": "e6", "from": "check", "to": "spec", "label": "publish", "tone": "accent" },
+    { "id": "e7", "from": "rust", "to": "spec", "dashed": true, "tone": "accent" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Parse TOML into FormaIR", "caption": "forma compiles declarative domain definitions into a single typed intermediate graph.", "focusNodes": ["toml", "ir"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Reject 3VL SQL traps statically", "caption": "The SQL AST linter blocks three-valued logic hazards before DDL leaves the compiler.", "focusNodes": ["ir", "lint"], "focusEdges": ["e2"] },
+    { "id": "s3", "title": "Emit SQL packages and Rust ADTs", "caption": "Both 01_types.sql..05 and Rust structs emit atomically from the same IR.", "focusNodes": ["lint", "sql", "rust"], "focusEdges": ["e3", "e4"] },
+    { "id": "s4", "title": "Verify in PG 19 and publish manifests", "caption": "plpgsql_check validates routines before emitting OpenAPI 3.1 and MCP schemas.", "focusNodes": ["sql", "check", "spec", "rust"], "focusEdges": ["e5", "e6", "e7"] }
+  ]
+}

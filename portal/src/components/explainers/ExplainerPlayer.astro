@@ -1,0 +1,637 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { EXPLAINER_EPISODES, getEpisodeBySlug } from './explainers-data';
+
+interface Props {
+  slug: string;
+}
+
+const { slug } = Astro.props;
+const base = '/PGaAF';
+const ep = getEpisodeBySlug(slug);
+const idx = EXPLAINER_EPISODES.findIndex((item) => item.slug === slug);
+const prev = idx > 0 ? EXPLAINER_EPISODES[idx - 1] : null;
+const next = idx < EXPLAINER_EPISODES.length - 1 ? EXPLAINER_EPISODES[idx + 1] : null;
+const first = ep.steps[0];
+const stepsJson = JSON.stringify(ep.steps);
+const narrationJson = JSON.stringify(ep.narration);
+---
+
+<PortalLayout title={`Episode ${ep.number}: ${ep.title}`} description={ep.summary}>
+  <nav class="exp-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/explainers/`}>All 10 Episodes</a>
+    <span aria-hidden="true">/</span>
+    <span>{ep.tier}</span>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">Episode {ep.number}</span>
+  </nav>
+
+  <header class="exp-head">
+    <p class="exp-tier-line">{ep.tier} · {ep.durationEst}</p>
+    <h1>{ep.title}</h1>
+    <p class="exp-lede">{ep.summary}</p>
+  </header>
+
+  <section
+    class="exp-player"
+    data-explainer-player
+    data-narration-episode={ep.narration.episodeId}
+    data-narration-opus={ep.narration.audioOpus}
+    data-narration-mp3={ep.narration.audioMp3}
+    data-narration-vtt={ep.narration.captionsVtt}
+    data-narration-status={ep.narration.status}
+    tabindex="0"
+    aria-label={`Interactive explainer episode ${ep.number}: ${ep.title}. Use Left and Right arrow keys to step.`}
+  >
+    <div class="exp-toolbar" role="toolbar" aria-label="Episode step controls">
+      <div class="exp-controls">
+        <button type="button" class="pgaaf-chip-btn" data-exp-prev>Prev</button>
+        <span class="exp-counter" data-exp-counter>Step 1 of {ep.steps.length}</span>
+        <button type="button" class="pgaaf-chip-btn" data-exp-next>Next</button>
+        <button type="button" class="pgaaf-chip-btn" data-exp-play aria-pressed="false">Auto-step</button>
+        <button type="button" class="pgaaf-chip-btn" data-exp-reset>Reset</button>
+      </div>
+      <span class="exp-hook-badge" title="Wave 5 audio narration bundle target">
+        Narration hook: <code>{ep.narration.episodeId}</code> (Wave 5)
+      </span>
+    </div>
+
+    <div class="exp-body-grid">
+      <div class="exp-visual" aria-hidden="false">
+        <svg viewBox="0 0 260 444" class="exp-svg" role="img" aria-label={`${ep.title} vertical stage flow diagram`}>
+          <rect x="0" y="0" width="260" height="444" rx="10" fill="var(--pgaaf-bg)" />
+          {ep.visualNodes.map((node, i) => {
+            const y = 14 + i * 86;
+            const isActive = first.activeNodes.includes(i);
+            return (
+              <>
+                {i < ep.visualNodes.length - 1 && (
+                  <>
+                    <line
+                      x1="130"
+                      y1={y + 64}
+                      x2="130"
+                      y2={y + 84}
+                      stroke="var(--pgaaf-border)"
+                      stroke-width="2"
+                      class="exp-connector"
+                      data-connector={i}
+                    />
+                    <polygon
+                      points={`125,${y + 79} 135,${y + 79} 130,${y + 86}`}
+                      fill="var(--pgaaf-border)"
+                    />
+                  </>
+                )}
+                <g class="exp-vnode" data-vnode={i} data-active={String(isActive)}>
+                  <rect
+                    x="14"
+                    y={y}
+                    width="232"
+                    height="64"
+                    rx="8"
+                    fill="var(--pgaaf-surface-alt)"
+                    stroke={isActive ? 'var(--pgaaf-accent)' : 'var(--pgaaf-border)'}
+                    stroke-width={isActive ? '2.8' : '1.5'}
+                  />
+                  <circle cx="38" cy={y + 32} r="11" fill="var(--pgaaf-surface)" stroke="var(--pgaaf-accent)" stroke-width="1.5" />
+                  <text x="38" y={y + 36} text-anchor="middle" fill="var(--pgaaf-accent)" font-size="11" font-weight="700" font-family="var(--pgaaf-font-mono)">
+                    {i + 1}
+                  </text>
+                  <text x="60" y={y + 28} fill="var(--pgaaf-text)" font-size="13" font-weight="700" font-family="var(--pgaaf-font-sans)">
+                    {node.label}
+                  </text>
+                  <text x="60" y={y + 47} fill="var(--pgaaf-text-muted)" font-size="10.5" font-family="var(--pgaaf-font-mono)">
+                    {node.sublabel}
+                  </text>
+                </g>
+              </>
+            );
+          })}
+        </svg>
+      </div>
+
+      <div class="exp-detail-col">
+        <div class="exp-step-card" aria-live="polite">
+          <h2 data-exp-heading>{first.heading}</h2>
+          <p data-exp-narration>{first.narration}</p>
+          <div class="exp-invariant">
+            <span class="exp-inv-label">Invariant</span>
+            <span data-exp-invariant>{first.invariant}</span>
+          </div>
+          <pre class="exp-code" data-exp-code hidden={!first.codeHint}><code data-exp-code-text>{first.codeHint ?? ''}</code></pre>
+        </div>
+
+        <div class="exp-step-list" role="group" aria-label="Jump to episode step">
+          {ep.steps.map((s, i) => (
+            <button
+              type="button"
+              class="exp-step-btn"
+              data-exp-jump={i}
+              aria-current={i === 0 ? 'step' : undefined}
+            >
+              <span class="exp-step-idx">{i + 1}</span>
+              <span>{s.heading}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <details class="exp-bundle">
+      <summary>Wave 5 narration bundle metadata ({ep.narration.episodeId})</summary>
+      <dl class="exp-dl">
+        <dt>Script source</dt>
+        <dd><code>{ep.narration.scriptSource}</code></dd>
+        <dt>Opus target</dt>
+        <dd><code>{ep.narration.audioOpus}</code></dd>
+        <dt>MP3 fallback</dt>
+        <dd><code>{ep.narration.audioMp3}</code></dd>
+        <dt>WebVTT captions</dt>
+        <dd><code>{ep.narration.captionsVtt}</code></dd>
+        <dt>Voice target</dt>
+        <dd><code>{ep.narration.voiceTarget}</code></dd>
+      </dl>
+    </details>
+
+    <script type="application/json" data-exp-steps set:html={stepsJson}></script>
+    <script type="application/json" data-narration-manifest set:html={narrationJson}></script>
+  </section>
+
+  <section class="exp-links" aria-label="Related diagram and specification">
+    <a class="pgaaf-card-button" href={`${base}/diagrams/${ep.diagramSlug}/`}>
+      <span class="exp-link-meta">Paired Accessible Diagram</span>
+      <strong>{ep.diagramTitle}</strong>
+      <span class="pgaaf-card-arrow" aria-hidden="true">Open diagram →</span>
+    </a>
+    <a class="pgaaf-card-button" href={ep.docHref}>
+      <span class="exp-link-meta">Normative Spec</span>
+      <strong>{ep.docLabel}</strong>
+      <span class="pgaaf-card-arrow" aria-hidden="true">Read spec →</span>
+    </a>
+  </section>
+
+  <nav class="exp-pager" aria-label="Episode navigation">
+    {prev ? (
+      <a class="pgaaf-card-button" href={`${base}/explainers/${prev.slug}/`}>
+        <span class="exp-link-meta">Previous (Ep {prev.number})</span>
+        <strong>{prev.title}</strong>
+        <span class="pgaaf-card-arrow" aria-hidden="true">← Open</span>
+      </a>
+    ) : (
+      <div></div>
+    )}
+    {next && (
+      <a class="pgaaf-card-button" href={`${base}/explainers/${next.slug}/`}>
+        <span class="exp-link-meta">Next (Ep {next.number})</span>
+        <strong>{next.title}</strong>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open →</span>
+      </a>
+    )}
+  </nav>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    document.querySelectorAll('[data-explainer-player]').forEach((root) => {
+      if (root.dataset.bound === '1') return;
+      root.dataset.bound = '1';
+
+      const stepsEl = root.querySelector('[data-exp-steps]');
+      const manifestEl = root.querySelector('[data-narration-manifest]');
+      if (!stepsEl) return;
+      const steps = JSON.parse(stepsEl.textContent || '[]');
+      const manifest = manifestEl ? JSON.parse(manifestEl.textContent || '{}') : null;
+
+      const counterEl = root.querySelector('[data-exp-counter]');
+      const headingEl = root.querySelector('[data-exp-heading]');
+      const narrEl = root.querySelector('[data-exp-narration]');
+      const invEl = root.querySelector('[data-exp-invariant]');
+      const codeWrap = root.querySelector('[data-exp-code]');
+      const codeText = root.querySelector('[data-exp-code-text]');
+      const prevBtn = root.querySelector('[data-exp-prev]');
+      const nextBtn = root.querySelector('[data-exp-next]');
+      const playBtn = root.querySelector('[data-exp-play]');
+      const resetBtn = root.querySelector('[data-exp-reset]');
+      const jumpBtns = root.querySelectorAll('[data-exp-jump]');
+      const vnodes = root.querySelectorAll('[data-vnode]');
+
+      let idx = 0;
+      let timer = null;
+
+      const isReduced = () =>
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.reducedMotion === 'true';
+
+      function syncAudioShell(step) {
+        const titleNode = document.querySelector('[data-audio-title]');
+        const txNode = document.querySelector('[data-audio-transcript-body]');
+        if (titleNode && manifest?.episodeId) {
+          titleNode.textContent = `${manifest.episodeId}: ${step.heading} (Wave 5 audio pending · muted)`;
+        }
+        if (txNode) {
+          txNode.textContent = steps.map((s, i) => `${i + 1}. ${s.heading}: ${s.narration}`).join(' ');
+        }
+      }
+
+      function stopPlay() {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        if (playBtn) {
+          playBtn.setAttribute('aria-pressed', 'false');
+          playBtn.textContent = 'Auto-step';
+        }
+      }
+
+      function startPlay() {
+        if (isReduced() || steps.length <= 1) return;
+        stopPlay();
+        if (playBtn) {
+          playBtn.setAttribute('aria-pressed', 'true');
+          playBtn.textContent = 'Pause';
+        }
+        timer = setInterval(() => apply((idx + 1) % steps.length), 3400);
+      }
+
+      function apply(nextIdx) {
+        idx = Math.max(0, Math.min(steps.length - 1, nextIdx));
+        const step = steps[idx];
+        if (counterEl) counterEl.textContent = `Step ${idx + 1} of ${steps.length}`;
+        if (headingEl) headingEl.textContent = step.heading;
+        if (narrEl) narrEl.textContent = step.narration;
+        if (invEl) invEl.textContent = step.invariant;
+        if (codeWrap && codeText) {
+          if (step.codeHint) {
+            codeWrap.hidden = false;
+            codeText.textContent = step.codeHint;
+          } else {
+            codeWrap.hidden = true;
+          }
+        }
+        const active = new Set(step.activeNodes || []);
+        vnodes.forEach((node) => {
+          const n = Number(node.getAttribute('data-vnode'));
+          const hit = active.has(n);
+          node.setAttribute('data-active', String(hit));
+          const rect = node.querySelector('rect');
+          if (rect) {
+            rect.setAttribute('stroke', hit ? 'var(--pgaaf-accent)' : 'var(--pgaaf-border)');
+            rect.setAttribute('stroke-width', hit ? '2.8' : '1.5');
+          }
+        });
+        jumpBtns.forEach((btn, i) => {
+          if (i === idx) btn.setAttribute('aria-current', 'step');
+          else btn.removeAttribute('aria-current');
+        });
+        syncAudioShell(step);
+      }
+
+      prevBtn?.addEventListener('click', () => {
+        stopPlay();
+        apply(idx - 1);
+      });
+      nextBtn?.addEventListener('click', () => {
+        stopPlay();
+        apply(idx + 1);
+      });
+      resetBtn?.addEventListener('click', () => {
+        stopPlay();
+        apply(0);
+      });
+      playBtn?.addEventListener('click', () => {
+        if (timer) stopPlay();
+        else startPlay();
+      });
+      jumpBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopPlay();
+          apply(Number(btn.dataset.expJump));
+        });
+      });
+
+      root.addEventListener('keydown', (e) => {
+        if (e.target && e.target.closest('button, a, summary')) return;
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stopPlay();
+          apply(idx + 1);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stopPlay();
+          apply(idx - 1);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          stopPlay();
+          apply(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          stopPlay();
+          apply(steps.length - 1);
+        } else if (e.key === ' ') {
+          e.preventDefault();
+          if (timer) stopPlay();
+          else startPlay();
+        }
+      });
+
+      window.addEventListener('pgaaf:motion-change', (ev) => {
+        if (ev.detail?.reduced) stopPlay();
+      });
+
+      if (steps.length > 0) syncAudioShell(steps[0]);
+    });
+  })();
+</script>
+
+<style>
+  .exp-crumb {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .exp-crumb a {
+    color: var(--pgaaf-accent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .exp-head {
+    margin-bottom: 1.25rem;
+  }
+
+  .exp-tier-line {
+    margin: 0 0 0.35rem;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--pgaaf-secondary);
+  }
+
+  .exp-head h1 {
+    margin: 0 0 0.45rem;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    line-height: 1.18;
+    color: var(--pgaaf-text);
+  }
+
+  .exp-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .exp-player {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .exp-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+
+  .exp-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .exp-counter {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.78rem;
+    color: var(--pgaaf-text-muted);
+    padding: 0 0.35rem;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .exp-hook-badge {
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.22rem 0.55rem;
+  }
+
+  .exp-body-grid {
+    display: grid;
+    grid-template-columns: minmax(220px, 270px) 1fr;
+    gap: 0.9rem;
+    align-items: start;
+  }
+
+  .exp-detail-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.85rem;
+    min-width: 0;
+  }
+
+  .exp-visual {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    overflow: hidden;
+    background: var(--pgaaf-bg);
+  }
+
+  .exp-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  @media (max-width: 780px) {
+    .exp-body-grid {
+      grid-template-columns: 1fr;
+    }
+    .exp-visual {
+      max-width: 300px;
+      margin: 0 auto;
+    }
+  }
+
+  .exp-vnode {
+    transition: opacity 200ms var(--ease-out);
+  }
+
+  .exp-vnode[data-active="false"] {
+    opacity: 0.42;
+  }
+
+  .exp-vnode[data-active="true"] {
+    opacity: 1;
+  }
+
+  .exp-step-card {
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 1rem;
+  }
+
+  .exp-step-card h2 {
+    margin: 0 0 0.35rem;
+    font-size: 1.12rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .exp-step-card p {
+    margin: 0 0 0.65rem;
+    color: var(--pgaaf-text);
+    max-width: 72ch;
+  }
+
+  .exp-invariant {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    flex-wrap: wrap;
+    font-size: 0.86rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .exp-inv-label {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--pgaaf-success);
+    border: 1px solid var(--pgaaf-success);
+    border-radius: 4px;
+    padding: 0.08rem 0.35rem;
+  }
+
+  .exp-code {
+    margin: 0.7rem 0 0;
+    padding: 0.65rem 0.8rem;
+    border-radius: var(--pgaaf-radius-sm);
+    border: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.82rem;
+    overflow-x: auto;
+  }
+
+  .exp-step-list {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.45rem;
+  }
+
+  .exp-step-btn {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    text-align: left;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text-muted);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.48rem 0.6rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 160ms var(--ease-out), color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .exp-step-btn:hover {
+      border-color: var(--pgaaf-accent);
+      color: var(--pgaaf-text);
+    }
+  }
+
+  .exp-step-btn[aria-current="step"] {
+    background: var(--pgaaf-surface-alt);
+    border-color: var(--pgaaf-accent);
+    color: var(--pgaaf-text);
+  }
+
+  .exp-step-idx {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 999px;
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-accent);
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+
+  .exp-bundle {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.6rem 0.8rem;
+    background: var(--pgaaf-bg);
+    font-size: 0.82rem;
+  }
+
+  .exp-bundle summary {
+    cursor: pointer;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+  }
+
+  .exp-dl {
+    margin: 0.6rem 0 0;
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.25rem 0.9rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .exp-dl dt {
+    font-weight: 600;
+    color: var(--pgaaf-text);
+  }
+
+  .exp-dl dd {
+    margin: 0;
+  }
+
+  .exp-links,
+  .exp-pager {
+    margin-top: 1.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .exp-link-meta {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .exp-links strong,
+  .exp-pager strong {
+    margin-top: 0.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .exp-vnode {
+      transition: none;
+    }
+  }
+</style>

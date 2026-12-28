@@ -1,0 +1,233 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { getAllDiagrams } from '../../components/diagrams/diagrams-catalog';
+
+const base = '/PGaAF';
+const diagrams = getAllDiagrams();
+
+// Explicit .still.svg manifest so every fallback asset is statically traceable.
+const STILL_FALLBACKS: Record<string, string> = {
+  '01-c4-context': '/PGaAF/diagrams/01-c4-context.still.svg',
+  '02-concentric-onion-layers': '/PGaAF/diagrams/02-concentric-onion-layers.still.svg',
+  '03-c4-container-spine': '/PGaAF/diagrams/03-c4-container-spine.still.svg',
+  '04-deployment-network-topology': '/PGaAF/diagrams/04-deployment-network-topology.still.svg',
+  '05-eight-surface-projection': '/PGaAF/diagrams/05-eight-surface-projection.still.svg',
+  '06-erd-atelier-metamodel': '/PGaAF/diagrams/06-erd-atelier-metamodel.still.svg',
+  '07-erd-b3zl-work-ledger': '/PGaAF/diagrams/07-erd-b3zl-work-ledger.still.svg',
+  '08-dag-temporal-topology': '/PGaAF/diagrams/08-dag-temporal-topology.still.svg',
+  '09-null-impossible-type-mapping': '/PGaAF/diagrams/09-null-impossible-type-mapping.still.svg',
+  '10-forma-compiler-pipeline': '/PGaAF/diagrams/10-forma-compiler-pipeline.still.svg',
+  '11-gather-decide-commit-causal': '/PGaAF/diagrams/11-gather-decide-commit-causal.still.svg',
+  '12-two-plane-reactivity': '/PGaAF/diagrams/12-two-plane-reactivity.still.svg',
+  '13-bead-lifecycle-conflict-state': '/PGaAF/diagrams/13-bead-lifecycle-conflict-state.still.svg',
+  '14-sidecar-two-tx-upgrade': '/PGaAF/diagrams/14-sidecar-two-tx-upgrade.still.svg',
+  '15-policy-epoch-mcp-offboarding': '/PGaAF/diagrams/15-policy-epoch-mcp-offboarding.still.svg',
+  '16-dual-path-session-trust': '/PGaAF/diagrams/16-dual-path-session-trust.still.svg',
+  '17-core-a8-vs-gate5-seams': '/PGaAF/diagrams/17-core-a8-vs-gate5-seams.still.svg',
+  '18-ui-architecture-component-trees': '/PGaAF/diagrams/18-ui-architecture-component-trees.still.svg',
+  '19-cicd-local-dev-loop': '/PGaAF/diagrams/19-cicd-local-dev-loop.still.svg',
+  '20-rejection-gate-decision': '/PGaAF/diagrams/20-rejection-gate-decision.still.svg',
+};
+
+const categories = ['All', 'Architecture', 'Data & Types', 'Reactivity', 'Security & Ops'];
+---
+
+<PortalLayout
+  title="20 Canonical v3 Accessible Diagram Pairs"
+  description="All 20 PGaAF v3 diagrams remapped from 0565 §6 with keyboard stepping, ARIA summaries, 22-theme token sync, and .still.svg reduced-motion fallbacks."
+>
+  <header class="dg-hero">
+    <h1>20 Canonical v3 Accessible Diagram Pairs</h1>
+    <p class="dg-lede">
+      Every diagram maps 1-to-1 to verified PGaAF v3 crates, SQL schemas, and operational boundaries.
+      Each pair ships an interactive keyboard-navigable SVG, a reduced-motion <code>.still.svg</code> fallback, and an ARIA text summary.
+    </p>
+  </header>
+
+  <div class="dg-controls" role="region" aria-label="Filter diagrams">
+    <div class="dg-pills" role="group" aria-label="Diagram category">
+      {categories.map((cat) => (
+        <button
+          type="button"
+          class="pgaaf-chip-btn"
+          data-dg-cat={cat}
+          aria-pressed={cat === 'All' ? 'true' : 'false'}
+        >
+          {cat}
+        </button>
+      ))}
+    </div>
+    <label class="dg-sr" for="dg-search">Search diagrams</label>
+    <input id="dg-search" type="search" class="dg-search" placeholder="Search title, anchor, or #..." data-dg-search />
+  </div>
+
+  <div class="dg-grid" data-dg-grid>
+    {diagrams.map((d) => (
+      <a
+        class="pgaaf-card-button"
+        href={`${base}/diagrams/${d.slug}/`}
+        data-dg-card
+        data-cat={d.category}
+        data-text={`#${d.number} ${d.title} ${d.category} ${d.summary} ${d.anchors.join(' ')}`.toLowerCase()}
+        data-still={STILL_FALLBACKS[d.slug]}
+      >
+        <div class="dg-card-head">
+          <span class="dg-num">#{d.number}</span>
+          <span class="dg-cat">{d.category}</span>
+        </div>
+        <h2 class="dg-card-title">{d.title}</h2>
+        <p class="dg-card-desc">{d.summary}</p>
+        <div class="dg-anchors">
+          {d.anchors.slice(0, 2).map((a) => <code>{a}</code>)}
+        </div>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open pair →</span>
+      </a>
+    ))}
+  </div>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const btns = document.querySelectorAll('[data-dg-cat]');
+    const search = document.querySelector('[data-dg-search]');
+    const cards = document.querySelectorAll('[data-dg-card]');
+    let cat = 'All';
+
+    function update() {
+      const q = (search?.value || '').trim().toLowerCase();
+      cards.forEach((card) => {
+        const okCat = cat === 'All' || card.dataset.cat === cat;
+        const okQ = !q || (card.dataset.text || '').includes(q);
+        card.hidden = !(okCat && okQ);
+      });
+    }
+
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cat = btn.dataset.dgCat || 'All';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        update();
+      });
+    });
+
+    search?.addEventListener('input', update);
+  })();
+</script>
+
+<style>
+  .dg-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .dg-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .dg-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .dg-controls {
+    margin: 1.5rem 0 1.1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .dg-pills {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .dg-search {
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.38rem 0.65rem;
+    font-size: 0.84rem;
+    min-width: 220px;
+  }
+
+  .dg-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .dg-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.95rem;
+  }
+
+  .dg-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .dg-num {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--pgaaf-accent);
+  }
+
+  .dg-cat {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.45rem;
+  }
+
+  .dg-card-title {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--pgaaf-text);
+  }
+
+  .dg-card-desc {
+    margin: 0.4rem 0 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .dg-anchors {
+    margin-top: 0.65rem;
+    display: flex;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+
+  .dg-anchors code {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.08rem 0.32rem;
+    color: var(--pgaaf-text-muted);
+  }
+</style>

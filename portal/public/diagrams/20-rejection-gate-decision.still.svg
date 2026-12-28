@@ -1,0 +1,148 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 640" width="680" height="640" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #20: Architecture Decision &amp; Rejection Gate Flowchart</title>
+  <desc id="d">Five-gate mechanical Rejection Gate deciding whether a proposed feature derives from A1–A8, enters a Gate 5 optional seam, or fails closed.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="640" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#20 · Architecture Decision &amp; Rejection Gate Flowchart</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Security &amp; Ops · static .still.svg</text>
+  <rect x="36" y="58" width="288" height="556" rx="10" class="group-box tone-accent" />
+  <text x="50" y="80" class="group-label">Ordered Five-Gate Mechanical Filter</text>
+  <rect x="356" y="58" width="288" height="556" rx="10" class="group-box tone-success" />
+  <text x="370" y="80" class="group-label">Binding Outcomes</text>
+  <path d="M 180 174 C 180 186, 180 186, 180 198" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="180" y="180" text-anchor="middle" class="edge-label">no</text>
+  <path d="M 180 274 C 180 286, 180 286, 180 298" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <text x="180" y="280" text-anchor="middle" class="edge-label">proven</text>
+  <path d="M 180 374 C 180 386, 180 386, 180 398" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="180" y="380" text-anchor="middle" class="edge-label">minimal</text>
+  <path d="M 180 474 C 180 486, 180 486, 180 498" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="180" y="480" text-anchor="middle" class="edge-label">test ok</text>
+  <path d="M 298 336 C 340 336, 340 334, 382 334" fill="none" class="edge-line tone-stroke-danger" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="340" y="327" text-anchor="middle" class="edge-label">fail</text>
+  <path d="M 298 536 C 340 536, 340 508, 382 508" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="340" y="514" text-anchor="middle" class="edge-label">pass 1–5</text>
+  <path d="M 298 136 C 340 136, 340 162, 382 162" fill="none" class="edge-line tone-stroke-secondary" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="340" y="141" text-anchor="middle" class="edge-label">yes (surface)</text>
+  <g>
+    <rect x="62" y="98" width="236" height="76" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="62" y="98" width="5" height="76" rx="2" class="tone-fill-accent" />
+    <text x="76" y="120" class="node-title">Gate 1: Derivation</text>
+    <text x="76" y="138" class="node-sub">Expressible via A1–A8?</text>
+  <text x="76" y="155" class="node-role tone-fill-accent">First Filter</text>
+  </g>
+  <g>
+    <rect x="62" y="198" width="236" height="76" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="62" y="198" width="5" height="76" rx="2" class="tone-fill-accent" />
+    <text x="76" y="220" class="node-title">Gate 2: Necessity</text>
+    <text x="76" y="238" class="node-sub">Minimal failing test?</text>
+  <text x="76" y="255" class="node-role tone-fill-accent">Proof Gate</text>
+  </g>
+  <g>
+    <rect x="62" y="298" width="236" height="76" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="62" y="298" width="5" height="76" rx="2" class="tone-fill-warning" />
+    <text x="76" y="320" class="node-title">Gate 3: Minimality</text>
+    <text x="76" y="338" class="node-sub">Ablation + 0 new runtimes</text>
+  <text x="76" y="355" class="node-role tone-fill-warning">Binary Gate</text>
+  </g>
+  <g>
+    <rect x="62" y="398" width="236" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="62" y="398" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="76" y="420" class="node-title">Gate 4: Falsifier</text>
+    <text x="76" y="438" class="node-sub">Executable SQL/Rust test</text>
+  <text x="76" y="455" class="node-role tone-fill-secondary">CI Contract</text>
+  </g>
+  <g>
+    <rect x="62" y="498" width="236" height="76" rx="8" class="node-box tone-stroke-success" />
+    <rect x="62" y="498" width="5" height="76" rx="2" class="tone-fill-success" />
+    <text x="76" y="520" class="node-title">Gate 5: Containment</text>
+    <text x="76" y="538" class="node-sub">Removable adapter seam</text>
+  <text x="76" y="555" class="node-role tone-fill-success">Blast Radius</text>
+  </g>
+  <g>
+    <rect x="382" y="116" width="236" height="92" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="382" y="116" width="5" height="92" rx="2" class="tone-fill-secondary" />
+    <text x="396" y="138" class="node-title">Pick Leaf Surface</text>
+    <text x="396" y="156" class="node-sub">CLI · HTTP · MCP · Web · Rex</text>
+  <text x="396" y="173" class="node-role tone-fill-secondary">Surface Choice</text>
+  </g>
+  <g>
+    <rect x="382" y="288" width="236" height="92" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="382" y="288" width="5" height="92" rx="2" class="tone-fill-danger" />
+    <text x="396" y="310" class="node-title">Reject / Keep in App</text>
+    <text x="396" y="328" class="node-sub">Zero core footprint</text>
+  <text x="396" y="345" class="node-role tone-fill-danger">Default Fail-Closed</text>
+  </g>
+  <g>
+    <rect x="382" y="462" width="236" height="92" rx="8" class="node-box tone-stroke-success" />
+    <rect x="382" y="462" width="5" height="92" rx="2" class="tone-fill-success" />
+    <text x="396" y="484" class="node-title">Accept as Gate 5 Seam</text>
+    <text x="396" y="502" class="node-sub">sql/seams/* + adapter</text>
+  <text x="396" y="519" class="node-role tone-fill-success">Isolated Extension</text>
+  </g>
+</svg>

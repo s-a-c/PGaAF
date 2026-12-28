@@ -1,0 +1,41 @@
+{
+  "number": 3,
+  "slug": "03-c4-container-spine",
+  "category": "Architecture",
+  "title": "C4 Container Diagram (Single-Toolchain Spine)",
+  "summary": "All four runnable containers and the PostgreSQL 19.0 primary/standby pair share one Cargo workspace, one lockfile, and one Rust + PG 19 toolchain.",
+  "anchors": ["Cargo.toml", "crates/bin/*", "infra/pg19-harness/"],
+  "relatedDocs": [
+    { "label": "0502 Axiom Core & Workspace DAG", "href": "/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/" },
+    { "label": "0562 Signed Releases & OCI", "href": "/PGaAF/docs/05-architecture/0562-dx2-signed-releases-oci-images-and-sboms-decisions/" }
+  ],
+  "groups": [
+    { "id": "clients", "label": "Client & Operator Binaries", "x": 30, "y": 62, "w": 240, "h": 430, "tone": "secondary" },
+    { "id": "srv", "label": "Headless Gateway Container", "x": 325, "y": 62, "w": 280, "h": 430, "tone": "accent" },
+    { "id": "pgcluster", "label": "PG 19.0 Primary & Standby", "x": 660, "y": 62, "w": 270, "h": 430, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "cli", "label": "pgaaf-bin-cli", "sublabel": "CLI · TUI · Rex Live Pane", "role": "Gateway Client", "x": 54, "y": 98, "w": 192, "h": 76, "tone": "secondary", "detail": "Calls pgaaf-bin-gateway over HTTP/SSE with OAuth 2.1 Bearer tokens." },
+    { "id": "desktop", "label": "pgaaf-desktop (Slint)", "sublabel": "Skia GUI · outside default", "role": "GUI Workspace Member", "x": 54, "y": 218, "w": 192, "h": 76, "tone": "warning", "detail": "Built in separate gui-slint CI lane so A8 headless images carry zero GUI libs." },
+    { "id": "dba", "label": "pgaaf-bin-dba-ops", "sublabel": "mTLS · verify-full", "role": "Operator Binary", "x": 54, "y": 356, "w": 192, "h": 78, "tone": "warning", "detail": "Runs bootstrap, migrations, PITR drills, REPACK (CONCURRENTLY), and amcheck." },
+    { "id": "gw", "label": "pgaaf-bin-gateway", "sublabel": "Axum · HTTP · MCP · Web · SSE", "role": "Composition Binary", "x": 354, "y": 148, "w": 222, "h": 92, "tone": "accent", "detail": "Composes foundation, strata, decisions, and surfaces with BoundedManager pool." },
+    { "id": "worker", "label": "Outbox Worker Loop", "sublabel": "pgaaf_outbox_worker", "role": "Async Effect Loop", "x": 354, "y": 292, "w": 222, "h": 76, "tone": "accent", "detail": "Claims runtime.outbox rows using FOR UPDATE SKIP LOCKED after commit." },
+    { "id": "primary", "label": "PG 19.0 Primary", "sublabel": "synchronous_commit = on", "role": "Write Authority", "x": 688, "y": 134, "w": 214, "h": 94, "tone": "success", "detail": "Executes ACID writes, emits (timeline_id, lsn), and publishes pg_notify." },
+    { "id": "standby", "label": "PG 19.0 Standby", "sublabel": "WAIT FOR LSN · NO_THROW", "role": "Read Replica", "x": 688, "y": 300, "w": 214, "h": 94, "tone": "success", "detail": "Streams WAL from primary and serves monotonic causal reads." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "cli", "to": "gw", "label": "HTTP/SSE", "tone": "secondary" },
+    { "id": "e2", "from": "desktop", "to": "gw", "label": "HTTP/SSE", "dashed": true, "tone": "warning" },
+    { "id": "e3", "from": "gw", "to": "primary", "label": "writes", "tone": "accent" },
+    { "id": "e4", "from": "gw", "to": "standby", "label": "causal read", "tone": "success" },
+    { "id": "e5", "from": "worker", "to": "primary", "label": "SKIP LOCKED", "tone": "accent" },
+    { "id": "e6", "from": "dba", "to": "primary", "label": "mTLS", "dashed": true, "tone": "warning" },
+    { "id": "e7", "from": "primary", "to": "standby", "label": "WAL stream", "tone": "success" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Thin clients call gateway", "caption": "CLI, TUI, Rex, and Desktop-Slint route every user command through pgaaf-bin-gateway.", "focusNodes": ["cli", "desktop", "gw"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Gateway splits writes and causal reads", "caption": "Writes commit on PG 19 primary. Follow-up reads wait for LSN on streaming standbys.", "focusNodes": ["gw", "primary", "standby"], "focusEdges": ["e3", "e4", "e7"] },
+    { "id": "s3", "title": "Outbox worker stays sandboxed", "caption": "pgaaf_outbox_worker claims runtime.outbox rows with zero access to domain tables.", "focusNodes": ["worker", "primary"], "focusEdges": ["e5"] },
+    { "id": "s4", "title": "dba-ops bypasses gateway pool safely", "caption": "Administrative maintenance uses mTLS verify-full directly against the primary.", "focusNodes": ["dba", "primary"], "focusEdges": ["e6"] }
+  ]
+}

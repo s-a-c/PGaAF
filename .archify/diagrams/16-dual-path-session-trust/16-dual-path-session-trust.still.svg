@@ -1,0 +1,145 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #16: Security &amp; Trust Boundary (Dual-Path Session Trust)</title>
+  <desc id="d">Five least-privilege PostgreSQL 19 roles enforce NOSUPERUSER NOBYPASSRLS NOINHERIT, dual-path RLS resolution, FORCE RLS, and KekRing isolation.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#16 · Security &amp; Trust Boundary (Dual-Path Session Trust)</text>
+  <text x="932" y="34" text-anchor="end" class="hdr-sub">Security &amp; Ops · static .still.svg</text>
+  <rect x="28" y="62" width="420" height="182" rx="10" class="group-box tone-accent" />
+  <text x="42" y="84" class="group-label">Path A: Pooled Gateway (OAuth 2.1 JWKS)</text>
+  <rect x="28" y="270" width="420" height="212" rx="10" class="group-box tone-warning" />
+  <text x="42" y="292" class="group-label">Path B: Direct mTLS Operator (verify-full)</text>
+  <rect x="496" y="62" width="436" height="420" rx="10" class="group-box tone-success" />
+  <text x="510" y="84" class="group-label">PG 19 FORCE RLS Enforcement Core</text>
+  <path d="M 238 152 C 381 152, 381 157, 524 157" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="381" y="146.5" text-anchor="middle" class="edge-label">pooled ok</text>
+  <path d="M 424 152 C 474 152, 474 283, 524 283" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="474" y="209.5" text-anchor="middle" class="edge-label">scoped</text>
+  <path d="M 238 350 C 381 350, 381 157, 524 157" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="381" y="245.5" text-anchor="middle" class="edge-label">SYSTEM_USER</text>
+  <path d="M 714 204 C 714 220, 714 220, 714 236" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="714" y="214" text-anchor="middle" class="edge-label">tenant ctx</text>
+  <path d="M 714 330 C 714 345, 714 345, 714 360" fill="none" class="edge-line tone-stroke-danger" marker-end="url(#arrow)" />
+  <text x="714" y="339" text-anchor="middle" class="edge-label">wrap/shred</text>
+  <g>
+    <rect x="54" y="106" width="184" height="92" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="54" y="106" width="5" height="92" rx="2" class="tone-fill-accent" />
+    <text x="68" y="128" class="node-title">pgaaf_gateway_role</text>
+    <text x="68" y="146" class="node-sub">LOGIN · set_config(..., true)</text>
+  <text x="68" y="163" class="node-role tone-fill-accent">Pooled Role</text>
+  </g>
+  <g>
+    <rect x="252" y="106" width="172" height="92" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="252" y="106" width="5" height="92" rx="2" class="tone-fill-secondary" />
+    <text x="266" y="128" class="node-title">pgaaf_kernel_exec</text>
+    <text x="266" y="146" class="node-sub">NOLOGIN · 0 owned tables</text>
+  <text x="266" y="163" class="node-role tone-fill-secondary">Exec Role</text>
+  </g>
+  <g>
+    <rect x="54" y="314" width="184" height="72" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="54" y="314" width="5" height="72" rx="2" class="tone-fill-warning" />
+    <text x="68" y="336" class="node-title">pgaaf_direct_operator</text>
+    <text x="68" y="354" class="node-sub">LOGIN · mTLS SYSTEM_USER</text>
+  <text x="68" y="371" class="node-role tone-fill-warning">Operator Role</text>
+  </g>
+  <g>
+    <rect x="252" y="314" width="172" height="72" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="252" y="314" width="5" height="72" rx="2" class="tone-fill-warning" />
+    <text x="266" y="336" class="node-title">pgaaf_migration_owner</text>
+    <text x="266" y="354" class="node-sub">NOLOGIN · DDL only</text>
+  <text x="266" y="371" class="node-role tone-fill-warning">Migration Role</text>
+  </g>
+  <g>
+    <rect x="116" y="398" width="248" height="64" rx="8" class="node-box tone-stroke-neutral" />
+    <rect x="116" y="398" width="5" height="64" rx="2" class="tone-fill-neutral" />
+    <text x="130" y="420" class="node-title">pgaaf_outbox_worker</text>
+    <text x="130" y="438" class="node-sub">LOGIN · outbox only</text>
+  </g>
+  <g>
+    <rect x="524" y="110" width="380" height="94" rx="8" class="node-box tone-stroke-success" />
+    <rect x="524" y="110" width="5" height="94" rx="2" class="tone-fill-success" />
+    <text x="538" y="132" class="node-title">runtime.principal_bindings</text>
+    <text x="538" y="150" class="node-sub">FORCE RLS · non-recursive</text>
+  <text x="538" y="167" class="node-role tone-fill-success">Identity Policy</text>
+  </g>
+  <g>
+    <rect x="524" y="236" width="380" height="94" rx="8" class="node-box tone-stroke-success" />
+    <rect x="524" y="236" width="5" height="94" rx="2" class="tone-fill-success" />
+    <text x="538" y="258" class="node-title">Domain &amp; staging tables</text>
+    <text x="538" y="276" class="node-sub">ENABLE + FORCE RLS</text>
+  <text x="538" y="293" class="node-role tone-fill-success">Tenant Boundary</text>
+  </g>
+  <g>
+    <rect x="524" y="360" width="380" height="88" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="524" y="360" width="5" height="88" rx="2" class="tone-fill-danger" />
+    <text x="538" y="382" class="node-title">KekRing &amp; tenant_keys</text>
+    <text x="538" y="400" class="node-sub">Wrapped keys · P0016</text>
+  <text x="538" y="417" class="node-role tone-fill-danger">Crypto Layer</text>
+  </g>
+</svg>

@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 620" width="680" height="620" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #7: ERD — B3ZL Work &amp; Graph Ledger (b3zl.*)</title>
+  <desc id="d">Core B3ZL entities enforce immutable fact ledgers, explicit 1:1 ownership extension tables, and PG 19 temporal PERIOD foreign keys.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="620" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#7 · ERD — B3ZL Work &amp; Graph Ledger (b3zl.*)</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Data &amp; Types · static .still.svg</text>
+  <rect x="36" y="58" width="608" height="244" rx="10" class="group-box tone-accent" />
+  <text x="50" y="80" class="group-label">Bead Aggregate &amp; Ledger</text>
+  <rect x="36" y="326" width="608" height="266" rx="10" class="group-box tone-success" />
+  <text x="50" y="348" class="group-label">Graph Edges &amp; Temporal Windows</text>
+  <path d="M 314 136 C 340 136, 340 136, 366 136" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="340" y="128" text-anchor="middle" class="edge-label">0..1</text>
+  <path d="M 189 174 C 189 186, 189 186, 189 198" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <text x="189" y="180" text-anchor="middle" class="edge-label">1:N</text>
+  <path d="M 314 136 C 340 136, 340 236, 366 236" fill="none" class="edge-line tone-stroke-neutral" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <path d="M 189 174 C 189 271, 189 271, 189 368" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="189" y="265" text-anchor="middle" class="edge-label">from/to</text>
+  <path d="M 314 136 C 340 136, 340 407, 366 407" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="340" y="263.5" text-anchor="middle" class="edge-label">scoped</text>
+  <path d="M 366 407 C 433 407, 433 516, 500 516" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="433" y="453.5" text-anchor="middle" class="edge-label">FK PERIOD</text>
+  <g>
+    <rect x="64" y="98" width="250" height="76" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="64" y="98" width="5" height="76" rx="2" class="tone-fill-accent" />
+    <text x="78" y="120" class="node-title">b3zl.bead</text>
+    <text x="78" y="138" class="node-sub">PK: bead_id · ledger_seq</text>
+  <text x="78" y="155" class="node-role tone-fill-accent">Aggregate Head</text>
+  </g>
+  <g>
+    <rect x="366" y="98" width="250" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="366" y="98" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="380" y="120" class="node-title">b3zl.bead_ownership</text>
+    <text x="380" y="138" class="node-sub">1:1 optional extension</text>
+  <text x="380" y="155" class="node-role tone-fill-secondary">Vertical Extension</text>
+  </g>
+  <g>
+    <rect x="64" y="198" width="250" height="76" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="64" y="198" width="5" height="76" rx="2" class="tone-fill-warning" />
+    <text x="78" y="220" class="node-title">b3zl.bead_fact</text>
+    <text x="78" y="238" class="node-sub">Append-only · P0007</text>
+  <text x="78" y="255" class="node-role tone-fill-warning">Fact Ledger</text>
+  </g>
+  <g>
+    <rect x="366" y="198" width="250" height="76" rx="8" class="node-box tone-stroke-neutral" />
+    <rect x="366" y="198" width="5" height="76" rx="2" class="tone-fill-neutral" />
+    <text x="380" y="220" class="node-title">pg_trgm GiST Index</text>
+    <text x="380" y="238" class="node-sub">LEAKPROOF similarity_op</text>
+  <text x="380" y="255" class="node-role tone-fill-neutral">Text Search</text>
+  </g>
+  <g>
+    <rect x="64" y="368" width="250" height="78" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="368" width="5" height="78" rx="2" class="tone-fill-success" />
+    <text x="78" y="390" class="node-title">b3zl.lattice_link</text>
+    <text x="78" y="408" class="node-sub">DAG edge · FK → bead</text>
+  <text x="78" y="425" class="node-role tone-fill-success">Dependency Graph</text>
+  </g>
+  <g>
+    <rect x="366" y="368" width="250" height="78" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="368" width="5" height="78" rx="2" class="tone-fill-success" />
+    <text x="380" y="390" class="node-title">b3zl.warp_link</text>
+    <text x="380" y="408" class="node-sub">FOREIGN KEY ... PERIOD</text>
+  <text x="380" y="425" class="node-role tone-fill-success">Temporal Edge</text>
+  </g>
+  <g>
+    <rect x="180" y="476" width="320" height="80" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="180" y="476" width="5" height="80" rx="2" class="tone-fill-secondary" />
+    <text x="194" y="498" class="node-title">b3zl.warp_window</text>
+    <text x="194" y="516" class="node-sub">PK (id, PERIOD WITHOUT OVERLAPS)</text>
+  <text x="194" y="533" class="node-role tone-fill-secondary">Temporal Entity</text>
+  </g>
+</svg>

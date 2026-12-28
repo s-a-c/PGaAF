@@ -1,0 +1,172 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import { EXPLAINER_EPISODES } from '../../components/explainers/explainers-data';
+
+const base = '/PGaAF';
+const core = EXPLAINER_EPISODES.filter((ep) => ep.tier === 'Core Arc');
+const deep = EXPLAINER_EPISODES.filter((ep) => ep.tier === 'Deep-Dive');
+---
+
+<PortalLayout
+  title="10-Episode Two-Tier Explainer Series"
+  description="Six Core Arc and four Deep-Dive interactive Explainer Episodes with keyboard step controls, animated diagrams, and Wave 5 Narration Bundle hooks."
+>
+  <header class="ex-hero">
+    <h1>10-Episode Two-Tier Explainer Series</h1>
+    <p class="ex-lede">
+      Start with the six Core Arc episodes to build the PGaAF v3 mental model, then continue through
+      four Deep-Dive episodes for migrations, temporal DAGs, PITR drills, and crypto-shredding.
+      Every episode exposes Wave 5 Narration Bundle hooks (<code>Opus</code> / <code>MP3</code> / <code>WebVTT</code>).
+    </p>
+  </header>
+
+  <div class="ex-filter-row" role="group" aria-label="Filter explainer tier">
+    <button type="button" class="pgaaf-chip-btn" data-ex-tier="all" aria-pressed="true">All (10)</button>
+    <button type="button" class="pgaaf-chip-btn" data-ex-tier="Core Arc" aria-pressed="false">Core Arc (6)</button>
+    <button type="button" class="pgaaf-chip-btn" data-ex-tier="Deep-Dive" aria-pressed="false">Deep-Dive (4)</button>
+  </div>
+
+  <section class="ex-section" data-ex-group="Core Arc" aria-labelledby="core-heading">
+    <h2 id="core-heading">Core Arc (Episodes 1–6)</h2>
+    <div class="ex-grid">
+      {core.map((ep) => (
+        <a class="pgaaf-card-button" href={`${base}/explainers/${ep.slug}/`}>
+          <div class="ex-card-head">
+            <span class="ex-ep-num">Ep {ep.number}</span>
+            <span class="ex-dur">{ep.durationEst}</span>
+          </div>
+          <h3>{ep.title}</h3>
+          <p>{ep.summary}</p>
+          <span class="ex-hook">Hook: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
+          <span class="pgaaf-card-arrow" aria-hidden="true">Start episode →</span>
+        </a>
+      ))}
+    </div>
+  </section>
+
+  <section class="ex-section" data-ex-group="Deep-Dive" aria-labelledby="deep-heading">
+    <h2 id="deep-heading">Deep-Dive Arc (Episodes 7–10)</h2>
+    <div class="ex-grid">
+      {deep.map((ep) => (
+        <a class="pgaaf-card-button" href={`${base}/explainers/${ep.slug}/`}>
+          <div class="ex-card-head">
+            <span class="ex-ep-num">Ep {ep.number}</span>
+            <span class="ex-dur">{ep.durationEst}</span>
+          </div>
+          <h3>{ep.title}</h3>
+          <p>{ep.summary}</p>
+          <span class="ex-hook">Hook: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
+          <span class="pgaaf-card-arrow" aria-hidden="true">Start episode →</span>
+        </a>
+      ))}
+    </div>
+  </section>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const btns = document.querySelectorAll('[data-ex-tier]');
+    const groups = document.querySelectorAll('[data-ex-group]');
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tier = btn.dataset.exTier || 'all';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        groups.forEach((g) => {
+          g.hidden = tier !== 'all' && g.dataset.exGroup !== tier;
+        });
+      });
+    });
+  })();
+</script>
+
+<style>
+  .ex-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .ex-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .ex-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ex-filter-row {
+    margin: 1.4rem 0 0.5rem;
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .ex-section {
+    margin-top: 1.5rem;
+  }
+
+  .ex-section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.25rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ex-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+    gap: 0.95rem;
+  }
+
+  .ex-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .ex-ep-num {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--pgaaf-accent);
+  }
+
+  .ex-dur {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.45rem;
+  }
+
+  .ex-grid h3 {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ex-grid p {
+    margin: 0.4rem 0 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ex-hook {
+    margin-top: 0.65rem;
+    font-size: 0.76rem;
+    color: var(--pgaaf-secondary);
+    font-family: var(--pgaaf-font-mono);
+  }
+</style>

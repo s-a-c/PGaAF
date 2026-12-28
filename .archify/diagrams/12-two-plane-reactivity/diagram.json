@@ -1,0 +1,37 @@
+{
+  "number": 12,
+  "slug": "12-two-plane-reactivity",
+  "category": "Reactivity",
+  "title": "Event-Driven Two-Plane Reactivity (+ Deferred Plane 2)",
+  "summary": "Plane 1 pg_notify invalidations coalesce over 50ms into SSE/MCP/Rex updates while Plane 3 runtime.outbox delivers durable effects. Plane 2 sync stays Gate 2 deferred.",
+  "anchors": ["docs/0532", "docs/0541", "docs/0559", "sql/kernel/02_runtime_schema.sql"],
+  "relatedDocs": [
+    { "label": "0532 Conflict UX & SSE Backfill", "href": "/PGaAF/docs/05-architecture/0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions/" },
+    { "label": "0541 M4 Wave 2 Decisions", "href": "/PGaAF/docs/05-architecture/0541-m4-wave2-implementation-decisions/" }
+  ],
+  "groups": [
+    { "id": "p1", "label": "Plane 1: Ephemeral Invalidation", "x": 300, "y": 60, "w": 632, "h": 146, "tone": "accent" },
+    { "id": "p2", "label": "Plane 2: Deferred Local Sync (Gate 2)", "x": 300, "y": 224, "w": 632, "h": 92, "tone": "neutral" },
+    { "id": "p3", "label": "Plane 3: Durable Transactional Outbox", "x": 300, "y": 334, "w": 632, "h": 146, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "tx", "label": "PG 19 Commit", "sublabel": "pg_notify + outbox row", "role": "Atomic Origin", "x": 34, "y": 196, "w": 212, "h": 108, "tone": "accent", "detail": "Both invalidations and outbox rows become visible strictly on commit." },
+    { "id": "coal", "label": "CoalescedEventStream", "sublabel": "50ms window · backfill", "role": "Gateway Coalescer", "x": 328, "y": 100, "w": 250, "h": 82, "tone": "accent", "detail": "Folds bursty pg_notify signals and tracks SseBackfillCursor for reconnects." },
+    { "id": "cli", "label": "SSE · MCP · Rex", "sublabel": "OSC 7501/7577 panes", "role": "Live Subscribers", "x": 636, "y": 100, "w": 266, "h": 82, "tone": "secondary", "detail": "Receives bounded live updates evicted immediately on P0004 policy epoch bump." },
+    { "id": "def", "label": "Plane 2 Sync (Deferred)", "sublabel": "Rejected under Gate 2", "role": "Not Active in v3", "x": 328, "y": 244, "w": 574, "h": 54, "tone": "neutral", "detail": "Server-only PostgreSQL 19 satisfies v3 needs without adding a separate sync engine." },
+    { "id": "wrk", "label": "pgaaf_outbox_worker", "sublabel": "FOR UPDATE SKIP LOCKED", "role": "Isolated Worker", "x": 328, "y": 374, "w": 250, "h": 82, "tone": "success", "detail": "Reads zero non-outbox user tables under NOSUPERUSER NOBYPASSRLS." },
+    { "id": "fx", "label": "External Effects", "sublabel": "Webhooks · Email · Audit", "role": "At-Least-Once", "x": 636, "y": 374, "w": 266, "h": 82, "tone": "warning", "detail": "Idempotent consumers process committed effects outside the write transaction." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "tx", "to": "coal", "label": "pg_notify", "tone": "accent" },
+    { "id": "e2", "from": "coal", "to": "cli", "label": "50ms batch", "tone": "secondary" },
+    { "id": "e3", "from": "tx", "to": "wrk", "label": "runtime.outbox", "tone": "success" },
+    { "id": "e4", "from": "wrk", "to": "fx", "label": "deliver", "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Single commit feeds both planes", "caption": "PostgreSQL 19 guarantees rolled-back transactions never fire pg_notify or persist outbox rows.", "focusNodes": ["tx"], "focusEdges": [] },
+    { "id": "s2", "title": "Plane 1 coalesces live invalidations", "caption": "CoalescedEventStream batches bursts over 50ms into SSE, MCP, and Rex live panes.", "focusNodes": ["tx", "coal", "cli"], "focusEdges": ["e1", "e2"] },
+    { "id": "s3", "title": "Plane 2 remains Gate 2 deferred", "caption": "PGaAF v3 avoids adding a client-side sync engine until Gate 2 proves necessity.", "focusNodes": ["def"], "focusEdges": [] },
+    { "id": "s4", "title": "Plane 3 delivers durable effects", "caption": "pgaaf_outbox_worker uses FOR UPDATE SKIP LOCKED with zero domain table reads.", "focusNodes": ["tx", "wrk", "fx"], "focusEdges": ["e3", "e4"] }
+  ]
+}

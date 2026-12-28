@@ -1,0 +1,41 @@
+{
+  "number": 11,
+  "slug": "11-gather-decide-commit-causal",
+  "category": "Reactivity",
+  "title": "Sequence — Gather-Decide-Commit & Read-Your-Writes",
+  "summary": "Every write separates unlocked Gather, pure Rust Decide, atomic Commit with idempotency, and causal (timeline_id, lsn) standby read-your-writes.",
+  "width": 680,
+  "height": 640,
+  "anchors": ["docs/0504", "docs/0511", "crates/strata/"],
+  "relatedDocs": [
+    { "label": "0504 Gather-Decide-Commit ABI", "href": "/PGaAF/docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls/" },
+    { "label": "0543 Drift & WAIT FOR LSN", "href": "/PGaAF/docs/05-architecture/0543-drift-reconciliation-decisions/" }
+  ],
+  "groups": [
+    { "id": "pipe", "label": "Write Path (Primary)", "x": 36, "y": 58, "w": 608, "h": 374, "tone": "accent" },
+    { "id": "ryo", "label": "Causal Follow-Up Read (Standby)", "x": 36, "y": 456, "w": 608, "h": 154, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "auth", "label": "1. OAuth 2.1 Bearer", "sublabel": "Verify JWT + principal", "role": "Gateway Ingress", "x": 64, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Rejects missing or unverified principals with P0005." },
+    { "id": "gather", "label": "2. Gather", "sublabel": "DecisionSlice snapshot", "role": "Read-Only Phase", "x": 366, "y": 98, "w": 250, "h": 76, "tone": "accent", "detail": "Reads required state outside write locks so slow compute never blocks rows." },
+    { "id": "decide", "label": "3. Pure Decide", "sublabel": "crates/decisions/* (no I/O)", "role": "Deterministic Core", "x": 190, "y": 204, "w": 300, "h": 76, "tone": "warning", "detail": "Returns facts + precondition proofs, or rejects with P0001." },
+    { "id": "commit", "label": "4. Atomic Commit", "sublabel": "set_config · FOR UPDATE", "role": "PG 19 Write Tx", "x": 64, "y": 318, "w": 250, "h": 82, "tone": "accent", "detail": "Checks request_sha256 in command_idempotency, locks heads in order, appends facts + outbox." },
+    { "id": "tok", "label": "5. Receipt + (TLI, LSN)", "sublabel": "strict_command_receipt_v1", "role": "Causal Token", "x": 366, "y": 318, "w": 250, "h": 82, "tone": "success", "detail": "Returns timeline_id and pg_current_wal_lsn() under synchronous_commit = on." },
+    { "id": "wait", "label": "6. WAIT FOR LSN", "sublabel": "TIMEOUT + NO_THROW", "role": "PG 19 Standby", "x": 64, "y": 496, "w": 250, "h": 82, "tone": "success", "detail": "Validates typed PgLsn regex before simple_query() to block SQL injection." },
+    { "id": "fail", "label": "TLI Mismatch Guard", "sublabel": "client_tli != server_tli", "role": "Fail Closed", "x": 366, "y": 496, "w": 250, "h": 82, "tone": "danger", "detail": "Routes to primary or forces resync on promotion; returns P0011 on wait timeout." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "auth", "to": "gather", "label": "tenant", "tone": "secondary" },
+    { "id": "e2", "from": "gather", "to": "decide", "label": "slice", "tone": "accent" },
+    { "id": "e3", "from": "decide", "to": "commit", "label": "facts", "tone": "warning" },
+    { "id": "e4", "from": "commit", "to": "tok", "label": "commit ok", "tone": "success" },
+    { "id": "e5", "from": "tok", "to": "wait", "label": "(TLI, LSN)", "tone": "success" },
+    { "id": "e6", "from": "wait", "to": "fail", "label": "stale/timeout", "dashed": true, "tone": "danger" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Gather outside write locks", "caption": "Gateway verifies OAuth 2.1 Bearer and loads a read-only DecisionSlice.", "focusNodes": ["auth", "gather"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Run pure Rust Decide", "caption": "Zero I/O decision logic evaluates invariants and builds precondition proofs.", "focusNodes": ["gather", "decide"], "focusEdges": ["e2"] },
+    { "id": "s3", "title": "Commit atomically with idempotency", "caption": "PG 19 verifies request_sha256 (P0010), ledger_seq (P0009), facts, and outbox in one tx.", "focusNodes": ["decide", "commit", "tok"], "focusEdges": ["e3", "e4"] },
+    { "id": "s4", "title": "Guarantee read-your-writes on standby", "caption": "Follow-up reads execute bounded WAIT FOR LSN with NO_THROW and fail closed on TLI change.", "focusNodes": ["tok", "wait", "fail"], "focusEdges": ["e5", "e6"] }
+  ]
+}

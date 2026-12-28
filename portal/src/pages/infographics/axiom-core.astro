@@ -1,0 +1,82 @@
+---
+import InfographicSheetShell from '../../components/infographics/InfographicSheetShell.astro';
+import { AXIOM_ROWS } from '../../components/infographics/infographics-data';
+
+const stillSrc = '/PGaAF/infographics/axiom-core.still.svg';
+const filters = [
+  { value: 'Tier 1', label: 'Tier 1' },
+  { value: 'Tier 2', label: 'Tier 2' },
+  { value: 'Tier 1 + Tier 2', label: 'Tier 1 + Tier 2' },
+];
+---
+
+<InfographicSheetShell
+  title="Axiom Core (A1–A8)"
+  description="Three synchronized views of the eight falsifiable PostgreSQL 19 and Rust 2024 invariants governing every crate and schema."
+  stillSrc={stillSrc}
+  filters={filters}
+  searchPlaceholder="Filter axioms (e.g. RLS, LSN, A3)..."
+  sourceLabel="0502 Axiom Core & Rejection Gate (§6.1)"
+  sourceHref="/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/"
+>
+  <div slot="cards" class="ig-card-grid">
+    {AXIOM_ROWS.map((row) => (
+      <article
+        class="ig-card"
+        data-filter-item
+        data-filter-cat={row.tier}
+        data-filter-text={`${row.id} ${row.name} ${row.tier} ${row.invariant} ${row.falsifier}`}
+      >
+        <div class="ig-card-head">
+          <span class="ig-code">{row.id}</span>
+          <span class="ig-tag">{row.tier}</span>
+        </div>
+        <h3>{row.name}</h3>
+        <p>{row.invariant}</p>
+        <p><strong>Falsifier:</strong> {row.falsifier}</p>
+      </article>
+    ))}
+  </div>
+
+  <figure slot="svg" class="ig-svg-figure">
+    <img
+      src="/PGaAF/infographics/axiom-core.still.svg"
+      alt="Static fallback infographic of PGaAF v3 Axiom Core A1 through A8 with verification tiers and mechanical falsifiers."
+      loading="lazy"
+      width="960"
+      height="540"
+    />
+    <figcaption>
+      Printable static reduced-motion fallback (<code>/PGaAF/infographics/axiom-core.still.svg</code>) for Axiom Core A1–A8.
+    </figcaption>
+  </figure>
+
+  <div slot="table" class="ig-table-wrap">
+    <table class="ig-table">
+      <thead>
+        <tr>
+          <th data-sort-col="0"><button type="button" class="ig-sort-btn">ID ↕</button></th>
+          <th data-sort-col="1"><button type="button" class="ig-sort-btn">Axiom ↕</button></th>
+          <th data-sort-col="2"><button type="button" class="ig-sort-btn">Tier ↕</button></th>
+          <th data-sort-col="3"><button type="button" class="ig-sort-btn">Normative Invariant ↕</button></th>
+          <th data-sort-col="4"><button type="button" class="ig-sort-btn">Mechanical Falsifier ↕</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {AXIOM_ROWS.map((row) => (
+          <tr
+            data-filter-item
+            data-filter-cat={row.tier}
+            data-filter-text={`${row.id} ${row.name} ${row.tier} ${row.invariant} ${row.falsifier}`}
+          >
+            <td><strong><code>{row.id}</code></strong></td>
+            <td><strong>{row.name}</strong></td>
+            <td>{row.tier}</td>
+            <td>{row.invariant}</td>
+            <td>{row.falsifier}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</InfographicSheetShell>

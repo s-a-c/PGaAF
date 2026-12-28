@@ -2,6 +2,7 @@
 import DefaultPageFrame from '@astrojs/starlight/components/PageFrame.astro';
 import AudioBarShell from './AudioBarShell.astro';
 import GlobalNavMenu from './GlobalNavMenu.astro';
+import MermaidHydrator from './MermaidHydrator.astro';
 ---
 
 <DefaultPageFrame {...Astro.props}>
@@ -10,4 +11,5 @@ import GlobalNavMenu from './GlobalNavMenu.astro';
   <slot />
 </DefaultPageFrame>
 <GlobalNavMenu />
+<MermaidHydrator />
 <AudioBarShell />

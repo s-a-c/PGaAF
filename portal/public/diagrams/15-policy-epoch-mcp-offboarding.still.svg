@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #15: Sequence — Policy Epoch Revocation, MCP Task Streaming &amp; Offboarding</title>
+  <desc id="d">Tracks immediate SSE/MCP eviction via pgaaf_policy_epoch (P0004), staged Atelier McpTask streaming, and crypto-shredding tenant offboarding (P0016).</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#15 · Sequence — Policy Epoch Revocation, MCP Task Streaming &amp; Offboarding</text>
+  <text x="932" y="34" text-anchor="end" class="hdr-sub">Reactivity · static .still.svg</text>
+  <rect x="28" y="60" width="904" height="134" rx="10" class="group-box tone-danger" />
+  <text x="42" y="82" class="group-label">Policy Epoch Revocation (P0004)</text>
+  <rect x="28" y="212" width="904" height="124" rx="10" class="group-box tone-accent" />
+  <text x="42" y="234" class="group-label">Staged Atelier McpTask Streaming</text>
+  <rect x="28" y="354" width="904" height="128" rx="10" class="group-box tone-warning" />
+  <text x="42" y="376" class="group-label">Crypto-Shredding Tenant Offboarding (P0016)</text>
+  <path d="M 298 134 C 325 134, 325 134, 352 134" fill="none" class="edge-line tone-stroke-danger" marker-end="url(#arrow)" />
+  <text x="325" y="126" text-anchor="middle" class="edge-label">NOTIFY</text>
+  <path d="M 600 134 C 628 134, 628 134, 656 134" fill="none" class="edge-line tone-stroke-danger" marker-end="url(#arrow)" />
+  <text x="628" y="126" text-anchor="middle" class="edge-label">close</text>
+  <path d="M 298 280 C 325 280, 325 280, 352 280" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="325" y="272" text-anchor="middle" class="edge-label">meter</text>
+  <path d="M 600 280 C 628 280, 628 280, 656 280" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="628" y="272" text-anchor="middle" class="edge-label">stream</text>
+  <path d="M 298 424 C 325 424, 325 424, 352 424" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="325" y="416" text-anchor="middle" class="edge-label">record</text>
+  <path d="M 600 424 C 628 424, 628 424, 656 424" fill="none" class="edge-line tone-stroke-danger" marker-end="url(#arrow)" />
+  <text x="628" y="416" text-anchor="middle" class="edge-label">enforce</text>
+  <g>
+    <rect x="54" y="98" width="244" height="72" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="54" y="98" width="5" height="72" rx="2" class="tone-fill-danger" />
+    <text x="68" y="120" class="node-title">principal_bindings bump</text>
+    <text x="68" y="138" class="node-sub">policy_epoch + 1</text>
+  <text x="68" y="155" class="node-role tone-fill-danger">Revocation</text>
+  </g>
+  <g>
+    <rect x="352" y="98" width="248" height="72" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="352" y="98" width="5" height="72" rx="2" class="tone-fill-warning" />
+    <text x="366" y="120" class="node-title">pgaaf_policy_epoch LISTEN</text>
+    <text x="366" y="138" class="node-sub">match_eviction_epoch()</text>
+  <text x="366" y="155" class="node-role tone-fill-warning">Gateway Watch</text>
+  </g>
+  <g>
+    <rect x="656" y="98" width="248" height="72" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="656" y="98" width="5" height="72" rx="2" class="tone-fill-danger" />
+    <text x="670" y="120" class="node-title">Stream Evicted (P0004)</text>
+    <text x="670" y="138" class="node-sub">HTTP 409 · rediscover</text>
+  <text x="670" y="155" class="node-role tone-fill-danger">Fail Closed</text>
+  </g>
+  <g>
+    <rect x="54" y="244" width="244" height="72" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="54" y="244" width="5" height="72" rx="2" class="tone-fill-accent" />
+    <text x="68" y="266" class="node-title">Atelier McpTask</text>
+    <text x="68" y="284" class="node-sub">contract_task_bindings</text>
+  <text x="68" y="301" class="node-role tone-fill-accent">Long-Running Job</text>
+  </g>
+  <g>
+    <rect x="352" y="244" width="248" height="72" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="352" y="244" width="5" height="72" rx="2" class="tone-fill-secondary" />
+    <text x="366" y="266" class="node-title">Budget Guard (P0013)</text>
+    <text x="366" y="284" class="node-sub">Token / rate cap</text>
+  <text x="366" y="301" class="node-role tone-fill-secondary">Quota Check</text>
+  </g>
+  <g>
+    <rect x="656" y="244" width="248" height="72" rx="8" class="node-box tone-stroke-success" />
+    <rect x="656" y="244" width="5" height="72" rx="2" class="tone-fill-success" />
+    <text x="670" y="266" class="node-title">Agent Stream Client</text>
+    <text x="670" y="284" class="node-sub">Live SSE / MCP frames</text>
+  <text x="670" y="301" class="node-role tone-fill-success">Consumer</text>
+  </g>
+  <g>
+    <rect x="54" y="388" width="244" height="72" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="54" y="388" width="5" height="72" rx="2" class="tone-fill-warning" />
+    <text x="68" y="410" class="node-title">KekRing Key Destroy</text>
+    <text x="68" y="428" class="node-sub">runtime.tenant_keys</text>
+  <text x="68" y="445" class="node-role tone-fill-warning">Crypto-Shred</text>
+  </g>
+  <g>
+    <rect x="352" y="388" width="248" height="72" rx="8" class="node-box tone-stroke-success" />
+    <rect x="352" y="388" width="5" height="72" rx="2" class="tone-fill-success" />
+    <text x="366" y="410" class="node-title">Offboarding Receipt</text>
+    <text x="366" y="428" class="node-sub">tenant_offboarding_receipt</text>
+  <text x="366" y="445" class="node-role tone-fill-success">Audit Proof</text>
+  </g>
+  <g>
+    <rect x="656" y="388" width="248" height="72" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="656" y="388" width="5" height="72" rx="2" class="tone-fill-danger" />
+    <text x="670" y="410" class="node-title">HTTP 410 / P0016</text>
+    <text x="670" y="428" class="node-sub">TENANT_OFFBOARDED</text>
+  <text x="670" y="445" class="node-role tone-fill-danger">Permanent Block</text>
+  </g>
+</svg>

@@ -1,0 +1,120 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+
+const base = '/PGaAF';
+
+const sheets = [
+  {
+    title: 'Axiom Core (A1–A8)',
+    href: `${base}/infographics/axiom-core/`,
+    stillSrc: '/PGaAF/infographics/axiom-core.still.svg',
+    count: '8 axioms · Tiers 1 & 2',
+    desc: 'Interactive cards, printable .still.svg fallback, and sortable HTML table for all eight PGaAF v3 invariants.',
+  },
+  {
+    title: 'Error Catalog (P0001–P0016)',
+    href: `${base}/infographics/error-catalog/`,
+    stillSrc: '/PGaAF/infographics/error-catalog.still.svg',
+    count: '13 active · P0008/P0014 pruned',
+    desc: 'Filterable SQLSTATE P0001 through P0016 mapping HTTP status, CLI sysexit, retryability, and owning layer.',
+  },
+  {
+    title: 'Dual-Path Session Trust & FORCE RLS',
+    href: `${base}/infographics/session-trust-rls/`,
+    stillSrc: '/PGaAF/infographics/session-trust-rls.still.svg',
+    count: '5 least-privilege PG 19 roles',
+    desc: 'Pooled gateway vs. direct mTLS SYSTEM_USER trust matrix with ENABLE and FORCE RLS posture per role.',
+  },
+];
+---
+
+<PortalLayout
+  title="3 Three-View Infographic Sheets"
+  description="Interactive cards, printable .still.svg fallbacks, and sortable semantic HTML tables for A1–A8, P0001–P0016, and the 5-role FORCE RLS trust matrix."
+>
+  <header class="igh-hero">
+    <h1>3 Three-View Infographic Sheets</h1>
+    <p class="igh-lede">
+      Each sheet ships three synchronized views: filterable interactive cards, a printable
+      <code>.still.svg</code> reduced-motion fallback, and a sortable semantic HTML <code>&lt;table&gt;</code>
+      for screen readers.
+    </p>
+  </header>
+
+  <div class="igh-grid">
+    {sheets.map((sheet) => (
+      <a class="pgaaf-card-button" href={sheet.href} data-still={sheet.stillSrc}>
+        <div class="igh-head">
+          <h2>{sheet.title}</h2>
+          <span class="igh-meta">{sheet.count}</span>
+        </div>
+        <p>{sheet.desc}</p>
+        <span class="igh-svg-note">Fallback: <code>{sheet.stillSrc}</code></span>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open sheet →</span>
+      </a>
+    ))}
+  </div>
+</PortalLayout>
+
+<style>
+  .igh-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .igh-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .igh-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .igh-grid {
+    margin-top: 1.5rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+  }
+
+  .igh-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .igh-head h2 {
+    margin: 0;
+    font-size: 1.08rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .igh-meta {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    color: var(--pgaaf-secondary);
+  }
+
+  .igh-grid p {
+    margin: 0.3rem 0 0;
+    font-size: 0.86rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .igh-svg-note {
+    margin-top: 0.65rem;
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+  }
+</style>

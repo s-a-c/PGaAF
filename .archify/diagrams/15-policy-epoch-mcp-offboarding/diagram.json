@@ -1,0 +1,41 @@
+{
+  "number": 15,
+  "slug": "15-policy-epoch-mcp-offboarding",
+  "category": "Reactivity",
+  "title": "Sequence — Policy Epoch Revocation, MCP Task Streaming & Offboarding",
+  "summary": "Tracks immediate SSE/MCP eviction via pgaaf_policy_epoch (P0004), staged Atelier McpTask streaming, and crypto-shredding tenant offboarding (P0016).",
+  "anchors": ["docs/0531", "docs/0534", "docs/0564"],
+  "relatedDocs": [
+    { "label": "0564 MCP Budgets & Task Streaming", "href": "/PGaAF/docs/05-architecture/0564-m11-multi-app-mcp-budgets-task-streaming-and-completions-decisions/" },
+    { "label": "0531 PITR & Tenant Offboarding", "href": "/PGaAF/docs/05-architecture/0531-m9-1-pitr-repack-and-tenant-offboarding-decisions/" }
+  ],
+  "groups": [
+    { "id": "rev", "label": "Policy Epoch Revocation (P0004)", "x": 28, "y": 60, "w": 904, "h": 134, "tone": "danger" },
+    { "id": "mcp", "label": "Staged Atelier McpTask Streaming", "x": 28, "y": 212, "w": 904, "h": 124, "tone": "accent" },
+    { "id": "off", "label": "Crypto-Shredding Tenant Offboarding (P0016)", "x": 28, "y": 354, "w": 904, "h": 128, "tone": "warning" }
+  ],
+  "nodes": [
+    { "id": "pb", "label": "principal_bindings bump", "sublabel": "policy_epoch + 1", "role": "Revocation", "x": 54, "y": 98, "w": 244, "h": 72, "tone": "danger", "detail": "Updates role_grants and increments policy_epoch atomically." },
+    { "id": "lst", "label": "pgaaf_policy_epoch LISTEN", "sublabel": "match_eviction_epoch()", "role": "Gateway Watch", "x": 352, "y": 98, "w": 248, "h": 72, "tone": "warning", "detail": "Matches open SSE and MCP task streams belonging to the revoked principal." },
+    { "id": "ev", "label": "Stream Evicted (P0004)", "sublabel": "HTTP 409 · rediscover", "role": "Fail Closed", "x": 656, "y": 98, "w": 248, "h": 72, "tone": "danger", "detail": "Terminates stale streams before any post-revocation event leaks." },
+    { "id": "task", "label": "Atelier McpTask", "sublabel": "contract_task_bindings", "role": "Long-Running Job", "x": 54, "y": 244, "w": 244, "h": 72, "tone": "accent", "detail": "Streams progress updates bound to tenant budget and active policy_epoch." },
+    { "id": "bud", "label": "Budget Guard (P0013)", "sublabel": "Token / rate cap", "role": "Quota Check", "x": 352, "y": 244, "w": 248, "h": 72, "tone": "secondary", "detail": "Protects gateway capacity by capping MCP task tokens and concurrent streams." },
+    { "id": "out", "label": "Agent Stream Client", "sublabel": "Live SSE / MCP frames", "role": "Consumer", "x": 656, "y": 244, "w": 248, "h": 72, "tone": "success", "detail": "Receives staged progress until completion or eviction." },
+    { "id": "kek", "label": "KekRing Key Destroy", "sublabel": "runtime.tenant_keys", "role": "Crypto-Shred", "x": 54, "y": 388, "w": 244, "h": 72, "tone": "warning", "detail": "Renders tenant-encrypted payloads permanently unrecoverable." },
+    { "id": "rcpt", "label": "Offboarding Receipt", "sublabel": "tenant_offboarding_receipt", "role": "Audit Proof", "x": 352, "y": 388, "w": 248, "h": 72, "tone": "success", "detail": "Appends immutable proof with timestamp and operator identity." },
+    { "id": "p16", "label": "HTTP 410 / P0016", "sublabel": "TENANT_OFFBOARDED", "role": "Permanent Block", "x": 656, "y": 388, "w": 248, "h": 72, "tone": "danger", "detail": "Rejects every future call for the destroyed tenant permanently." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "pb", "to": "lst", "label": "NOTIFY", "tone": "danger" },
+    { "id": "e2", "from": "lst", "to": "ev", "label": "close", "tone": "danger" },
+    { "id": "e3", "from": "task", "to": "bud", "label": "meter", "tone": "secondary" },
+    { "id": "e4", "from": "bud", "to": "out", "label": "stream", "tone": "success" },
+    { "id": "e5", "from": "kek", "to": "rcpt", "label": "record", "tone": "success" },
+    { "id": "e6", "from": "rcpt", "to": "p16", "label": "enforce", "tone": "danger" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Revoke open streams via policy_epoch", "caption": "Bumping policy_epoch fires LISTEN and closes stale SSE/MCP streams with P0004.", "focusNodes": ["pb", "lst", "ev"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Stream Atelier McpTask within budgets", "caption": "Token and rate budgets return P0013 before runaway agents saturate the gateway.", "focusNodes": ["task", "bud", "out"], "focusEdges": ["e3", "e4"] },
+    { "id": "s3", "title": "Shred tenant keys for permanent offboarding", "caption": "Destroying KekRing keys writes an audit receipt and serves HTTP 410 / P0016 forever.", "focusNodes": ["kek", "rcpt", "p16"], "focusEdges": ["e5", "e6"] }
+  ]
+}

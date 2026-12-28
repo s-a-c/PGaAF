@@ -1,0 +1,38 @@
+{
+  "number": 17,
+  "slug": "17-core-a8-vs-gate5-seams",
+  "category": "Security & Ops",
+  "title": "Core A8 vs. Gate 5 Optional Seams Boundary",
+  "summary": "Separates the minimal Core PG 19 baseline from permissive sql/seams/* extensions and isolated GPL-2.0+ PostGIS so core builds stay clean and license-safe.",
+  "anchors": ["docs/0537", "docs/0559", "sql/seams/", "deny.toml"],
+  "relatedDocs": [
+    { "label": "0537 S1 Optional Adapter Seams", "href": "/PGaAF/docs/05-architecture/0537-s1-optional-adapter-seams-decisions/" },
+    { "label": "0559 S2 Optional Adapter Seams", "href": "/PGaAF/docs/05-architecture/0559-s2-optional-adapter-seams-decisions/" }
+  ],
+  "groups": [
+    { "id": "core", "label": "Core A8 Baseline (Required)", "x": 28, "y": 64, "w": 292, "h": 418, "tone": "success" },
+    { "id": "perm", "label": "Gate 5 Permissive Seams (sql/seams/)", "x": 356, "y": 64, "w": 288, "h": 418, "tone": "accent" },
+    { "id": "gpl", "label": "Isolated Copyleft Seam", "x": 680, "y": 64, "w": 252, "h": 418, "tone": "danger" }
+  ],
+  "nodes": [
+    { "id": "c_ext", "label": "6 Core PG 19 Extensions", "sublabel": "btree_gist · pg_trgm · amcheck", "role": "Core contrib + check", "x": 52, "y": 116, "w": 244, "h": 86, "tone": "success", "detail": "Includes btree_gist, pg_stat_statements, pg_trgm, pgstattuple, amcheck, and plpgsql_check." },
+    { "id": "c_rust", "label": "18 Headless Crates", "sublabel": "Cargo default-members", "role": "Zero GUI / Bun / Node", "x": 52, "y": 240, "w": 244, "h": 86, "tone": "success", "detail": "Full Tier 1 + Tier 2 conformance passes inside the minimal Rust + PG 19 image." },
+    { "id": "c_deny", "label": "deny.toml License Gate", "sublabel": "Bans libpq-sys / openssl-sys", "role": "Supply Chain", "x": 52, "y": 362, "w": 244, "h": 80, "tone": "secondary", "detail": "Blocks unapproved licenses and forbidden native system libraries." },
+    { "id": "p_con", "label": "pgcrypto & ltree", "sublabel": "01_contrib_optin.sql", "role": "Permissive Opt-In", "x": 380, "y": 116, "w": 240, "h": 76, "tone": "accent", "detail": "Optional hashing and hierarchical path operators mounted outside core DDL." },
+    { "id": "p_aud", "label": "pgaudit Seam", "sublabel": "02_pgaudit_seam.sql", "role": "Compliance Audit", "x": 380, "y": 216, "w": 240, "h": 76, "tone": "accent", "detail": "Adds statement-level audit logs for regulated deployments." },
+    { "id": "p_vec", "label": "pgvector & pg_partman", "sublabel": "03/04/05 seam SQL", "role": "AI & Partitions", "x": 380, "y": 316, "w": 240, "h": 84, "tone": "accent", "detail": "Semantic embeddings under FORCE RLS and automated partition rotation." },
+    { "id": "gis", "label": "PostGIS Spatial Seam", "sublabel": "06_postgis_spatial_seam.sql", "role": "GPL-2.0+ Isolated", "x": 706, "y": 148, "w": 200, "h": 98, "tone": "danger", "detail": "Runs in docker-compose.postgis.yml lane so copyleft stays outside core images." },
+    { "id": "iso", "label": "Portal Lane (portal/)", "sublabel": "Astro 7 · Bun · Pages", "role": "Non-Rust Docs", "x": 706, "y": 314, "w": 200, "h": 88, "tone": "warning", "detail": "Fenced out of Cargo.toml, local-ci.sh, and a8-headless-ci." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "c_ext", "to": "p_con", "label": "opt-in", "dashed": true, "tone": "accent" },
+    { "id": "e2", "from": "c_rust", "to": "p_vec", "label": "Gate 5", "dashed": true, "tone": "accent" },
+    { "id": "e3", "from": "p_vec", "to": "gis", "label": "separate lane", "dashed": true, "tone": "danger" },
+    { "id": "e4", "from": "c_deny", "to": "iso", "label": "fenced", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Lock the minimal Core A8 baseline", "caption": "Six PG 19 extensions, 18 headless crates, and deny.toml form the required core.", "focusNodes": ["c_ext", "c_rust", "c_deny"], "focusEdges": [] },
+    { "id": "s2", "title": "Mount permissive seams behind Gate 5", "caption": "pgcrypto, ltree, pgaudit, pgvector, and pg_partman remain cleanly removable.", "focusNodes": ["p_con", "p_aud", "p_vec"], "focusEdges": ["e1", "e2"] },
+    { "id": "s3", "title": "Isolate PostGIS and Portal CI", "caption": "GPL-2.0+ PostGIS and the Bun/Astro portal each run inside dedicated lanes.", "focusNodes": ["gis", "iso"], "focusEdges": ["e3", "e4"] }
+  ]
+}

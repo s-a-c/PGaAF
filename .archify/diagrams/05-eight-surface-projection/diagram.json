@@ -1,0 +1,50 @@
+{
+  "number": 5,
+  "slug": "05-eight-surface-projection",
+  "category": "Architecture",
+  "title": "Eight-Surface Projection Fan-Out",
+  "summary": "One meta-circular discover_surface() 3.3 manifest with TypeCatalog $defs drives all eight PGaAF v3 leaf surfaces across Waves 1, 2, and 3.",
+  "width": 680,
+  "height": 760,
+  "anchors": ["docs/0507", "docs/0511", "docs/0513", "docs/0519"],
+  "relatedDocs": [
+    { "label": "0507 Contract Metadata & Error Catalog", "href": "/PGaAF/docs/05-architecture/0507-contract-metadata-discover-surface-and-error-catalog/" },
+    { "label": "0519 Wave 3 Interactive Surfaces", "href": "/PGaAF/docs/05-architecture/0519-m5-wave3-implementation-decisions/" }
+  ],
+  "groups": [
+    { "id": "src", "label": "Meta-Circular Catalog (A5)", "x": 36, "y": 58, "w": 608, "h": 130, "tone": "success" },
+    { "id": "hub", "label": "Discovery Projection (v3.3)", "x": 140, "y": 210, "w": 400, "h": 112, "tone": "accent" },
+    { "id": "leaf", "label": "8 Leaf Surface Crates (0 PG drivers)", "x": 36, "y": 344, "w": 608, "h": 392, "tone": "secondary" }
+  ],
+  "nodes": [
+    { "id": "pgcat", "label": "pg_catalog", "sublabel": "Tables · Types · Procs", "role": "System Truth", "x": 64, "y": 96, "w": 250, "h": 72, "tone": "success", "detail": "Live PostgreSQL 19 metadata verified by BEGIN ATOMIC and plpgsql_check." },
+    { "id": "meta", "label": "runtime.contract_metadata", "sublabel": "FORCE RLS scoped", "role": "Annotations", "x": 366, "y": 96, "w": 250, "h": 72, "tone": "success", "detail": "Stores operation summaries, error codes, and MCP budget weights." },
+    { "id": "disc", "label": "discover_surface() 3.3", "sublabel": "TypeCatalog $defs · SECURITY INVOKER", "role": "Catalog Projection", "x": 170, "y": 244, "w": 340, "h": 64, "tone": "accent", "detail": "Projects authorized operations and reusable JSON Schema definitions per principal." },
+    { "id": "s_cli", "label": "CLI", "sublabel": "Wave 1 · clap + completions", "role": "Terminal Surface", "x": 64, "y": 382, "w": 250, "h": 68, "tone": "secondary", "detail": "Maps errors directly to deterministic sysexits (64, 65, 66, 75, 77)." },
+    { "id": "s_http", "label": "HTTP / OpenAPI", "sublabel": "Wave 1 · RFC 9457", "role": "API Surface", "x": 366, "y": 382, "w": 250, "h": 68, "tone": "secondary", "detail": "Serves OpenAPI 3.1 contracts and typed ConflictContext payloads." },
+    { "id": "s_mcp", "label": "MCP", "sublabel": "Wave 1 · Task streaming", "role": "Agent Surface", "x": 64, "y": 468, "w": 250, "h": 68, "tone": "secondary", "detail": "Enforces surface token budgets and emits P0013 when caps trigger." },
+    { "id": "s_web", "label": "Web (Hypermedia)", "sublabel": "Wave 2 · axum + maud", "role": "Browser Surface", "x": 366, "y": 468, "w": 250, "h": 68, "tone": "accent", "detail": "Renders server-side HTML with <= 2 KB SSE DOM swapper." },
+    { "id": "s_tui", "label": "TUI", "sublabel": "Wave 2 · Ratatui", "role": "Interactive Terminal", "x": 64, "y": 554, "w": 250, "h": 68, "tone": "accent", "detail": "Schema Switcher and discovery-driven views over gateway HTTP." },
+    { "id": "s_slint", "label": "Desktop-Slint", "sublabel": "Wave 3 · Skia GUI", "role": "Desktop Surface", "x": 366, "y": 554, "w": 250, "h": 68, "tone": "warning", "detail": "Isolated outside default-members under gui-slint CI lane." },
+    { "id": "s_a2ui", "label": "A2UI v1.0", "sublabel": "Wave 3 · Declarative UI", "role": "Agent UI Surface", "x": 64, "y": 640, "w": 250, "h": 68, "tone": "success", "detail": "Projects safe typed widget trees for AI agent workflows." },
+    { "id": "s_rex", "label": "Rex Live Pane", "sublabel": "Wave 3 · OSC 7501/7577", "role": "Mux Surface", "x": 366, "y": 640, "w": 250, "h": 68, "tone": "success", "detail": "Streams real-time state panes directly into Rex terminal tabs." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "pgcat", "to": "disc", "label": "join", "tone": "success" },
+    { "id": "e2", "from": "meta", "to": "disc", "label": "FORCE RLS", "tone": "success" },
+    { "id": "e3", "from": "disc", "to": "s_cli", "tone": "secondary" },
+    { "id": "e4", "from": "disc", "to": "s_http", "tone": "secondary" },
+    { "id": "e5", "from": "disc", "to": "s_mcp", "tone": "secondary" },
+    { "id": "e6", "from": "disc", "to": "s_web", "tone": "accent" },
+    { "id": "e7", "from": "disc", "to": "s_tui", "tone": "accent" },
+    { "id": "e8", "from": "disc", "to": "s_slint", "dashed": true, "tone": "warning" },
+    { "id": "e9", "from": "disc", "to": "s_a2ui", "tone": "success" },
+    { "id": "e10", "from": "disc", "to": "s_rex", "tone": "success" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Join pg_catalog and metadata", "caption": "discover_surface() runs SECURITY INVOKER so FORCE RLS hides unauthorized operations.", "focusNodes": ["pgcat", "meta", "disc"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Wave 1 programmatic surfaces", "caption": "CLI, HTTP/OpenAPI 3.1, and MCP consume TypeCatalog $defs with zero DTO duplication.", "focusNodes": ["disc", "s_cli", "s_http", "s_mcp"], "focusEdges": ["e3", "e4", "e5"] },
+    { "id": "s3", "title": "Wave 2 interactive human surfaces", "caption": "Hypermedia Web and Ratatui TUI render views dynamically from the discovery contract.", "focusNodes": ["disc", "s_web", "s_tui"], "focusEdges": ["e6", "e7"] },
+    { "id": "s4", "title": "Wave 3 desktop and live agent surfaces", "caption": "Desktop-Slint, A2UI v1.0, and Rex live panes complete the eight-surface fan-out.", "focusNodes": ["disc", "s_slint", "s_a2ui", "s_rex"], "focusEdges": ["e8", "e9", "e10"] }
+  ]
+}

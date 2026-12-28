@@ -1,0 +1,41 @@
+{
+  "number": 1,
+  "slug": "01-c4-context",
+  "category": "Architecture",
+  "title": "C4 Context Diagram",
+  "summary": "PGaAF v3 transactional platform connecting human operators, AI agents, and CI webhooks to the server-only PostgreSQL 19 kernel boundary.",
+  "anchors": ["docs/0502", "crates/bin/gateway", "crates/bin/cli", "crates/bin/dba-ops"],
+  "relatedDocs": [
+    { "label": "0502 Axiom Core & Rejection Gate", "href": "/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/" },
+    { "label": "0511 Wave 1 Surface Contracts", "href": "/PGaAF/docs/05-architecture/0511-wave1-surface-contracts-cli-http-openapi-and-core-mcp/" }
+  ],
+  "groups": [
+    { "id": "actors", "label": "External Actors & Agents", "x": 30, "y": 60, "w": 240, "h": 430, "tone": "secondary" },
+    { "id": "platform", "label": "PGaAF v3 Trust Boundary (Rust 2024)", "x": 320, "y": 60, "w": 310, "h": 430, "tone": "accent" },
+    { "id": "data", "label": "Server-Only PG 19 Kernel", "x": 680, "y": 60, "w": 250, "h": 430, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "ops", "label": "Operators & Admins", "sublabel": "CLI · TUI · Web · Slint", "role": "Human Actor", "x": 55, "y": 108, "w": 190, "h": 76, "tone": "secondary", "detail": "Authenticate via OAuth 2.1 Bearer or mTLS verify-full for dba-ops maintenance." },
+    { "id": "agents", "label": "AI Agents", "sublabel": "MCP · CLI · A2UI v1.0", "role": "Agent Actor", "x": 55, "y": 236, "w": 190, "h": 76, "tone": "secondary", "detail": "Discover authorized operations through discover_surface() 3.3 with token budgets." },
+    { "id": "ci", "label": "CI & Webhooks", "sublabel": "OIDC · Signed Events", "role": "System Actor", "x": 55, "y": 364, "w": 190, "h": 76, "tone": "warning", "detail": "Deliver external triggers and validate conformance against strict contracts." },
+    { "id": "gw", "label": "pgaaf-bin-gateway", "sublabel": "Axum · HTTP · MCP · SSE", "role": "Runtime Entrypoint", "x": 350, "y": 132, "w": 250, "h": 88, "tone": "accent", "detail": "Routes CLI, TUI, Web, MCP, A2UI, and Rex through pure Decide and pooled Commit." },
+    { "id": "dba", "label": "pgaaf-bin-dba-ops", "sublabel": "mTLS · SYSTEM_USER", "role": "Operator Boundary", "x": 350, "y": 318, "w": 250, "h": 88, "tone": "warning", "detail": "Runs migrations, PITR drills, REPACK (CONCURRENTLY), and amcheck outside the gateway pool." },
+    { "id": "pg", "label": "PostgreSQL 19.0 Kernel", "sublabel": "runtime.* · atelier.* · b3zl.*", "role": "Relational Authority", "x": 706, "y": 132, "w": 198, "h": 110, "tone": "success", "detail": "Enforces A1–A3 constraints, FORCE RLS, append-only fact ledgers, and WAL (TLI, LSN)." },
+    { "id": "outbox", "label": "Outbox & Audit Stream", "sublabel": "runtime.outbox · pg_notify", "role": "Event Boundary", "x": 706, "y": 318, "w": 198, "h": 88, "tone": "success", "detail": "Delivers post-commit effects via pgaaf_outbox_worker and 50ms coalesced notifications." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "ops", "to": "gw", "label": "OAuth 2.1", "tone": "accent" },
+    { "id": "e2", "from": "agents", "to": "gw", "label": "MCP / A2UI", "tone": "secondary" },
+    { "id": "e3", "from": "ci", "to": "gw", "label": "HTTP", "dashed": true, "tone": "warning" },
+    { "id": "e4", "from": "ops", "to": "dba", "label": "mTLS", "dashed": true, "tone": "warning" },
+    { "id": "e5", "from": "gw", "to": "pg", "label": "pooled tx", "tone": "success" },
+    { "id": "e6", "from": "dba", "to": "pg", "label": "verify-full", "tone": "warning" },
+    { "id": "e7", "from": "pg", "to": "outbox", "label": "commit", "tone": "success" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Actors authenticate cleanly", "caption": "Operators and AI agents authenticate via OAuth 2.1 Bearer before reaching any surface.", "focusNodes": ["ops", "agents", "gw"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Gateway owns runtime traffic", "caption": "pgaaf-bin-gateway serves HTTP, MCP, Web, SSE, A2UI, and Rex over one pooled PostgreSQL boundary.", "focusNodes": ["gw", "pg"], "focusEdges": ["e5"] },
+    { "id": "s3", "title": "Direct DB tasks stay isolated", "caption": "pgaaf-bin-dba-ops uses mTLS verify-full and SYSTEM_USER for migrations, PITR, and REPACK.", "focusNodes": ["ops", "dba", "pg"], "focusEdges": ["e4", "e6"] },
+    { "id": "s4", "title": "Effects publish after commit", "caption": "Committed transactions append runtime.outbox rows and emit pg_notify invalidations.", "focusNodes": ["pg", "outbox"], "focusEdges": ["e7"] }
+  ]
+}

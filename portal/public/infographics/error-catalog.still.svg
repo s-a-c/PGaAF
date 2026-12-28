@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 956" width="960" height="956" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Infographic: Error Catalog (P0001–P0016)</title>
+  <desc id="d">Pruned v3 runtime.error_catalog mapping SQLSTATE to HTTP, CLI exit code, and layer (sql/kernel/02_runtime_schema.sql).</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .card { fill: #181825; stroke: #7f849c; stroke-width: 1.2; }
+    .row-alt { fill: #313244; }
+    .title { fill: #cdd6f4; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .sub { fill: #bac2de; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #89b4fa; font: 700 12px ui-monospace, Menlo, monospace; }
+    .label { fill: #cdd6f4; font: 700 12px ui-sans-serif, system-ui, sans-serif; }
+    .muted { fill: #bac2de; font: 500 11px ui-sans-serif, system-ui, sans-serif; }
+    .accent { fill: #94e2d5; font: 700 11px ui-monospace, Menlo, monospace; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .card { fill: #e6e9ef; stroke: #6c6f85; }
+      .row-alt { fill: #dce0e8; }
+      .title { fill: #4c4f69; }
+      .sub { fill: #555870; }
+      .code { fill: #1d5bd6; }
+      .label { fill: #4c4f69; }
+      .muted { fill: #555870; }
+      .accent { fill: #0d6d73; }
+    }
+  </style>
+  <rect x="0" y="0" width="960" height="956" rx="12" class="bg" />
+  <text x="28" y="42" class="title">PGaAF v3 Infographic: Error Catalog (P0001–P0016)</text>
+  <text x="28" y="64" class="sub">Pruned v3 runtime.error_catalog mapping SQLSTATE to HTTP, CLI exit code, and layer (sql/kernel/02_runtime_schema.sql).</text>
+  <rect x="28" y="84" width="904" height="844" rx="8" class="card" />
+  <text x="48" y="122" class="code">P0001</text>
+  <text x="128" y="122" class="label">DOMAIN_RULE_VIOLATION</text>
+  <text x="378" y="122" class="accent">422 / 65</text>
+  <text x="488" y="122" class="muted">domain · pure decision rejected invariant</text>
+  <rect x="34" y="146" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="174" class="code">P0002</text>
+  <text x="128" y="174" class="label">RESOURCE_NOT_FOUND</text>
+  <text x="378" y="174" class="accent">404 / 66</text>
+  <text x="488" y="174" class="muted">domain · target entity not found</text>
+  <text x="48" y="226" class="code">P0003</text>
+  <text x="128" y="226" class="label">INVALID_CAUSAL_CURSOR</text>
+  <text x="378" y="226" class="accent">400 / 64</text>
+  <text x="488" y="226" class="muted">gateway · malformed PgLsn or timeline cursor</text>
+  <rect x="34" y="250" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="278" class="code">P0004</text>
+  <text x="128" y="278" class="label">POLICY_EPOCH_STALE</text>
+  <text x="378" y="278" class="accent">409 / 75</text>
+  <text x="488" y="278" class="muted">gateway · retryable · rediscover surface</text>
+  <text x="48" y="330" class="code">P0005</text>
+  <text x="128" y="330" class="label">UNAUTHORIZED_PRINCIPAL</text>
+  <text x="378" y="330" class="accent">401 / 77</text>
+  <text x="488" y="330" class="muted">gateway · missing or unverified principal</text>
+  <rect x="34" y="354" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="382" class="code">P0006</text>
+  <text x="128" y="382" class="label">FORBIDDEN_OPERATION</text>
+  <text x="378" y="382" class="accent">403 / 77</text>
+  <text x="488" y="382" class="muted">kernel · denied by FORCE RLS or role policy</text>
+  <text x="48" y="434" class="code">P0007</text>
+  <text x="128" y="434" class="label">IMMUTABLE_FACT_LEDGER</text>
+  <text x="378" y="434" class="accent">403 / 77</text>
+  <text x="488" y="434" class="muted">kernel · append-only fact mutation forbidden</text>
+  <rect x="34" y="458" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="486" class="code">P0008</text>
+  <text x="128" y="486" class="label">STRUCTURALLY_BLOCKED</text>
+  <text x="378" y="486" class="accent">—</text>
+  <text x="488" y="486" class="muted">pruned by CHECK (sqlstate NOT IN P0008, P0014)</text>
+  <text x="48" y="538" class="code">P0009</text>
+  <text x="128" y="538" class="label">PRECONDITION_CONFLICT</text>
+  <text x="378" y="538" class="accent">409 / 75</text>
+  <text x="488" y="538" class="muted">kernel · retryable · ledger_seq mismatch</text>
+  <rect x="34" y="562" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="590" class="code">P0010</text>
+  <text x="128" y="590" class="label">IDEMPOTENCY_MISMATCH</text>
+  <text x="378" y="590" class="accent">409 / 65</text>
+  <text x="488" y="590" class="muted">kernel · different request_sha256 for key</text>
+  <text x="48" y="642" class="code">P0011</text>
+  <text x="128" y="642" class="label">CAUSAL_WAIT_TIMEOUT</text>
+  <text x="378" y="642" class="accent">503 / 75</text>
+  <text x="488" y="642" class="muted">gateway · retryable · standby wait exhausted</text>
+  <rect x="34" y="666" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="694" class="code">P0012</text>
+  <text x="128" y="694" class="label">UNSUPPORTED_SCHEMA_MAJOR</text>
+  <text x="378" y="694" class="accent">400 / 64</text>
+  <text x="488" y="694" class="muted">kernel · unsupported discover_surface major</text>
+  <text x="48" y="746" class="code">P0013</text>
+  <text x="128" y="746" class="label">RATE_OR_BUDGET_EXCEEDED</text>
+  <text x="378" y="746" class="accent">429 / 75</text>
+  <text x="488" y="746" class="muted">gateway · retryable · quota or token cap hit</text>
+  <rect x="34" y="770" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="798" class="code">P0014</text>
+  <text x="128" y="798" class="label">STRUCTURALLY_BLOCKED</text>
+  <text x="378" y="798" class="accent">—</text>
+  <text x="488" y="798" class="muted">pruned by CHECK (sqlstate NOT IN P0008, P0014)</text>
+  <text x="48" y="850" class="code">P0015</text>
+  <text x="128" y="850" class="label">UNASSIGNED_RESERVED</text>
+  <text x="378" y="850" class="accent">—</text>
+  <text x="488" y="850" class="muted">reserved slot in error_catalog range</text>
+  <rect x="34" y="874" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="902" class="code">P0016</text>
+  <text x="128" y="902" class="label">TENANT_OFFBOARDED</text>
+  <text x="378" y="902" class="accent">410 / 77</text>
+  <text x="488" y="902" class="muted">kernel · tenant keys destroyed (crypto-shred)</text>
+</svg>

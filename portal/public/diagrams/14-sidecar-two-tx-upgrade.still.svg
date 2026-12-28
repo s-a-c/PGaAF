@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 620" width="680" height="620" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #14: Four-Phase Sidecar &amp; Two-Transaction Upgrade Swimlane</title>
+  <desc id="d">Safe zero-downtime PG 19 schema evolution commits enums alone in Tx 1, applies DDL in Tx 2, and uses 1:1 NOT NULL migration_staging sidecars plus REPACK.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="620" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#14 · Four-Phase Sidecar &amp; Two-Transaction Upgrade Swimlane</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Reactivity · static .still.svg</text>
+  <rect x="36" y="58" width="288" height="534" rx="10" class="group-box tone-secondary" />
+  <text x="50" y="80" class="group-label">Two-Transaction Type Upgrade</text>
+  <rect x="356" y="58" width="288" height="534" rx="10" class="group-box tone-accent" />
+  <text x="370" y="80" class="group-label">Four-Phase 1:1 NOT NULL Sidecar</text>
+  <path d="M 180 206 C 180 232, 180 232, 180 258" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="180" y="226" text-anchor="middle" class="edge-label">commit</text>
+  <path d="M 180 346 C 180 372, 180 372, 180 398" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="180" y="366" text-anchor="middle" class="edge-label">bump</text>
+  <path d="M 298 442 C 340 442, 340 144, 382 144" fill="none" class="edge-line tone-stroke-accent" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="340" y="285" text-anchor="middle" class="edge-label">start</text>
+  <path d="M 500 188 C 500 205, 500 205, 500 222" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <path d="M 500 310 C 500 327, 500 327, 500 344" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="500" y="321" text-anchor="middle" class="edge-label">100%</text>
+  <path d="M 500 432 C 500 449, 500 449, 500 466" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <text x="500" y="443" text-anchor="middle" class="edge-label">cleanup</text>
+  <g>
+    <rect x="62" y="118" width="236" height="88" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="62" y="118" width="5" height="88" rx="2" class="tone-fill-secondary" />
+    <text x="76" y="140" class="node-title">Tx 1: Enums Only</text>
+    <text x="76" y="158" class="node-sub">01_types.sql commit</text>
+  <text x="76" y="175" class="node-role tone-fill-secondary">Enum Safety</text>
+  </g>
+  <g>
+    <rect x="62" y="258" width="236" height="88" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="62" y="258" width="5" height="88" rx="2" class="tone-fill-secondary" />
+    <text x="76" y="280" class="node-title">Tx 2: DDL &amp; Facets</text>
+    <text x="76" y="298" class="node-sub">contract_type_facets</text>
+  <text x="76" y="315" class="node-role tone-fill-secondary">Schema Update</text>
+  </g>
+  <g>
+    <rect x="62" y="398" width="236" height="88" rx="8" class="node-box tone-stroke-success" />
+    <rect x="62" y="398" width="5" height="88" rx="2" class="tone-fill-success" />
+    <text x="76" y="420" class="node-title">Bump schema_type_epoch</text>
+    <text x="76" y="438" class="node-sub">pg_notify discovery</text>
+  <text x="76" y="455" class="node-role tone-fill-success">Client Sync</text>
+  </g>
+  <g>
+    <rect x="382" y="100" width="236" height="88" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="382" y="100" width="5" height="88" rx="2" class="tone-fill-accent" />
+    <text x="396" y="122" class="node-title">1. Expand Sidecar</text>
+    <text x="396" y="140" class="node-sub">1:1 PK · NOT NULL</text>
+  <text x="396" y="157" class="node-role tone-fill-accent">Zero Allowlists</text>
+  </g>
+  <g>
+    <rect x="382" y="222" width="236" height="88" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="382" y="222" width="5" height="88" rx="2" class="tone-fill-accent" />
+    <text x="396" y="244" class="node-title">2. Backfill</text>
+    <text x="396" y="262" class="node-sub">Dual-write batches</text>
+  <text x="396" y="279" class="node-role tone-fill-accent">Bounded I/O</text>
+  </g>
+  <g>
+    <rect x="382" y="344" width="236" height="88" rx="8" class="node-box tone-stroke-success" />
+    <rect x="382" y="344" width="5" height="88" rx="2" class="tone-fill-success" />
+    <text x="396" y="366" class="node-title">3. Cutover</text>
+    <text x="396" y="384" class="node-sub">Atomic swap / ext</text>
+  <text x="396" y="401" class="node-role tone-fill-success">Zero Downtime</text>
+  </g>
+  <g>
+    <rect x="382" y="466" width="236" height="88" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="382" y="466" width="5" height="88" rx="2" class="tone-fill-warning" />
+    <text x="396" y="488" class="node-title">4. Contract &amp; REPACK</text>
+    <text x="396" y="506" class="node-sub">REPACK (CONCURRENTLY)</text>
+  <text x="396" y="523" class="node-role tone-fill-warning">Bloat Reclaim</text>
+  </g>
+</svg>

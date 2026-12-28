@@ -1,0 +1,41 @@
+{
+  "number": 18,
+  "slug": "18-ui-architecture-component-trees",
+  "category": "Security & Ops",
+  "title": "UI Architecture & Component Trees",
+  "summary": "Maps the five human and agent UI surfaces driven by foundation wire contracts: Ratatui TUI, axum + maud Web, A2UI v1.0, RexLivePane, and Desktop-Slint.",
+  "width": 680,
+  "height": 620,
+  "anchors": ["docs/0513", "docs/0519", "docs/0523", "docs/0532"],
+  "relatedDocs": [
+    { "label": "0513 Hypermedia Web & Ratatui TUI", "href": "/PGaAF/docs/05-architecture/0513-wave2-hypermedia-web-ui-and-ratatui-tui/" },
+    { "label": "0523 Interactive Surfaces & Atelier Loop", "href": "/PGaAF/docs/05-architecture/0523-wave5-interactive-surfaces-and-atelier-loop-decisions/" }
+  ],
+  "groups": [
+    { "id": "core", "label": "Shared Presentation Model (A7)", "x": 36, "y": 58, "w": 608, "h": 134, "tone": "accent" },
+    { "id": "ui", "label": "Five Interactive UI Renderers (0 PG drivers)", "x": 36, "y": 216, "w": 608, "h": 376, "tone": "secondary" }
+  ],
+  "nodes": [
+    { "id": "fnd", "label": "crates/foundation", "sublabel": "Presentation Model", "role": "Contract Source", "x": 64, "y": 96, "w": 250, "h": 76, "tone": "accent", "detail": "Supplies discovery schemas, form metadata, and ConflictContext models." },
+    { "id": "sse", "label": "SSE / Event Bus", "sublabel": "Coalesced 50ms stream", "role": "Live Feed", "x": 366, "y": 96, "w": 250, "h": 76, "tone": "success", "detail": "Drives partial refreshes and terminates cleanly on P0004 policy eviction." },
+    { "id": "tui", "label": "Ratatui TUI", "sublabel": "Schema Switcher", "role": "Terminal UI", "x": 64, "y": 256, "w": 250, "h": 82, "tone": "secondary", "detail": "Discovery-driven views, keyboard forms, and conflict resolution modal." },
+    { "id": "web", "label": "axum + maud Web UI", "sublabel": "<= 2 KB SSE swapper", "role": "Hypermedia UI", "x": 366, "y": 256, "w": 250, "h": 82, "tone": "accent", "detail": "Zero heavy JS framework: server-rendered HTML with tiny SSE partial swapper." },
+    { "id": "a2ui", "label": "A2UI v1.0 Router", "sublabel": "Typed widget JSON", "role": "Agent UI", "x": 64, "y": 368, "w": 250, "h": 82, "tone": "success", "detail": "Emits safe declarative cards, tables, and action forms for AI clients." },
+    { "id": "rex", "label": "RexLivePane", "sublabel": "OSC 7501 / 7577", "role": "Multiplexer Pane", "x": 366, "y": 368, "w": 250, "h": 82, "tone": "success", "detail": "Pushes live status and progress panes directly into Rex terminal tabs." },
+    { "id": "slint", "label": "Desktop-Slint (Skia)", "sublabel": "Separate gui-slint lane", "role": "Native Desktop", "x": 190, "y": 480, "w": 300, "h": 82, "tone": "warning", "detail": "Native GPU-accelerated desktop app kept outside Cargo default-members (A8)." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "fnd", "to": "tui", "tone": "secondary" },
+    { "id": "e2", "from": "fnd", "to": "web", "tone": "accent" },
+    { "id": "e3", "from": "fnd", "to": "a2ui", "tone": "success" },
+    { "id": "e4", "from": "sse", "to": "rex", "label": "OSC 7501/7577", "tone": "success" },
+    { "id": "e5", "from": "sse", "to": "web", "label": "SSE swap", "dashed": true, "tone": "accent" },
+    { "id": "e6", "from": "fnd", "to": "slint", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Foundation owns shared UI contracts", "caption": "All five UI trees consume typed view metadata and live SSE events without DB drivers.", "focusNodes": ["fnd", "sse"], "focusEdges": [] },
+    { "id": "s2", "title": "TUI and hypermedia Web stay lightweight", "caption": "Ratatui renders keyboard-first views while maud Web ships a <= 2 KB SSE swapper.", "focusNodes": ["tui", "web"], "focusEdges": ["e1", "e2", "e5"] },
+    { "id": "s3", "title": "Agent and Rex surfaces stream live state", "caption": "A2UI v1.0 renders declarative widgets and RexLivePane updates via OSC 7501/7577.", "focusNodes": ["a2ui", "rex"], "focusEdges": ["e3", "e4"] },
+    { "id": "s4", "title": "Desktop-Slint stays isolated from A8", "caption": "The Skia desktop app uses the same wire contracts from outside default-members.", "focusNodes": ["slint"], "focusEdges": ["e6"] }
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "number": 19,
+  "slug": "19-cicd-local-dev-loop",
+  "category": "Security & Ops",
+  "title": "CI/CD & Local Dev-Loop Flowchart",
+  "summary": "Traces developer scaffolding through the 7 local-ci.sh verification lanes, signed CycloneDX/cosign/SLSA releases, and the isolated Portal CI Lane.",
+  "anchors": ["docs/0561", "docs/0562", "scripts/local-ci.sh", ".github/workflows/portal.yml"],
+  "relatedDocs": [
+    { "label": "0561 DX1 Scaffolding & Tutorials", "href": "/PGaAF/docs/05-architecture/0561-dx1-app-scaffolding-and-atelier-tutorials-decisions/" },
+    { "label": "0562 Signed Releases & SBOMs", "href": "/PGaAF/docs/05-architecture/0562-dx2-signed-releases-oci-images-and-sboms-decisions/" }
+  ],
+  "groups": [
+    { "id": "dev", "label": "Local Bootstrap", "x": 28, "y": 64, "w": 244, "h": 418, "tone": "secondary" },
+    { "id": "ci", "label": "7 Local & Rust CI Lanes (A8)", "x": 312, "y": 64, "w": 324, "h": 418, "tone": "accent" },
+    { "id": "rel", "label": "Release & Separate Portal Lane", "x": 674, "y": 64, "w": 258, "h": 418, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "init", "label": "forma new / pgaaf init", "sublabel": "Project scaffold", "role": "DX1 Entry", "x": 52, "y": 122, "w": 196, "h": 84, "tone": "secondary", "detail": "Creates typed TOML app scaffold, CI hooks, and starter migrations." },
+    { "id": "boot", "label": "dba-ops dev-bootstrap", "sublabel": "Local PG 19 + roles", "role": "Environment", "x": 52, "y": 292, "w": 196, "h": 84, "tone": "secondary", "detail": "Provisions Homebrew PG 19 or harness containers with least-privilege roles." },
+    { "id": "l_stat", "label": "static & archify lanes", "sublabel": "<1500 lines · cx <= 25", "role": "Fast Gates", "x": 338, "y": 100, "w": 272, "h": 72, "tone": "accent", "detail": "Checks clippy, deny.toml, cargo metadata DAG, file length, and complexity." },
+    { "id": "l_pg", "label": "pg19 · seams · gui-slint", "sublabel": "Tier 1 + Tier 2 suites", "role": "Conformance", "x": 338, "y": 212, "w": 272, "h": 82, "tone": "accent", "detail": "Runs core PG 19, optional Gate 5 seams, and isolated Slint desktop build." },
+    { "id": "l_ops", "label": "chaos & pitr lanes", "sublabel": "3-node failover · WAL", "role": "Resilience", "x": 338, "y": 336, "w": 272, "h": 82, "tone": "warning", "detail": "Proves timeline promotion safety, PITR restore integrity, and amcheck health." },
+    { "id": "r_rel", "label": "release.yml (Signed OCI)", "sublabel": "CycloneDX · cosign · SLSA", "role": "Supply Chain", "x": 700, "y": 124, "w": 206, "h": 98, "tone": "success", "detail": "Publishes distroless OCI images with SBOMs and SLSA v1 provenance." },
+    { "id": "r_port", "label": "portal.yml (Docs Lane)", "sublabel": "Astro 7 · Bun · Pages", "role": "Isolated CI", "x": 700, "y": 308, "w": 206, "h": 98, "tone": "warning", "detail": "Builds portal/, runs A8 isolation + link checks, and deploys GitHub Pages." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "init", "to": "boot", "tone": "secondary" },
+    { "id": "e2", "from": "boot", "to": "l_stat", "tone": "accent" },
+    { "id": "e3", "from": "l_stat", "to": "l_pg", "tone": "accent" },
+    { "id": "e4", "from": "l_pg", "to": "l_ops", "tone": "warning" },
+    { "id": "e5", "from": "l_ops", "to": "r_rel", "label": "green", "tone": "success" },
+    { "id": "e6", "from": "l_stat", "to": "r_port", "label": "fenced", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Scaffold and bootstrap locally", "caption": "forma new and dba-ops dev-bootstrap bring up a valid local PG 19 environment.", "focusNodes": ["init", "boot"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Run all 7 local-ci.sh lanes", "caption": "static, archify, gui-slint, pg19, seams, chaos, and pitr enforce quality before push.", "focusNodes": ["l_stat", "l_pg", "l_ops"], "focusEdges": ["e2", "e3", "e4"] },
+    { "id": "s3", "title": "Publish signed releases and isolated portal", "caption": "release.yml signs OCI images while portal.yml deploys GitHub Pages separately.", "focusNodes": ["r_rel", "r_port"], "focusEdges": ["e5", "e6"] }
+  ]
+}

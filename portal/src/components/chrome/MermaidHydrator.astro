@@ -1,0 +1,306 @@
+---
+/**
+ * Lazy, theme-synced client hydrator for all `[data-pgaaf-mermaid]` figures.
+ *
+ * - Zero runtime JS download on pages without Mermaid diagrams.
+ * - Reads computed `--pgaaf-*` tokens so all 22 themes (Catppuccin, Archify,
+ *   HC Dark/Light AAA) stay legible without hardcoded dark hex values.
+ * - Re-renders live on `pgaaf:theme-change` events from `ThemeSwitcher.astro`.
+ */
+---
+
+<script>
+  type MermaidApi = typeof import('mermaid').default;
+
+  let mermaidPromise: Promise<MermaidApi> | null = null;
+  let renderSeq = 0;
+  let renderRunId = 0;
+
+  function loadMermaid(): Promise<MermaidApi> {
+    if (!mermaidPromise) {
+      mermaidPromise = import('mermaid').then((m) => m.default);
+    }
+    return mermaidPromise;
+  }
+
+  function token(styles: CSSStyleDeclaration, name: string, fallback: string): string {
+    const val = styles.getPropertyValue(name).trim();
+    return val || fallback;
+  }
+
+  function buildMermaidConfig() {
+    const root = document.documentElement;
+    const styles = getComputedStyle(root);
+    const isLight = root.dataset.theme === 'light';
+
+    const bg = token(styles, '--pgaaf-bg', isLight ? '#eff1f5' : '#1e1e2e');
+    const surface = token(styles, '--pgaaf-surface', isLight ? '#e6e9ef' : '#181825');
+    const surfaceAlt = token(styles, '--pgaaf-surface-alt', isLight ? '#dce0e8' : '#313244');
+    const border = token(styles, '--pgaaf-border', isLight ? '#6c6f85' : '#7f849c');
+    const text = token(styles, '--pgaaf-text', isLight ? '#4c4f69' : '#cdd6f4');
+    const textMuted = token(styles, '--pgaaf-text-muted', isLight ? '#555870' : '#bac2de');
+    const accent = token(styles, '--pgaaf-accent', isLight ? '#1d5bd6' : '#89b4fa');
+    const accentContrast = token(styles, '--pgaaf-accent-contrast', isLight ? '#ffffff' : '#11111b');
+    const secondary = token(styles, '--pgaaf-secondary', isLight ? '#6f2bc9' : '#cba6f7');
+    const success = token(styles, '--pgaaf-success', isLight ? '#0d6d73' : '#94e2d5');
+    const warning = token(styles, '--pgaaf-warning', isLight ? '#8f4f00' : '#f9e2af');
+    const fontFamily = token(
+      styles,
+      '--pgaaf-font-sans',
+      'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+    );
+
+    return {
+      startOnLoad: false,
+      securityLevel: 'strict' as const,
+      suppressErrorRendering: true,
+      theme: 'base' as const,
+      fontFamily,
+      flowchart: {
+        useMaxWidth: true,
+        htmlLabels: true,
+        curve: 'basis' as const,
+      },
+      sequence: {
+        useMaxWidth: true,
+      },
+      state: {
+        useMaxWidth: true,
+      },
+      er: {
+        useMaxWidth: true,
+      },
+      themeVariables: {
+        darkMode: !isLight,
+        background: bg,
+        fontFamily,
+        fontSize: '14px',
+
+        primaryColor: surfaceAlt,
+        primaryTextColor: text,
+        primaryBorderColor: accent,
+
+        secondaryColor: surface,
+        secondaryTextColor: text,
+        secondaryBorderColor: secondary,
+
+        tertiaryColor: surface,
+        tertiaryTextColor: text,
+        tertiaryBorderColor: success,
+
+        mainBkg: surfaceAlt,
+        secondBkg: surface,
+        tertiaryBkg: surface,
+        nodeBkg: surfaceAlt,
+        nodeBorder: accent,
+        nodeTextColor: text,
+        textColor: text,
+        titleColor: text,
+        lineColor: accent,
+        defaultLinkColor: accent,
+        edgeLabelBackground: bg,
+
+        clusterBkg: surface,
+        clusterBorder: border,
+
+        actorBkg: surfaceAlt,
+        actorBorder: accent,
+        actorTextColor: text,
+        actorLineColor: border,
+        signalColor: accent,
+        signalTextColor: text,
+        labelBoxBkgColor: surface,
+        labelBoxBorderColor: border,
+        labelTextColor: text,
+        loopTextColor: textMuted,
+        noteBkgColor: surface,
+        noteBorderColor: warning,
+        noteTextColor: text,
+        activationBkgColor: accent,
+        activationBorderColor: accent,
+        sequenceNumberColor: accentContrast,
+
+        attributeBackgroundColorOdd: surface,
+        attributeBackgroundColorEven: surfaceAlt,
+        relationColor: accent,
+        relationLabelBackground: bg,
+        relationLabelColor: text,
+
+        fillType0: surfaceAlt,
+        fillType1: surface,
+        fillType2: surfaceAlt,
+        fillType3: surface,
+      },
+    };
+  }
+
+  function makeResponsiveSvg(stage: HTMLElement) {
+    const svg = stage.querySelector('svg');
+    if (!svg) return;
+    svg.style.maxWidth = '100%';
+    svg.style.height = 'auto';
+    svg.style.display = 'block';
+    svg.style.margin = '0 auto';
+    svg.setAttribute('role', 'img');
+    const figure = stage.closest<HTMLElement>('[data-pgaaf-mermaid]');
+    const label = figure?.getAttribute('aria-label');
+    if (label && !svg.getAttribute('aria-label')) {
+      svg.setAttribute('aria-label', label);
+    }
+  }
+
+  async function renderAllMermaid() {
+    const figures = Array.from(document.querySelectorAll<HTMLElement>('[data-pgaaf-mermaid]'));
+    if (figures.length === 0) return;
+
+    const myRun = ++renderRunId;
+    const mermaid = await loadMermaid();
+    if (myRun !== renderRunId) return;
+
+    mermaid.initialize(buildMermaidConfig());
+
+    for (const figure of figures) {
+      if (myRun !== renderRunId) return;
+
+      const stage = figure.querySelector<HTMLElement>('[data-mermaid-stage]');
+      const srcEl = figure.querySelector<HTMLScriptElement>('script[data-mermaid-src]');
+      const statusEl = figure.querySelector<HTMLElement>('[data-mermaid-status]');
+      const source = srcEl?.textContent?.trim() ?? '';
+
+      if (!stage || !source) continue;
+
+      if (!figure.dataset.mermaidFallbackHtml) {
+        figure.dataset.mermaidFallbackHtml = stage.innerHTML;
+      }
+
+      const id = `${figure.dataset.mermaidId || 'pgaaf-mermaid'}-${++renderSeq}`;
+      try {
+        const { svg, bindFunctions } = await mermaid.render(id, source);
+        if (myRun !== renderRunId) return;
+        stage.innerHTML = svg;
+        makeResponsiveSvg(stage);
+        if (typeof bindFunctions === 'function') {
+          bindFunctions(stage);
+        }
+        figure.dataset.mermaidRendered = 'true';
+        delete figure.dataset.mermaidError;
+        if (statusEl) statusEl.textContent = 'Mermaid · theme-synced';
+      } catch (err) {
+        if (myRun !== renderRunId) return;
+        // Clean up any detached Mermaid error SVG left in body.
+        const stray = document.getElementById(`d${id}`);
+        stray?.remove();
+        stage.innerHTML = figure.dataset.mermaidFallbackHtml || '';
+        figure.dataset.mermaidRendered = 'false';
+        figure.dataset.mermaidError = String(err instanceof Error ? err.message : err);
+        if (statusEl) statusEl.textContent = 'Mermaid render error (source shown)';
+        console.error('[PGaAF Mermaid] failed to render diagram', figure.dataset.mermaidId, err);
+      }
+    }
+  }
+
+  function scheduleRender() {
+    if (document.querySelector('[data-pgaaf-mermaid]')) {
+      void renderAllMermaid();
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', scheduleRender, { once: true });
+  } else {
+    scheduleRender();
+  }
+
+  window.addEventListener('pgaaf:theme-change', () => {
+    scheduleRender();
+  });
+
+  document.addEventListener('astro:page-load', () => {
+    scheduleRender();
+  });
+</script>
+
+<style is:global>
+  .pgaaf-mermaid-figure {
+    margin: 1.5rem 0;
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    background: var(--pgaaf-surface);
+    overflow: hidden;
+  }
+
+  .pgaaf-mermaid-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.55rem 0.9rem;
+    background: var(--pgaaf-surface-alt);
+    border-bottom: 1px solid var(--pgaaf-border);
+    font-family: var(--pgaaf-font-sans);
+  }
+
+  .pgaaf-mermaid-title {
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+  }
+
+  .pgaaf-mermaid-status {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+    white-space: nowrap;
+  }
+
+  .pgaaf-mermaid-stage {
+    padding: 1rem;
+    background: var(--pgaaf-bg);
+    overflow-x: auto;
+  }
+
+  .pgaaf-mermaid-stage svg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+  }
+
+  .pgaaf-mermaid-fallback,
+  .pgaaf-mermaid-source-pre {
+    margin: 0;
+    padding: 0.85rem;
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.78rem;
+    line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre;
+  }
+
+  .pgaaf-mermaid-source-details {
+    border-top: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-surface);
+    padding: 0.45rem 0.9rem;
+    font-size: 0.8rem;
+  }
+
+  .pgaaf-mermaid-source-details summary {
+    cursor: pointer;
+    font-weight: 600;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .pgaaf-mermaid-source-details[open] summary {
+    margin-bottom: 0.55rem;
+    color: var(--pgaaf-accent);
+  }
+</style>

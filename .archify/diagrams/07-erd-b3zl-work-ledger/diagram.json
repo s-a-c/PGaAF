@@ -1,0 +1,41 @@
+{
+  "number": 7,
+  "slug": "07-erd-b3zl-work-ledger",
+  "category": "Data & Types",
+  "title": "ERD — B3ZL Work & Graph Ledger (b3zl.*)",
+  "summary": "Core B3ZL entities enforce immutable fact ledgers, explicit 1:1 ownership extension tables, and PG 19 temporal PERIOD foreign keys.",
+  "width": 680,
+  "height": 620,
+  "anchors": ["sql/kernel/05_b3zl_app.sql", "forma/b3zl/"],
+  "relatedDocs": [
+    { "label": "0547 B3ZL Domain & AST Projections", "href": "/PGaAF/docs/05-architecture/0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions/" },
+    { "label": "0522 Atelier & B3ZL Design Decisions", "href": "/PGaAF/docs/05-architecture/0522-wave4-atelier-b3zl-design-decisions/" }
+  ],
+  "groups": [
+    { "id": "core", "label": "Bead Aggregate & Ledger", "x": 36, "y": 58, "w": 608, "h": 244, "tone": "accent" },
+    { "id": "graph", "label": "Graph Edges & Temporal Windows", "x": 36, "y": 326, "w": 608, "h": 266, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "bead", "label": "b3zl.bead", "sublabel": "PK: bead_id · ledger_seq", "role": "Aggregate Head", "x": 64, "y": 98, "w": 250, "h": 76, "tone": "accent", "detail": "Holds current state, optimistic concurrency ledger_seq, and NOT NULL attributes." },
+    { "id": "own", "label": "b3zl.bead_ownership", "sublabel": "1:1 optional extension", "role": "Vertical Extension", "x": 366, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Models optional assignment without introducing nullable columns on b3zl.bead." },
+    { "id": "fact", "label": "b3zl.bead_fact", "sublabel": "Append-only · P0007", "role": "Fact Ledger", "x": 64, "y": 198, "w": 250, "h": 76, "tone": "warning", "detail": "Records immutable bead state changes guarded by ENABLE ALWAYS triggers." },
+    { "id": "trgm", "label": "pg_trgm GiST Index", "sublabel": "LEAKPROOF similarity_op", "role": "Text Search", "x": 366, "y": 198, "w": 250, "h": 76, "tone": "neutral", "detail": "Pushes down inside FORCE RLS policies without weakening tenant isolation." },
+    { "id": "lattice", "label": "b3zl.lattice_link", "sublabel": "DAG edge · FK → bead", "role": "Dependency Graph", "x": 64, "y": 368, "w": 250, "h": 78, "tone": "success", "detail": "Advisory-locked acyclic dependency links between source and target beads." },
+    { "id": "warp", "label": "b3zl.warp_link", "sublabel": "FOREIGN KEY ... PERIOD", "role": "Temporal Edge", "x": 366, "y": 368, "w": 250, "h": 78, "tone": "success", "detail": "Binds graph links directly to valid non-overlapping time windows." },
+    { "id": "window", "label": "b3zl.warp_window", "sublabel": "PK (id, PERIOD WITHOUT OVERLAPS)", "role": "Temporal Entity", "x": 180, "y": 476, "w": 320, "h": 80, "tone": "secondary", "detail": "Uses native PG 19 temporal primary key constraint to reject overlapping windows." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "bead", "to": "own", "label": "0..1", "tone": "secondary" },
+    { "id": "e2", "from": "bead", "to": "fact", "label": "1:N", "tone": "warning" },
+    { "id": "e3", "from": "bead", "to": "trgm", "dashed": true, "tone": "neutral" },
+    { "id": "e4", "from": "bead", "to": "lattice", "label": "from/to", "tone": "success" },
+    { "id": "e5", "from": "bead", "to": "warp", "label": "scoped", "tone": "success" },
+    { "id": "e6", "from": "warp", "to": "window", "label": "FK PERIOD", "tone": "secondary" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Bead avoids nullable ownership", "caption": "Optional ownership lives in 1:1 b3zl.bead_ownership while b3zl.bead stays 100% NOT NULL.", "focusNodes": ["bead", "own"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Fact ledger tracks monotonic sequence", "caption": "Every mutation appends to b3zl.bead_fact and increments ledger_seq atomically.", "focusNodes": ["bead", "fact"], "focusEdges": ["e2"] },
+    { "id": "s3", "title": "Separate DAG and temporal edges", "caption": "lattice_link handles acyclic dependencies while warp_link ties associations to time.", "focusNodes": ["bead", "lattice", "warp"], "focusEdges": ["e4", "e5"] },
+    { "id": "s4", "title": "Native PG 19 PERIOD containment", "caption": "warp_window enforces WITHOUT OVERLAPS and warp_link binds via FOREIGN KEY ... PERIOD.", "focusNodes": ["warp", "window"], "focusEdges": ["e6"] }
+  ]
+}

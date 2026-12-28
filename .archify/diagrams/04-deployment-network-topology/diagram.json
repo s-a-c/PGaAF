@@ -1,0 +1,42 @@
+{
+  "number": 4,
+  "slug": "04-deployment-network-topology",
+  "category": "Architecture",
+  "title": "Deployment & Network Topology",
+  "summary": "Distroless OCI gateway pods use BoundedManager pools and a LISTEN coordinator while dba-ops connects over verify-full mTLS to PG 19 primary and standbys.",
+  "anchors": ["docs/0549", "docs/0562", "infra/pg19-harness/"],
+  "relatedDocs": [
+    { "label": "0549 Production Ops & Failover", "href": "/PGaAF/docs/05-architecture/0549-wave7-production-ops-failover-and-telemetry-decisions/" },
+    { "label": "0531 PITR & REPACK Drills", "href": "/PGaAF/docs/05-architecture/0531-m9-1-pitr-repack-and-tenant-offboarding-decisions/" }
+  ],
+  "groups": [
+    { "id": "edge", "label": "TLS Ingress & Operators", "x": 28, "y": 62, "w": 212, "h": 424, "tone": "secondary" },
+    { "id": "oci", "label": "Distroless OCI Runtime Zone", "x": 292, "y": 62, "w": 300, "h": 424, "tone": "accent" },
+    { "id": "dbnet", "label": "Private PG 19 Network", "x": 644, "y": 62, "w": 288, "h": 424, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "ingress", "label": "HTTPS / SSE Ingress", "sublabel": "OAuth 2.1 Bearer", "role": "Public Edge", "x": 50, "y": 116, "w": 168, "h": 74, "tone": "secondary", "detail": "Terminates external TLS and forwards requests with trace context." },
+    { "id": "ops", "label": "pgaaf-bin-dba-ops", "sublabel": "sslmode=verify-full", "role": "mTLS Operator", "x": 50, "y": 334, "w": 168, "h": 74, "tone": "warning", "detail": "Connects with client certificate matched against system_user_dn." },
+    { "id": "pool", "label": "BoundedManager Pool", "sublabel": "RecyclingMethod::Clean", "role": "Pooled Gateway", "x": 318, "y": 106, "w": 248, "h": 80, "tone": "accent", "detail": "Resets session state on return and enforces bounded standby wait slots." },
+    { "id": "listen", "label": "LISTEN Coordinator", "sublabel": "pg_notify · policy_epoch", "role": "Dedicated Conn", "x": 318, "y": 230, "w": 248, "h": 76, "tone": "accent", "detail": "Maintains non-pooled connection for invalidations and stream eviction." },
+    { "id": "health", "label": "Telemetry & Health", "sublabel": "OTLP · /ready · /live", "role": "Observability", "x": 318, "y": 352, "w": 248, "h": 74, "tone": "neutral", "detail": "Exposes lag metrics, wait-slot saturation, and signed build provenance." },
+    { "id": "pg1", "label": "PG 19 Primary", "sublabel": "WAL + base backup", "role": "Primary Node", "x": 672, "y": 114, "w": 232, "h": 82, "tone": "success", "detail": "Handles writes and emits timeline_id plus LSN under synchronous_commit = on." },
+    { "id": "pg2", "label": "PG 19 Standbys (x2)", "sublabel": "WAIT FOR LSN · NO_THROW", "role": "Streaming Replicas", "x": 672, "y": 242, "w": 232, "h": 82, "tone": "success", "detail": "Promote to timeline T+1 during chaos failover drills." },
+    { "id": "pitr", "label": "PITR Archive Store", "sublabel": "docker-compose.pitr.yml", "role": "Recovery Target", "x": 672, "y": 366, "w": 232, "h": 72, "tone": "warning", "detail": "Verifies WAL replay and amcheck index health inside automated drills." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "ingress", "to": "pool", "label": "Bearer JWT", "tone": "secondary" },
+    { "id": "e2", "from": "pool", "to": "pg1", "label": "write tx", "tone": "accent" },
+    { "id": "e3", "from": "pool", "to": "pg2", "label": "read LSN", "tone": "success" },
+    { "id": "e4", "from": "pg1", "to": "listen", "label": "pg_notify", "dashed": true, "tone": "accent" },
+    { "id": "e5", "from": "pg1", "to": "pg2", "label": "sync WAL", "tone": "success" },
+    { "id": "e6", "from": "pg1", "to": "pitr", "label": "archive", "dashed": true, "tone": "warning" },
+    { "id": "e7", "from": "ops", "to": "pg1", "label": "mTLS cert", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Gateway runs distroless with clean pool", "caption": "BoundedManager uses RecyclingMethod::Clean and caps concurrent standby LSN waits.", "focusNodes": ["ingress", "pool", "health"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Primary replicates WAL synchronously", "caption": "Writes commit on PG 19 primary and stream to standbys serving WAIT FOR LSN reads.", "focusNodes": ["pg1", "pg2", "pool"], "focusEdges": ["e2", "e3", "e5"] },
+    { "id": "s3", "title": "LISTEN coordinator runs outside pool", "caption": "A dedicated connection receives pg_notify and pgaaf_policy_epoch eviction signals.", "focusNodes": ["pg1", "listen"], "focusEdges": ["e4"] },
+    { "id": "s4", "title": "mTLS ops and PITR drills stay isolated", "caption": "Direct operator tasks authenticate via verify-full while WAL archives feed PITR drills.", "focusNodes": ["ops", "pg1", "pitr"], "focusEdges": ["e6", "e7"] }
+  ]
+}

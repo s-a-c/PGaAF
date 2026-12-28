@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #3: C4 Container Diagram (Single-Toolchain Spine)</title>
+  <desc id="d">All four runnable containers and the PostgreSQL 19.0 primary/standby pair share one Cargo workspace, one lockfile, and one Rust + PG 19 toolchain.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#3 · C4 Container Diagram (Single-Toolchain Spine)</text>
+  <text x="932" y="34" text-anchor="end" class="hdr-sub">Architecture · static .still.svg</text>
+  <rect x="30" y="62" width="240" height="430" rx="10" class="group-box tone-secondary" />
+  <text x="44" y="84" class="group-label">Client &amp; Operator Binaries</text>
+  <rect x="325" y="62" width="280" height="430" rx="10" class="group-box tone-accent" />
+  <text x="339" y="84" class="group-label">Headless Gateway Container</text>
+  <rect x="660" y="62" width="270" height="430" rx="10" class="group-box tone-success" />
+  <text x="674" y="84" class="group-label">PG 19.0 Primary &amp; Standby</text>
+  <path d="M 246 136 C 300 136, 300 194, 354 194" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="300" y="157" text-anchor="middle" class="edge-label">HTTP/SSE</text>
+  <path d="M 246 256 C 300 256, 300 194, 354 194" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="300" y="217" text-anchor="middle" class="edge-label">HTTP/SSE</text>
+  <path d="M 576 194 C 632 194, 632 181, 688 181" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="632" y="179.5" text-anchor="middle" class="edge-label">writes</text>
+  <path d="M 576 194 C 632 194, 632 347, 688 347" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="632" y="262.5" text-anchor="middle" class="edge-label">causal read</text>
+  <path d="M 576 330 C 632 330, 632 181, 688 181" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="632" y="247.5" text-anchor="middle" class="edge-label">SKIP LOCKED</text>
+  <path d="M 246 395 C 467 395, 467 181, 688 181" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="467" y="280" text-anchor="middle" class="edge-label">mTLS</text>
+  <path d="M 795 228 C 795 264, 795 264, 795 300" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="795" y="258" text-anchor="middle" class="edge-label">WAL stream</text>
+  <g>
+    <rect x="54" y="98" width="192" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="54" y="98" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="68" y="120" class="node-title">pgaaf-bin-cli</text>
+    <text x="68" y="138" class="node-sub">CLI · TUI · Rex Live Pane</text>
+  <text x="68" y="155" class="node-role tone-fill-secondary">Gateway Client</text>
+  </g>
+  <g>
+    <rect x="54" y="218" width="192" height="76" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="54" y="218" width="5" height="76" rx="2" class="tone-fill-warning" />
+    <text x="68" y="240" class="node-title">pgaaf-desktop (Slint)</text>
+    <text x="68" y="258" class="node-sub">Skia GUI · outside default</text>
+  <text x="68" y="275" class="node-role tone-fill-warning">GUI Workspace Member</text>
+  </g>
+  <g>
+    <rect x="54" y="356" width="192" height="78" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="54" y="356" width="5" height="78" rx="2" class="tone-fill-warning" />
+    <text x="68" y="378" class="node-title">pgaaf-bin-dba-ops</text>
+    <text x="68" y="396" class="node-sub">mTLS · verify-full</text>
+  <text x="68" y="413" class="node-role tone-fill-warning">Operator Binary</text>
+  </g>
+  <g>
+    <rect x="354" y="148" width="222" height="92" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="354" y="148" width="5" height="92" rx="2" class="tone-fill-accent" />
+    <text x="368" y="170" class="node-title">pgaaf-bin-gateway</text>
+    <text x="368" y="188" class="node-sub">Axum · HTTP · MCP · Web · SSE</text>
+  <text x="368" y="205" class="node-role tone-fill-accent">Composition Binary</text>
+  </g>
+  <g>
+    <rect x="354" y="292" width="222" height="76" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="354" y="292" width="5" height="76" rx="2" class="tone-fill-accent" />
+    <text x="368" y="314" class="node-title">Outbox Worker Loop</text>
+    <text x="368" y="332" class="node-sub">pgaaf_outbox_worker</text>
+  <text x="368" y="349" class="node-role tone-fill-accent">Async Effect Loop</text>
+  </g>
+  <g>
+    <rect x="688" y="134" width="214" height="94" rx="8" class="node-box tone-stroke-success" />
+    <rect x="688" y="134" width="5" height="94" rx="2" class="tone-fill-success" />
+    <text x="702" y="156" class="node-title">PG 19.0 Primary</text>
+    <text x="702" y="174" class="node-sub">synchronous_commit = on</text>
+  <text x="702" y="191" class="node-role tone-fill-success">Write Authority</text>
+  </g>
+  <g>
+    <rect x="688" y="300" width="214" height="94" rx="8" class="node-box tone-stroke-success" />
+    <rect x="688" y="300" width="5" height="94" rx="2" class="tone-fill-success" />
+    <text x="702" y="322" class="node-title">PG 19.0 Standby</text>
+    <text x="702" y="340" class="node-sub">WAIT FOR LSN · NO_THROW</text>
+  <text x="702" y="357" class="node-role tone-fill-success">Read Replica</text>
+  </g>
+</svg>

@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #1: C4 Context Diagram</title>
+  <desc id="d">PGaAF v3 transactional platform connecting human operators, AI agents, and CI webhooks to the server-only PostgreSQL 19 kernel boundary.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#1 · C4 Context Diagram</text>
+  <text x="932" y="34" text-anchor="end" class="hdr-sub">Architecture · static .still.svg</text>
+  <rect x="30" y="60" width="240" height="430" rx="10" class="group-box tone-secondary" />
+  <text x="44" y="82" class="group-label">External Actors &amp; Agents</text>
+  <rect x="320" y="60" width="310" height="430" rx="10" class="group-box tone-accent" />
+  <text x="334" y="82" class="group-label">PGaAF v3 Trust Boundary (Rust 2024)</text>
+  <rect x="680" y="60" width="250" height="430" rx="10" class="group-box tone-success" />
+  <text x="694" y="82" class="group-label">Server-Only PG 19 Kernel</text>
+  <path d="M 245 146 C 297.5 146, 297.5 176, 350 176" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="297.5" y="153" text-anchor="middle" class="edge-label">OAuth 2.1</text>
+  <path d="M 245 274 C 297.5 274, 297.5 176, 350 176" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="297.5" y="217" text-anchor="middle" class="edge-label">MCP / A2UI</text>
+  <path d="M 245 402 C 297.5 402, 297.5 176, 350 176" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="297.5" y="281" text-anchor="middle" class="edge-label">HTTP</text>
+  <path d="M 245 146 C 297.5 146, 297.5 362, 350 362" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="297.5" y="246" text-anchor="middle" class="edge-label">mTLS</text>
+  <path d="M 600 176 C 653 176, 653 187, 706 187" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="653" y="173.5" text-anchor="middle" class="edge-label">pooled tx</text>
+  <path d="M 600 362 C 653 362, 653 187, 706 187" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <text x="653" y="266.5" text-anchor="middle" class="edge-label">verify-full</text>
+  <path d="M 805 242 C 805 280, 805 280, 805 318" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="805" y="274" text-anchor="middle" class="edge-label">commit</text>
+  <g>
+    <rect x="55" y="108" width="190" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="55" y="108" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="69" y="130" class="node-title">Operators &amp; Admins</text>
+    <text x="69" y="148" class="node-sub">CLI · TUI · Web · Slint</text>
+  <text x="69" y="165" class="node-role tone-fill-secondary">Human Actor</text>
+  </g>
+  <g>
+    <rect x="55" y="236" width="190" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="55" y="236" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="69" y="258" class="node-title">AI Agents</text>
+    <text x="69" y="276" class="node-sub">MCP · CLI · A2UI v1.0</text>
+  <text x="69" y="293" class="node-role tone-fill-secondary">Agent Actor</text>
+  </g>
+  <g>
+    <rect x="55" y="364" width="190" height="76" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="55" y="364" width="5" height="76" rx="2" class="tone-fill-warning" />
+    <text x="69" y="386" class="node-title">CI &amp; Webhooks</text>
+    <text x="69" y="404" class="node-sub">OIDC · Signed Events</text>
+  <text x="69" y="421" class="node-role tone-fill-warning">System Actor</text>
+  </g>
+  <g>
+    <rect x="350" y="132" width="250" height="88" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="350" y="132" width="5" height="88" rx="2" class="tone-fill-accent" />
+    <text x="364" y="154" class="node-title">pgaaf-bin-gateway</text>
+    <text x="364" y="172" class="node-sub">Axum · HTTP · MCP · SSE</text>
+  <text x="364" y="189" class="node-role tone-fill-accent">Runtime Entrypoint</text>
+  </g>
+  <g>
+    <rect x="350" y="318" width="250" height="88" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="350" y="318" width="5" height="88" rx="2" class="tone-fill-warning" />
+    <text x="364" y="340" class="node-title">pgaaf-bin-dba-ops</text>
+    <text x="364" y="358" class="node-sub">mTLS · SYSTEM_USER</text>
+  <text x="364" y="375" class="node-role tone-fill-warning">Operator Boundary</text>
+  </g>
+  <g>
+    <rect x="706" y="132" width="198" height="110" rx="8" class="node-box tone-stroke-success" />
+    <rect x="706" y="132" width="5" height="110" rx="2" class="tone-fill-success" />
+    <text x="720" y="154" class="node-title">PostgreSQL 19.0 Kernel</text>
+    <text x="720" y="172" class="node-sub">runtime.* · atelier.* · b3zl.*</text>
+  <text x="720" y="189" class="node-role tone-fill-success">Relational Authority</text>
+  </g>
+  <g>
+    <rect x="706" y="318" width="198" height="88" rx="8" class="node-box tone-stroke-success" />
+    <rect x="706" y="318" width="5" height="88" rx="2" class="tone-fill-success" />
+    <text x="720" y="340" class="node-title">Outbox &amp; Audit Stream</text>
+    <text x="720" y="358" class="node-sub">runtime.outbox · pg_notify</text>
+  <text x="720" y="375" class="node-role tone-fill-success">Event Boundary</text>
+  </g>
+</svg>

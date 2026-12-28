@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 760" width="680" height="760" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #5: Eight-Surface Projection Fan-Out</title>
+  <desc id="d">One meta-circular discover_surface() 3.3 manifest with TypeCatalog $defs drives all eight PGaAF v3 leaf surfaces across Waves 1, 2, and 3.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="760" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#5 · Eight-Surface Projection Fan-Out</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Architecture · static .still.svg</text>
+  <rect x="36" y="58" width="608" height="130" rx="10" class="group-box tone-success" />
+  <text x="50" y="80" class="group-label">Meta-Circular Catalog (A5)</text>
+  <rect x="140" y="210" width="400" height="112" rx="10" class="group-box tone-accent" />
+  <text x="154" y="232" class="group-label">Discovery Projection (v3.3)</text>
+  <rect x="36" y="344" width="608" height="392" rx="10" class="group-box tone-secondary" />
+  <text x="50" y="366" class="group-label">8 Leaf Surface Crates (0 PG drivers)</text>
+  <path d="M 314 132 C 242 132, 242 276, 170 276" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="242" y="196" text-anchor="middle" class="edge-label">join</text>
+  <path d="M 366 132 C 438 132, 438 276, 510 276" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="438" y="196" text-anchor="middle" class="edge-label">FORCE RLS</text>
+  <path d="M 170 276 C 242 276, 242 416, 314 416" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <path d="M 510 276 C 438 276, 438 416, 366 416" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 388, 189 388, 189 468" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 388, 491 388, 491 468" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 431, 189 431, 189 554" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 431, 491 431, 491 554" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 474, 189 474, 189 640" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <path d="M 340 308 C 340 474, 491 474, 491 640" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <g>
+    <rect x="64" y="96" width="250" height="72" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="96" width="5" height="72" rx="2" class="tone-fill-success" />
+    <text x="78" y="118" class="node-title">pg_catalog</text>
+    <text x="78" y="136" class="node-sub">Tables · Types · Procs</text>
+  <text x="78" y="153" class="node-role tone-fill-success">System Truth</text>
+  </g>
+  <g>
+    <rect x="366" y="96" width="250" height="72" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="96" width="5" height="72" rx="2" class="tone-fill-success" />
+    <text x="380" y="118" class="node-title">runtime.contract_metadata</text>
+    <text x="380" y="136" class="node-sub">FORCE RLS scoped</text>
+  <text x="380" y="153" class="node-role tone-fill-success">Annotations</text>
+  </g>
+  <g>
+    <rect x="170" y="244" width="340" height="64" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="170" y="244" width="5" height="64" rx="2" class="tone-fill-accent" />
+    <text x="184" y="266" class="node-title">discover_surface() 3.3</text>
+    <text x="184" y="284" class="node-sub">TypeCatalog $defs · SECURITY INVOKER</text>
+  </g>
+  <g>
+    <rect x="64" y="382" width="250" height="68" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="64" y="382" width="5" height="68" rx="2" class="tone-fill-secondary" />
+    <text x="78" y="404" class="node-title">CLI</text>
+    <text x="78" y="422" class="node-sub">Wave 1 · clap + completions</text>
+  <text x="78" y="439" class="node-role tone-fill-secondary">Terminal Surface</text>
+  </g>
+  <g>
+    <rect x="366" y="382" width="250" height="68" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="366" y="382" width="5" height="68" rx="2" class="tone-fill-secondary" />
+    <text x="380" y="404" class="node-title">HTTP / OpenAPI</text>
+    <text x="380" y="422" class="node-sub">Wave 1 · RFC 9457</text>
+  <text x="380" y="439" class="node-role tone-fill-secondary">API Surface</text>
+  </g>
+  <g>
+    <rect x="64" y="468" width="250" height="68" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="64" y="468" width="5" height="68" rx="2" class="tone-fill-secondary" />
+    <text x="78" y="490" class="node-title">MCP</text>
+    <text x="78" y="508" class="node-sub">Wave 1 · Task streaming</text>
+  <text x="78" y="525" class="node-role tone-fill-secondary">Agent Surface</text>
+  </g>
+  <g>
+    <rect x="366" y="468" width="250" height="68" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="366" y="468" width="5" height="68" rx="2" class="tone-fill-accent" />
+    <text x="380" y="490" class="node-title">Web (Hypermedia)</text>
+    <text x="380" y="508" class="node-sub">Wave 2 · axum + maud</text>
+  <text x="380" y="525" class="node-role tone-fill-accent">Browser Surface</text>
+  </g>
+  <g>
+    <rect x="64" y="554" width="250" height="68" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="64" y="554" width="5" height="68" rx="2" class="tone-fill-accent" />
+    <text x="78" y="576" class="node-title">TUI</text>
+    <text x="78" y="594" class="node-sub">Wave 2 · Ratatui</text>
+  <text x="78" y="611" class="node-role tone-fill-accent">Interactive Terminal</text>
+  </g>
+  <g>
+    <rect x="366" y="554" width="250" height="68" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="366" y="554" width="5" height="68" rx="2" class="tone-fill-warning" />
+    <text x="380" y="576" class="node-title">Desktop-Slint</text>
+    <text x="380" y="594" class="node-sub">Wave 3 · Skia GUI</text>
+  <text x="380" y="611" class="node-role tone-fill-warning">Desktop Surface</text>
+  </g>
+  <g>
+    <rect x="64" y="640" width="250" height="68" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="640" width="5" height="68" rx="2" class="tone-fill-success" />
+    <text x="78" y="662" class="node-title">A2UI v1.0</text>
+    <text x="78" y="680" class="node-sub">Wave 3 · Declarative UI</text>
+  <text x="78" y="697" class="node-role tone-fill-success">Agent UI Surface</text>
+  </g>
+  <g>
+    <rect x="366" y="640" width="250" height="68" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="640" width="5" height="68" rx="2" class="tone-fill-success" />
+    <text x="380" y="662" class="node-title">Rex Live Pane</text>
+    <text x="380" y="680" class="node-sub">Wave 3 · OSC 7501/7577</text>
+  <text x="380" y="697" class="node-role tone-fill-success">Mux Surface</text>
+  </g>
+</svg>

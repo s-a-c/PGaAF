@@ -1,0 +1,42 @@
+{
+  "number": 8,
+  "slug": "08-dag-temporal-topology",
+  "category": "Data & Types",
+  "title": "DAG & Temporal Topology (lattice_link & warp_link)",
+  "summary": "Advisory-locked recursive cycle detection guards b3zl.lattice_link while dual PERIOD containment and tenant-scoped search protect queries.",
+  "anchors": ["docs/0547", "sql/kernel/05_b3zl_app.sql", "sql/seams/05_b3zl_vector_seam.sql"],
+  "relatedDocs": [
+    { "label": "0547 B3ZL Domain & AST Projections", "href": "/PGaAF/docs/05-architecture/0547-wave6-b3zl-domain-and-atelier-ast-projections-decisions/" },
+    { "label": "0559 Gate 5 Vector Seam", "href": "/PGaAF/docs/05-architecture/0559-s2-optional-adapter-seams-decisions/" }
+  ],
+  "groups": [
+    { "id": "write", "label": "Write Integrity Guards", "x": 28, "y": 64, "w": 438, "h": 418, "tone": "accent" },
+    { "id": "read", "label": "Temporal & Hybrid Search", "x": 506, "y": 64, "w": 424, "h": 418, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "ins", "label": "Insert lattice_link", "sublabel": "(tenant, src, dst)", "role": "Command", "x": 52, "y": 112, "w": 176, "h": 72, "tone": "accent", "detail": "Rejects self-loops immediately via CHECK constraint." },
+    { "id": "lock", "label": "pg_advisory_xact_lock", "sublabel": "Per-tenant graph key", "role": "Serializer", "x": 266, "y": 112, "w": 176, "h": 72, "tone": "warning", "detail": "Prevents concurrent edge inserts from racing into hidden cycles." },
+    { "id": "cte", "label": "Recursive CTE Check", "sublabel": "Reachability probe", "role": "DAG Guard", "x": 152, "y": 236, "w": 196, "h": 78, "tone": "accent", "detail": "Walks descendants from dst to confirm src is unreachable before insert." },
+    { "id": "rej", "label": "Reject Cycle (P0001)", "sublabel": "Zero dangling rows", "role": "Fail Closed", "x": 152, "y": 362, "w": 196, "h": 72, "tone": "danger", "detail": "Aborts transaction cleanly with typed RFC 9457 error response." },
+    { "id": "period", "label": "Dual PERIOD Containment", "sublabel": "WITHOUT OVERLAPS", "role": "PG 19 Temporal", "x": 534, "y": 112, "w": 366, "h": 82, "tone": "secondary", "detail": "Ensures every warp_link falls strictly inside an active warp_window span." },
+    { "id": "trgm", "label": "Core pg_trgm Search", "sublabel": "LEAKPROOF % operator", "role": "Core A8 Index", "x": 534, "y": 244, "w": 174, "h": 86, "tone": "success", "detail": "Runs inside core PG 19 with tenant FORCE RLS pushdown." },
+    { "id": "vec", "label": "Optional pgvector Seam", "sublabel": "sql/seams/05_b3zl_vector", "role": "Gate 5 Seam", "x": 726, "y": 244, "w": 174, "h": 86, "tone": "warning", "detail": "Adds semantic vector recall without entering the A8 headless core." },
+    { "id": "out", "label": "Authorized Result Slice", "sublabel": "FORCE RLS verified", "role": "Query Output", "x": 584, "y": 374, "w": 264, "h": 68, "tone": "success", "detail": "Combines graph order, valid window bounds, and tenant isolation." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "ins", "to": "lock", "label": "acquire", "tone": "warning" },
+    { "id": "e2", "from": "lock", "to": "cte", "label": "walk", "tone": "accent" },
+    { "id": "e3", "from": "cte", "to": "rej", "label": "cycle hit", "dashed": true, "tone": "danger" },
+    { "id": "e4", "from": "cte", "to": "period", "label": "acyclic ok", "tone": "secondary" },
+    { "id": "e5", "from": "period", "to": "trgm", "tone": "success" },
+    { "id": "e6", "from": "period", "to": "vec", "dashed": true, "tone": "warning" },
+    { "id": "e7", "from": "trgm", "to": "out", "tone": "success" },
+    { "id": "e8", "from": "vec", "to": "out", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Serialize DAG edits per tenant", "caption": "Advisory transaction lock eliminates race conditions between concurrent inserts.", "focusNodes": ["ins", "lock"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Reject cycles deterministically", "caption": "Recursive CTE blocks any edge creating a loop with SQLSTATE P0001.", "focusNodes": ["lock", "cte", "rej"], "focusEdges": ["e2", "e3"] },
+    { "id": "s3", "title": "Contain temporal edges inside windows", "caption": "Dual PERIOD rules bind warp_link rows to non-overlapping warp_window spans.", "focusNodes": ["cte", "period"], "focusEdges": ["e4"] },
+    { "id": "s4", "title": "Serve core trigram and optional vector recall", "caption": "Both core pg_trgm and Gate 5 pgvector queries obey tenant FORCE RLS.", "focusNodes": ["period", "trgm", "vec", "out"], "focusEdges": ["e5", "e6", "e7", "e8"] }
+  ]
+}

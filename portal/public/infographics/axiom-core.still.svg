@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Infographic: Axiom Core (A1–A8)</title>
+  <desc id="d">Static printable fallback for the eight falsifiable PostgreSQL 19 and Rust invariants (docs/0502 §6.1).</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .card { fill: #181825; stroke: #7f849c; stroke-width: 1.2; }
+    .row-alt { fill: #313244; }
+    .title { fill: #cdd6f4; font: 700 18px ui-sans-serif, system-ui, sans-serif; }
+    .sub { fill: #bac2de; font: 500 12px ui-sans-serif, system-ui, sans-serif; }
+    .code { fill: #89b4fa; font: 700 12px ui-monospace, Menlo, monospace; }
+    .label { fill: #cdd6f4; font: 700 12px ui-sans-serif, system-ui, sans-serif; }
+    .muted { fill: #bac2de; font: 500 11px ui-sans-serif, system-ui, sans-serif; }
+    .accent { fill: #94e2d5; font: 700 11px ui-monospace, Menlo, monospace; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .card { fill: #e6e9ef; stroke: #6c6f85; }
+      .row-alt { fill: #dce0e8; }
+      .title { fill: #4c4f69; }
+      .sub { fill: #555870; }
+      .code { fill: #1d5bd6; }
+      .label { fill: #4c4f69; }
+      .muted { fill: #555870; }
+      .accent { fill: #0d6d73; }
+    }
+  </style>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="42" class="title">PGaAF v3 Infographic: Axiom Core (A1–A8)</text>
+  <text x="28" y="64" class="sub">Static printable fallback for the eight falsifiable PostgreSQL 19 and Rust invariants (docs/0502 §6.1).</text>
+  <rect x="28" y="84" width="904" height="428" rx="8" class="card" />
+  <text x="48" y="122" class="code">A1</text>
+  <text x="108" y="122" class="label">PG 19 Relational Authority</text>
+  <text x="348" y="122" class="accent">Tier 1</text>
+  <text x="448" y="122" class="muted">CHECK, FK, UNIQUE, EXCLUDE, WITHOUT OVERLAPS in ACID tx</text>
+  <rect x="34" y="146" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="174" class="code">A2</text>
+  <text x="108" y="174" class="label">Non-Superuser Fail-Closed RLS</text>
+  <text x="348" y="174" class="accent">Tier 1</text>
+  <text x="448" y="174" class="muted">NOSUPERUSER NOBYPASSRLS + FORCE RLS + pinned search_path</text>
+  <text x="48" y="226" class="code">A3</text>
+  <text x="108" y="226" class="label">Append-Only Ledger &amp; NOT NULL</text>
+  <text x="348" y="226" class="accent">Tier 1</text>
+  <text x="448" y="226" class="muted">ENABLE ALWAYS P0007 triggers + zero nullable staging cols</text>
+  <rect x="34" y="250" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="278" class="code">A4</text>
+  <text x="108" y="278" class="label">Pure Decide &amp; Outbox Effect</text>
+  <text x="348" y="278" class="accent">Tier 1+2</text>
+  <text x="448" y="278" class="muted">Zero I/O in decisions/* + FOR UPDATE SKIP LOCKED outbox</text>
+  <text x="48" y="330" class="code">A5</text>
+  <text x="108" y="330" class="label">Meta-Circular Catalog</text>
+  <text x="348" y="330" class="accent">Tier 1</text>
+  <text x="448" y="330" class="muted">pg_catalog + contract_metadata + discover_surface() 3.3</text>
+  <rect x="34" y="354" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="382" class="code">A6</text>
+  <text x="108" y="382" class="label">Causal (TLI, LSN) Observation</text>
+  <text x="348" y="382" class="accent">Tier 2</text>
+  <text x="448" y="382" class="muted">WAIT FOR LSN WITH (TIMEOUT, NO_THROW) + TLI mismatch guard</text>
+  <text x="48" y="434" class="code">A7</text>
+  <text x="108" y="434" class="label">One-Way State Ownership</text>
+  <text x="348" y="434" class="accent">Tier 1</text>
+  <text x="448" y="434" class="muted">Leaf surfaces depend only on foundation (0 PG drivers)</text>
+  <rect x="34" y="458" width="892" height="46" rx="5" class="row-alt" />
+  <text x="48" y="486" class="code">A8</text>
+  <text x="108" y="486" class="label">Single-Toolchain Boundary</text>
+  <text x="348" y="486" class="accent">Tier 1+2</text>
+  <text x="448" y="486" class="muted">default-members build with only Rust, cargo-deny, PG 19</text>
+</svg>

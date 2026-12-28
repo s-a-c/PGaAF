@@ -1,0 +1,47 @@
+{
+  "number": 6,
+  "slug": "06-erd-atelier-metamodel",
+  "category": "Data & Types",
+  "title": "ERD — Atelier Metamodel (atelier.*)",
+  "summary": "Immutable revision ledger, latest-revision pointers, release windows, and four read-only AST projection tables backing the Atelier metamodel.",
+  "width": 680,
+  "height": 720,
+  "anchors": ["sql/kernel/04_atelier_app.sql", "forma/atelier/"],
+  "relatedDocs": [
+    { "label": "0522 Atelier & B3ZL Design Decisions", "href": "/PGaAF/docs/05-architecture/0522-wave4-atelier-b3zl-design-decisions/" },
+    { "label": "0529 Atelier Self-Upgrade", "href": "/PGaAF/docs/05-architecture/0529-m8-1-atelier-self-upgrade-and-compatibility-reports-decisions/" }
+  ],
+  "groups": [
+    { "id": "heads", "label": "Aggregate Heads & Facts (A3)", "x": 36, "y": 58, "w": 608, "h": 308, "tone": "accent" },
+    { "id": "proj", "label": "Read-Only Revision Projections & Diff", "x": 36, "y": 388, "w": 608, "h": 308, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "mp", "label": "atelier.model_project", "sublabel": "PK: project_id · NOT NULL", "role": "Aggregate Head", "x": 64, "y": 96, "w": 250, "h": 70, "tone": "accent", "detail": "Root metamodel project scoped by tenant_id and app_instance_id under FORCE RLS." },
+    { "id": "latest", "label": "model_project_latest_revision", "sublabel": "1:1 FK → model_revision", "role": "Head Pointer", "x": 366, "y": 96, "w": 250, "h": 70, "tone": "secondary", "detail": "Avoids nullable columns on model_project while pointing at the newest revision." },
+    { "id": "fact", "label": "atelier.model_project_fact", "sublabel": "Append-only · P0007", "role": "Fact Ledger", "x": 64, "y": 184, "w": 250, "h": 70, "tone": "warning", "detail": "Immutable event ledger protected by ENABLE ALWAYS accidental-DML triggers." },
+    { "id": "rev", "label": "atelier.model_revision", "sublabel": "PK: revision_id · FormaIR", "role": "Immutable Snapshot", "x": 366, "y": 184, "w": 250, "h": 70, "tone": "accent", "detail": "Stores validated compiled revision metadata and compatibility hash." },
+    { "id": "rel", "label": "atelier.release_window", "sublabel": "PERIOD · WITHOUT OVERLAPS", "role": "Temporal Schedule", "x": 190, "y": 272, "w": 300, "h": 70, "tone": "secondary", "detail": "Governs non-overlapping release promotion windows using PG 19 temporal rules." },
+    { "id": "p_ent", "label": "revision_entity_proj", "sublabel": "FK → model_revision", "role": "Read-Only Proj", "x": 64, "y": 426, "w": 250, "h": 70, "tone": "success", "detail": "Materialized SQL AST view of entities and key definitions." },
+    { "id": "p_fld", "label": "revision_field_proj", "sublabel": "FK → model_revision", "role": "Read-Only Proj", "x": 366, "y": 426, "w": 250, "h": 70, "tone": "success", "detail": "Projects null-impossible field types and domain checks." },
+    { "id": "p_rel", "label": "revision_relation_proj", "sublabel": "FK → model_revision", "role": "Read-Only Proj", "x": 64, "y": 514, "w": 250, "h": 70, "tone": "success", "detail": "Tracks foreign keys, cardinality, and temporal PERIOD edges." },
+    { "id": "p_op", "label": "revision_operation_proj", "sublabel": "FK → model_revision", "role": "Read-Only Proj", "x": 366, "y": 514, "w": 250, "h": 70, "tone": "success", "detail": "Indexes typed commands, queries, and compatibility diffs." },
+    { "id": "compat", "label": "Compatibility Diff Engine", "sublabel": "Self-upgrade checks", "role": "Query Consumer", "x": 190, "y": 604, "w": 300, "h": 70, "tone": "warning", "detail": "Compares consecutive revisions to classify safe vs. sidecar expand migrations." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "mp", "to": "latest", "label": "1:1", "tone": "secondary" },
+    { "id": "e2", "from": "mp", "to": "fact", "label": "1:N", "tone": "warning" },
+    { "id": "e3", "from": "latest", "to": "rev", "label": "points to", "tone": "accent" },
+    { "id": "e4", "from": "rev", "to": "rel", "label": "scheduled", "tone": "secondary" },
+    { "id": "e5", "from": "rev", "to": "p_ent", "label": "projects", "tone": "success" },
+    { "id": "e6", "from": "rev", "to": "p_fld", "tone": "success" },
+    { "id": "e7", "from": "rev", "to": "p_rel", "tone": "success" },
+    { "id": "e8", "from": "rev", "to": "p_op", "tone": "success" },
+    { "id": "e9", "from": "p_op", "to": "compat", "dashed": true, "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Project head keeps zero nulls", "caption": "model_project_latest_revision separates the mutable pointer so model_project stays 100% NOT NULL.", "focusNodes": ["mp", "latest"], "focusEdges": ["e1"] },
+    { "id": "s2", "title": "Facts append immutably", "caption": "Every accepted Atelier change appends to model_project_fact protected by P0007 triggers.", "focusNodes": ["mp", "fact", "rev"], "focusEdges": ["e2", "e3"] },
+    { "id": "s3", "title": "Four read-only AST projections", "caption": "model_revision feeds entity, field, relation, and operation projection tables.", "focusNodes": ["rev", "p_ent", "p_fld", "p_rel", "p_op"], "focusEdges": ["e5", "e6", "e7", "e8"] },
+    { "id": "s4", "title": "Release windows enforce non-overlap", "caption": "release_window and compatibility diffs gate Atelier self-upgrade promotions.", "focusNodes": ["rel", "compat", "p_op"], "focusEdges": ["e4", "e9"] }
+  ]
+}

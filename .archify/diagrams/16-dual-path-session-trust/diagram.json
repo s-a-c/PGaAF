@@ -1,0 +1,39 @@
+{
+  "number": 16,
+  "slug": "16-dual-path-session-trust",
+  "category": "Security & Ops",
+  "title": "Security & Trust Boundary (Dual-Path Session Trust)",
+  "summary": "Five least-privilege PostgreSQL 19 roles enforce NOSUPERUSER NOBYPASSRLS NOINHERIT, dual-path RLS resolution, FORCE RLS, and KekRing isolation.",
+  "anchors": ["sql/kernel/01_roles_and_extensions.sql", "docs/0502", "docs/0532"],
+  "relatedDocs": [
+    { "label": "0502 Axiom Core (A2)", "href": "/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/" },
+    { "label": "0611 Operator & Security Runbook", "href": "/PGaAF/docs/06-guides/0611-operator-admin-production-operations-and-security-runbook/" }
+  ],
+  "groups": [
+    { "id": "path1", "label": "Path A: Pooled Gateway (OAuth 2.1 JWKS)", "x": 28, "y": 62, "w": 420, "h": 182, "tone": "accent" },
+    { "id": "path2", "label": "Path B: Direct mTLS Operator (verify-full)", "x": 28, "y": 270, "w": 420, "h": 212, "tone": "warning" },
+    { "id": "rls", "label": "PG 19 FORCE RLS Enforcement Core", "x": 496, "y": 62, "w": 436, "h": 420, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "gw", "label": "pgaaf_gateway_role", "sublabel": "LOGIN · set_config(..., true)", "role": "Pooled Role", "x": 54, "y": 106, "w": 184, "h": 92, "tone": "accent", "detail": "Passes is_trusted_pooled_session() only when session_user = pgaaf_gateway_role and all 3 app.* keys are set." },
+    { "id": "exec", "label": "pgaaf_kernel_exec", "sublabel": "NOLOGIN · 0 owned tables", "role": "Exec Role", "x": 252, "y": 106, "w": 172, "h": 92, "tone": "secondary", "detail": "Runs scoped kernel routines strictly under NOSUPERUSER NOBYPASSRLS." },
+    { "id": "op", "label": "pgaaf_direct_operator", "sublabel": "LOGIN · mTLS SYSTEM_USER", "role": "Operator Role", "x": 54, "y": 314, "w": 184, "h": 72, "tone": "warning", "detail": "Cannot spoof app.* settings; resolves principal solely via system_user_dn = SYSTEM_USER." },
+    { "id": "mig", "label": "pgaaf_migration_owner", "sublabel": "NOLOGIN · DDL only", "role": "Migration Role", "x": 252, "y": 314, "w": 172, "h": 72, "tone": "warning", "detail": "Blocked from mutating append-only fact ledgers by P0007 triggers." },
+    { "id": "wrk", "label": "pgaaf_outbox_worker", "sublabel": "LOGIN · outbox only", "role": "Worker Role", "x": 116, "y": 398, "w": 248, "h": 64, "tone": "neutral", "detail": "Zero SELECT grants on non-outbox user tables." },
+    { "id": "pb", "label": "runtime.principal_bindings", "sublabel": "FORCE RLS · non-recursive", "role": "Identity Policy", "x": 524, "y": 110, "w": 380, "h": 94, "tone": "success", "detail": "Dual-path policy grants self-read via pooled context OR SYSTEM_USER cert DN." },
+    { "id": "dom", "label": "Domain & staging tables", "sublabel": "ENABLE + FORCE RLS", "role": "Tenant Boundary", "x": 524, "y": 236, "w": 380, "h": 94, "tone": "success", "detail": "Every table in runtime.*, atelier.*, b3zl.*, and migration_staging enforces FORCE RLS." },
+    { "id": "kek", "label": "KekRing & tenant_keys", "sublabel": "Wrapped keys · P0016", "role": "Crypto Layer", "x": 524, "y": 360, "w": 380, "h": 88, "tone": "danger", "detail": "Protects encrypted tenant material and enables auditable crypto-shredding." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "gw", "to": "pb", "label": "pooled ok", "tone": "accent" },
+    { "id": "e2", "from": "exec", "to": "dom", "label": "scoped", "tone": "secondary" },
+    { "id": "e3", "from": "op", "to": "pb", "label": "SYSTEM_USER", "dashed": true, "tone": "warning" },
+    { "id": "e4", "from": "pb", "to": "dom", "label": "tenant ctx", "tone": "success" },
+    { "id": "e5", "from": "dom", "to": "kek", "label": "wrap/shred", "tone": "danger" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Pooled path verifies session_user", "caption": "is_trusted_pooled_session() trusts app.* context only for pgaaf_gateway_role.", "focusNodes": ["gw", "exec", "pb"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Direct mTLS path uses SYSTEM_USER", "caption": "pgaaf_direct_operator cannot elevate privileges via set_config('app.*', ...).", "focusNodes": ["op", "mig", "wrk", "pb"], "focusEdges": ["e3"] },
+    { "id": "s3", "title": "FORCE RLS protects tables and KekRing", "caption": "Every governed table, staging sidecar, and tenant key row enforces tenant isolation.", "focusNodes": ["pb", "dom", "kek"], "focusEdges": ["e4", "e5"] }
+  ]
+}

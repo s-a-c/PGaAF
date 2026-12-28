@@ -7,6 +7,7 @@ import starlightLinksValidator from 'starlight-links-validator';
 import starlightSidebarTopics from 'starlight-sidebar-topics';
 import removeSourceH1 from './src/plugins/remark-remove-source-h1.mjs';
 import rewriteInternalLinks from './src/plugins/remark-rewrite-internal-links.mjs';
+import remarkMermaid from './src/plugins/remark-mermaid.mjs';
 import { sidebarTopics, sidebarTopicOptions } from './src/config/sidebar-lenses.mjs';
 
 const themeBootstrapScript = `
@@ -34,7 +35,7 @@ export default defineConfig({
   base: '/PGaAF',
   markdown: {
     processor: unified({
-      remarkPlugins: [removeSourceH1, rewriteInternalLinks],
+      remarkPlugins: [removeSourceH1, rewriteInternalLinks, remarkMermaid],
     }),
   },
   integrations: [

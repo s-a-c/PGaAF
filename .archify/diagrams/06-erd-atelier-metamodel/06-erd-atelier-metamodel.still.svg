@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 720" width="680" height="720" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #6: ERD — Atelier Metamodel (atelier.*)</title>
+  <desc id="d">Immutable revision ledger, latest-revision pointers, release windows, and four read-only AST projection tables backing the Atelier metamodel.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="720" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#6 · ERD — Atelier Metamodel (atelier.*)</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Data &amp; Types · static .still.svg</text>
+  <rect x="36" y="58" width="608" height="308" rx="10" class="group-box tone-accent" />
+  <text x="50" y="80" class="group-label">Aggregate Heads &amp; Facts (A3)</text>
+  <rect x="36" y="388" width="608" height="308" rx="10" class="group-box tone-success" />
+  <text x="50" y="410" class="group-label">Read-Only Revision Projections &amp; Diff</text>
+  <path d="M 314 131 C 340 131, 340 131, 366 131" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="340" y="123" text-anchor="middle" class="edge-label">1:1</text>
+  <path d="M 189 166 C 189 175, 189 175, 189 184" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <text x="189" y="169" text-anchor="middle" class="edge-label">1:N</text>
+  <path d="M 491 166 C 491 175, 491 175, 491 184" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="491" y="169" text-anchor="middle" class="edge-label">points to</text>
+  <path d="M 366 219 C 428 219, 428 307, 490 307" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <text x="428" y="255" text-anchor="middle" class="edge-label">scheduled</text>
+  <path d="M 366 219 C 340 219, 340 461, 314 461" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="340" y="332" text-anchor="middle" class="edge-label">projects</text>
+  <path d="M 491 254 C 491 340, 491 340, 491 426" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <path d="M 491 254 C 491 384, 189 384, 189 514" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <path d="M 491 254 C 491 384, 491 384, 491 514" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <path d="M 366 549 C 428 549, 428 639, 490 639" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <g>
+    <rect x="64" y="96" width="250" height="70" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="64" y="96" width="5" height="70" rx="2" class="tone-fill-accent" />
+    <text x="78" y="118" class="node-title">atelier.model_project</text>
+    <text x="78" y="136" class="node-sub">PK: project_id · NOT NULL</text>
+  <text x="78" y="153" class="node-role tone-fill-accent">Aggregate Head</text>
+  </g>
+  <g>
+    <rect x="366" y="96" width="250" height="70" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="366" y="96" width="5" height="70" rx="2" class="tone-fill-secondary" />
+    <text x="380" y="118" class="node-title">model_project_latest_revision</text>
+    <text x="380" y="136" class="node-sub">1:1 FK → model_revision</text>
+  <text x="380" y="153" class="node-role tone-fill-secondary">Head Pointer</text>
+  </g>
+  <g>
+    <rect x="64" y="184" width="250" height="70" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="64" y="184" width="5" height="70" rx="2" class="tone-fill-warning" />
+    <text x="78" y="206" class="node-title">atelier.model_project_fact</text>
+    <text x="78" y="224" class="node-sub">Append-only · P0007</text>
+  <text x="78" y="241" class="node-role tone-fill-warning">Fact Ledger</text>
+  </g>
+  <g>
+    <rect x="366" y="184" width="250" height="70" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="366" y="184" width="5" height="70" rx="2" class="tone-fill-accent" />
+    <text x="380" y="206" class="node-title">atelier.model_revision</text>
+    <text x="380" y="224" class="node-sub">PK: revision_id · FormaIR</text>
+  <text x="380" y="241" class="node-role tone-fill-accent">Immutable Snapshot</text>
+  </g>
+  <g>
+    <rect x="190" y="272" width="300" height="70" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="190" y="272" width="5" height="70" rx="2" class="tone-fill-secondary" />
+    <text x="204" y="294" class="node-title">atelier.release_window</text>
+    <text x="204" y="312" class="node-sub">PERIOD · WITHOUT OVERLAPS</text>
+  <text x="204" y="329" class="node-role tone-fill-secondary">Temporal Schedule</text>
+  </g>
+  <g>
+    <rect x="64" y="426" width="250" height="70" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="426" width="5" height="70" rx="2" class="tone-fill-success" />
+    <text x="78" y="448" class="node-title">revision_entity_proj</text>
+    <text x="78" y="466" class="node-sub">FK → model_revision</text>
+  <text x="78" y="483" class="node-role tone-fill-success">Read-Only Proj</text>
+  </g>
+  <g>
+    <rect x="366" y="426" width="250" height="70" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="426" width="5" height="70" rx="2" class="tone-fill-success" />
+    <text x="380" y="448" class="node-title">revision_field_proj</text>
+    <text x="380" y="466" class="node-sub">FK → model_revision</text>
+  <text x="380" y="483" class="node-role tone-fill-success">Read-Only Proj</text>
+  </g>
+  <g>
+    <rect x="64" y="514" width="250" height="70" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="514" width="5" height="70" rx="2" class="tone-fill-success" />
+    <text x="78" y="536" class="node-title">revision_relation_proj</text>
+    <text x="78" y="554" class="node-sub">FK → model_revision</text>
+  <text x="78" y="571" class="node-role tone-fill-success">Read-Only Proj</text>
+  </g>
+  <g>
+    <rect x="366" y="514" width="250" height="70" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="514" width="5" height="70" rx="2" class="tone-fill-success" />
+    <text x="380" y="536" class="node-title">revision_operation_proj</text>
+    <text x="380" y="554" class="node-sub">FK → model_revision</text>
+  <text x="380" y="571" class="node-role tone-fill-success">Read-Only Proj</text>
+  </g>
+  <g>
+    <rect x="190" y="604" width="300" height="70" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="190" y="604" width="5" height="70" rx="2" class="tone-fill-warning" />
+    <text x="204" y="626" class="node-title">Compatibility Diff Engine</text>
+    <text x="204" y="644" class="node-sub">Self-upgrade checks</text>
+  <text x="204" y="661" class="node-role tone-fill-warning">Query Consumer</text>
+  </g>
+</svg>

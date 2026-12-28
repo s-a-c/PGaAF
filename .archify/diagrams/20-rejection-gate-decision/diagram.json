@@ -1,0 +1,42 @@
+{
+  "number": 20,
+  "slug": "20-rejection-gate-decision",
+  "category": "Security & Ops",
+  "title": "Architecture Decision & Rejection Gate Flowchart",
+  "summary": "Five-gate mechanical Rejection Gate deciding whether a proposed feature derives from A1–A8, enters a Gate 5 optional seam, or fails closed.",
+  "width": 680,
+  "height": 640,
+  "anchors": ["docs/0502", "docs/0559"],
+  "relatedDocs": [
+    { "label": "0502 Five-Gate Rejection Gate (§6.2)", "href": "/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/" },
+    { "label": "0559 Optional Adapter Seams", "href": "/PGaAF/docs/05-architecture/0559-s2-optional-adapter-seams-decisions/" }
+  ],
+  "groups": [
+    { "id": "gates", "label": "Ordered Five-Gate Mechanical Filter", "x": 36, "y": 58, "w": 288, "h": 556, "tone": "accent" },
+    { "id": "out", "label": "Binding Outcomes", "x": 356, "y": 58, "w": 288, "h": 556, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "g1", "label": "Gate 1: Derivation", "sublabel": "Expressible via A1–A8?", "role": "First Filter", "x": 62, "y": 98, "w": 236, "h": 76, "tone": "accent", "detail": "Reject core expansion if a SQL view, RLS policy, or leaf surface expresses it." },
+    { "id": "g2", "label": "Gate 2: Necessity", "sublabel": "Minimal failing test?", "role": "Proof Gate", "x": 62, "y": 198, "w": 236, "h": 76, "tone": "accent", "detail": "Convenience alone fails. Requires a reproducible test failing on unmodified A1–A8." },
+    { "id": "g3", "label": "Gate 3: Minimality", "sublabel": "Ablation + 0 new runtimes", "role": "Binary Gate", "x": 62, "y": 298, "w": 236, "h": 76, "tone": "warning", "detail": "Every new object must be irreducible; zero non-Rust runtimes enter core or A8." },
+    { "id": "g4", "label": "Gate 4: Falsifier", "sublabel": "Executable SQL/Rust test", "role": "CI Contract", "x": 62, "y": 398, "w": 236, "h": 76, "tone": "secondary", "detail": "Must fail deterministically if the new capability breaks its contract." },
+    { "id": "g5", "label": "Gate 5: Containment", "sublabel": "Removable adapter seam", "role": "Blast Radius", "x": 62, "y": 498, "w": 236, "h": 76, "tone": "success", "detail": "Removing the seam must leave full Tier 1 and Tier 2 A1–A8 conformance green." },
+    { "id": "o_surf", "label": "Pick Leaf Surface", "sublabel": "CLI · HTTP · MCP · Web · Rex", "role": "Surface Choice", "x": 382, "y": 116, "w": 236, "h": 92, "tone": "secondary", "detail": "Deliver UX directly over discover_surface() 3.3 without touching core." },
+    { "id": "o_rej", "label": "Reject / Keep in App", "sublabel": "Zero core footprint", "role": "Default Fail-Closed", "x": 382, "y": 288, "w": 236, "h": 92, "tone": "danger", "detail": "If any gate fails, implement at the domain or surface layer instead." },
+    { "id": "o_seam", "label": "Accept as Gate 5 Seam", "sublabel": "sql/seams/* + adapter", "role": "Isolated Extension", "x": 382, "y": 462, "w": 236, "h": 92, "tone": "success", "detail": "Permissive extensions stay opt-in; GPL-2.0+ stays in its own lane." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "g1", "to": "g2", "label": "no", "tone": "accent" },
+    { "id": "e2", "from": "g2", "to": "g3", "label": "proven", "tone": "warning" },
+    { "id": "e3", "from": "g3", "to": "g4", "label": "minimal", "tone": "secondary" },
+    { "id": "e4", "from": "g4", "to": "g5", "label": "test ok", "tone": "success" },
+    { "id": "e5", "from": "g3", "to": "o_rej", "label": "fail", "dashed": true, "tone": "danger" },
+    { "id": "e6", "from": "g5", "to": "o_seam", "label": "pass 1–5", "tone": "success" },
+    { "id": "e7", "from": "g1", "to": "o_surf", "label": "yes (surface)", "dashed": true, "tone": "secondary" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Prefer derivation and surfaces first", "caption": "Gate 1 deflects features expressible using A1–A8 straight to domain models or leaf surfaces.", "focusNodes": ["g1", "o_surf"], "focusEdges": ["e7"] },
+    { "id": "s2", "title": "Prove necessity and binary minimality", "caption": "Gates 2 and 3 require a failing baseline test, ablation proof, and zero new runtimes.", "focusNodes": ["g2", "g3", "o_rej"], "focusEdges": ["e1", "e2", "e5"] },
+    { "id": "s3", "title": "Contain behind an executable seam", "caption": "Gates 4 and 5 require a live falsifier and zero blast radius on A1–A8 when removed.", "focusNodes": ["g4", "g5", "o_seam"], "focusEdges": ["e3", "e4", "e6"] }
+  ]
+}

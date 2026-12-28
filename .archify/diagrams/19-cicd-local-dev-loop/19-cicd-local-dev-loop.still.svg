@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #19: CI/CD &amp; Local Dev-Loop Flowchart</title>
+  <desc id="d">Traces developer scaffolding through the 7 local-ci.sh verification lanes, signed CycloneDX/cosign/SLSA releases, and the isolated Portal CI Lane.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="540" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#19 · CI/CD &amp; Local Dev-Loop Flowchart</text>
+  <text x="932" y="34" text-anchor="end" class="hdr-sub">Security &amp; Ops · static .still.svg</text>
+  <rect x="28" y="64" width="244" height="418" rx="10" class="group-box tone-secondary" />
+  <text x="42" y="86" class="group-label">Local Bootstrap</text>
+  <rect x="312" y="64" width="324" height="418" rx="10" class="group-box tone-accent" />
+  <text x="326" y="86" class="group-label">7 Local &amp; Rust CI Lanes (A8)</text>
+  <rect x="674" y="64" width="258" height="418" rx="10" class="group-box tone-success" />
+  <text x="688" y="86" class="group-label">Release &amp; Separate Portal Lane</text>
+  <path d="M 150 206 C 150 249, 150 249, 150 292" fill="none" class="edge-line tone-stroke-secondary" marker-end="url(#arrow)" />
+  <path d="M 248 334 C 293 334, 293 136, 338 136" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <path d="M 474 172 C 474 192, 474 192, 474 212" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <path d="M 474 294 C 474 315, 474 315, 474 336" fill="none" class="edge-line tone-stroke-warning" marker-end="url(#arrow)" />
+  <path d="M 610 377 C 655 377, 655 173, 700 173" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="655" y="267" text-anchor="middle" class="edge-label">green</text>
+  <path d="M 610 136 C 655 136, 655 357, 700 357" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="655" y="238.5" text-anchor="middle" class="edge-label">fenced</text>
+  <g>
+    <rect x="52" y="122" width="196" height="84" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="52" y="122" width="5" height="84" rx="2" class="tone-fill-secondary" />
+    <text x="66" y="144" class="node-title">forma new / pgaaf init</text>
+    <text x="66" y="162" class="node-sub">Project scaffold</text>
+  <text x="66" y="179" class="node-role tone-fill-secondary">DX1 Entry</text>
+  </g>
+  <g>
+    <rect x="52" y="292" width="196" height="84" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="52" y="292" width="5" height="84" rx="2" class="tone-fill-secondary" />
+    <text x="66" y="314" class="node-title">dba-ops dev-bootstrap</text>
+    <text x="66" y="332" class="node-sub">Local PG 19 + roles</text>
+  <text x="66" y="349" class="node-role tone-fill-secondary">Environment</text>
+  </g>
+  <g>
+    <rect x="338" y="100" width="272" height="72" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="338" y="100" width="5" height="72" rx="2" class="tone-fill-accent" />
+    <text x="352" y="122" class="node-title">static &amp; archify lanes</text>
+    <text x="352" y="140" class="node-sub">&lt;1500 lines · cx &lt;= 25</text>
+  <text x="352" y="157" class="node-role tone-fill-accent">Fast Gates</text>
+  </g>
+  <g>
+    <rect x="338" y="212" width="272" height="82" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="338" y="212" width="5" height="82" rx="2" class="tone-fill-accent" />
+    <text x="352" y="234" class="node-title">pg19 · seams · gui-slint</text>
+    <text x="352" y="252" class="node-sub">Tier 1 + Tier 2 suites</text>
+  <text x="352" y="269" class="node-role tone-fill-accent">Conformance</text>
+  </g>
+  <g>
+    <rect x="338" y="336" width="272" height="82" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="338" y="336" width="5" height="82" rx="2" class="tone-fill-warning" />
+    <text x="352" y="358" class="node-title">chaos &amp; pitr lanes</text>
+    <text x="352" y="376" class="node-sub">3-node failover · WAL</text>
+  <text x="352" y="393" class="node-role tone-fill-warning">Resilience</text>
+  </g>
+  <g>
+    <rect x="700" y="124" width="206" height="98" rx="8" class="node-box tone-stroke-success" />
+    <rect x="700" y="124" width="5" height="98" rx="2" class="tone-fill-success" />
+    <text x="714" y="146" class="node-title">release.yml (Signed OCI)</text>
+    <text x="714" y="164" class="node-sub">CycloneDX · cosign · SLSA</text>
+  <text x="714" y="181" class="node-role tone-fill-success">Supply Chain</text>
+  </g>
+  <g>
+    <rect x="700" y="308" width="206" height="98" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="700" y="308" width="5" height="98" rx="2" class="tone-fill-warning" />
+    <text x="714" y="330" class="node-title">portal.yml (Docs Lane)</text>
+    <text x="714" y="348" class="node-sub">Astro 7 · Bun · Pages</text>
+  <text x="714" y="365" class="node-role tone-fill-warning">Isolated CI</text>
+  </g>
+</svg>

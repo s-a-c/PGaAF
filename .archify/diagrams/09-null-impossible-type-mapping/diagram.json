@@ -1,0 +1,39 @@
+{
+  "number": 9,
+  "slug": "09-null-impossible-type-mapping",
+  "category": "Data & Types",
+  "title": "Null-Impossible Type & Wire Mapping",
+  "summary": "FormaTypeRef unifies PG 19 custom datatypes, optional 1:1 extension tables, Rust Option/Result ADTs, and TypeCatalog JSON Schema $defs with zero nullable core columns.",
+  "anchors": ["docs/0526", "crates/forma/", "crates/foundation/"],
+  "relatedDocs": [
+    { "label": "0526 PG 19 Custom Datatypes", "href": "/PGaAF/docs/05-architecture/0526-pg19-custom-datatypes-architecture-design/" },
+    { "label": "0508 Forma Input IR & DDL", "href": "/PGaAF/docs/05-architecture/0508-forma-input-ir-native-pg19-ddl-and-sidecar-migrations/" }
+  ],
+  "groups": [
+    { "id": "ir", "label": "Forma Type System", "x": 30, "y": 66, "w": 266, "h": 414, "tone": "secondary" },
+    { "id": "pg", "label": "PostgreSQL 19 Storage (A3)", "x": 340, "y": 66, "w": 274, "h": 414, "tone": "success" },
+    { "id": "wire", "label": "Rust & Wire Projection", "x": 658, "y": 66, "w": 274, "h": 414, "tone": "accent" }
+  ],
+  "nodes": [
+    { "id": "fref", "label": "FormaTypeRef", "sublabel": "Builtin | Domain | Enum", "role": "Type Taxonomy", "x": 54, "y": 116, "w": 218, "h": 84, "tone": "secondary", "detail": "Eliminates untyped text bags and ambiguous nullable definitions at compile time." },
+    { "id": "opt", "label": "Optional Extension Spec", "sublabel": "Explicit absence model", "role": "1:1 Pattern", "x": 54, "y": 292, "w": 218, "h": 84, "tone": "warning", "detail": "Declares optional attributes as separate 1:1 PK tables instead of nullable columns." },
+    { "id": "dom", "label": "Domains & Enums", "sublabel": "attnotnull = true · convalidated", "role": "PG 19 CDT", "x": 366, "y": 106, "w": 222, "h": 76, "tone": "success", "detail": "Zero allowlists: 100% of domain and migration_staging columns enforce NOT NULL." },
+    { "id": "rec", "label": "strict_command_receipt_v1", "sublabel": "Contract-seam composite", "role": "PG 19 Composite", "x": 366, "y": 218, "w": 222, "h": 76, "tone": "success", "detail": "Fixed wire composite projecting attempt_id, public_id, ledger_seq, and detail." },
+    { "id": "ext", "label": "Optional Extension Tables", "sublabel": "1:1 PK · NOT NULL cols", "role": "Vertical Split", "x": 366, "y": 330, "w": 222, "h": 76, "tone": "warning", "detail": "Presence of a row encodes Some(v); absence encodes None without SQL NULL." },
+    { "id": "rust", "label": "Rust ADTs", "sublabel": "Option<T> · Result<T, E>", "role": "Typed Memory", "x": 684, "y": 128, "w": 222, "h": 86, "tone": "accent", "detail": "Generated directly from FormaIR with exhaustive match checking." },
+    { "id": "json", "label": "TypeCatalog $defs", "sublabel": "OpenAPI 3.1 · MCP Schema", "role": "Wire Schema", "x": 684, "y": 292, "w": 222, "h": 86, "tone": "accent", "detail": "Shared schema definitions across HTTP, CLI, MCP, A2UI, and Web forms." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "fref", "to": "dom", "label": "DDL", "tone": "success" },
+    { "id": "e2", "from": "fref", "to": "rec", "label": "seam", "tone": "success" },
+    { "id": "e3", "from": "opt", "to": "ext", "label": "1:1 table", "tone": "warning" },
+    { "id": "e4", "from": "dom", "to": "rust", "label": "codegen", "tone": "accent" },
+    { "id": "e5", "from": "rec", "to": "json", "label": "discover", "tone": "accent" },
+    { "id": "e6", "from": "ext", "to": "rust", "label": "Option<T>", "tone": "warning" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Classify every field in FormaTypeRef", "caption": "Every type is strictly Builtin, Domain, or Enum before SQL emission.", "focusNodes": ["fref", "dom", "rec"], "focusEdges": ["e1", "e2"] },
+    { "id": "s2", "title": "Replace SQL NULL with 1:1 extension tables", "caption": "Row presence represents Some(v) and row absence represents None.", "focusNodes": ["opt", "ext", "rust"], "focusEdges": ["e3", "e6"] },
+    { "id": "s3", "title": "Project identical contracts to Rust and wire", "caption": "Rust ADTs and TypeCatalog $defs stay locked to runtime.strict_command_receipt_v1.", "focusNodes": ["dom", "rec", "rust", "json"], "focusEdges": ["e4", "e5"] }
+  ]
+}

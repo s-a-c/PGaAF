@@ -1,0 +1,40 @@
+{
+  "number": 2,
+  "slug": "02-concentric-onion-layers",
+  "category": "Architecture",
+  "title": "Concentric Layer / Onion Architecture",
+  "summary": "Dependency direction flows strictly inward from optional sql/seams/* and eight leaf surfaces through foundation, Forma/Strata/decisions, and runtime.* to core-axioms.",
+  "width": 680,
+  "height": 620,
+  "anchors": ["archify.config.json", "sql/kernel/", "sql/seams/", "crates/core-axioms"],
+  "relatedDocs": [
+    { "label": "0502 Axiom Core & Workspace DAG", "href": "/PGaAF/docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag/" },
+    { "label": "0559 Gate 5 Optional Seams", "href": "/PGaAF/docs/05-architecture/0559-s2-optional-adapter-seams-decisions/" }
+  ],
+  "groups": [
+    { "id": "outer", "label": "Outer Ring: Optional Seams & Surfaces", "x": 36, "y": 58, "w": 608, "h": 136, "tone": "neutral" },
+    { "id": "mid", "label": "Middle Ring: Kernel, Compiler & Foundation", "x": 36, "y": 216, "w": 608, "h": 236, "tone": "accent" },
+    { "id": "inner", "label": "Inner Core: Invariants", "x": 160, "y": 474, "w": 360, "h": 122, "tone": "success" }
+  ],
+  "nodes": [
+    { "id": "seams", "label": "sql/seams/* (Gate 5)", "sublabel": "pgcrypto · pgvector · PostGIS", "role": "Optional Ring", "x": 64, "y": 98, "w": 250, "h": 76, "tone": "warning", "detail": "Containment adapters outside core A8. Removing them leaves Tier 1 and Tier 2 green." },
+    { "id": "surfaces", "label": "8 Leaf Surfaces", "sublabel": "CLI · HTTP · MCP · Web · TUI · Rex", "role": "Surface Ring", "x": 366, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Depend strictly on crates/foundation with zero PostgreSQL drivers." },
+    { "id": "runtime", "label": "runtime.* SQL Kernel", "sublabel": "02_runtime_schema.sql", "role": "Kernel Ring", "x": 64, "y": 256, "w": 250, "h": 74, "tone": "accent", "detail": "Owns principal_bindings, FORCE RLS, contract_metadata, outbox, and error_catalog." },
+    { "id": "foundation", "label": "crates/foundation", "sublabel": "Wire models · TypeCatalog", "role": "Presentation Contract", "x": 366, "y": 256, "w": 250, "h": 74, "tone": "secondary", "detail": "Re-exports wire types without linking tokio-postgres or strata." },
+    { "id": "forma", "label": "forma · strata · decisions", "sublabel": "Sibling library crates", "role": "Domain & Execution", "x": 195, "y": 356, "w": 290, "h": 74, "tone": "accent", "detail": "Compile TOML models, run pure Decide, and execute atomic Commit." },
+    { "id": "axioms", "label": "core-axioms (A1–A8)", "sublabel": "PgLsn · PolicyEpoch · Receipts", "role": "Irreducible Center", "x": 195, "y": 506, "w": 290, "h": 74, "tone": "success", "detail": "Zero external runtime deps. Shared foundation across every sibling crate." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "seams", "to": "runtime", "label": "Gate 5", "dashed": true, "tone": "warning" },
+    { "id": "e2", "from": "surfaces", "to": "foundation", "label": "only dep", "tone": "secondary" },
+    { "id": "e3", "from": "foundation", "to": "axioms", "label": "types", "tone": "success" },
+    { "id": "e4", "from": "forma", "to": "axioms", "label": "invariants", "tone": "success" },
+    { "id": "e5", "from": "runtime", "to": "forma", "label": "contracts", "tone": "accent" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Core axioms anchor every crate", "caption": "crates/core-axioms holds the smallest shared invariant vocabulary with zero I/O crates.", "focusNodes": ["axioms"], "focusEdges": [] },
+    { "id": "s2", "title": "Kernel and sibling crates surround core", "caption": "runtime.*, forma, strata, and decisions/* depend inward on core-axioms as siblings.", "focusNodes": ["axioms", "runtime", "forma"], "focusEdges": ["e4", "e5"] },
+    { "id": "s3", "title": "Surfaces stay decoupled from DB drivers", "caption": "All eight leaf surfaces depend only on crates/foundation, never on strata or SQL drivers.", "focusNodes": ["surfaces", "foundation", "axioms"], "focusEdges": ["e2", "e3"] },
+    { "id": "s4", "title": "Optional seams sit outside the core", "caption": "Gate 5 extensions mount via sql/seams/* without polluting core A8 conformance.", "focusNodes": ["seams", "runtime"], "focusEdges": ["e1"] }
+  ]
+}

@@ -1,0 +1,414 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+
+interface FilterOption {
+  value: string;
+  label: string;
+}
+
+interface Props {
+  title: string;
+  description: string;
+  stillSrc: string;
+  filters: FilterOption[];
+  searchPlaceholder: string;
+  sourceLabel: string;
+  sourceHref: string;
+}
+
+const { title, description, stillSrc, filters, searchPlaceholder, sourceLabel, sourceHref } = Astro.props;
+const base = '/PGaAF';
+---
+
+<PortalLayout title={title} description={description}>
+  <nav class="ig-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/infographics/`}>All 3 Infographic Sheets</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{title}</span>
+  </nav>
+
+  <header class="ig-head">
+    <h1>{title}</h1>
+    <p class="ig-lede">{description}</p>
+    <p class="ig-source">Source: <a href={sourceHref}>{sourceLabel}</a></p>
+  </header>
+
+  <section class="ig-shell" data-ig-shell data-view="cards" aria-label={`${title} three-view infographic sheet`}>
+    <div class="ig-toolbar" role="toolbar" aria-label="View mode and filters">
+      <div class="ig-view-group" role="group" aria-label="Switch sheet view">
+        <button type="button" class="pgaaf-chip-btn" data-ig-view="cards" aria-pressed="true">Cards</button>
+        <button type="button" class="pgaaf-chip-btn" data-ig-view="svg" aria-pressed="false">Static SVG</button>
+        <button type="button" class="pgaaf-chip-btn" data-ig-view="table" aria-pressed="false">Semantic Table</button>
+      </div>
+
+      <div class="ig-filter-group">
+        <label class="ig-sr" for="ig-search-input">Filter entries</label>
+        <input
+          id="ig-search-input"
+          type="search"
+          class="ig-search"
+          placeholder={searchPlaceholder}
+          data-ig-search
+        />
+        <span class="ig-count" data-ig-count aria-live="polite"></span>
+      </div>
+
+      <a class="pgaaf-chip-btn ig-open-svg" href={stillSrc} target="_blank" rel="noopener">
+        Print .still.svg
+      </a>
+    </div>
+
+    <div class="ig-pills" role="group" aria-label="Category filter">
+      <button type="button" class="pgaaf-chip-btn" data-ig-filter="all" aria-pressed="true">All</button>
+      {filters.map((f) => (
+        <button type="button" class="pgaaf-chip-btn" data-ig-filter={f.value} aria-pressed="false">
+          {f.label}
+        </button>
+      ))}
+    </div>
+
+    <div class="ig-panel" data-ig-panel="cards">
+      <slot name="cards" />
+    </div>
+
+    <div class="ig-panel" data-ig-panel="svg" hidden>
+      <slot name="svg" />
+    </div>
+
+    <div class="ig-panel" data-ig-panel="table" hidden>
+      <slot name="table" />
+    </div>
+  </section>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    document.querySelectorAll('[data-ig-shell]').forEach((shell) => {
+      if (shell.dataset.bound === '1') return;
+      shell.dataset.bound = '1';
+
+      const viewBtns = shell.querySelectorAll('[data-ig-view]');
+      const panels = shell.querySelectorAll('[data-ig-panel]');
+      const filterBtns = shell.querySelectorAll('[data-ig-filter]');
+      const searchInput = shell.querySelector('[data-ig-search]');
+      const countEl = shell.querySelector('[data-ig-count]');
+      const items = shell.querySelectorAll('[data-filter-item]');
+
+      let activeFilter = 'all';
+
+      function setView(view) {
+        shell.dataset.view = view;
+        viewBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.igView === view)));
+        panels.forEach((p) => {
+          p.hidden = p.dataset.igPanel !== view;
+        });
+      }
+
+      function applyFilters() {
+        const q = (searchInput?.value || '').trim().toLowerCase();
+        let visibleCards = 0;
+        let totalCards = 0;
+
+        items.forEach((el) => {
+          const cats = (el.getAttribute('data-filter-cat') || '').toLowerCase().split('|');
+          const text = (el.getAttribute('data-filter-text') || el.textContent || '').toLowerCase();
+          const catMatch = activeFilter === 'all' || cats.includes(activeFilter.toLowerCase());
+          const qMatch = !q || text.includes(q);
+          const show = catMatch && qMatch;
+          el.hidden = !show;
+          if (el.closest('[data-ig-panel="cards"]')) {
+            totalCards += 1;
+            if (show) visibleCards += 1;
+          }
+        });
+
+        if (countEl) {
+          countEl.textContent = `${visibleCards} / ${totalCards} shown`;
+        }
+      }
+
+      viewBtns.forEach((btn) => {
+        btn.addEventListener('click', () => setView(btn.dataset.igView || 'cards'));
+      });
+
+      filterBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeFilter = btn.dataset.igFilter || 'all';
+          filterBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+          applyFilters();
+        });
+      });
+
+      searchInput?.addEventListener('input', applyFilters);
+
+      // Sortable semantic table headers
+      shell.querySelectorAll('table th[data-sort-col]').forEach((th) => {
+        th.setAttribute('aria-sort', 'none');
+        const btn = th.querySelector('button');
+        if (!btn) return;
+        btn.addEventListener('click', () => {
+          const table = th.closest('table');
+          const tbody = table?.querySelector('tbody');
+          if (!tbody) return;
+          const colIdx = Number(th.dataset.sortCol);
+          const dir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+          table.querySelectorAll('th[data-sort-col]').forEach((other) => other.setAttribute('aria-sort', 'none'));
+          th.setAttribute('aria-sort', dir);
+
+          const rows = Array.from(tbody.querySelectorAll('tr'));
+          rows.sort((a, b) => {
+            const av = (a.children[colIdx]?.textContent || '').trim();
+            const bv = (b.children[colIdx]?.textContent || '').trim();
+            return dir === 'ascending'
+              ? av.localeCompare(bv, undefined, { numeric: true })
+              : bv.localeCompare(av, undefined, { numeric: true });
+          });
+          rows.forEach((r) => tbody.appendChild(r));
+        });
+      });
+
+      const reduced =
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.reducedMotion === 'true';
+      if (reduced) setView('svg');
+
+      applyFilters();
+    });
+  })();
+</script>
+
+<style>
+  .ig-crumb {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .ig-crumb a,
+  .ig-source a {
+    color: var(--pgaaf-accent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+
+  .ig-head {
+    margin-bottom: 1.25rem;
+  }
+
+  .ig-head h1 {
+    margin: 0 0 0.45rem;
+    font-size: clamp(1.6rem, 3vw, 2.2rem);
+    line-height: 1.18;
+    color: var(--pgaaf-text);
+  }
+
+  .ig-lede {
+    margin: 0 0 0.45rem;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ig-source {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ig-shell {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+  }
+
+  .ig-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.7rem;
+    flex-wrap: wrap;
+  }
+
+  .ig-view-group,
+  .ig-filter-group,
+  .ig-pills {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .ig-search {
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.34rem 0.6rem;
+    font-size: 0.82rem;
+    min-width: 200px;
+  }
+
+  .ig-count {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ig-open-svg {
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .ig-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .ig-panel :global(.ig-card-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 0.85rem;
+  }
+
+  .ig-panel :global(.ig-card) {
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.9rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    transition: border-color 160ms var(--ease-out), box-shadow 200ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .ig-panel :global(.ig-card:hover) {
+      border-color: var(--pgaaf-accent);
+      box-shadow: 0 0 18px -10px var(--pgaaf-glow);
+    }
+  }
+
+  .ig-panel :global(.ig-card-head) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .ig-panel :global(.ig-code) {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.86rem;
+    font-weight: 700;
+    color: var(--pgaaf-accent);
+  }
+
+  .ig-panel :global(.ig-tag) {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.08rem 0.38rem;
+  }
+
+  .ig-panel :global(.ig-card h3) {
+    margin: 0;
+    font-size: 0.98rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ig-panel :global(.ig-card p) {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ig-panel :global(.ig-svg-figure) {
+    margin: 0;
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem;
+  }
+
+  .ig-panel :global(.ig-svg-figure img) {
+    display: block;
+    width: 100%;
+    height: auto;
+    border-radius: 6px;
+  }
+
+  .ig-panel :global(.ig-svg-figure figcaption) {
+    margin-top: 0.6rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ig-panel :global(.ig-table-wrap) {
+    overflow-x: auto;
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+  }
+
+  .ig-panel :global(.ig-table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+    text-align: left;
+  }
+
+  .ig-panel :global(.ig-table th),
+  .ig-panel :global(.ig-table td) {
+    padding: 0.6rem 0.75rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  .ig-panel :global(.ig-table th) {
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .ig-panel :global(.ig-sort-btn) {
+    background: transparent;
+    border: 0;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    padding: 0;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+  }
+
+  .ig-panel :global(.ig-table td) {
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ig-panel :global(.ig-table td strong),
+  .ig-panel :global(.ig-table td code) {
+    color: var(--pgaaf-text);
+  }
+
+  .ig-panel :global(.ig-table tr:last-child td) {
+    border-bottom: 0;
+  }
+</style>

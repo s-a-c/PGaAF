@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 620" width="680" height="620" role="img" aria-labelledby="t d">
+  <title id="t">PGaAF v3 Diagram #13: State Machine — Bead Lifecycle, Fact Ledger &amp; Optimistic Conflict</title>
+  <desc id="d">Tracks b3zl.bead state transitions guarded by PreconditionProof ledger_seq checks, P0009 ConflictContext UX, P0010 hash mismatch, and P0007 immutability.</desc>
+  <style>
+    .bg { fill: #1e1e2e; }
+    .hdr-title { fill: #cdd6f4; font: 700 15px ui-sans-serif, system-ui, sans-serif; }
+    .hdr-sub { fill: #bac2de; font: 500 11px ui-monospace, Menlo, monospace; }
+    .group-box { fill: #181825; stroke-width: 1.5; stroke-dasharray: 6 4; }
+    .group-label { fill: #bac2de; font: 700 11.5px ui-sans-serif, system-ui, sans-serif; }
+    .edge-line { stroke-width: 1.8; }
+    .edge-label { fill: #bac2de; font: 600 10.5px ui-monospace, Menlo, monospace; }
+    .node-box { fill: #313244; stroke-width: 1.5; }
+    .node-title { fill: #cdd6f4; font: 700 12.5px ui-sans-serif, system-ui, sans-serif; }
+    .node-sub { fill: #bac2de; font: 500 10.5px ui-monospace, Menlo, monospace; }
+    .node-role { font: 700 9.5px ui-sans-serif, system-ui, sans-serif; }
+    .arrow-head { fill: #7f849c; }
+    .tone-accent { stroke: #89b4fa; }
+.tone-stroke-accent { stroke: #89b4fa; }
+.tone-fill-accent { fill: #89b4fa; }
+.tone-secondary { stroke: #cba6f7; }
+.tone-stroke-secondary { stroke: #cba6f7; }
+.tone-fill-secondary { fill: #cba6f7; }
+.tone-success { stroke: #94e2d5; }
+.tone-stroke-success { stroke: #94e2d5; }
+.tone-fill-success { fill: #94e2d5; }
+.tone-warning { stroke: #f9e2af; }
+.tone-stroke-warning { stroke: #f9e2af; }
+.tone-fill-warning { fill: #f9e2af; }
+.tone-danger { stroke: #f38ba8; }
+.tone-stroke-danger { stroke: #f38ba8; }
+.tone-fill-danger { fill: #f38ba8; }
+.tone-neutral { stroke: #7f849c; }
+.tone-stroke-neutral { stroke: #7f849c; }
+.tone-fill-neutral { fill: #7f849c; }
+    @media (prefers-color-scheme: light) {
+      .bg { fill: #eff1f5; }
+      .hdr-title { fill: #4c4f69; }
+      .hdr-sub { fill: #555870; }
+      .group-box { fill: #e6e9ef; }
+      .group-label { fill: #555870; }
+      .edge-label { fill: #555870; }
+      .node-box { fill: #dce0e8; }
+      .node-title { fill: #4c4f69; }
+      .node-sub { fill: #555870; }
+      .arrow-head { fill: #6c6f85; }
+      .tone-accent { stroke: #1d5bd6; }
+.tone-stroke-accent { stroke: #1d5bd6; }
+.tone-fill-accent { fill: #1d5bd6; }
+.tone-secondary { stroke: #6f2bc9; }
+.tone-stroke-secondary { stroke: #6f2bc9; }
+.tone-fill-secondary { fill: #6f2bc9; }
+.tone-success { stroke: #0d6d73; }
+.tone-stroke-success { stroke: #0d6d73; }
+.tone-fill-success { fill: #0d6d73; }
+.tone-warning { stroke: #8f4f00; }
+.tone-stroke-warning { stroke: #8f4f00; }
+.tone-fill-warning { fill: #8f4f00; }
+.tone-danger { stroke: #b50c31; }
+.tone-stroke-danger { stroke: #b50c31; }
+.tone-fill-danger { fill: #b50c31; }
+.tone-neutral { stroke: #6c6f85; }
+.tone-stroke-neutral { stroke: #6c6f85; }
+.tone-fill-neutral { fill: #6c6f85; }
+    }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" class="arrow-head" />
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="680" height="620" rx="12" class="bg" />
+  <text x="28" y="34" class="hdr-title">#13 · State Machine — Bead Lifecycle, Fact Ledger &amp; Optimistic Conflict</text>
+  <text x="652" y="34" text-anchor="end" class="hdr-sub">Reactivity · static .still.svg</text>
+  <rect x="36" y="58" width="608" height="244" rx="10" class="group-box tone-accent" />
+  <text x="50" y="80" class="group-label">b3zl.bead State Flow &amp; Immutable Ledger</text>
+  <rect x="36" y="326" width="608" height="266" rx="10" class="group-box tone-warning" />
+  <text x="50" y="348" class="group-label">Optimistic &amp; Immutability Guards</text>
+  <path d="M 314 136 C 340 136, 340 136, 366 136" fill="none" class="edge-line tone-stroke-accent" marker-end="url(#arrow)" />
+  <text x="340" y="128" text-anchor="middle" class="edge-label">claim</text>
+  <path d="M 366 136 C 340 136, 340 236, 314 236" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="340" y="178" text-anchor="middle" class="edge-label">verify</text>
+  <path d="M 314 236 C 340 236, 340 236, 366 236" fill="none" class="edge-line tone-stroke-success" marker-end="url(#arrow)" />
+  <text x="340" y="228" text-anchor="middle" class="edge-label">append</text>
+  <path d="M 366 136 C 340 136, 340 409, 314 409" fill="none" class="edge-line tone-stroke-warning" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="340" y="264.5" text-anchor="middle" class="edge-label">stale seq</text>
+  <path d="M 491 174 C 491 271, 491 271, 491 368" fill="none" class="edge-line tone-stroke-danger" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="491" y="265" text-anchor="middle" class="edge-label">bad hash</text>
+  <path d="M 491 274 C 491 377, 340 377, 340 480" fill="none" class="edge-line tone-stroke-danger" stroke-dasharray="6 4" marker-end="url(#arrow)" />
+  <text x="415.5" y="371" text-anchor="middle" class="edge-label">DML block</text>
+  <g>
+    <rect x="64" y="98" width="250" height="76" rx="8" class="node-box tone-stroke-secondary" />
+    <rect x="64" y="98" width="5" height="76" rx="2" class="tone-fill-secondary" />
+    <text x="78" y="120" class="node-title">Open / Ready</text>
+    <text x="78" y="138" class="node-sub">ledger_seq = 1</text>
+  <text x="78" y="155" class="node-role tone-fill-secondary">Initial State</text>
+  </g>
+  <g>
+    <rect x="366" y="98" width="250" height="76" rx="8" class="node-box tone-stroke-accent" />
+    <rect x="366" y="98" width="5" height="76" rx="2" class="tone-fill-accent" />
+    <text x="380" y="120" class="node-title">In Progress</text>
+    <text x="380" y="138" class="node-sub">ledger_seq = N</text>
+  <text x="380" y="155" class="node-role tone-fill-accent">Active Work</text>
+  </g>
+  <g>
+    <rect x="64" y="198" width="250" height="76" rx="8" class="node-box tone-stroke-success" />
+    <rect x="64" y="198" width="5" height="76" rx="2" class="tone-fill-success" />
+    <text x="78" y="220" class="node-title">Closed / Verified</text>
+    <text x="78" y="238" class="node-sub">ledger_seq = N+1</text>
+  <text x="78" y="255" class="node-role tone-fill-success">Terminal State</text>
+  </g>
+  <g>
+    <rect x="366" y="198" width="250" height="76" rx="8" class="node-box tone-stroke-success" />
+    <rect x="366" y="198" width="5" height="76" rx="2" class="tone-fill-success" />
+    <text x="380" y="220" class="node-title">b3zl.bead_fact</text>
+    <text x="380" y="238" class="node-sub">Append-only ledger</text>
+  <text x="380" y="255" class="node-role tone-fill-success">Immutable History</text>
+  </g>
+  <g>
+    <rect x="64" y="368" width="250" height="82" rx="8" class="node-box tone-stroke-warning" />
+    <rect x="64" y="368" width="5" height="82" rx="2" class="tone-fill-warning" />
+    <text x="78" y="390" class="node-title">P0009 ConflictContext</text>
+    <text x="78" y="408" class="node-sub">HTTP 409 · retryable</text>
+  <text x="78" y="425" class="node-role tone-fill-warning">Precondition Fail</text>
+  </g>
+  <g>
+    <rect x="366" y="368" width="250" height="82" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="366" y="368" width="5" height="82" rx="2" class="tone-fill-danger" />
+    <text x="380" y="390" class="node-title">P0010 Hash Mismatch</text>
+    <text x="380" y="408" class="node-sub">HTTP 409 · non-retryable</text>
+  <text x="380" y="425" class="node-role tone-fill-danger">Idempotency Guard</text>
+  </g>
+  <g>
+    <rect x="190" y="480" width="300" height="82" rx="8" class="node-box tone-stroke-danger" />
+    <rect x="190" y="480" width="5" height="82" rx="2" class="tone-fill-danger" />
+    <text x="204" y="502" class="node-title">P0007 Immutable Guard</text>
+    <text x="204" y="520" class="node-sub">ENABLE ALWAYS trigger</text>
+  <text x="204" y="537" class="node-role tone-fill-danger">Fact Protection</text>
+  </g>
+</svg>

@@ -1,0 +1,86 @@
+---
+import InfographicSheetShell from '../../components/infographics/InfographicSheetShell.astro';
+import { ROLE_TRUST_ROWS } from '../../components/infographics/infographics-data';
+
+const stillSrc = '/PGaAF/infographics/session-trust-rls.still.svg';
+const filters = [
+  { value: 'LOGIN', label: 'LOGIN roles' },
+  { value: 'NOLOGIN', label: 'NOLOGIN roles' },
+  { value: 'Direct mTLS', label: 'Direct mTLS' },
+  { value: 'Pooled Gateway', label: 'Pooled Gateway' },
+];
+---
+
+<InfographicSheetShell
+  title="5-Role Dual-Path Session Trust & FORCE RLS Matrix"
+  description="Least-privilege PostgreSQL 19 roles enforcing NOSUPERUSER NOBYPASSRLS NOINHERIT, dual-path session resolution, and ENABLE plus FORCE RLS."
+  stillSrc={stillSrc}
+  filters={filters}
+  searchPlaceholder="Filter roles (e.g. gateway, mTLS, FORCE RLS)..."
+  sourceLabel="sql/kernel/01_roles_and_extensions.sql & 02_runtime_schema.sql"
+  sourceHref="/PGaAF/docs/06-guides/0611-operator-admin-production-operations-and-security-runbook/"
+>
+  <div slot="cards" class="ig-card-grid">
+    {ROLE_TRUST_ROWS.map((row) => (
+      <article
+        class="ig-card"
+        data-filter-item
+        data-filter-cat={`${row.login}|${row.authPath}`}
+        data-filter-text={`${row.role} ${row.authPath} ${row.login} ${row.sessionRule} ${row.rlsPosture} ${row.privileges}`}
+      >
+        <div class="ig-card-head">
+          <span class="ig-code">{row.role}</span>
+          <span class="ig-tag">{row.login}</span>
+        </div>
+        <h3>{row.authPath}</h3>
+        <p>{row.sessionRule}</p>
+        <p><strong>FORCE RLS Posture:</strong> {row.rlsPosture}</p>
+        <p><strong>Privileges:</strong> {row.privileges}</p>
+      </article>
+    ))}
+  </div>
+
+  <figure slot="svg" class="ig-svg-figure">
+    <img
+      src="/PGaAF/infographics/session-trust-rls.still.svg"
+      alt="Static fallback infographic of the 5 least-privilege PostgreSQL 19 roles, dual-path session trust, and FORCE RLS posture."
+      loading="lazy"
+      width="960"
+      height="384"
+    />
+    <figcaption>
+      Printable static reduced-motion fallback (<code>/PGaAF/infographics/session-trust-rls.still.svg</code>) for Dual-Path Session Trust and FORCE RLS.
+    </figcaption>
+  </figure>
+
+  <div slot="table" class="ig-table-wrap">
+    <table class="ig-table">
+      <thead>
+        <tr>
+          <th data-sort-col="0"><button type="button" class="ig-sort-btn">PG Role ↕</button></th>
+          <th data-sort-col="1"><button type="button" class="ig-sort-btn">Path ↕</button></th>
+          <th data-sort-col="2"><button type="button" class="ig-sort-btn">Login ↕</button></th>
+          <th data-sort-col="3"><button type="button" class="ig-sort-btn">Owns Tables ↕</button></th>
+          <th data-sort-col="4"><button type="button" class="ig-sort-btn">Session Trust Rule ↕</button></th>
+          <th data-sort-col="5"><button type="button" class="ig-sort-btn">FORCE RLS Posture ↕</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {ROLE_TRUST_ROWS.map((row) => (
+          <tr
+            data-filter-item
+            data-filter-cat={`${row.login}|${row.authPath}`}
+            data-filter-text={`${row.role} ${row.authPath} ${row.login} ${row.sessionRule} ${row.rlsPosture} ${row.privileges}`}
+          >
+            <td><strong><code>{row.role}</code></strong></td>
+            <td>{row.authPath}</td>
+            <td>{row.login}</td>
+            <td>{row.ownsTables}</td>
+            <td>{row.sessionRule}</td>
+            <td>{row.rlsPosture}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  </div>
+</InfographicSheetShell>

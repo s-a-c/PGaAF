@@ -1,0 +1,41 @@
+{
+  "number": 13,
+  "slug": "13-bead-lifecycle-conflict-state",
+  "category": "Reactivity",
+  "title": "State Machine — Bead Lifecycle, Fact Ledger & Optimistic Conflict",
+  "summary": "Tracks b3zl.bead state transitions guarded by PreconditionProof ledger_seq checks, P0009 ConflictContext UX, P0010 hash mismatch, and P0007 immutability.",
+  "width": 680,
+  "height": 620,
+  "anchors": ["sql/kernel/02_runtime_schema.sql", "docs/0532"],
+  "relatedDocs": [
+    { "label": "0532 Conflict UX & SSE Backfill", "href": "/PGaAF/docs/05-architecture/0532-m10-wave8-conflict-ux-sse-backfill-and-rex-live-panes-decisions/" },
+    { "label": "0504 Gather-Decide-Commit ABI", "href": "/PGaAF/docs/05-architecture/0504-gather-decide-commit-abi-and-outbox-rls/" }
+  ],
+  "groups": [
+    { "id": "states", "label": "b3zl.bead State Flow & Immutable Ledger", "x": 36, "y": 58, "w": 608, "h": 244, "tone": "accent" },
+    { "id": "guards", "label": "Optimistic & Immutability Guards", "x": 36, "y": 326, "w": 608, "h": 266, "tone": "warning" }
+  ],
+  "nodes": [
+    { "id": "open", "label": "Open / Ready", "sublabel": "ledger_seq = 1", "role": "Initial State", "x": 64, "y": 98, "w": 250, "h": 76, "tone": "secondary", "detail": "Created atomically with initial append-only b3zl.bead_fact entry." },
+    { "id": "active", "label": "In Progress", "sublabel": "ledger_seq = N", "role": "Active Work", "x": 366, "y": 98, "w": 250, "h": 76, "tone": "accent", "detail": "Requires expected ledger_seq match via FOR UPDATE head lock." },
+    { "id": "done", "label": "Closed / Verified", "sublabel": "ledger_seq = N+1", "role": "Terminal State", "x": 64, "y": 198, "w": 250, "h": 76, "tone": "success", "detail": "Appends completion fact and emits Plane 1/Plane 3 notifications." },
+    { "id": "ledger", "label": "b3zl.bead_fact", "sublabel": "Append-only ledger", "role": "Immutable History", "x": 366, "y": 198, "w": 250, "h": 76, "tone": "success", "detail": "Every transition writes a new fact row; rows are never updated or deleted." },
+    { "id": "p0009", "label": "P0009 ConflictContext", "sublabel": "HTTP 409 · retryable", "role": "Precondition Fail", "x": 64, "y": 368, "w": 250, "h": 82, "tone": "warning", "detail": "Returns expected vs. actual ledger_seq plus authorized server head snapshot." },
+    { "id": "p0010", "label": "P0010 Hash Mismatch", "sublabel": "HTTP 409 · non-retryable", "role": "Idempotency Guard", "x": 366, "y": 368, "w": 250, "h": 82, "tone": "danger", "detail": "Blocks reusing an idempotency key with a different request_sha256." },
+    { "id": "p0007", "label": "P0007 Immutable Guard", "sublabel": "ENABLE ALWAYS trigger", "role": "Fact Protection", "x": 190, "y": 480, "w": 300, "h": 82, "tone": "danger", "detail": "Rejects accidental UPDATE, DELETE, or TRUNCATE even under replica role." }
+  ],
+  "edges": [
+    { "id": "e1", "from": "open", "to": "active", "label": "claim", "tone": "accent" },
+    { "id": "e2", "from": "active", "to": "done", "label": "verify", "tone": "success" },
+    { "id": "e3", "from": "done", "to": "ledger", "label": "append", "tone": "success" },
+    { "id": "e4", "from": "active", "to": "p0009", "label": "stale seq", "dashed": true, "tone": "warning" },
+    { "id": "e5", "from": "active", "to": "p0010", "label": "bad hash", "dashed": true, "tone": "danger" },
+    { "id": "e6", "from": "ledger", "to": "p0007", "label": "DML block", "dashed": true, "tone": "danger" }
+  ],
+  "steps": [
+    { "id": "s1", "title": "Advance bead through typed transitions", "caption": "Each transition appends an immutable fact to b3zl.bead_fact and bumps ledger_seq.", "focusNodes": ["open", "active", "done", "ledger"], "focusEdges": ["e1", "e2", "e3"] },
+    { "id": "s2", "title": "Surface P0009 ConflictContext cleanly", "caption": "Concurrent edits receive expected/actual sequences and the latest authorized head.", "focusNodes": ["active", "p0009"], "focusEdges": ["e4"] },
+    { "id": "s3", "title": "Reject P0010 key reuse tampering", "caption": "Reusing an idempotency key with a changed payload hash aborts with HTTP 409.", "focusNodes": ["active", "p0010"], "focusEdges": ["e5"] },
+    { "id": "s4", "title": "Guard ledger against accidental DML", "caption": "ENABLE ALWAYS triggers block UPDATE, DELETE, and TRUNCATE with SQLSTATE P0007.", "focusNodes": ["ledger", "p0007"], "focusEdges": ["e6"] }
+  ]
+}

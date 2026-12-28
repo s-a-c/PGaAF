@@ -1,0 +1,98 @@
+---
+import InfographicSheetShell from '../../components/infographics/InfographicSheetShell.astro';
+import { ERROR_CATALOG_ROWS } from '../../components/infographics/infographics-data';
+
+const stillSrc = '/PGaAF/infographics/error-catalog.still.svg';
+const filters = [
+  { value: 'domain', label: 'Domain' },
+  { value: 'gateway', label: 'Gateway' },
+  { value: 'kernel', label: 'Kernel' },
+  { value: 'retryable', label: 'Retryable' },
+  { value: 'blocked', label: 'Pruned / Reserved' },
+];
+---
+
+<InfographicSheetShell
+  title="Error Catalog (P0001–P0016)"
+  description="Pruned PGaAF v3 runtime.error_catalog mapping SQLSTATE P0001 through P0016 to HTTP status, CLI sysexit, retryability, and owning layer (P0008 and P0014 structurally blocked)."
+  stillSrc={stillSrc}
+  filters={filters}
+  searchPlaceholder="Filter codes (e.g. P0001, P0009, P0016)..."
+  sourceLabel="sql/kernel/02_runtime_schema.sql (lines 673–707)"
+  sourceHref="/PGaAF/docs/05-architecture/0507-contract-metadata-discover-surface-and-error-catalog/"
+>
+  <div slot="cards" class="ig-card-grid">
+    {ERROR_CATALOG_ROWS.map((row) => {
+      const cats = [row.layer, row.retryable === 'Yes' ? 'retryable' : ''].filter(Boolean).join('|');
+      return (
+        <article
+          class="ig-card"
+          data-filter-item
+          data-filter-cat={cats}
+          data-filter-text={`${row.sqlstate} ${row.name} ${row.status} ${row.layer} ${row.summary} ${row.urn}`}
+        >
+          <div class="ig-card-head">
+            <span class="ig-code">{row.sqlstate}</span>
+            <span class="ig-tag">{row.status} · {row.http}</span>
+          </div>
+          <h3>{row.name}</h3>
+          <p>{row.summary}</p>
+          <p>
+            <strong>Layer:</strong> {row.layer} · <strong>Exit:</strong> {row.exitCode} · <strong>Retry:</strong> {row.retryable}
+          </p>
+        </article>
+      );
+    })}
+  </div>
+
+  <figure slot="svg" class="ig-svg-figure">
+    <img
+      src="/PGaAF/infographics/error-catalog.still.svg"
+      alt="Static fallback infographic of PGaAF v3 Error Catalog P0001 through P0016 including pruned P0008 and P0014 and P0016 tenant offboarded."
+      loading="lazy"
+      width="960"
+      height="956"
+    />
+    <figcaption>
+      Printable static reduced-motion fallback (<code>/PGaAF/infographics/error-catalog.still.svg</code>) for P0001–P0016.
+    </figcaption>
+  </figure>
+
+  <div slot="table" class="ig-table-wrap">
+    <table class="ig-table">
+      <thead>
+        <tr>
+          <th data-sort-col="0"><button type="button" class="ig-sort-btn">SQLSTATE ↕</button></th>
+          <th data-sort-col="1"><button type="button" class="ig-sort-btn">Name ↕</button></th>
+          <th data-sort-col="2"><button type="button" class="ig-sort-btn">Status ↕</button></th>
+          <th data-sort-col="3"><button type="button" class="ig-sort-btn">HTTP ↕</button></th>
+          <th data-sort-col="4"><button type="button" class="ig-sort-btn">Exit ↕</button></th>
+          <th data-sort-col="5"><button type="button" class="ig-sort-btn">Retry ↕</button></th>
+          <th data-sort-col="6"><button type="button" class="ig-sort-btn">Layer ↕</button></th>
+          <th data-sort-col="7"><button type="button" class="ig-sort-btn">Summary ↕</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        {ERROR_CATALOG_ROWS.map((row) => {
+          const cats = [row.layer, row.retryable === 'Yes' ? 'retryable' : ''].filter(Boolean).join('|');
+          return (
+            <tr
+              data-filter-item
+              data-filter-cat={cats}
+              data-filter-text={`${row.sqlstate} ${row.name} ${row.status} ${row.layer} ${row.summary} ${row.urn}`}
+            >
+              <td><strong><code>{row.sqlstate}</code></strong></td>
+              <td><code>{row.name}</code></td>
+              <td>{row.status}</td>
+              <td>{row.http}</td>
+              <td>{row.exitCode}</td>
+              <td>{row.retryable}</td>
+              <td>{row.layer}</td>
+              <td>{row.summary}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  </div>
+</InfographicSheetShell>
