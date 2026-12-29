@@ -1,0 +1,341 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "PGaAF v3 19-Crate Workspace DAG",
+    "locale": "en",
+    "output": ".archify/architecture-pgaaf-20261224-133828/pgaaf-workspace-dag.html",
+    "quality_profile": "showcase",
+    "parentHref": "pgaaf-overview.html",
+    "repository": {
+      "url": "https://github.com/s-a-c/PGaAF.git",
+      "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03"
+    }
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "core_axioms",
+      "type": "security",
+      "label": "pgaaf-core-axioms",
+      "sublabel": "PgLsn · CausalToken · PureDecide",
+      "tag": "Layer 0",
+      "sources": [
+        {
+          "path": "crates/core-axioms/src/lib.rs",
+          "line": 128,
+          "end_line": 208
+        }
+      ]
+    },
+    {
+      "id": "decisions",
+      "type": "backend",
+      "label": "Pure Decisions (3)",
+      "sublabel": "ledgerdesk · atelier · b3zl",
+      "tag": "Axiom A4",
+      "sources": [
+        {
+          "path": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 45,
+          "end_line": 95
+        },
+        {
+          "path": "crates/decisions/atelier/src/lib.rs",
+          "line": 49,
+          "end_line": 105
+        },
+        {
+          "path": "crates/decisions/b3zl/src/lib.rs",
+          "line": 85,
+          "end_line": 140
+        }
+      ]
+    },
+    {
+      "id": "forma",
+      "type": "cloud",
+      "label": "pgaaf-forma",
+      "sublabel": "IR · compat diff · upgrade · codegen",
+      "sources": [
+        {
+          "path": "crates/forma/src/lib.rs",
+          "line": 1,
+          "end_line": 48
+        }
+      ]
+    },
+    {
+      "id": "strata",
+      "type": "database",
+      "label": "pgaaf-strata",
+      "sublabel": "BoundedManager · Ring · Crypto · Quota",
+      "sources": [
+        {
+          "path": "crates/strata/src/lib.rs",
+          "line": 55,
+          "end_line": 88
+        },
+        {
+          "path": "crates/strata/src/crypto.rs",
+          "line": 130,
+          "end_line": 210
+        },
+        {
+          "path": "crates/strata/src/quota.rs",
+          "line": 1,
+          "end_line": 60
+        }
+      ]
+    },
+    {
+      "id": "foundation",
+      "type": "security",
+      "label": "pgaaf-foundation",
+      "sublabel": "SurfaceBackend · ConflictContext · SSE",
+      "sources": [
+        {
+          "path": "crates/foundation/src/lib.rs",
+          "line": 35,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "id": "server_surfaces",
+      "type": "frontend",
+      "label": "Server Surfaces (5)",
+      "sublabel": "http · mcp · web · a2ui · rex",
+      "sources": [
+        {
+          "path": "crates/surfaces/http/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/mcp/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/rex/src/lib.rs",
+          "line": 1,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "client_surfaces",
+      "type": "frontend",
+      "label": "Client Surfaces (3)",
+      "sublabel": "cli · tui · desktop-slint",
+      "sources": [
+        {
+          "path": "crates/surfaces/cli/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/tui/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        }
+      ]
+    },
+    {
+      "id": "bin_gateway",
+      "type": "backend",
+      "label": "pgaaf-bin-gateway",
+      "sublabel": "5 surfaces · SSE · KekRing · /metrics",
+      "sources": [
+        {
+          "path": "crates/bin/gateway/src/lib.rs",
+          "line": 61,
+          "end_line": 120
+        },
+        {
+          "path": "crates/bin/gateway/src/main.rs",
+          "line": 18,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "id": "bin_cli",
+      "type": "external",
+      "label": "pgaaf-bin-cli",
+      "sublabel": "dynamic CLI · rex watch/status",
+      "sources": [
+        {
+          "path": "crates/bin/cli/src/main.rs",
+          "line": 326,
+          "end_line": 370
+        }
+      ]
+    },
+    {
+      "id": "bin_dba_ops",
+      "type": "cloud",
+      "label": "pgaaf-bin-dba-ops",
+      "sublabel": "migrate · pitr · repack · tenant · ops",
+      "sources": [
+        {
+          "path": "crates/bin/dba-ops/src/lib.rs",
+          "line": 1,
+          "end_line": 112
+        }
+      ]
+    },
+    {
+      "id": "conformance",
+      "type": "security",
+      "label": "pgaaf-conformance",
+      "sublabel": "A1-A8 · Waves 1-8 · M9.1 · chaos · pitr",
+      "sources": [
+        {
+          "path": "crates/conformance/tests/static_dag_and_purity.rs",
+          "line": 25,
+          "end_line": 120
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "Zero-Driver Surfaces (8 crates)",
+      "wraps": [
+        "server_surfaces",
+        "client_surfaces"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "conformance-gateway",
+      "from": "conformance",
+      "to": "bin_gateway",
+      "label": "tests"
+    },
+    {
+      "id": "bin-cli-client-surfaces",
+      "from": "bin_cli",
+      "to": "client_surfaces",
+      "label": "cli · tui"
+    },
+    {
+      "id": "bin-cli-server-surfaces",
+      "from": "bin_cli",
+      "to": "server_surfaces",
+      "label": "rex",
+      "variant": "dashed"
+    },
+    {
+      "id": "bin-cli-foundation",
+      "from": "bin_cli",
+      "to": "foundation",
+      "label": "envelopes"
+    },
+    {
+      "id": "bin-gateway-server-surfaces",
+      "from": "bin_gateway",
+      "to": "server_surfaces",
+      "label": "5 surfaces",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bin-gateway-decisions",
+      "from": "bin_gateway",
+      "to": "decisions",
+      "label": "3 apps",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bin-gateway-strata",
+      "from": "bin_gateway",
+      "to": "strata",
+      "label": "PG19 pools",
+      "variant": "emphasis"
+    },
+    {
+      "id": "bin-gateway-forma",
+      "from": "bin_gateway",
+      "to": "forma",
+      "label": "preview IR"
+    },
+    {
+      "id": "bin-dba-forma",
+      "from": "bin_dba_ops",
+      "to": "forma",
+      "label": "upgrade & IR"
+    },
+    {
+      "id": "bin-dba-strata",
+      "from": "bin_dba_ops",
+      "to": "strata",
+      "label": "PG19 admin"
+    },
+    {
+      "id": "server-surfaces-foundation",
+      "from": "server_surfaces",
+      "to": "foundation",
+      "label": "SurfaceBackend"
+    },
+    {
+      "id": "client-surfaces-foundation",
+      "from": "client_surfaces",
+      "to": "foundation",
+      "label": "GatewayHttpClient"
+    },
+    {
+      "id": "decisions-core",
+      "from": "decisions",
+      "to": "core_axioms",
+      "label": "PureDecide"
+    },
+    {
+      "id": "forma-core",
+      "from": "forma",
+      "to": "core_axioms",
+      "label": "types"
+    },
+    {
+      "id": "strata-core",
+      "from": "strata",
+      "to": "core_axioms",
+      "label": "PgLsn"
+    },
+    {
+      "id": "foundation-core",
+      "from": "foundation",
+      "to": "core_axioms",
+      "label": "CausalToken"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "19-Crate Inventory & Safety",
+      "items": [
+        "18 headless default-members plus desktop-slint (isolated GUI lane).",
+        "17 of 19 crates enforce #![forbid(unsafe_code)]; rex and desktop-slint isolate allow(unsafe_code).",
+        "pgaaf-bin-dba-ops adds pitr, repack, offboard, and rotate-kek modules."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Static & 7-Lane CI Falsification",
+      "items": [
+        "static_dag_and_purity.rs verifies cargo metadata: zero PG drivers in surfaces, zero I/O in decisions.",
+        "scripts/local-ci.sh runs static, archify, gui-slint, pg19, seams, chaos, and pitr lanes."
+      ]
+    }
+  ]
+}

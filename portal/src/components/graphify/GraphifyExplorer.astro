@@ -1,0 +1,848 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface ShardSummary {
+  shardId: number;
+  file: string;
+  nodeCount: number;
+  edgeCount: number;
+  communityCount: number;
+  rawBytes: number;
+  gzipBytes: number;
+}
+
+interface CommunitySummary {
+  id: number;
+  name: string;
+  nodeCount: number;
+  edgeCount: number;
+  shardId: number;
+  topFileType: string;
+}
+
+interface GodNode {
+  id: string;
+  label: string;
+  file_type: string;
+  source_file: string;
+  community: number;
+  community_name: string;
+  shardId: number;
+  degree: number;
+}
+
+interface GraphifyManifest {
+  schemaVersion: number;
+  builtAtCommit: string;
+  sourceBytes: number;
+  sourceGzipBytes: number;
+  shardCount: number;
+  totals: { nodes: number; edges: number; communities: number; shards: number };
+  fileTypes: Record<string, number>;
+  relations: Record<string, number>;
+  godNodes: GodNode[];
+  communities: CommunitySummary[];
+  shards: ShardSummary[];
+  searchIndex: { file: string; rawBytes: number; gzipBytes: number };
+  totalsBytes: {
+    shardsRawBytes: number;
+    shardsGzipBytes: number;
+    maxShardRawBytes: number;
+    maxShardGzipBytes: number;
+  };
+}
+
+const manifestPath = path.resolve(process.cwd(), 'public', 'graphify', 'manifest.json');
+const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8')) as GraphifyManifest;
+const topCommunities = manifest.communities.slice(0, 24);
+const fileTypeEntries = Object.entries(manifest.fileTypes).sort((a, b) => b[1] - a[1]);
+const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`;
+const mb = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+---
+
+<section class="gf-root" data-graphify-explorer data-base="/PGaAF/graphify">
+  <div class="gf-kpi-grid">
+    <div class="gf-kpi"><span>Nodes</span><strong>{manifest.totals.nodes.toLocaleString()}</strong></div>
+    <div class="gf-kpi"><span>Edges</span><strong>{manifest.totals.edges.toLocaleString()}</strong></div>
+    <div class="gf-kpi"><span>Communities</span><strong>{manifest.totals.communities}</strong></div>
+    <div class="gf-kpi"><span>Lazy Shards</span><strong>{manifest.shardCount}</strong></div>
+    <div class="gf-kpi"><span>Max Shard (gz)</span><strong>{kb(manifest.totalsBytes.maxShardGzipBytes)}</strong></div>
+    <div class="gf-kpi"><span>Search Index (gz)</span><strong>{kb(manifest.searchIndex.gzipBytes)}</strong></div>
+  </div>
+
+  <!-- Horizontal-layer-minimized vertical pipeline SVG (<= 2 shapes per horizontal row) -->
+  <figure class="gf-pipeline-card">
+    <svg
+      class="gf-pipeline-svg"
+      viewBox="0 0 640 310"
+      role="img"
+      aria-labelledby="gf-pipe-title gf-pipe-desc"
+    >
+      <title id="gf-pipe-title">Graphify Build-Time Sharding and Lazy Browser Pipeline</title>
+      <desc id="gf-pipe-desc">Vertical 4-stage pipeline showing graphify-out/graph.json split into 4 node buckets, 16 balanced community shards, and lazy keyboard search inspection.</desc>
+      <defs>
+        <marker id="gf-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--pgaaf-accent)" />
+        </marker>
+      </defs>
+      <rect x="0" y="0" width="640" height="310" rx="10" fill="var(--pgaaf-bg)" />
+
+      <rect x="140" y="18" width="360" height="46" rx="8" fill="var(--pgaaf-surface-alt)" stroke="var(--pgaaf-accent)" stroke-width="1.6" />
+      <text x="320" y="39" text-anchor="middle" fill="var(--pgaaf-text)" font-size="12.5" font-weight="700" font-family="var(--pgaaf-font-sans)">graphify-out/graph.json</text>
+      <text x="320" y="55" text-anchor="middle" fill="var(--pgaaf-text-muted)" font-size="10.5" font-family="var(--pgaaf-font-mono)">{mb(manifest.sourceBytes)} raw · {kb(manifest.sourceGzipBytes)} gz · {manifest.totals.nodes} nodes</text>
+
+      <line x1="320" y1="64" x2="320" y2="90" stroke="var(--pgaaf-accent)" stroke-width="1.8" marker-end="url(#gf-arrow)" />
+
+      <rect x="70" y="92" width="230" height="46" rx="8" fill="var(--pgaaf-surface)" stroke="var(--pgaaf-secondary)" stroke-width="1.5" />
+      <text x="185" y="113" text-anchor="middle" fill="var(--pgaaf-text)" font-size="11.5" font-weight="700" font-family="var(--pgaaf-font-sans)">search-index.json</text>
+      <text x="185" y="129" text-anchor="middle" fill="var(--pgaaf-text-muted)" font-size="10" font-family="var(--pgaaf-font-mono)">{kb(manifest.searchIndex.gzipBytes)} gz · loaded on search</text>
+
+      <rect x="340" y="92" width="230" height="46" rx="8" fill="var(--pgaaf-surface)" stroke="var(--pgaaf-success)" stroke-width="1.5" />
+      <text x="455" y="113" text-anchor="middle" fill="var(--pgaaf-text)" font-size="11.5" font-weight="700" font-family="var(--pgaaf-font-sans)">manifest.json</text>
+      <text x="455" y="129" text-anchor="middle" fill="var(--pgaaf-text-muted)" font-size="10" font-family="var(--pgaaf-font-mono)">{manifest.totals.communities} communities · top 15 hubs</text>
+
+      <line x1="185" y1="138" x2="260" y2="168" stroke="var(--pgaaf-accent)" stroke-width="1.6" marker-end="url(#gf-arrow)" />
+      <line x1="455" y1="138" x2="380" y2="168" stroke="var(--pgaaf-accent)" stroke-width="1.6" marker-end="url(#gf-arrow)" />
+
+      <rect x="130" y="170" width="380" height="46" rx="8" fill="var(--pgaaf-surface-alt)" stroke="var(--pgaaf-warning)" stroke-width="1.6" />
+      <text x="320" y="191" text-anchor="middle" fill="var(--pgaaf-text)" font-size="12.5" font-weight="700" font-family="var(--pgaaf-font-sans)">16 Balanced Community Shards (shard-00..15.json)</text>
+      <text x="320" y="207" text-anchor="middle" fill="var(--pgaaf-text-muted)" font-size="10.5" font-family="var(--pgaaf-font-mono)">max {kb(manifest.totalsBytes.maxShardRawBytes)} raw / {kb(manifest.totalsBytes.maxShardGzipBytes)} gz each</text>
+
+      <line x1="320" y1="216" x2="320" y2="242" stroke="var(--pgaaf-accent)" stroke-width="1.8" marker-end="url(#gf-arrow)" />
+
+      <rect x="140" y="244" width="360" height="46" rx="8" fill="var(--pgaaf-surface)" stroke="var(--pgaaf-accent)" stroke-width="1.6" />
+      <text x="320" y="265" text-anchor="middle" fill="var(--pgaaf-text)" font-size="12.5" font-weight="700" font-family="var(--pgaaf-font-sans)">Keyboard Search + Lazy Node Inspector</text>
+      <text x="320" y="281" text-anchor="middle" fill="var(--pgaaf-text-muted)" font-size="10.5" font-family="var(--pgaaf-font-mono)">Keys: / focus · ↑/↓ select · Enter inspect shard</text>
+    </svg>
+    <figcaption>
+      Only the active community shard downloads on demand, cutting first-load transfer from {mb(manifest.sourceBytes)} raw to 0 KB of graph shards until you inspect a node.
+    </figcaption>
+  </figure>
+
+  <div class="gf-workbench">
+    <div class="gf-left">
+      <div class="gf-search-panel">
+        <label class="gf-label" for="gf-search-input">Search all {manifest.totals.nodes.toLocaleString()} symbols, docs, and concepts</label>
+        <div class="gf-search-row">
+          <input
+            id="gf-search-input"
+            type="search"
+            class="gf-search"
+            placeholder="Press / to search (e.g. CausalReadRouter, ConflictContext)..."
+            autocomplete="off"
+            data-gf-search
+          />
+          <button type="button" class="pgaaf-chip-btn" data-gf-clear>Clear</button>
+        </div>
+
+        <div class="gf-pills" role="group" aria-label="Filter by node type">
+          <button type="button" class="pgaaf-chip-btn" data-gf-type="all" aria-pressed="true">
+            All ({manifest.totals.nodes})
+          </button>
+          {fileTypeEntries.map(([ft, count]) => (
+            <button type="button" class="pgaaf-chip-btn" data-gf-type={ft} aria-pressed="false">
+              {ft} ({count})
+            </button>
+          ))}
+        </div>
+
+        <p class="gf-status" data-gf-status aria-live="polite">
+          Ready. Type a query or select a God Node / community to lazy-load its shard.
+        </p>
+      </div>
+
+      <div class="gf-results" data-gf-results hidden>
+        <h2 class="gf-subhead">Search Results <span data-gf-result-count></span></h2>
+        <ul class="gf-list" role="listbox" aria-label="Matching graph nodes" data-gf-result-list></ul>
+      </div>
+
+      <div class="gf-panel">
+        <h2 class="gf-subhead">Top Hub Nodes (God Nodes)</h2>
+        <div class="gf-hub-list">
+          {manifest.godNodes.map((n) => (
+            <button
+              type="button"
+              class="gf-hub-btn"
+              data-gf-open-node={n.id}
+              data-gf-shard={n.shardId}
+            >
+              <span class="gf-hub-label">{n.label}</span>
+              <span class="gf-hub-meta">deg {n.degree} · shard {String(n.shardId).padStart(2, '0')}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div class="gf-panel">
+        <h2 class="gf-subhead">Largest Communities (Top 24 of {manifest.totals.communities})</h2>
+        <div class="gf-comm-grid">
+          {topCommunities.map((c) => (
+            <button
+              type="button"
+              class="gf-comm-btn"
+              data-gf-open-comm={c.id}
+              data-gf-shard={c.shardId}
+            >
+              <strong>{c.name}</strong>
+              <span>{c.nodeCount} nodes · {c.edgeCount} edges · s{String(c.shardId).padStart(2, '0')}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+
+    <aside class="gf-inspector" aria-label="Lazy-loaded node and community inspector" data-gf-inspector>
+      <div data-gf-inspector-body>
+        <h2 class="gf-subhead">Node &amp; Community Inspector</h2>
+        <p class="gf-muted">
+          Click any God Node, community, or search result to fetch its single gzip-friendly shard (<= {kb(manifest.totalsBytes.maxShardGzipBytes)} gz) and browse incoming/outgoing edges.
+        </p>
+        <dl class="gf-dl">
+          <dt>Source Commit</dt>
+          <dd><code>{manifest.builtAtCommit.slice(0, 12)}</code></dd>
+          <dt>Shards Loaded</dt>
+          <dd data-gf-loaded-count>0 of {manifest.shardCount}</dd>
+          <dt>Cached Bytes</dt>
+          <dd data-gf-loaded-bytes>0 KB raw</dd>
+        </dl>
+      </div>
+    </aside>
+  </div>
+
+  <details class="gf-budget-details">
+    <summary>Shard Budget Table ({manifest.shardCount} balanced community shards)</summary>
+    <div class="gf-table-wrap">
+      <table>
+        <thead>
+          <tr><th>Shard</th><th>Communities</th><th>Nodes</th><th>Edges</th><th>Raw Size</th><th>Gzip Size</th></tr>
+        </thead>
+        <tbody>
+          {manifest.shards.map((s) => (
+            <tr>
+              <td><code>{s.file}</code></td>
+              <td>{s.communityCount}</td>
+              <td>{s.nodeCount}</td>
+              <td>{s.edgeCount}</td>
+              <td>{kb(s.rawBytes)}</td>
+              <td>{kb(s.gzipBytes)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </details>
+</section>
+
+<script is:inline>
+  (() => {
+    const root = document.querySelector('[data-graphify-explorer]');
+    if (!root || root.dataset.bound === '1') return;
+    root.dataset.bound = '1';
+
+    const base = root.dataset.base || '/PGaAF/graphify';
+    const searchInput = root.querySelector('[data-gf-search]');
+    const clearBtn = root.querySelector('[data-gf-clear]');
+    const typeBtns = root.querySelectorAll('[data-gf-type]');
+    const statusEl = root.querySelector('[data-gf-status]');
+    const resultsWrap = root.querySelector('[data-gf-results]');
+    const resultCountEl = root.querySelector('[data-gf-result-count]');
+    const resultList = root.querySelector('[data-gf-result-list]');
+    const inspectorBody = root.querySelector('[data-gf-inspector-body]');
+    const loadedCountEl = root.querySelector('[data-gf-loaded-count]');
+    const loadedBytesEl = root.querySelector('[data-gf-loaded-bytes]');
+
+    let searchIndex = null;
+    let searchPromise = null;
+    let activeType = 'all';
+    let loadedBytes = 0;
+    let highlightIdx = -1;
+    let lastMatches = [];
+    const shardCache = new Map();
+    const nodeShardMap = new Map();
+
+    function setStatus(msg) {
+      if (statusEl) statusEl.textContent = msg;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function updateLoadMetrics() {
+      if (loadedCountEl) loadedCountEl.textContent = `${shardCache.size} of 16`;
+      if (loadedBytesEl) loadedBytesEl.textContent = `${(loadedBytes / 1024).toFixed(1)} KB raw`;
+    }
+
+    async function ensureSearchIndex() {
+      if (searchIndex) return searchIndex;
+      if (!searchPromise) {
+        setStatus('Loading compact search index...');
+        searchPromise = fetch(`${base}/search-index.json`)
+          .then((res) => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+          })
+          .then((data) => {
+            searchIndex = data;
+            for (const row of data) {
+              nodeShardMap.set(row[0], row[5]);
+            }
+            setStatus(`Search index ready (${data.length.toLocaleString()} entries).`);
+            return data;
+          })
+          .catch((err) => {
+            setStatus(`Failed to load search index: ${err.message}`);
+            searchPromise = null;
+            return [];
+          });
+      }
+      return searchPromise;
+    }
+
+    async function loadShard(shardId) {
+      const id = Number(shardId);
+      if (shardCache.has(id)) return shardCache.get(id);
+      const file = `shard-${String(id).padStart(2, '0')}.json`;
+      setStatus(`Fetching ${file}...`);
+      const res = await fetch(`${base}/${file}`);
+      if (!res.ok) throw new Error(`Failed to fetch ${file}: HTTP ${res.status}`);
+      const text = await res.text();
+      loadedBytes += new Blob([text]).size;
+      const data = JSON.parse(text);
+      const nodeMap = new Map(data.nodes.map((n) => [n.id, n]));
+      const wrapped = { ...data, file, nodeMap, rawBytes: new Blob([text]).size };
+      shardCache.set(id, wrapped);
+      updateLoadMetrics();
+      setStatus(`Loaded ${file} (${(wrapped.rawBytes / 1024).toFixed(1)} KB raw, ${data.nodes.length} nodes).`);
+      return wrapped;
+    }
+
+    function renderNodeInspector(node, shard) {
+      const incoming = shard.edges.filter((e) => e.t === node.id).slice(0, 30);
+      const outgoing = shard.edges.filter((e) => e.s === node.id).slice(0, 30);
+      const makeLinkBtn = (peerId, rel) => {
+        const peer = shard.nodeMap.get(peerId);
+        const label = peer ? peer.label : peerId;
+        const peerShard = peer ? shard.shardId : nodeShardMap.get(peerId);
+        return `<li><button type="button" class="gf-edge-btn" data-gf-jump="${escapeHtml(peerId)}" data-gf-jump-shard="${peerShard ?? ''}"><code>${escapeHtml(rel)}</code> ${escapeHtml(label)}</button></li>`;
+      };
+
+      inspectorBody.innerHTML = `
+        <p class="gf-insp-eyebrow">Shard ${String(shard.shardId).padStart(2, '0')} · ${escapeHtml(node.file_type)}</p>
+        <h2 class="gf-subhead">${escapeHtml(node.label)}</h2>
+        <dl class="gf-dl">
+          <dt>ID</dt><dd><code>${escapeHtml(node.id)}</code></dd>
+          <dt>Community</dt><dd>${escapeHtml(node.community_name)} (#${node.community})</dd>
+          <dt>Source</dt><dd><code>${escapeHtml(node.source_file || '—')}${node.source_location ? `:${escapeHtml(node.source_location)}` : ''}</code></dd>
+          <dt>Degree</dt><dd>${node.degree}</dd>
+        </dl>
+        <div class="gf-edge-group">
+          <h3>Outgoing (${outgoing.length})</h3>
+          ${outgoing.length ? `<ul>${outgoing.map((e) => makeLinkBtn(e.t, e.r)).join('')}</ul>` : '<p class="gf-muted">None in this shard.</p>'}
+        </div>
+        <div class="gf-edge-group">
+          <h3>Incoming (${incoming.length})</h3>
+          ${incoming.length ? `<ul>${incoming.map((e) => makeLinkBtn(e.s, e.r)).join('')}</ul>` : '<p class="gf-muted">None in this shard.</p>'}
+        </div>
+      `;
+
+      inspectorBody.querySelectorAll('[data-gf-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.dataset.gfJump;
+          const targetShard = btn.dataset.gfJumpShard;
+          openNode(targetId, targetShard !== '' ? Number(targetShard) : undefined);
+        });
+      });
+    }
+
+    function renderCommunityInspector(commId, shard) {
+      const meta = shard.communities.find((c) => c.id === commId);
+      const members = shard.nodes.filter((n) => n.community === commId).slice(0, 60);
+      inspectorBody.innerHTML = `
+        <p class="gf-insp-eyebrow">Community #${commId} · Shard ${String(shard.shardId).padStart(2, '0')}</p>
+        <h2 class="gf-subhead">${escapeHtml(meta?.name || `Community ${commId}`)}</h2>
+        <p class="gf-muted">Showing ${members.length} of ${meta?.nodeCount ?? members.length} nodes (${meta?.edgeCount ?? 0} incident edges).</p>
+        <ul class="gf-member-list">
+          ${members
+            .map(
+              (n) =>
+                `<li><button type="button" class="gf-edge-btn" data-gf-member="${escapeHtml(n.id)}"><strong>${escapeHtml(n.label)}</strong> <code>${escapeHtml(n.file_type)} · deg ${n.degree}</code></button></li>`,
+            )
+            .join('')}
+        </ul>
+      `;
+
+      inspectorBody.querySelectorAll('[data-gf-member]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const node = shard.nodeMap.get(btn.dataset.gfMember);
+          if (node) renderNodeInspector(node, shard);
+        });
+      });
+    }
+
+    async function openNode(nodeId, knownShardId) {
+      let sid = knownShardId;
+      if (sid === undefined || Number.isNaN(sid)) {
+        await ensureSearchIndex();
+        sid = nodeShardMap.get(nodeId);
+      }
+      if (sid === undefined) {
+        setStatus(`Node ${nodeId} not found in index.`);
+        return;
+      }
+      try {
+        const shard = await loadShard(sid);
+        const node = shard.nodeMap.get(nodeId);
+        if (node) renderNodeInspector(node, shard);
+        else setStatus(`Node ${nodeId} missing in ${shard.file}.`);
+      } catch (err) {
+        setStatus(`Error: ${err.message}`);
+      }
+    }
+
+    async function openCommunity(commId, shardId) {
+      try {
+        const shard = await loadShard(shardId);
+        renderCommunityInspector(Number(commId), shard);
+      } catch (err) {
+        setStatus(`Error: ${err.message}`);
+      }
+    }
+
+    function updateHighlight() {
+      const items = resultList.querySelectorAll('button[data-gf-res-idx]');
+      items.forEach((btn, idx) => {
+        btn.setAttribute('aria-selected', String(idx === highlightIdx));
+        if (idx === highlightIdx) btn.scrollIntoView({ block: 'nearest' });
+      });
+    }
+
+    async function runSearch() {
+      const q = (searchInput?.value || '').trim().toLowerCase();
+      if (!q && activeType === 'all') {
+        resultsWrap.hidden = true;
+        resultList.innerHTML = '';
+        lastMatches = [];
+        highlightIdx = -1;
+        return;
+      }
+      const index = await ensureSearchIndex();
+      const matches = [];
+      for (const row of index) {
+        const [id, label, sourceFile, fileType, community, shardId] = row;
+        if (activeType !== 'all' && fileType !== activeType) continue;
+        if (
+          q &&
+          !label.toLowerCase().includes(q) &&
+          !sourceFile.toLowerCase().includes(q) &&
+          !id.toLowerCase().includes(q)
+        ) {
+          continue;
+        }
+        matches.push({ id, label, sourceFile, fileType, community, shardId });
+        if (matches.length >= 40) break;
+      }
+
+      lastMatches = matches;
+      highlightIdx = matches.length ? 0 : -1;
+      resultsWrap.hidden = false;
+      if (resultCountEl) {
+        resultCountEl.textContent = matches.length === 40 ? '(first 40 matches)' : `(${matches.length})`;
+      }
+
+      if (!matches.length) {
+        resultList.innerHTML = '<li class="gf-empty">No matching nodes found.</li>';
+        return;
+      }
+
+      resultList.innerHTML = matches
+        .map(
+          (m, idx) =>
+            `<li><button type="button" class="gf-result-btn" role="option" aria-selected="${idx === 0}" data-gf-res-idx="${idx}"><span><strong>${escapeHtml(m.label)}</strong> <code>${escapeHtml(m.fileType)}</code></span><span class="gf-res-src">${escapeHtml(m.sourceFile || m.id)} · s${String(m.shardId).padStart(2, '0')}</span></button></li>`,
+        )
+        .join('');
+
+      resultList.querySelectorAll('[data-gf-res-idx]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = lastMatches[Number(btn.dataset.gfResIdx)];
+          if (item) openNode(item.id, item.shardId);
+        });
+      });
+    }
+
+    searchInput?.addEventListener('focus', () => {
+      ensureSearchIndex();
+    });
+    searchInput?.addEventListener('input', () => {
+      runSearch();
+    });
+    searchInput?.addEventListener('keydown', (e) => {
+      if (!lastMatches.length) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        highlightIdx = (highlightIdx + 1) % lastMatches.length;
+        updateHighlight();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        highlightIdx = (highlightIdx - 1 + lastMatches.length) % lastMatches.length;
+        updateHighlight();
+      } else if (e.key === 'Enter' && highlightIdx >= 0) {
+        e.preventDefault();
+        const item = lastMatches[highlightIdx];
+        if (item) openNode(item.id, item.shardId);
+      } else if (e.key === 'Escape') {
+        searchInput.value = '';
+        runSearch();
+      }
+    });
+
+    clearBtn?.addEventListener('click', () => {
+      if (searchInput) searchInput.value = '';
+      activeType = 'all';
+      typeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.gfType === 'all')));
+      runSearch();
+    });
+
+    typeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeType = btn.dataset.gfType || 'all';
+        typeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        runSearch();
+      });
+    });
+
+    root.querySelectorAll('[data-gf-open-node]').forEach((btn) => {
+      btn.addEventListener('click', () => openNode(btn.dataset.gfOpenNode, Number(btn.dataset.gfShard)));
+    });
+    root.querySelectorAll('[data-gf-open-comm]').forEach((btn) => {
+      btn.addEventListener('click', () => openCommunity(btn.dataset.gfOpenComm, Number(btn.dataset.gfShard)));
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !e.target.closest('input, textarea, select')) {
+        e.preventDefault();
+        searchInput?.focus();
+      }
+    });
+  })();
+</script>
+
+<style>
+  .gf-root {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .gf-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .gf-kpi {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .gf-kpi span {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-kpi strong {
+    font-size: 1.1rem;
+    color: var(--pgaaf-accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .gf-pipeline-card {
+    margin: 0;
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 0.9rem;
+  }
+
+  .gf-pipeline-svg {
+    display: block;
+    width: min(100%, calc(var(--pgaaf-diagram-max-h) * 2.0645), 960px);
+    height: auto;
+    max-height: var(--pgaaf-diagram-max-h);
+    margin: 0 auto;
+  }
+
+  .gf-pipeline-card figcaption {
+    margin-top: 0.55rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+    text-align: center;
+  }
+
+  .gf-workbench {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (max-width: 900px) {
+    .gf-workbench {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .gf-left {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .gf-search-panel,
+  .gf-results,
+  .gf-panel,
+  .gf-inspector,
+  .gf-budget-details {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem;
+  }
+
+  .gf-inspector {
+    position: sticky;
+    top: calc(var(--pgaaf-header-h) + 1rem);
+    max-height: calc(100vh - var(--pgaaf-header-h) - var(--pgaaf-audio-bar-h) - 2rem);
+    overflow-y: auto;
+  }
+
+  .gf-label {
+    display: block;
+    font-size: 0.84rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    margin-bottom: 0.45rem;
+  }
+
+  .gf-search-row {
+    display: flex;
+    gap: 0.5rem;
+  }
+
+  .gf-search {
+    flex: 1;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.45rem 0.7rem;
+    font-size: 0.88rem;
+  }
+
+  .gf-pills {
+    margin-top: 0.65rem;
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .gf-status {
+    margin: 0.6rem 0 0;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-subhead {
+    margin: 0 0 0.6rem;
+    font-size: 0.98rem;
+    color: var(--pgaaf-text);
+  }
+
+  .gf-list,
+  .gf-member-list,
+  .gf-edge-group ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .gf-result-btn,
+  .gf-hub-btn,
+  .gf-comm-btn,
+  .gf-edge-btn {
+    width: 100%;
+    text-align: left;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.45rem 0.65rem;
+    cursor: pointer;
+    font-size: 0.8rem;
+    transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  }
+
+  .gf-result-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .gf-result-btn[aria-selected="true"],
+  .gf-result-btn:hover,
+  .gf-hub-btn:hover,
+  .gf-comm-btn:hover,
+  .gf-edge-btn:hover {
+    border-color: var(--pgaaf-accent);
+    background: var(--pgaaf-surface-alt);
+  }
+
+  .gf-res-src {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-hub-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 0.45rem;
+  }
+
+  .gf-hub-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+
+  .gf-hub-label {
+    font-weight: 700;
+    color: var(--pgaaf-accent);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .gf-hub-meta {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.7rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-comm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.45rem;
+  }
+
+  .gf-comm-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.12rem;
+  }
+
+  .gf-comm-btn strong {
+    color: var(--pgaaf-text);
+  }
+
+  .gf-comm-btn span {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.7rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-insp-eyebrow {
+    margin: 0 0 0.25rem;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-secondary);
+    text-transform: uppercase;
+  }
+
+  .gf-muted {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gf-dl {
+    margin: 0.75rem 0 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.3rem 0.75rem;
+    font-size: 0.8rem;
+  }
+
+  .gf-dl dt {
+    color: var(--pgaaf-text-muted);
+    font-weight: 600;
+  }
+
+  .gf-dl dd {
+    margin: 0;
+    word-break: break-word;
+  }
+
+  .gf-edge-group {
+    margin-top: 0.9rem;
+  }
+
+  .gf-edge-group h3 {
+    margin: 0 0 0.4rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .gf-empty {
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    padding: 0.5rem 0;
+  }
+
+  .gf-budget-details summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text);
+  }
+
+  .gf-table-wrap {
+    margin-top: 0.75rem;
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+  }
+
+  th {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+  }
+</style>

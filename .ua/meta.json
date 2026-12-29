@@ -1,0 +1,7 @@
+{
+  "lastAnalyzedAt": "2026-12-29T03:51:10.865Z",
+  "gitCommitHash": "e2a6bf2067a38900d6de7b43390060e69df93b09",
+  "version": "1.0.0",
+  "analyzedFiles": 42,
+  "generator": "portal/scripts/refresh-graphs.mjs"
+}

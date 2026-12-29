@@ -1,0 +1,1907 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "revision": null,
+    "baseRevision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+    "sourceKind": "working-tree",
+    "root": ".",
+    "url": "https://github.com/s-a-c/PGaAF.git",
+    "language": "rust",
+    "adapter": "rust-syn@2.0.119",
+    "adapterRevision": 15,
+    "snapshotId": "91e58da21e428916c4b65de35d102a34381d99a8d419896b9136ece15efa4704"
+  },
+  "grouping": {
+    "depth": 2,
+    "packageBoundaries": true,
+    "groups": []
+  },
+  "excluded": {
+    "roles": [
+      "generated",
+      "test"
+    ],
+    "files": 0
+  },
+  "modules": [
+    {
+      "id": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+      "label": "rust:crates/bin/cli/Cargo.toml#bin:pgaaf-bin-cli",
+      "path": "rust:crates/bin/cli/Cargo.toml#bin:pgaaf-bin-cli",
+      "files": 4,
+      "loc": 3182,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "crates/bin/cli/src/main.rs",
+        "crates/bin/cli/src/contract.rs",
+        "crates/bin/cli/src/oauth.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-bin-dba-ops-cargo-toml-bin-dba-ops",
+      "label": "rust:crates/bin/dba-ops/Cargo.toml#bin:dba-ops",
+      "path": "rust:crates/bin/dba-ops/Cargo.toml#bin:dba-ops",
+      "files": 1,
+      "loc": 8,
+      "fanIn": 0,
+      "fanOut": 0,
+      "instability": null,
+      "entry": [
+        "crates/bin/dba-ops/src/bin/dba-ops.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-bin-dba-ops-cargo-toml-bin-pgaaf-bin-dba-ops",
+      "label": "rust:crates/bin/dba-ops/Cargo.toml#bin:pgaaf-bin-dba-ops",
+      "path": "rust:crates/bin/dba-ops/Cargo.toml#bin:pgaaf-bin-dba-ops",
+      "files": 1,
+      "loc": 8,
+      "fanIn": 0,
+      "fanOut": 0,
+      "instability": null,
+      "entry": [
+        "crates/bin/dba-ops/src/main.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+      "label": "rust:crates/bin/dba-ops/Cargo.toml#lib:pgaaf_bin_dba_ops",
+      "path": "rust:crates/bin/dba-ops/Cargo.toml#lib:pgaaf_bin_dba_ops",
+      "files": 8,
+      "loc": 7996,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "crates/bin/dba-ops/src/inspect.rs",
+        "crates/bin/dba-ops/src/lib.rs",
+        "crates/bin/dba-ops/src/offboard.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+      "label": "rust:crates/bin/gateway/Cargo.toml#bin:pgaaf-bin-gateway",
+      "path": "rust:crates/bin/gateway/Cargo.toml#bin:pgaaf-bin-gateway",
+      "files": 1,
+      "loc": 347,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "crates/bin/gateway/src/main.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "label": "rust:crates/bin/gateway/Cargo.toml#lib:pgaaf_bin_gateway",
+      "path": "rust:crates/bin/gateway/Cargo.toml#lib:pgaaf_bin_gateway",
+      "files": 7,
+      "loc": 5212,
+      "fanIn": 2,
+      "fanOut": 11,
+      "instability": 0.846,
+      "entry": [
+        "crates/bin/gateway/src/lib.rs",
+        "crates/bin/gateway/src/registry.rs",
+        "crates/bin/gateway/src/auth.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+      "label": "rust:crates/conformance/Cargo.toml#lib:pgaaf_conformance",
+      "path": "rust:crates/conformance/Cargo.toml#lib:pgaaf_conformance",
+      "files": 2,
+      "loc": 398,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "crates/conformance/src/harness.rs",
+        "crates/conformance/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "label": "rust:crates/core-axioms/Cargo.toml#lib:pgaaf_core_axioms",
+      "path": "rust:crates/core-axioms/Cargo.toml#lib:pgaaf_core_axioms",
+      "files": 1,
+      "loc": 723,
+      "fanIn": 17,
+      "fanOut": 0,
+      "instability": 0,
+      "entry": [
+        "crates/core-axioms/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+      "label": "rust:crates/decisions/atelier/Cargo.toml#lib:pgaaf_decision_atelier",
+      "path": "rust:crates/decisions/atelier/Cargo.toml#lib:pgaaf_decision_atelier",
+      "files": 2,
+      "loc": 1042,
+      "fanIn": 1,
+      "fanOut": 1,
+      "instability": 0.5,
+      "entry": [
+        "crates/decisions/atelier/src/generated/mod.rs",
+        "crates/decisions/atelier/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+      "label": "rust:crates/decisions/b3zl/Cargo.toml#lib:pgaaf_decision_b3zl",
+      "path": "rust:crates/decisions/b3zl/Cargo.toml#lib:pgaaf_decision_b3zl",
+      "files": 2,
+      "loc": 1224,
+      "fanIn": 1,
+      "fanOut": 1,
+      "instability": 0.5,
+      "entry": [
+        "crates/decisions/b3zl/src/lib.rs",
+        "crates/decisions/b3zl/src/generated/mod.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+      "label": "rust:crates/decisions/ledgerdesk/Cargo.toml#lib:pgaaf_decision_ledgerdesk",
+      "path": "rust:crates/decisions/ledgerdesk/Cargo.toml#lib:pgaaf_decision_ledgerdesk",
+      "files": 2,
+      "loc": 609,
+      "fanIn": 2,
+      "fanOut": 1,
+      "instability": 0.333,
+      "entry": [
+        "crates/decisions/ledgerdesk/src/lib.rs",
+        "crates/decisions/ledgerdesk/src/generated/mod.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-forma-cargo-toml-bin-forma",
+      "label": "rust:crates/forma/Cargo.toml#bin:forma",
+      "path": "rust:crates/forma/Cargo.toml#bin:forma",
+      "files": 1,
+      "loc": 164,
+      "fanIn": 0,
+      "fanOut": 1,
+      "instability": 1,
+      "entry": [
+        "crates/forma/src/bin/forma.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+      "label": "rust:crates/forma/Cargo.toml#lib:pgaaf_forma",
+      "path": "rust:crates/forma/Cargo.toml#lib:pgaaf_forma",
+      "files": 17,
+      "loc": 12802,
+      "fanIn": 3,
+      "fanOut": 1,
+      "instability": 0.25,
+      "entry": [
+        "crates/forma/src/package.rs",
+        "crates/forma/src/ir.rs",
+        "crates/forma/src/ast_projection.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "label": "rust:crates/foundation/Cargo.toml#lib:pgaaf_foundation",
+      "path": "rust:crates/foundation/Cargo.toml#lib:pgaaf_foundation",
+      "files": 3,
+      "loc": 2455,
+      "fanIn": 11,
+      "fanOut": 1,
+      "instability": 0.083,
+      "entry": [
+        "crates/foundation/src/lib.rs",
+        "crates/foundation/src/gateway_client.rs",
+        "crates/foundation/src/sse.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "label": "rust:crates/strata/Cargo.toml#lib:pgaaf_strata",
+      "path": "rust:crates/strata/Cargo.toml#lib:pgaaf_strata",
+      "files": 9,
+      "loc": 7019,
+      "fanIn": 4,
+      "fanOut": 1,
+      "instability": 0.2,
+      "entry": [
+        "crates/strata/src/wire.rs",
+        "crates/strata/src/crypto.rs",
+        "crates/strata/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+      "label": "rust:crates/surfaces/a2ui/Cargo.toml#lib:pgaaf_surface_a2ui",
+      "path": "rust:crates/surfaces/a2ui/Cargo.toml#lib:pgaaf_surface_a2ui",
+      "files": 5,
+      "loc": 3336,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/a2ui/src/router.rs",
+        "crates/surfaces/a2ui/src/codec.rs",
+        "crates/surfaces/a2ui/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+      "label": "rust:crates/surfaces/cli/Cargo.toml#lib:pgaaf_surface_cli",
+      "path": "rust:crates/surfaces/cli/Cargo.toml#lib:pgaaf_surface_cli",
+      "files": 1,
+      "loc": 801,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/cli/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+      "label": "rust:crates/surfaces/desktop-slint/Cargo.toml#bin:pgaaf-desktop",
+      "path": "rust:crates/surfaces/desktop-slint/Cargo.toml#bin:pgaaf-desktop",
+      "files": 1,
+      "loc": 525,
+      "fanIn": 0,
+      "fanOut": 3,
+      "instability": 1,
+      "entry": [
+        "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+      "label": "rust:crates/surfaces/desktop-slint/Cargo.toml#lib:pgaaf_surface_desktop_slint",
+      "path": "rust:crates/surfaces/desktop-slint/Cargo.toml#lib:pgaaf_surface_desktop_slint",
+      "files": 2,
+      "loc": 1580,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/desktop-slint/src/client.rs",
+        "crates/surfaces/desktop-slint/src/lib.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+      "label": "rust:crates/surfaces/http/Cargo.toml#lib:pgaaf_surface_http",
+      "path": "rust:crates/surfaces/http/Cargo.toml#lib:pgaaf_surface_http",
+      "files": 3,
+      "loc": 1420,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/http/src/router.rs",
+        "crates/surfaces/http/src/lib.rs",
+        "crates/surfaces/http/src/openapi.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+      "label": "rust:crates/surfaces/mcp/Cargo.toml#lib:pgaaf_surface_mcp",
+      "path": "rust:crates/surfaces/mcp/Cargo.toml#lib:pgaaf_surface_mcp",
+      "files": 2,
+      "loc": 1234,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/mcp/src/lib.rs",
+        "crates/surfaces/mcp/src/types.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+      "label": "rust:crates/surfaces/rex/Cargo.toml#lib:pgaaf_surface_rex",
+      "path": "rust:crates/surfaces/rex/Cargo.toml#lib:pgaaf_surface_rex",
+      "files": 4,
+      "loc": 964,
+      "fanIn": 1,
+      "fanOut": 1,
+      "instability": 0.5,
+      "entry": [
+        "crates/surfaces/rex/src/osc.rs",
+        "crates/surfaces/rex/src/hygiene.rs",
+        "crates/surfaces/rex/src/lua.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+      "label": "rust:crates/surfaces/tui/Cargo.toml#lib:pgaaf_surface_tui",
+      "path": "rust:crates/surfaces/tui/Cargo.toml#lib:pgaaf_surface_tui",
+      "files": 3,
+      "loc": 3130,
+      "fanIn": 0,
+      "fanOut": 2,
+      "instability": 1,
+      "entry": [
+        "crates/surfaces/tui/src/client.rs",
+        "crates/surfaces/tui/src/lib.rs",
+        "crates/surfaces/tui/src/ui.rs"
+      ]
+    },
+    {
+      "id": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+      "label": "rust:crates/surfaces/web/Cargo.toml#lib:pgaaf_surface_web",
+      "path": "rust:crates/surfaces/web/Cargo.toml#lib:pgaaf_surface_web",
+      "files": 4,
+      "loc": 2199,
+      "fanIn": 1,
+      "fanOut": 2,
+      "instability": 0.667,
+      "entry": [
+        "crates/surfaces/web/src/router.rs",
+        "crates/surfaces/web/src/auth.rs",
+        "crates/surfaces/web/src/lib.rs"
+      ]
+    }
+  ],
+  "fileModules": {
+    "crates/bin/cli/src/contract.rs": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+    "crates/bin/cli/src/main.rs": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+    "crates/bin/cli/src/oauth.rs": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+    "crates/bin/cli/src/rex_live.rs": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+    "crates/bin/dba-ops/src/bin/dba-ops.rs": "rust-crates-bin-dba-ops-cargo-toml-bin-dba-ops",
+    "crates/bin/dba-ops/src/inspect.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/lib.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/main.rs": "rust-crates-bin-dba-ops-cargo-toml-bin-pgaaf-bin-dba-ops",
+    "crates/bin/dba-ops/src/offboard.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/partition.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/pitr.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/repack.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/rotate_kek.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/dba-ops/src/upgrade.rs": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+    "crates/bin/gateway/src/auth.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/backend.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/backend_sse.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/lib.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/main.rs": "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+    "crates/bin/gateway/src/registry.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/registry/atelier.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/bin/gateway/src/registry/b3zl.rs": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+    "crates/conformance/src/harness.rs": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+    "crates/conformance/src/lib.rs": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+    "crates/core-axioms/src/lib.rs": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+    "crates/decisions/atelier/src/generated/mod.rs": "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+    "crates/decisions/atelier/src/lib.rs": "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+    "crates/decisions/b3zl/src/generated/mod.rs": "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+    "crates/decisions/b3zl/src/lib.rs": "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+    "crates/decisions/ledgerdesk/src/generated/mod.rs": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+    "crates/decisions/ledgerdesk/src/lib.rs": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+    "crates/forma/src/ast_projection.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/bin/forma.rs": "rust-crates-forma-cargo-toml-bin-forma",
+    "crates/forma/src/codegen_rust.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/commands.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/helpers.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/mod.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/routines.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/sidecars.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/codegen_sql/tables.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/compat.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/ir.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/ir_schema.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/ir_validate.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/lib.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/linter.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/package.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/upgrade.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/forma/src/upgrade_rollback.rs": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+    "crates/foundation/src/gateway_client.rs": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+    "crates/foundation/src/lib.rs": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+    "crates/foundation/src/sse.rs": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+    "crates/strata/src/crypto.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/epoch.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/lib.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/outbox.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/pool.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/quota.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/telemetry.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/tls.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/strata/src/wire.rs": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+    "crates/surfaces/a2ui/src/codec.rs": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "crates/surfaces/a2ui/src/lib.rs": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "crates/surfaces/a2ui/src/optional.rs": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "crates/surfaces/a2ui/src/regex.rs": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "crates/surfaces/a2ui/src/router.rs": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+    "crates/surfaces/cli/src/lib.rs": "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+    "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs": "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+    "crates/surfaces/desktop-slint/src/client.rs": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+    "crates/surfaces/desktop-slint/src/lib.rs": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+    "crates/surfaces/http/src/lib.rs": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+    "crates/surfaces/http/src/openapi.rs": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+    "crates/surfaces/http/src/router.rs": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+    "crates/surfaces/mcp/src/lib.rs": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+    "crates/surfaces/mcp/src/types.rs": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+    "crates/surfaces/rex/src/hygiene.rs": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+    "crates/surfaces/rex/src/lib.rs": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+    "crates/surfaces/rex/src/lua.rs": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+    "crates/surfaces/rex/src/osc.rs": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+    "crates/surfaces/tui/src/client.rs": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+    "crates/surfaces/tui/src/lib.rs": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+    "crates/surfaces/tui/src/ui.rs": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+    "crates/surfaces/web/src/auth.rs": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+    "crates/surfaces/web/src/lib.rs": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+    "crates/surfaces/web/src/router.rs": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+    "crates/surfaces/web/src/views.rs": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web"
+  },
+  "edges": [
+    {
+      "from": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 10,
+      "kinds": {
+        "eager": 0,
+        "static": 10
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 13,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 13,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/contract.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/contract.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/contract.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+      "to": "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+      "weight": 19,
+      "kinds": {
+        "eager": 0,
+        "static": 19
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 14,
+          "to": "crates/surfaces/cli/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 14,
+          "to": "crates/surfaces/cli/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 14,
+          "to": "crates/surfaces/cli/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 14,
+          "to": "crates/surfaces/cli/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 14,
+          "to": "crates/surfaces/cli/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+      "to": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+      "weight": 7,
+      "kinds": {
+        "eager": 0,
+        "static": 7
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 19,
+          "to": "crates/surfaces/rex/src/osc.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 19,
+          "to": "crates/surfaces/rex/src/hygiene.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/main.rs",
+          "line": 19,
+          "to": "crates/surfaces/rex/src/lua.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/rex_live.rs",
+          "line": 8,
+          "to": "crates/surfaces/rex/src/osc.rs"
+        },
+        {
+          "file": "crates/bin/cli/src/rex_live.rs",
+          "line": 8,
+          "to": "crates/surfaces/rex/src/osc.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 3,
+      "kinds": {
+        "eager": 0,
+        "static": 3
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 13,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/rotate_kek.rs",
+          "line": 10,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/upgrade.rs",
+          "line": 5,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+      "to": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+      "weight": 8,
+      "kinds": {
+        "eager": 0,
+        "static": 8
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 11,
+          "to": "crates/forma/src/ir.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 11,
+          "to": "crates/forma/src/package.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 11,
+          "to": "crates/forma/src/package.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 11,
+          "to": "crates/forma/src/upgrade.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 11,
+          "to": "crates/forma/src/package.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+      "to": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "weight": 14,
+      "kinds": {
+        "eager": 0,
+        "static": 14
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 14,
+          "to": "crates/strata/src/wire.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 14,
+          "to": "crates/strata/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 14,
+          "to": "crates/strata/src/tls.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/lib.rs",
+          "line": 14,
+          "to": "crates/strata/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/dba-ops/src/offboard.rs",
+          "line": 15,
+          "to": "crates/strata/src/tls.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+      "to": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "weight": 5,
+      "kinds": {
+        "eager": 0,
+        "static": 5
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 3,
+          "to": "crates/bin/gateway/src/registry.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 3,
+          "to": "crates/bin/gateway/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 3,
+          "to": "crates/bin/gateway/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 3,
+          "to": "crates/bin/gateway/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 3,
+          "to": "crates/bin/gateway/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+      "to": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 6,
+          "to": "crates/decisions/ledgerdesk/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+      "to": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "weight": 6,
+      "kinds": {
+        "eager": 0,
+        "static": 6
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 8,
+          "to": "crates/strata/src/telemetry.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 8,
+          "to": "crates/strata/src/outbox.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 8,
+          "to": "crates/strata/src/telemetry.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 8,
+          "to": "crates/strata/src/pool.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/main.rs",
+          "line": 8,
+          "to": "crates/strata/src/telemetry.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 21,
+      "kinds": {
+        "eager": 0,
+        "static": 21
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 17,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/auth.rs",
+          "line": 6,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/auth.rs",
+          "line": 6,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/auth.rs",
+          "line": 6,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/backend.rs",
+          "line": 6,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+      "weight": 17,
+      "kinds": {
+        "eager": 0,
+        "static": 17
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 7,
+          "to": "crates/decisions/atelier/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 7,
+          "to": "crates/decisions/atelier/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 14,
+          "to": "crates/decisions/atelier/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 14,
+          "to": "crates/decisions/atelier/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 7,
+          "to": "crates/decisions/atelier/src/generated/mod.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+      "weight": 20,
+      "kinds": {
+        "eager": 0,
+        "static": 20
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/registry/b3zl.rs",
+          "line": 12,
+          "to": "crates/decisions/b3zl/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/b3zl.rs",
+          "line": 6,
+          "to": "crates/decisions/b3zl/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/b3zl.rs",
+          "line": 6,
+          "to": "crates/decisions/b3zl/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/b3zl.rs",
+          "line": 12,
+          "to": "crates/decisions/b3zl/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/b3zl.rs",
+          "line": 6,
+          "to": "crates/decisions/b3zl/src/generated/mod.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+      "weight": 13,
+      "kinds": {
+        "eager": 0,
+        "static": 13
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/registry.rs",
+          "line": 17,
+          "to": "crates/decisions/ledgerdesk/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry.rs",
+          "line": 12,
+          "to": "crates/decisions/ledgerdesk/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry.rs",
+          "line": 17,
+          "to": "crates/decisions/ledgerdesk/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry.rs",
+          "line": 12,
+          "to": "crates/decisions/ledgerdesk/src/generated/mod.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry.rs",
+          "line": 17,
+          "to": "crates/decisions/ledgerdesk/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+      "weight": 4,
+      "kinds": {
+        "eager": 0,
+        "static": 4
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 18,
+          "to": "crates/forma/src/ast_projection.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 18,
+          "to": "crates/forma/src/ir.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 18,
+          "to": "crates/forma/src/package.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/registry/atelier.rs",
+          "line": 18,
+          "to": "crates/forma/src/ast_projection.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 44,
+      "kinds": {
+        "eager": 0,
+        "static": 44
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/auth.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/auth.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/backend.rs",
+          "line": 10,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/backend.rs",
+          "line": 10,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/backend.rs",
+          "line": 10,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "weight": 46,
+      "kinds": {
+        "eager": 0,
+        "static": 46
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 20,
+          "to": "crates/strata/src/lib.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 20,
+          "to": "crates/strata/src/crypto.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 20,
+          "to": "crates/strata/src/crypto.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 20,
+          "to": "crates/strata/src/telemetry.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 20,
+          "to": "crates/strata/src/outbox.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+      "weight": 2,
+      "kinds": {
+        "eager": 0,
+        "static": 2
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 26,
+          "to": "crates/surfaces/a2ui/src/router.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 26,
+          "to": "crates/surfaces/a2ui/src/router.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+      "weight": 3,
+      "kinds": {
+        "eager": 0,
+        "static": 3
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 27,
+          "to": "crates/surfaces/http/src/router.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 27,
+          "to": "crates/surfaces/http/src/router.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 27,
+          "to": "crates/surfaces/http/src/router.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 30,
+          "to": "crates/surfaces/mcp/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "to": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+      "weight": 2,
+      "kinds": {
+        "eager": 0,
+        "static": 2
+      },
+      "evidence": [
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 31,
+          "to": "crates/surfaces/web/src/router.rs"
+        },
+        {
+          "file": "crates/bin/gateway/src/lib.rs",
+          "line": 31,
+          "to": "crates/surfaces/web/src/router.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+      "to": "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+      "weight": 3,
+      "kinds": {
+        "eager": 0,
+        "static": 3
+      },
+      "evidence": [
+        {
+          "file": "crates/conformance/src/harness.rs",
+          "line": 10,
+          "to": "crates/bin/gateway/src/lib.rs"
+        },
+        {
+          "file": "crates/conformance/src/harness.rs",
+          "line": 10,
+          "to": "crates/bin/gateway/src/lib.rs"
+        },
+        {
+          "file": "crates/conformance/src/harness.rs",
+          "line": 10,
+          "to": "crates/bin/gateway/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/conformance/src/harness.rs",
+          "line": 11,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+      "to": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/conformance/src/harness.rs",
+          "line": 21,
+          "to": "crates/strata/src/wire.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 16,
+      "kinds": {
+        "eager": 0,
+        "static": 16
+      },
+      "evidence": [
+        {
+          "file": "crates/decisions/atelier/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/atelier/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/atelier/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/atelier/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/atelier/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 14,
+      "kinds": {
+        "eager": 0,
+        "static": 14
+      },
+      "evidence": [
+        {
+          "file": "crates/decisions/b3zl/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/b3zl/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/b3zl/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/b3zl/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/b3zl/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 14,
+      "kinds": {
+        "eager": 0,
+        "static": 14
+      },
+      "evidence": [
+        {
+          "file": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 9,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-forma-cargo-toml-bin-forma",
+      "to": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+      "weight": 5,
+      "kinds": {
+        "eager": 0,
+        "static": 5
+      },
+      "evidence": [
+        {
+          "file": "crates/forma/src/bin/forma.rs",
+          "line": 3,
+          "to": "crates/forma/src/ir.rs"
+        },
+        {
+          "file": "crates/forma/src/bin/forma.rs",
+          "line": 3,
+          "to": "crates/forma/src/package.rs"
+        },
+        {
+          "file": "crates/forma/src/bin/forma.rs",
+          "line": 3,
+          "to": "crates/forma/src/compat.rs"
+        },
+        {
+          "file": "crates/forma/src/bin/forma.rs",
+          "line": 3,
+          "to": "crates/forma/src/ir_schema.rs"
+        },
+        {
+          "file": "crates/forma/src/bin/forma.rs",
+          "line": 3,
+          "to": "crates/forma/src/linter.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/forma/src/lib.rs",
+          "line": 36,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 17,
+      "kinds": {
+        "eager": 0,
+        "static": 17
+      },
+      "evidence": [
+        {
+          "file": "crates/foundation/src/lib.rs",
+          "line": 15,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/foundation/src/lib.rs",
+          "line": 15,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/foundation/src/lib.rs",
+          "line": 15,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/foundation/src/lib.rs",
+          "line": 15,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/foundation/src/lib.rs",
+          "line": 15,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-strata-cargo-toml-lib-pgaaf_strata",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 11,
+      "kinds": {
+        "eager": 0,
+        "static": 11
+      },
+      "evidence": [
+        {
+          "file": "crates/strata/src/lib.rs",
+          "line": 52,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/strata/src/lib.rs",
+          "line": 52,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/strata/src/lib.rs",
+          "line": 52,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/strata/src/crypto.rs",
+          "line": 8,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/strata/src/crypto.rs",
+          "line": 8,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 4,
+      "kinds": {
+        "eager": 0,
+        "static": 4
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 3,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 3,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/router.rs",
+          "line": 14,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/router.rs",
+          "line": 14,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 19,
+      "kinds": {
+        "eager": 0,
+        "static": 19
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/a2ui/src/lib.rs",
+          "line": 27,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 4,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 4,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 4,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/a2ui/src/codec.rs",
+          "line": 4,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 6,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 7,
+      "kinds": {
+        "eager": 0,
+        "static": 7
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/cli/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 3,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 4,
+      "kinds": {
+        "eager": 0,
+        "static": 4
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 3,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/foundation/src/gateway_client.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+      "to": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+      "weight": 5,
+      "kinds": {
+        "eager": 0,
+        "static": 5
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/surfaces/desktop-slint/src/client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/surfaces/desktop-slint/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/surfaces/desktop-slint/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/surfaces/desktop-slint/src/client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+          "line": 4,
+          "to": "crates/surfaces/desktop-slint/src/client.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 2,
+      "kinds": {
+        "eager": 0,
+        "static": 2
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 22,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/client.rs",
+          "line": 1,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 21,
+      "kinds": {
+        "eager": 0,
+        "static": 21
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 15,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 15,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 22,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 15,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 15,
+          "to": "crates/foundation/src/gateway_client.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 1,
+      "kinds": {
+        "eager": 0,
+        "static": 1
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/http/src/router.rs",
+          "line": 10,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 15,
+      "kinds": {
+        "eager": 0,
+        "static": 15
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/http/src/lib.rs",
+          "line": 9,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/http/src/lib.rs",
+          "line": 9,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/http/src/openapi.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/http/src/openapi.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/http/src/router.rs",
+          "line": 11,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 7,
+      "kinds": {
+        "eager": 0,
+        "static": 7
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 13,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 13,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 13,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/types.rs",
+          "line": 1,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/types.rs",
+          "line": 1,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 12,
+      "kinds": {
+        "eager": 0,
+        "static": 12
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 14,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 14,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 14,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 14,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/mcp/src/lib.rs",
+          "line": 14,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 3,
+      "kinds": {
+        "eager": 0,
+        "static": 3
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/rex/src/lib.rs",
+          "line": 7,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/rex/src/lua.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/rex/src/lua.rs",
+          "line": 1,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 2,
+      "kinds": {
+        "eager": 0,
+        "static": 2
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/tui/src/client.rs",
+          "line": 10,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/tui/src/ui.rs",
+          "line": 2,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 23,
+      "kinds": {
+        "eager": 0,
+        "static": 23
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/tui/src/lib.rs",
+          "line": 6,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/tui/src/lib.rs",
+          "line": 6,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/tui/src/lib.rs",
+          "line": 6,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/tui/src/lib.rs",
+          "line": 6,
+          "to": "crates/foundation/src/gateway_client.rs"
+        },
+        {
+          "file": "crates/surfaces/tui/src/lib.rs",
+          "line": 6,
+          "to": "crates/foundation/src/gateway_client.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+      "to": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms",
+      "weight": 3,
+      "kinds": {
+        "eager": 0,
+        "static": 3
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/web/src/router.rs",
+          "line": 18,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/router.rs",
+          "line": 17,
+          "to": "crates/core-axioms/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/views.rs",
+          "line": 2,
+          "to": "crates/core-axioms/src/lib.rs"
+        }
+      ]
+    },
+    {
+      "from": "rust-crates-surfaces-web-cargo-toml-lib-pgaaf_surface_web",
+      "to": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+      "weight": 25,
+      "kinds": {
+        "eager": 0,
+        "static": 25
+      },
+      "evidence": [
+        {
+          "file": "crates/surfaces/web/src/lib.rs",
+          "line": 11,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/auth.rs",
+          "line": 2,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/router.rs",
+          "line": 18,
+          "to": "crates/foundation/src/lib.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/router.rs",
+          "line": 18,
+          "to": "crates/foundation/src/sse.rs"
+        },
+        {
+          "file": "crates/surfaces/web/src/router.rs",
+          "line": 18,
+          "to": "crates/foundation/src/lib.rs"
+        }
+      ]
+    }
+  ],
+  "unresolved": {
+    "external": 0,
+    "outside": 0,
+    "unknown": 937,
+    "opaque": 0
+  }
+}

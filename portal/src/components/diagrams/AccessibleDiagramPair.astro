@@ -71,6 +71,7 @@ function edgePath(edge: DiagramEdge): { d: string; lx: number; ly: number } {
 
 const vw = diagram.width ?? 960;
 const vh = diagram.height ?? 540;
+const aspectRatio = (vw / vh).toFixed(4);
 const titleId = `diag-title-${diagram.slug}`;
 const descId = `diag-desc-${diagram.slug}`;
 const summaryId = `diag-summary-${diagram.slug}`;
@@ -129,7 +130,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
       <svg
         class="adp-svg"
         viewBox={`0 0 ${vw} ${vh}`}
-        style={`max-width: min(100%, ${vw}px);`}
+        style={`--diagram-ar: ${aspectRatio};`}
         role="img"
         aria-labelledby={`${titleId} ${descId}`}
         data-diagram-svg
@@ -274,7 +275,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
         loading="lazy"
         width={vw}
         height={vh}
-        style={`max-width: min(100%, ${vw}px); margin: 0 auto;`}
+        style={`--diagram-ar: ${aspectRatio};`}
       />
       <figcaption>
         Static reduced-motion fallback (<code>.still.svg</code>) for {diagram.title}.
@@ -570,8 +571,9 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
 
   .adp-svg {
     display: block;
-    width: 100%;
+    width: min(100%, calc(var(--pgaaf-diagram-max-h) * var(--diagram-ar, 1.7778)));
     height: auto;
+    max-height: var(--pgaaf-diagram-max-h);
     margin: 0 auto;
   }
 
@@ -583,8 +585,10 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
 
   .adp-still-stage img {
     display: block;
-    width: 100%;
+    width: min(100%, calc(var(--pgaaf-diagram-max-h) * var(--diagram-ar, 1.7778)));
     height: auto;
+    max-height: var(--pgaaf-diagram-max-h);
+    margin: 0 auto;
     border-radius: var(--pgaaf-radius-sm);
   }
 

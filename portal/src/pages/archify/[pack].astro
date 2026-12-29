@@ -1,0 +1,662 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import ArchifyStoryPlayer from '../../components/archify/ArchifyStoryPlayer.astro';
+import {
+  getArchifyPacks,
+  loadArchitecturePack,
+  loadCodeAnalysisPack,
+  loadErdPack,
+  loadExplainerPack,
+  loadStoryPack,
+  type ArchifyPackSummary,
+} from '../../components/archify/archify-packs';
+
+export function getStaticPaths() {
+  return getArchifyPacks().map((pack) => ({
+    params: { pack: pack.slug },
+    props: { pack },
+  }));
+}
+
+interface Props {
+  pack: ArchifyPackSummary;
+}
+
+const { pack } = Astro.props;
+const base = '/PGaAF';
+
+const archDiagrams = pack.slug === 'architecture-pgaaf' ? loadArchitecturePack() : [];
+const storyData = pack.slug === 'story-pgaaf-architecture' ? loadStoryPack() : null;
+const erdData = pack.slug === 'erd-pgaaf-schemas' ? loadErdPack() : null;
+const codeData = pack.slug === 'code-analysis-pgaaf' ? loadCodeAnalysisPack() : null;
+const explainerData =
+  pack.slug === 'explainer-pgaaf' || pack.slug === 'explainer-pgaaf-db-schemas'
+    ? loadExplainerPack(pack.slug)
+    : null;
+---
+
+<PortalLayout title={pack.title} description={pack.description}>
+  <nav class="ap-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/archify/`}>All Archify Packs</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">{pack.title}</span>
+  </nav>
+
+  <header class="ap-hero">
+    <div class="ap-hero-top">
+      <span class="ap-cat">{pack.category}</span>
+      <span class="ap-date">Curated snapshot · {pack.date}</span>
+    </div>
+    <h1>{pack.title}</h1>
+    <p class="ap-lede">{pack.description}</p>
+    <div class="ap-related">
+      {pack.relatedLinks.map((lnk) => (
+        <a class="pgaaf-chip-btn ap-rel-link" href={lnk.href}>{lnk.label}</a>
+      ))}
+    </div>
+  </header>
+
+  {pack.slug === 'architecture-pgaaf' && (
+    <section class="ap-section" data-arch-tabs aria-label="Architecture pack diagrams">
+      <div class="ap-tab-row" role="tablist" aria-label="Select architecture diagram">
+        {archDiagrams.map((d, idx) => (
+          <button
+            type="button"
+            role="tab"
+            class="pgaaf-chip-btn"
+            data-arch-tab={d.id}
+            aria-selected={idx === 0 ? 'true' : 'false'}
+            aria-pressed={idx === 0 ? 'true' : 'false'}
+          >
+            {d.shortLabel}
+          </button>
+        ))}
+      </div>
+
+      {archDiagrams.map((d, idx) => (
+        <article class="ap-panel" data-arch-panel={d.id} hidden={idx !== 0}>
+          <div class="ap-panel-head">
+            <div>
+              <h2>{d.title}</h2>
+              <p class="ap-meta">
+                {d.components.length} components · {d.connections.length} connections · profile: <code>{d.qualityProfile}</code>
+              </p>
+            </div>
+            <a class="pgaaf-chip-btn ap-rel-link" href={d.svgUrl} target="_blank" rel="noopener">
+              Open SVG
+            </a>
+          </div>
+
+          <div class="ap-svg-frame">
+            <img src={d.svgUrl} alt={`${d.title} architecture SVG`} loading="lazy" />
+          </div>
+
+          <div class="ap-table-grid">
+            <div class="ap-table-wrap">
+              <h3>Components ({d.components.length})</h3>
+              <table>
+                <thead>
+                  <tr><th>Component</th><th>Type</th><th>Role / Source</th></tr>
+                </thead>
+                <tbody>
+                  {d.components.map((c) => (
+                    <tr>
+                      <td><strong>{c.label}</strong></td>
+                      <td><code>{c.type}</code></td>
+                      <td>{c.sublabel || c.sources.slice(0, 1).join(', ') || c.id}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div class="ap-table-wrap">
+              <h3>Connections ({d.connections.length})</h3>
+              <table>
+                <thead>
+                  <tr><th>From</th><th>To</th><th>Label</th></tr>
+                </thead>
+                <tbody>
+                  {d.connections.map((e) => (
+                    <tr>
+                      <td><code>{e.from}</code></td>
+                      <td><code>{e.to}</code></td>
+                      <td>{e.label || '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </article>
+      ))}
+    </section>
+  )}
+
+  {pack.slug === 'story-pgaaf-architecture' && storyData && (
+    <section class="ap-section">
+      <ArchifyStoryPlayer story={storyData} />
+      <div class="ap-scene-grid">
+        {storyData.scenes.map((scene, idx) => (
+          <article class="ap-info-card">
+            <h2>Scene {idx + 1}: {scene.title}</h2>
+            <ol>
+              {scene.points.map((pt) => (
+                <li>
+                  <strong>{pt.title}</strong>
+                  <p>{pt.text}</p>
+                </li>
+              ))}
+            </ol>
+          </article>
+        ))}
+      </div>
+    </section>
+  )}
+
+  {pack.slug === 'erd-pgaaf-schemas' && erdData && (
+    <section class="ap-section" data-erd-view>
+      <div class="ap-panel-head">
+        <div>
+          <h2>{erdData.title}</h2>
+          <p class="ap-meta">{erdData.schemas.length} schemas · {erdData.entities.length} tables · {erdData.relationships.length} relationships</p>
+        </div>
+        <a class="pgaaf-chip-btn ap-rel-link" href={erdData.svgUrl} target="_blank" rel="noopener">
+          Open Full ERD SVG
+        </a>
+      </div>
+
+      <div class="ap-svg-frame">
+        <img src={erdData.svgUrl} alt="PGaAF v3 PostgreSQL 19 Full Schema ERD SVG" loading="lazy" />
+      </div>
+
+      <div class="ap-filter-row" role="group" aria-label="Filter tables by schema">
+        <button type="button" class="pgaaf-chip-btn" data-erd-schema="all" aria-pressed="true">All ({erdData.entities.length})</button>
+        {erdData.schemas.map((s) => (
+          <button type="button" class="pgaaf-chip-btn" data-erd-schema={s} aria-pressed="false">
+            {s}
+          </button>
+        ))}
+      </div>
+
+      <div class="ap-table-wrap">
+        <table>
+          <thead>
+            <tr><th>Table</th><th>Schema</th><th>Tag</th><th>Columns</th><th>Source</th></tr>
+          </thead>
+          <tbody>
+            {erdData.entities.map((e) => (
+              <tr data-erd-row data-schema={e.schema}>
+                <td><strong><code>{e.label}</code></strong></td>
+                <td><code>{e.schema}</code></td>
+                <td>{e.tag}</td>
+                <td>{e.attributes.length}</td>
+                <td><code>{e.sources[0] || '—'}</code></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+
+  {pack.slug === 'code-analysis-pgaaf' && codeData && (
+    <section class="ap-section" data-ca-view>
+      <div class="ap-kpi-grid">
+        <div class="ap-kpi"><span>Verdict</span><strong>{codeData.verdict}</strong></div>
+        <div class="ap-kpi"><span>Errors</span><strong>{codeData.counts.error ?? 0}</strong></div>
+        <div class="ap-kpi"><span>Warnings</span><strong>{codeData.counts.warning ?? 0}</strong></div>
+        <div class="ap-kpi"><span>Info Signals</span><strong>{codeData.counts.info ?? 0}</strong></div>
+        <div class="ap-kpi"><span>Accepted</span><strong>{codeData.counts.accepted ?? 0}</strong></div>
+        <div class="ap-kpi"><span>Modules</span><strong>{codeData.modules.length}</strong></div>
+      </div>
+
+      <div class="ap-filter-row">
+        <div class="ap-tab-row" role="group" aria-label="Filter findings by rule">
+          <button type="button" class="pgaaf-chip-btn" data-ca-rule="all" aria-pressed="true">All ({codeData.findings.length})</button>
+          {codeData.groups.map((g) => (
+            <button type="button" class="pgaaf-chip-btn" data-ca-rule={g.code} aria-pressed="false">
+              {g.code} ({g.count})
+            </button>
+          ))}
+        </div>
+        <label class="ap-sr" for="ca-search">Search diagnostics</label>
+        <input id="ca-search" type="search" class="ap-search" placeholder="Filter file or message..." data-ca-search />
+      </div>
+
+      <div class="ap-table-wrap">
+        <h3>Diagnostics</h3>
+        <table>
+          <thead>
+            <tr><th>Rule</th><th>Severity</th><th>Status</th><th>Location</th><th>Message</th></tr>
+          </thead>
+          <tbody>
+            {codeData.findings.map((f) => (
+              <tr data-ca-row data-rule={f.code} data-text={`${f.code} ${f.file} ${f.fnName} ${f.message}`.toLowerCase()}>
+                <td><code>{f.code}</code></td>
+                <td>{f.severity}</td>
+                <td>{f.status}</td>
+                <td><code>{f.file}:{f.line}</code></td>
+                <td>{f.message}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="ap-table-wrap">
+        <h3>Module Coupling ({codeData.modules.length} targets, {codeData.moduleEdgeCount} edges)</h3>
+        <table>
+          <thead>
+            <tr><th>Module</th><th>Files</th><th>LOC</th><th>Fan-In</th><th>Fan-Out</th><th>Instability</th></tr>
+          </thead>
+          <tbody>
+            {codeData.modules.map((m) => (
+              <tr>
+                <td><code>{m.label}</code></td>
+                <td>{m.files}</td>
+                <td>{m.loc}</td>
+                <td>{m.fanIn}</td>
+                <td>{m.fanOut}</td>
+                <td>{m.instability.toFixed(2)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  )}
+
+  {explainerData && (
+    <section class="ap-section ap-explainer">
+      <div class="ap-kpi-grid">
+        <div class="ap-kpi"><span>Scope</span><strong>{explainerData.answerScope || 'PGaAF v3'}</strong></div>
+        <div class="ap-kpi"><span>Source Anchors</span><strong>{explainerData.sourceCount}</strong></div>
+        <div class="ap-kpi"><span>Sections</span><strong>{explainerData.blocks.filter((b) => b.kind === 'h2').length}</strong></div>
+      </div>
+
+      <article class="ap-doc-card">
+        {explainerData.blocks.map((block) => {
+          if (block.kind === 'h1') return <h2>{block.text}</h2>;
+          if (block.kind === 'h2') return <h3>{block.text}</h3>;
+          if (block.kind === 'h3') return <h4>{block.text}</h4>;
+          if (block.kind === 'p') return <p>{block.text}</p>;
+          if (block.kind === 'directive') {
+            return (
+              <div class="ap-directive">
+                <span class="ap-dir-badge">@{block.label}</span>
+                <span>{block.text}</span>
+              </div>
+            );
+          }
+          if (block.kind === 'ul') {
+            return (
+              <ul>
+                {block.items.map((item) => <li>{item}</li>)}
+              </ul>
+            );
+          }
+          if (block.kind !== 'table') return null;
+          return (
+            <div class="ap-table-wrap ap-inline-table">
+              <table>
+                <thead>
+                  <tr>{block.headers.map((h) => <th>{h}</th>)}</tr>
+                </thead>
+                <tbody>
+                  {block.rows.map((row) => (
+                    <tr>{row.map((cell) => <td>{cell}</td>)}</tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+        })}
+      </article>
+    </section>
+  )}
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    document.querySelectorAll('[data-arch-tabs]').forEach((wrap) => {
+      const tabs = wrap.querySelectorAll('[data-arch-tab]');
+      const panels = wrap.querySelectorAll('[data-arch-panel]');
+      tabs.forEach((tab) => {
+        tab.addEventListener('click', () => {
+          const target = tab.dataset.archTab;
+          tabs.forEach((t) => {
+            const active = t === tab;
+            t.setAttribute('aria-selected', String(active));
+            t.setAttribute('aria-pressed', String(active));
+          });
+          panels.forEach((p) => {
+            p.hidden = p.dataset.archPanel !== target;
+          });
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-erd-view]').forEach((wrap) => {
+      const btns = wrap.querySelectorAll('[data-erd-schema]');
+      const rows = wrap.querySelectorAll('[data-erd-row]');
+      btns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const schema = btn.dataset.erdSchema || 'all';
+          btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+          rows.forEach((r) => {
+            r.hidden = schema !== 'all' && r.dataset.schema !== schema;
+          });
+        });
+      });
+    });
+
+    document.querySelectorAll('[data-ca-view]').forEach((wrap) => {
+      const btns = wrap.querySelectorAll('[data-ca-rule]');
+      const search = wrap.querySelector('[data-ca-search]');
+      const rows = wrap.querySelectorAll('[data-ca-row]');
+      let rule = 'all';
+      function filter() {
+        const q = (search?.value || '').trim().toLowerCase();
+        rows.forEach((r) => {
+          const okRule = rule === 'all' || r.dataset.rule === rule;
+          const okQ = !q || (r.dataset.text || '').includes(q);
+          r.hidden = !(okRule && okQ);
+        });
+      }
+      btns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          rule = btn.dataset.caRule || 'all';
+          btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+          filter();
+        });
+      });
+      search?.addEventListener('input', filter);
+    });
+  })();
+</script>
+
+<style>
+  .ap-crumb {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+  }
+
+  .ap-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.5rem;
+  }
+
+  .ap-hero-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.4rem;
+  }
+
+  .ap-cat {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.1rem 0.5rem;
+  }
+
+  .ap-date,
+  .ap-meta {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+    margin: 0;
+  }
+
+  .ap-hero h1 {
+    margin: 0 0 0.45rem;
+    font-size: clamp(1.55rem, 3vw, 2.2rem);
+    color: var(--pgaaf-text);
+  }
+
+  .ap-lede {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ap-related {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+
+  .ap-rel-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .ap-section {
+    margin-top: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .ap-tab-row,
+  .ap-filter-row {
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .ap-panel,
+  .ap-info-card,
+  .ap-doc-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.25rem;
+  }
+
+  .ap-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+  }
+
+  .ap-panel-head h2 {
+    margin: 0 0 0.25rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ap-svg-frame {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.65rem;
+    overflow-x: auto;
+  }
+
+  .ap-svg-frame img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    max-height: var(--pgaaf-diagram-wide-max-h);
+    height: auto;
+    object-fit: contain;
+    margin: 0 auto;
+    border-radius: var(--pgaaf-radius-sm);
+  }
+
+  .ap-table-grid {
+    margin-top: 1rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1rem;
+  }
+
+  .ap-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.75rem;
+  }
+
+  .ap-table-wrap h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.92rem;
+    color: var(--pgaaf-accent);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.45rem 0.55rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  th {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-surface);
+  }
+
+  .ap-scene-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .ap-info-card h2 {
+    margin: 0 0 0.6rem;
+    font-size: 1rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .ap-info-card ol {
+    margin: 0;
+    padding-left: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    font-size: 0.85rem;
+  }
+
+  .ap-info-card p {
+    margin: 0.2rem 0 0;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ap-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .ap-kpi {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .ap-kpi span {
+    font-size: 0.74rem;
+    color: var(--pgaaf-text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .ap-kpi strong {
+    font-size: 1.05rem;
+    color: var(--pgaaf-accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ap-search {
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.35rem 0.65rem;
+    font-size: 0.84rem;
+    min-width: 220px;
+  }
+
+  .ap-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .ap-doc-card h2 {
+    margin: 0 0 0.6rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ap-doc-card h3 {
+    margin: 1.25rem 0 0.45rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .ap-doc-card p,
+  .ap-doc-card li {
+    font-size: 0.9rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ap-directive {
+    margin: 0.75rem 0;
+    padding: 0.55rem 0.75rem;
+    border-left: 3px solid var(--pgaaf-secondary);
+    background: var(--pgaaf-bg);
+    border-radius: 0 var(--pgaaf-radius-sm) var(--pgaaf-radius-sm) 0;
+    display: flex;
+    gap: 0.5rem;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 0.84rem;
+  }
+
+  .ap-dir-badge {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    color: var(--pgaaf-secondary);
+  }
+
+  .ap-inline-table {
+    margin: 0.75rem 0;
+  }
+</style>

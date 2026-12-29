@@ -1,0 +1,208 @@
+{
+  "schema_version": 3,
+  "diagram_type": "lifecycle",
+  "meta": {
+    "title": "PGaAF v3 Runtime Outbox FIFO & SSE Backfill Lifecycle",
+    "locale": "en",
+    "output": ".archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.html",
+    "quality_profile": "showcase",
+    "parentHref": "pgaaf-overview.html",
+    "repository": {
+      "url": "https://github.com/s-a-c/PGaAF.git",
+      "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03"
+    }
+  },
+  "mainPath": [
+    "pending",
+    "in_flight",
+    "delivered"
+  ],
+  "states": [
+    {
+      "id": "pending",
+      "type": "start",
+      "label": "Pending",
+      "sublabel": "G-D-C insert + (tli, lsn)",
+      "tag": "strict_fifo",
+      "step": "01",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 971,
+          "end_line": 990
+        }
+      ]
+    },
+    {
+      "id": "in_flight",
+      "type": "active",
+      "label": "In Flight",
+      "sublabel": "UUIDv7 lease active",
+      "tag": "SKIP LOCKED",
+      "step": "02",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1652,
+          "end_line": 1716
+        },
+        {
+          "path": "crates/strata/src/outbox.rs",
+          "line": 488,
+          "end_line": 560
+        }
+      ]
+    },
+    {
+      "id": "delivered",
+      "type": "success",
+      "label": "Delivered",
+      "sublabel": "acked & backfillable",
+      "tag": "terminal",
+      "step": "03",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1718,
+          "end_line": 1739
+        }
+      ]
+    },
+    {
+      "id": "nack_gate",
+      "type": "decision",
+      "label": "Retry Budget?",
+      "sublabel": "attempt_count vs max",
+      "tag": "outbox_nack",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1741,
+          "end_line": 1774
+        }
+      ]
+    },
+    {
+      "id": "lease_expired",
+      "type": "waiting",
+      "label": "Lease Expired",
+      "sublabel": "available_at <= now",
+      "tag": "reclaimable",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1675,
+          "end_line": 1705
+        }
+      ]
+    },
+    {
+      "id": "dead_letter",
+      "type": "failure",
+      "label": "Dead Letter",
+      "sublabel": "blocks FIFO head",
+      "tag": "dba-ops",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1212,
+          "end_line": 1252
+        },
+        {
+          "path": "crates/bin/dba-ops/src/lib.rs",
+          "line": 95,
+          "end_line": 112
+        }
+      ]
+    }
+  ],
+  "transitions": [
+    {
+      "id": "pending-in-flight",
+      "from": "pending",
+      "to": "in_flight",
+      "label": "outbox_claim",
+      "variant": "emphasis"
+    },
+    {
+      "id": "in-flight-delivered",
+      "from": "in_flight",
+      "to": "delivered",
+      "label": "outbox_ack",
+      "variant": "emphasis"
+    },
+    {
+      "id": "in-flight-nack",
+      "from": "in_flight",
+      "to": "nack_gate",
+      "label": "outbox_nack"
+    },
+    {
+      "id": "nack-retry",
+      "from": "nack_gate",
+      "to": "pending",
+      "label": "retry < max",
+      "variant": "dashed"
+    },
+    {
+      "id": "nack-dlq",
+      "from": "nack_gate",
+      "to": "dead_letter",
+      "label": "attempt >= max",
+      "variant": "security"
+    },
+    {
+      "id": "in-flight-expired",
+      "from": "in_flight",
+      "to": "lease_expired",
+      "label": "lease timeout",
+      "variant": "dashed"
+    },
+    {
+      "id": "expired-reclaim",
+      "from": "lease_expired",
+      "to": "in_flight",
+      "label": "outbox_claim reclaim"
+    },
+    {
+      "id": "dlq-replay",
+      "from": "dead_letter",
+      "to": "pending",
+      "label": "dba-ops replay",
+      "variant": "security"
+    },
+    {
+      "id": "dlq-skip",
+      "from": "dead_letter",
+      "to": "delivered",
+      "label": "dba-ops skip",
+      "variant": "security"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Strict-FIFO & Commit Ordering",
+      "items": [
+        "trg_outbox_commit_order acquires a per-(tenant_id, app_instance_id) advisory lock before assigning outbox_seq.",
+        "outbox_claim blocks strict_fifo rows behind earlier pending, in_flight, or dead_letter aggregate rows."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Dual-Use SSE Backfill (M10)",
+      "items": [
+        "runtime.outbox adds commit_tli, commit_lsn, contract_id, and channel with zero extra tables.",
+        "runtime.read_sse_backfill serves 1..=256 ordered events using idx_outbox_sse_backfill and partial prune index."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Operator Recovery",
+      "items": [
+        "dba-ops outbox replay resets dead_letter to pending with attempt_count = 0.",
+        "dba-ops outbox skip marks dead_letter as delivered to unblock a strict_fifo aggregate."
+      ]
+    }
+  ]
+}

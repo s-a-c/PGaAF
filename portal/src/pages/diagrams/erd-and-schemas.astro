@@ -1,0 +1,506 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import MermaidDiagramCard from '../../components/diagrams/MermaidDiagramCard.astro';
+import { loadCompleteSqlCatalog } from '../../components/diagrams/sql-schema-catalog';
+
+const base = '/PGaAF';
+const catalog = loadCompleteSqlCatalog();
+---
+
+<PortalLayout
+  title="Complete ERD & DB Schema Diagrams"
+  description="Complete PostgreSQL 19 ERDs and live-parsed DDL catalog covering all 10 schemas, 41 tables, 19 custom types, views, functions, and 5 least-privilege roles."
+>
+  <nav class="es-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/diagrams/`}>Diagrams Hub</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">Complete ERD &amp; DB Schemas</span>
+  </nav>
+
+  <header class="es-hero">
+    <p class="es-eyebrow">PostgreSQL 19.0 · Parsed Live from sql/kernel/ &amp; sql/seams/</p>
+    <h1>Complete ERD &amp; Database Schema Diagrams</h1>
+    <p class="es-lede">
+      All 6 theme-synced Mermaid diagrams and the complete filterable DDL catalog across the core
+      <code>runtime</code> kernel, application schemas (<code>atelier</code>, <code>b3zl</code>, <code>desk</code>),
+      <code>migration_staging</code> sidecar, and Gate 5 optional seams (including isolated <code>GPL-2.0+</code> PostGIS).
+    </p>
+    <div class="es-actions">
+      <a class="pgaaf-chip-btn es-chip-link" href={`${base}/archify/erd-pgaaf-schemas/svg/pgaaf-schemas.svg`} target="_blank" rel="noopener">
+        Archify Full ERD SVG
+      </a>
+      <a class="pgaaf-chip-btn es-chip-link" href={`${base}/archify/erd-pgaaf-schemas/`}>
+        Archify ERD Pack
+      </a>
+      <a class="pgaaf-chip-btn es-chip-link" href={`${base}/diagrams/dataflows/`}>
+        Dataflow Diagrams (DFD-1..6)
+      </a>
+      <a class="pgaaf-chip-btn es-chip-link" href={`${base}/understand/dashboard/`}>
+        Understand Dashboard
+      </a>
+    </div>
+  </header>
+
+  <section class="es-kpi-grid" aria-label="Database schema metrics">
+    <div class="es-kpi"><span>Schemas</span><strong>{catalog.schemas.length}</strong></div>
+    <div class="es-kpi"><span>Tables</span><strong>{catalog.tables.length}</strong></div>
+    <div class="es-kpi"><span>Custom Types</span><strong>{catalog.types.length}</strong></div>
+    <div class="es-kpi"><span>Views</span><strong>{catalog.viewCount}</strong></div>
+    <div class="es-kpi"><span>SQL Functions</span><strong>{catalog.functionCount}</strong></div>
+    <div class="es-kpi"><span>PG 19 Roles</span><strong>{catalog.roles.length}</strong></div>
+  </section>
+
+  <nav class="es-jump-bar" aria-label="Jump to ERD section">
+    {catalog.erdSections.map((sec) => (
+      <a class="pgaaf-chip-btn es-chip-link" href={`#${sec.id}`}>{sec.badge}: {sec.title.split('(')[0].trim()}</a>
+    ))}
+    <a class="pgaaf-chip-btn es-chip-link" href="#ddl-catalog">41-Table Catalog</a>
+    <a class="pgaaf-chip-btn es-chip-link" href="#types-roles">Types &amp; Roles</a>
+  </nav>
+
+  <div class="es-sections">
+    {catalog.erdSections.map((sec) => (
+      <section class="es-sec-card" id={sec.id} aria-labelledby={`${sec.id}-h`}>
+        <div class="es-sec-head">
+          <span class="es-badge">{sec.badge}</span>
+          <h2 id={`${sec.id}-h`}>{sec.title}</h2>
+          <p>{sec.summary}</p>
+          <div class="es-sources">
+            {sec.sourceFiles.map((sf) => <code>{sf}</code>)}
+          </div>
+        </div>
+        <MermaidDiagramCard
+          id={sec.id}
+          title={sec.title}
+          code={sec.mermaid}
+          orientation={sec.orientation}
+        />
+      </section>
+    ))}
+  </div>
+
+  <section class="es-sec-card es-catalog" id="ddl-catalog" data-schema-catalog aria-labelledby="ddl-catalog-h">
+    <div class="es-sec-head">
+      <span class="es-badge">Live DDL</span>
+      <h2 id="ddl-catalog-h">Complete Table Catalog ({catalog.tables.length} tables)</h2>
+      <p>Filter by schema or search any table, column, or foreign-key target. Click a row's column summary to inspect exact parsed DDL fields.</p>
+    </div>
+
+    <div class="es-filter-bar">
+      <div class="es-pills" role="group" aria-label="Filter tables by schema">
+        <button type="button" class="pgaaf-chip-btn" data-es-schema="all" aria-pressed="true">
+          All ({catalog.tables.length})
+        </button>
+        {catalog.schemas.map((s) => (
+          <button type="button" class="pgaaf-chip-btn" data-es-schema={s.name} aria-pressed="false">
+            {s.name} ({s.tableCount})
+          </button>
+        ))}
+      </div>
+      <label class="es-sr" for="es-search">Search tables or columns</label>
+      <input id="es-search" type="search" class="es-search" placeholder="Search table, column, FK..." data-es-search />
+    </div>
+
+    <div class="es-table-grid">
+      {catalog.tables.map((t) => (
+        <article
+          class="es-tbl-card"
+          data-es-card
+          data-schema={t.schema}
+          data-text={`${t.name} ${t.category} ${t.sourceFile} ${t.columns.map((c) => `${c.name} ${c.sqlType}`).join(' ')} ${t.foreignKeys.map((fk) => fk.targetTable).join(' ')}`.toLowerCase()}
+        >
+          <div class="es-tbl-head">
+            <h3><code>{t.name}</code></h3>
+            <span class="es-rls-tag">{t.forceRls ? 'FORCE RLS' : 'kernel/ctrl'}</span>
+          </div>
+          <p class="es-tbl-meta">
+            {t.category} · <code>{t.sourceFile}:{t.line}</code>
+            {t.partitioned ? ' · PARTITIONED' : ''}
+          </p>
+          {t.foreignKeys.length > 0 && (
+            <p class="es-tbl-fk">
+              FK → {t.foreignKeys.map((fk) => (
+                <code>{fk.targetTable}{fk.temporal ? ' (PERIOD)' : ''}</code>
+              ))}
+            </p>
+          )}
+          <details>
+            <summary>Columns ({t.columns.length})</summary>
+            <ul class="es-col-list">
+              {t.columns.map((c) => (
+                <li>
+                  <code>{c.name}</code> <span>{c.sqlType}</span>
+                  {c.flags.length > 0 && <em>{c.flags.join(' · ')}</em>}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="es-sec-card es-dual-tables" id="types-roles" aria-labelledby="types-roles-h">
+    <h2 id="types-roles-h">Custom PostgreSQL Types &amp; Least-Privilege Roles</h2>
+    <div class="es-split">
+      <div class="es-table-wrap">
+        <h3>Custom Types ({catalog.types.length})</h3>
+        <table>
+          <thead>
+            <tr><th>Type</th><th>Kind</th><th>Source</th></tr>
+          </thead>
+          <tbody>
+            {catalog.types.map((tp) => (
+              <tr>
+                <td><code>{tp.name}</code></td>
+                <td>{tp.kind}</td>
+                <td><code>{tp.sourceFile}:{tp.line}</code></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="es-table-wrap">
+        <h3>Least-Privilege PG 19 Roles ({catalog.roles.length})</h3>
+        <table>
+          <thead>
+            <tr><th>Role</th><th>Auth Path</th><th>Privilege</th><th>Responsibility</th></tr>
+          </thead>
+          <tbody>
+            {catalog.roles.map((r) => (
+              <tr>
+                <td><code>{r.name}</code></td>
+                <td>{r.authPath}</td>
+                <td><code>{r.privilege}</code></td>
+                <td>{r.purpose}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const wrap = document.querySelector('[data-schema-catalog]');
+    if (!wrap || wrap.dataset.bound === '1') return;
+    wrap.dataset.bound = '1';
+    const btns = wrap.querySelectorAll('[data-es-schema]');
+    const search = wrap.querySelector('[data-es-search]');
+    const cards = wrap.querySelectorAll('[data-es-card]');
+    let activeSchema = 'all';
+
+    function update() {
+      const q = (search?.value || '').trim().toLowerCase();
+      cards.forEach((card) => {
+        const okSchema = activeSchema === 'all' || card.dataset.schema === activeSchema;
+        const okQ = !q || (card.dataset.text || '').includes(q);
+        card.hidden = !(okSchema && okQ);
+      });
+    }
+
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeSchema = btn.dataset.esSchema || 'all';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        update();
+      });
+    });
+
+    search?.addEventListener('input', update);
+  })();
+</script>
+
+<style>
+  .es-crumb {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+  }
+
+  .es-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .es-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .es-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .es-lede {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .es-actions,
+  .es-jump-bar {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .es-chip-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .es-kpi-grid {
+    margin-top: 1.25rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .es-kpi {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .es-kpi span {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .es-kpi strong {
+    font-size: 1.2rem;
+    color: var(--pgaaf-accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .es-sections {
+    margin-top: 1.5rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+
+  .es-sec-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.25rem;
+    scroll-margin-top: calc(var(--pgaaf-header-h) + 1rem);
+  }
+
+  .es-catalog,
+  .es-dual-tables {
+    margin-top: 1.5rem;
+  }
+
+  .es-sec-head h2 {
+    margin: 0.35rem 0 0.3rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .es-sec-head p {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text-muted);
+    max-width: 72ch;
+  }
+
+  .es-badge,
+  .es-rls-tag {
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.48rem;
+    white-space: nowrap;
+  }
+
+  .es-sources {
+    margin-top: 0.55rem;
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .es-sources code {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-secondary);
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.06rem 0.32rem;
+  }
+
+  .es-filter-bar {
+    margin: 1rem 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .es-pills {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .es-search {
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.38rem 0.65rem;
+    font-size: 0.84rem;
+    min-width: 230px;
+  }
+
+  .es-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .es-table-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 0.85rem;
+  }
+
+  .es-tbl-card {
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.85rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .es-tbl-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+  }
+
+  .es-tbl-head h3 {
+    margin: 0;
+    font-size: 0.9rem;
+    color: var(--pgaaf-accent);
+    word-break: break-word;
+  }
+
+  .es-tbl-meta,
+  .es-tbl-fk {
+    margin: 0;
+    font-size: 0.74rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .es-tbl-fk code {
+    margin-right: 0.25rem;
+    color: var(--pgaaf-success);
+  }
+
+  .es-tbl-card summary {
+    cursor: pointer;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+  }
+
+  .es-col-list {
+    margin: 0.45rem 0 0;
+    padding-left: 1rem;
+    font-size: 0.74rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .es-col-list em {
+    margin-left: 0.25rem;
+    font-style: normal;
+    font-weight: 700;
+    color: var(--pgaaf-warning);
+  }
+
+  .es-split {
+    margin-top: 0.9rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 1rem;
+  }
+
+  .es-table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.75rem;
+  }
+
+  .es-table-wrap h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.92rem;
+    color: var(--pgaaf-accent);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.78rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.4rem 0.5rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  th {
+    font-size: 0.7rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-surface);
+  }
+</style>

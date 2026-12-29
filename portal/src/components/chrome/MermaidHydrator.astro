@@ -5,7 +5,9 @@
  * - Zero runtime JS download on pages without Mermaid diagrams.
  * - Reads computed `--pgaaf-*` tokens so all 22 themes (Catppuccin, Archify,
  *   HC Dark/Light AAA) stay legible without hardcoded dark hex values.
- * - Re-renders live on `pgaaf:theme-change` events from `ThemeSwitcher.astro`.
+ * - Scales every rendered SVG proportionally to the live viewport (`fit` mode
+ *   by default) with accessible `−` / `Fit` / `100%` / `+` zoom controls and
+ *   automatic ResizeObserver / window-resize rescaling.
  */
 ---
 
@@ -15,6 +17,8 @@
   let mermaidPromise: Promise<MermaidApi> | null = null;
   let renderSeq = 0;
   let renderRunId = 0;
+  let resizeObserver: ResizeObserver | null = null;
+  let resizeRaf = 0;
 
   function loadMermaid(): Promise<MermaidApi> {
     if (!mermaidPromise) {
@@ -57,18 +61,18 @@
       theme: 'base' as const,
       fontFamily,
       flowchart: {
-        useMaxWidth: true,
+        useMaxWidth: false,
         htmlLabels: true,
         curve: 'basis' as const,
       },
       sequence: {
-        useMaxWidth: true,
+        useMaxWidth: false,
       },
       state: {
-        useMaxWidth: true,
+        useMaxWidth: false,
       },
       er: {
-        useMaxWidth: true,
+        useMaxWidth: false,
       },
       themeVariables: {
         darkMode: !isLight,
@@ -134,19 +138,190 @@
     };
   }
 
-  function makeResponsiveSvg(stage: HTMLElement) {
-    const svg = stage.querySelector('svg');
-    if (!svg) return;
-    svg.style.maxWidth = '100%';
-    svg.style.height = 'auto';
+  function extractNaturalSize(svg: SVGSVGElement): { w: number; h: number } {
+    const cachedW = Number(svg.dataset.naturalW);
+    const cachedH = Number(svg.dataset.naturalH);
+    if (cachedW > 0 && cachedH > 0) return { w: cachedW, h: cachedH };
+
+    const vb = svg.getAttribute('viewBox');
+    if (vb) {
+      const parts = vb.trim().split(/[\s,]+/).map(Number);
+      if (parts.length === 4 && parts[2] > 0 && parts[3] > 0) {
+        return { w: parts[2], h: parts[3] };
+      }
+    }
+
+    try {
+      const bbox = svg.getBBox();
+      if (bbox.width > 0 && bbox.height > 0) {
+        return { w: bbox.width, h: bbox.height };
+      }
+    } catch {
+      // Ignore detached/hidden SVG bbox failure.
+    }
+
+    const attrW = parseFloat(svg.getAttribute('width') || '0');
+    const attrH = parseFloat(svg.getAttribute('height') || '0');
+    if (attrW > 0 && attrH > 0) return { w: attrW, h: attrH };
+    return { w: 640, h: 360 };
+  }
+
+  function getViewportMaxHeight(): number {
+    return Math.max(260, Math.min(820, Math.round(window.innerHeight - 230)));
+  }
+
+  function applySvgScale(figure: HTMLElement) {
+    const stage = figure.querySelector<HTMLElement>('[data-mermaid-stage]');
+    const svg = stage?.querySelector<SVGSVGElement>('svg');
+    const statusEl = figure.querySelector<HTMLElement>('[data-mermaid-status]');
+    if (!stage || !svg) return;
+
+    const { w: vbW, h: vbH } = extractNaturalSize(svg);
+    svg.dataset.naturalW = String(vbW);
+    svg.dataset.naturalH = String(vbH);
+    svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+    svg.removeAttribute('width');
+    svg.removeAttribute('height');
+    svg.style.maxWidth = 'none';
     svg.style.display = 'block';
     svg.style.margin = '0 auto';
+
+    const mode = figure.dataset.mermaidZoomMode || 'fit';
+    const fitBtn = figure.querySelector<HTMLButtonElement>('[data-mermaid-zoom-fit]');
+    const oneBtn = figure.querySelector<HTMLButtonElement>('[data-mermaid-zoom-100]');
+
+    let scale = 1;
+    if (mode === 'fit') {
+      const stageW = Math.max(220, stage.clientWidth - 28);
+      const maxH = getViewportMaxHeight();
+      const rawFit = Math.min(stageW / vbW, maxH / vbH);
+      scale = Math.min(rawFit, 1.35);
+      fitBtn?.setAttribute('aria-pressed', 'true');
+      oneBtn?.setAttribute('aria-pressed', 'false');
+    } else {
+      scale = Math.max(0.4, Math.min(2.5, Number(figure.dataset.mermaidZoom || '1')));
+      fitBtn?.setAttribute('aria-pressed', 'false');
+      oneBtn?.setAttribute('aria-pressed', String(Math.abs(scale - 1) < 0.01));
+    }
+
+    const targetW = Math.max(100, Math.round(vbW * scale));
+    const targetH = Math.max(80, Math.round(vbH * scale));
+    svg.style.width = `${targetW}px`;
+    svg.style.height = `${targetH}px`;
+
+    const pct = Math.round(scale * 100);
+    if (statusEl) {
+      statusEl.textContent = mode === 'fit' ? `Mermaid · Fit (${pct}%)` : `Mermaid · ${pct}%`;
+    }
+  }
+
+  function ensureZoomToolbar(figure: HTMLElement) {
+    const head = figure.querySelector<HTMLElement>('.pgaaf-mermaid-head');
+    if (!head || head.querySelector('[data-mermaid-zoom-group]')) return;
+
+    const statusEl = head.querySelector<HTMLElement>('[data-mermaid-status]');
+    const actions = document.createElement('div');
+    actions.className = 'pgaaf-mermaid-actions';
+
+    const group = document.createElement('div');
+    group.className = 'pgaaf-mermaid-zoom-group';
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Diagram zoom controls');
+    group.dataset.mermaidZoomGroup = '1';
+
+    const mkBtn = (label: string, ariaLabel: string, attr: string) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pgaaf-mermaid-zoom-btn';
+      btn.textContent = label;
+      btn.setAttribute('aria-label', ariaLabel);
+      btn.setAttribute(attr, '1');
+      return btn;
+    };
+
+    const outBtn = mkBtn('−', 'Zoom out diagram', 'data-mermaid-zoom-out');
+    const fitBtn = mkBtn('Fit', 'Fit diagram to screen', 'data-mermaid-zoom-fit');
+    const oneBtn = mkBtn('100%', 'Reset diagram to 100% actual size', 'data-mermaid-zoom-100');
+    const inBtn = mkBtn('+', 'Zoom in diagram', 'data-mermaid-zoom-in');
+    fitBtn.setAttribute('aria-pressed', 'true');
+    oneBtn.setAttribute('aria-pressed', 'false');
+
+    const getCurrentEffectiveScale = (): number => {
+      const stage = figure.querySelector<HTMLElement>('[data-mermaid-stage]');
+      const svg = stage?.querySelector<SVGSVGElement>('svg');
+      if (!svg) return 1;
+      const natW = Number(svg.dataset.naturalW) || 1;
+      const renderedW = parseFloat(svg.style.width) || svg.getBoundingClientRect().width || natW;
+      return renderedW / natW;
+    };
+
+    outBtn.addEventListener('click', () => {
+      const base = figure.dataset.mermaidZoomMode === 'fit' ? getCurrentEffectiveScale() : Number(figure.dataset.mermaidZoom || '1');
+      figure.dataset.mermaidZoomMode = 'zoom';
+      figure.dataset.mermaidZoom = String(Math.max(0.4, Math.min(2.5, Number((base - 0.2).toFixed(2)))));
+      applySvgScale(figure);
+    });
+
+    inBtn.addEventListener('click', () => {
+      const base = figure.dataset.mermaidZoomMode === 'fit' ? getCurrentEffectiveScale() : Number(figure.dataset.mermaidZoom || '1');
+      figure.dataset.mermaidZoomMode = 'zoom';
+      figure.dataset.mermaidZoom = String(Math.max(0.4, Math.min(2.5, Number((base + 0.2).toFixed(2)))));
+      applySvgScale(figure);
+    });
+
+    fitBtn.addEventListener('click', () => {
+      figure.dataset.mermaidZoomMode = 'fit';
+      delete figure.dataset.mermaidZoom;
+      applySvgScale(figure);
+    });
+
+    oneBtn.addEventListener('click', () => {
+      figure.dataset.mermaidZoomMode = 'zoom';
+      figure.dataset.mermaidZoom = '1';
+      applySvgScale(figure);
+    });
+
+    group.append(outBtn, fitBtn, oneBtn, inBtn);
+    actions.append(group);
+    if (statusEl) actions.append(statusEl);
+    head.append(actions);
+  }
+
+  function ensureResizeObserver() {
+    if (resizeObserver || typeof ResizeObserver === 'undefined') return;
+    resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const fig = entry.target.closest<HTMLElement>('[data-pgaaf-mermaid]');
+        if (fig && (fig.dataset.mermaidZoomMode || 'fit') === 'fit') {
+          applySvgScale(fig);
+        }
+      }
+    });
+  }
+
+  function rescaleAllFitDiagrams() {
+    document.querySelectorAll<HTMLElement>('[data-pgaaf-mermaid][data-mermaid-rendered="true"]').forEach((fig) => {
+      if ((fig.dataset.mermaidZoomMode || 'fit') === 'fit') {
+        applySvgScale(fig);
+      }
+    });
+  }
+
+  function prepareRenderedSvg(figure: HTMLElement, stage: HTMLElement) {
+    const svg = stage.querySelector<SVGSVGElement>('svg');
+    if (!svg) return;
     svg.setAttribute('role', 'img');
-    const figure = stage.closest<HTMLElement>('[data-pgaaf-mermaid]');
-    const label = figure?.getAttribute('aria-label');
+    const label = figure.getAttribute('aria-label');
     if (label && !svg.getAttribute('aria-label')) {
       svg.setAttribute('aria-label', label);
     }
+    if (!figure.dataset.mermaidZoomMode) {
+      figure.dataset.mermaidZoomMode = 'fit';
+    }
+    ensureZoomToolbar(figure);
+    applySvgScale(figure);
+    ensureResizeObserver();
+    resizeObserver?.observe(stage);
   }
 
   async function renderAllMermaid() {
@@ -178,16 +353,14 @@
         const { svg, bindFunctions } = await mermaid.render(id, source);
         if (myRun !== renderRunId) return;
         stage.innerHTML = svg;
-        makeResponsiveSvg(stage);
         if (typeof bindFunctions === 'function') {
           bindFunctions(stage);
         }
         figure.dataset.mermaidRendered = 'true';
         delete figure.dataset.mermaidError;
-        if (statusEl) statusEl.textContent = 'Mermaid · theme-synced';
+        prepareRenderedSvg(figure, stage);
       } catch (err) {
         if (myRun !== renderRunId) return;
-        // Clean up any detached Mermaid error SVG left in body.
         const stray = document.getElementById(`d${id}`);
         stray?.remove();
         stage.innerHTML = figure.dataset.mermaidFallbackHtml || '';
@@ -210,6 +383,14 @@
   } else {
     scheduleRender();
   }
+
+  window.addEventListener('resize', () => {
+    if (resizeRaf) cancelAnimationFrame(resizeRaf);
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      rescaleAllFitDiagrams();
+    });
+  });
 
   window.addEventListener('pgaaf:theme-change', () => {
     scheduleRender();
@@ -247,6 +428,46 @@
     color: var(--pgaaf-text);
   }
 
+  .pgaaf-mermaid-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-mermaid-zoom-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.22rem;
+  }
+
+  .pgaaf-mermaid-zoom-btn {
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.16rem 0.42rem;
+    min-height: 24px;
+    cursor: pointer;
+    transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-mermaid-zoom-btn:hover {
+      border-color: var(--pgaaf-accent);
+      color: var(--pgaaf-accent);
+    }
+  }
+
+  .pgaaf-mermaid-zoom-btn[aria-pressed="true"] {
+    background: var(--pgaaf-accent);
+    color: var(--pgaaf-accent-contrast);
+    border-color: var(--pgaaf-accent);
+  }
+
   .pgaaf-mermaid-status {
     font-family: var(--pgaaf-font-mono);
     font-size: 0.72rem;
@@ -259,15 +480,18 @@
   }
 
   .pgaaf-mermaid-stage {
-    padding: 1rem;
+    padding: 0.9rem;
     background: var(--pgaaf-bg);
-    overflow-x: auto;
+    overflow: auto;
+    max-height: var(--pgaaf-diagram-wide-max-h);
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
   }
 
   .pgaaf-mermaid-stage svg {
     display: block;
-    max-width: 100%;
-    height: auto;
+    flex-shrink: 0;
     margin: 0 auto;
   }
 
@@ -284,6 +508,7 @@
     line-height: 1.5;
     overflow-x: auto;
     white-space: pre;
+    width: 100%;
   }
 
   .pgaaf-mermaid-source-details {

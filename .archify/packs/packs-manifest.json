@@ -1,0 +1,114 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-29T03:51:10.646Z",
+  "packCount": 6,
+  "totalFiles": 44,
+  "totalBytes": 4633849,
+  "packs": [
+    {
+      "slug": "architecture-pgaaf",
+      "fileCount": 20,
+      "bytes": 1538829,
+      "svgs": [
+        "/PGaAF/archify/architecture-pgaaf/svg/pgaaf-causal-routing.svg",
+        "/PGaAF/archify/architecture-pgaaf/svg/pgaaf-kernel-erd.svg",
+        "/PGaAF/archify/architecture-pgaaf/svg/pgaaf-outbox-lifecycle.svg",
+        "/PGaAF/archify/architecture-pgaaf/svg/pgaaf-overview.svg",
+        "/PGaAF/archify/architecture-pgaaf/svg/pgaaf-workspace-dag.svg"
+      ],
+      "files": [
+        "pgaaf-causal-routing.delivery.json",
+        "pgaaf-causal-routing.finalize-summary.json",
+        "pgaaf-causal-routing.json",
+        "pgaaf-kernel-erd.delivery.json",
+        "pgaaf-kernel-erd.finalize-summary.json",
+        "pgaaf-kernel-erd.json",
+        "pgaaf-outbox-lifecycle.delivery.json",
+        "pgaaf-outbox-lifecycle.finalize-summary.json",
+        "pgaaf-outbox-lifecycle.json",
+        "pgaaf-overview.delivery.json",
+        "pgaaf-overview.finalize-summary.json",
+        "pgaaf-overview.json",
+        "pgaaf-workspace-dag.delivery.json",
+        "pgaaf-workspace-dag.finalize-summary.json",
+        "pgaaf-workspace-dag.json",
+        "svg/pgaaf-causal-routing.svg",
+        "svg/pgaaf-kernel-erd.svg",
+        "svg/pgaaf-outbox-lifecycle.svg",
+        "svg/pgaaf-overview.svg",
+        "svg/pgaaf-workspace-dag.svg"
+      ]
+    },
+    {
+      "slug": "code-analysis-pgaaf",
+      "fileCount": 7,
+      "bytes": 284474,
+      "svgs": [],
+      "files": [
+        "analysis/findings.json",
+        "analysis/module-graph.json",
+        "analysis/overview.json",
+        "analysis/review.json",
+        "analysis/view-context.json",
+        "overlay-map.json",
+        "prepare-receipt.json"
+      ]
+    },
+    {
+      "slug": "erd-pgaaf-schemas",
+      "fileCount": 4,
+      "bytes": 539450,
+      "svgs": [
+        "/PGaAF/archify/erd-pgaaf-schemas/svg/pgaaf-schemas.svg"
+      ],
+      "files": [
+        "candidate.json",
+        "pgaaf-schemas.delivery.json",
+        "pgaaf-schemas.finalize-summary.json",
+        "svg/pgaaf-schemas.svg"
+      ]
+    },
+    {
+      "slug": "explainer-pgaaf",
+      "fileCount": 3,
+      "bytes": 15487,
+      "svgs": [],
+      "files": [
+        "candidate.archify.md",
+        "pgaaf-architecture-explainer.delivery.json",
+        "pgaaf-architecture-explainer.finalize-summary.json"
+      ]
+    },
+    {
+      "slug": "explainer-pgaaf-db-schemas",
+      "fileCount": 4,
+      "bytes": 32481,
+      "svgs": [],
+      "files": [
+        "candidate.archify.md",
+        "pgaaf-core.erd.json",
+        "pgaaf-db-schemas-explainer.delivery.json",
+        "pgaaf-db-schemas-explainer.finalize-summary.json"
+      ]
+    },
+    {
+      "slug": "story-pgaaf-architecture",
+      "fileCount": 6,
+      "bytes": 2223128,
+      "svgs": [
+        "/PGaAF/archify/story-pgaaf-architecture/pgaaf-overview-story-dark.svg",
+        "/PGaAF/archify/story-pgaaf-architecture/pgaaf-overview-story-light.svg",
+        "/PGaAF/archify/story-pgaaf-architecture/pgaaf-overview-story-still-dark.svg",
+        "/PGaAF/archify/story-pgaaf-architecture/pgaaf-overview-story-still-light.svg"
+      ],
+      "files": [
+        "brief.json",
+        "pgaaf-overview-story-dark.svg",
+        "pgaaf-overview-story-light.svg",
+        "pgaaf-overview-story-still-dark.svg",
+        "pgaaf-overview-story-still-light.svg",
+        "pgaaf-overview.stage.html"
+      ]
+    }
+  ]
+}

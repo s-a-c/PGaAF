@@ -1,0 +1,537 @@
+{
+  "schema_version": 1,
+  "diagram_type": "erd",
+  "meta": {
+    "title": "PGaAF v3 PostgreSQL 19 Kernel Schema (runtime + desk)",
+    "locale": "en",
+    "output": ".archify/architecture-pgaaf-20261224-133828/pgaaf-kernel-erd.html",
+    "quality_profile": "standard",
+    "repository": {
+      "url": "https://github.com/s-a-c/PGaAF.git",
+      "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03"
+    }
+  },
+  "layout": {
+    "mode": "grid",
+    "gapX": 72,
+    "gapY": 44
+  },
+  "entities": [
+    {
+      "id": "runtime_tenant_entitlements",
+      "label": "runtime.tenant_entitlements",
+      "tag": "identity & quotas",
+      "row": 0,
+      "col": 0,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 266,
+          "end_line": 275
+        }
+      ],
+      "attributes": [
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "subscription_tier", "type": "subscription_tier" },
+        { "name": "max_app_instances", "type": "integer" },
+        { "name": "max_entities_per_instance", "type": "bigint" },
+        { "name": "max_storage_bytes", "type": "bigint" },
+        { "name": "max_writes_per_minute", "type": "integer" },
+        { "name": "lifecycle_state", "type": "text" },
+        { "name": "updated_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_app_instances",
+      "label": "runtime.app_instances",
+      "tag": "identity & quotas",
+      "row": 1,
+      "col": 0,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 376,
+          "end_line": 387
+        }
+      ],
+      "attributes": [
+        {
+          "name": "tenant_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "runtime_tenant_entitlements.tenant_id"
+        },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "app_slug", "type": "text" },
+        { "name": "instance_name", "type": "text" },
+        { "name": "status", "type": "instance_status" },
+        { "name": "created_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_tenant_quota_usage",
+      "label": "runtime.tenant_quota_usage",
+      "tag": "identity & quotas",
+      "row": 2,
+      "col": 0,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 297,
+          "end_line": 304
+        }
+      ],
+      "attributes": [
+        {
+          "name": "tenant_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "runtime_app_instances.tenant_id"
+        },
+        {
+          "name": "app_instance_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "runtime_app_instances.app_instance_id"
+        },
+        { "name": "entity_count", "type": "bigint" },
+        { "name": "storage_bytes", "type": "bigint" },
+        { "name": "updated_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_tenant_keys",
+      "label": "runtime.tenant_keys",
+      "tag": "identity & quotas",
+      "row": 3,
+      "col": 0,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 312,
+          "end_line": 321
+        }
+      ],
+      "attributes": [
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "kid", "type": "uuid", "key": "pk" },
+        { "name": "kek_version", "type": "smallint" },
+        { "name": "wrapped_dek", "type": "bytea" },
+        { "name": "key_digest_sha256", "type": "text" },
+        { "name": "key_state", "type": "text" },
+        { "name": "updated_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_tenant_offboarding_receipt",
+      "label": "runtime.tenant_offboarding_receipt",
+      "tag": "identity & quotas",
+      "row": 4,
+      "col": 0,
+      "width": 272,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 347,
+          "end_line": 356
+        }
+      ],
+      "attributes": [
+        { "name": "receipt_id", "type": "uuid", "key": "pk" },
+        { "name": "tenant_id", "type": "uuid", "key": "uk" },
+        { "name": "shredded_kid", "type": "uuid" },
+        { "name": "key_digest_before", "type": "text" },
+        { "name": "fact_rows_retained", "type": "bigint" },
+        { "name": "shred_proof_sha256", "type": "text" },
+        { "name": "operator_principal", "type": "text" },
+        { "name": "shredded_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_principal_bindings",
+      "label": "runtime.principal_bindings",
+      "tag": "identity & quotas",
+      "row": 5,
+      "col": 0,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 97,
+          "end_line": 106
+        }
+      ],
+      "attributes": [
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "principal_id", "type": "uuid", "key": "pk" },
+        { "name": "system_user_dn", "type": "text", "key": "uk" },
+        { "name": "role_grants", "type": "no_null_ident_array" },
+        { "name": "policy_epoch", "type": "bigint" },
+        { "name": "updated_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_contract_metadata",
+      "label": "runtime.contract_metadata",
+      "tag": "contracts & runtime",
+      "row": 0,
+      "col": 1,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 463,
+          "end_line": 479
+        }
+      ],
+      "attributes": [
+        { "name": "contract_id", "type": "text", "key": "pk" },
+        { "name": "proc_oid", "type": "regprocedure", "key": "uk" },
+        { "name": "primitive_kind", "type": "primitive_kind" },
+        { "name": "summary", "type": "text" },
+        { "name": "required_roles", "type": "no_null_ident_array" },
+        { "name": "surface_visibility", "type": "surface_visibility_list" },
+        { "name": "mcp_tier", "type": "mcp_tier" },
+        { "name": "idempotent", "type": "boolean" },
+        { "name": "read_only", "type": "boolean" },
+        { "name": "resource_key_columns", "type": "no_null_ident_array" },
+        { "name": "min_schema_minor", "type": "smallint" }
+      ]
+    },
+    {
+      "id": "runtime_contract_task_bindings",
+      "label": "runtime.contract_task_bindings",
+      "tag": "contracts & runtime",
+      "row": 1,
+      "col": 1,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 502,
+          "end_line": 505
+        }
+      ],
+      "attributes": [
+        {
+          "name": "command_proc_oid",
+          "type": "regprocedure",
+          "key": ["pk", "fk"],
+          "references": "runtime_contract_metadata.proc_oid"
+        },
+        {
+          "name": "event_proc_oid",
+          "type": "regprocedure",
+          "key": "fk",
+          "references": "runtime_contract_metadata.proc_oid"
+        }
+      ]
+    },
+    {
+      "id": "runtime_schema_type_epoch",
+      "label": "runtime.schema_type_epoch",
+      "tag": "contracts & runtime",
+      "row": 2,
+      "col": 1,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 411,
+          "end_line": 416
+        }
+      ],
+      "attributes": [
+        { "name": "id", "type": "smallint", "key": "pk" },
+        { "name": "epoch", "type": "bigint" },
+        { "name": "ddl_timeline_id", "type": "integer" },
+        { "name": "ddl_lsn", "type": "pg_lsn" }
+      ]
+    },
+    {
+      "id": "runtime_command_idempotency",
+      "label": "runtime.command_idempotency",
+      "tag": "contracts & runtime",
+      "row": 3,
+      "col": 1,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 910,
+          "end_line": 923
+        }
+      ],
+      "attributes": [
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "aggregate_key", "type": "text", "key": "pk" },
+        { "name": "idempotency_key", "type": "text", "key": "pk" },
+        { "name": "bucket_day", "type": "date", "key": "pk" },
+        { "name": "request_sha256", "type": "sha256_bytes" },
+        { "name": "attempt_id", "type": "uuid" },
+        { "name": "public_id", "type": "uuid" },
+        { "name": "ledger_seq", "type": "bigint" },
+        { "name": "detail", "type": "no_null_jsonb_object" },
+        { "name": "created_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "runtime_outbox",
+      "label": "runtime.outbox",
+      "tag": "contracts & runtime",
+      "row": 4,
+      "col": 1,
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 971,
+          "end_line": 990
+        }
+      ],
+      "attributes": [
+        { "name": "outbox_seq", "type": "bigint", "key": "pk" },
+        { "name": "tenant_id", "type": "uuid" },
+        { "name": "app_instance_id", "type": "uuid" },
+        { "name": "aggregate_key", "type": "text" },
+        { "name": "intent_type", "type": "text" },
+        { "name": "ordering", "type": "outbox_ordering" },
+        { "name": "payload_json", "type": "no_null_jsonb_object" },
+        { "name": "status", "type": "outbox_status" },
+        { "name": "attempt_count", "type": "integer" },
+        { "name": "max_attempts", "type": "integer" },
+        { "name": "available_at", "type": "timestamptz" },
+        { "name": "lease_token", "type": "uuid" },
+        { "name": "last_error", "type": "text" },
+        { "name": "created_at", "type": "timestamptz" },
+        { "name": "commit_tli", "type": "integer" },
+        { "name": "commit_lsn", "type": "pg_lsn" },
+        { "name": "contract_id", "type": "text" },
+        { "name": "channel", "type": "text" }
+      ]
+    },
+    {
+      "id": "desk_work_item",
+      "label": "desk.work_item",
+      "tag": "desk reference",
+      "row": 0,
+      "col": 2,
+      "sources": [
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 77,
+          "end_line": 89
+        }
+      ],
+      "attributes": [
+        { "name": "id", "type": "bigint", "key": "pk" },
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "public_id", "type": "uuid", "key": "uk" },
+        { "name": "title", "type": "desk.work_title" },
+        { "name": "status", "type": "desk.work_item_status" },
+        { "name": "ledger_seq", "type": "bigint" },
+        { "name": "created_by", "type": "uuid" },
+        { "name": "created_at", "type": "timestamptz" }
+      ]
+    },
+    {
+      "id": "desk_work_item_assignment",
+      "label": "desk.work_item_assignment",
+      "tag": "desk reference",
+      "row": 1,
+      "col": 2,
+      "sources": [
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 97,
+          "end_line": 106
+        }
+      ],
+      "attributes": [
+        {
+          "name": "tenant_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.tenant_id"
+        },
+        {
+          "name": "app_instance_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.app_instance_id"
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.id"
+        },
+        { "name": "assignee", "type": "desk.assignee_name" }
+      ]
+    },
+    {
+      "id": "staging_work_item_priority",
+      "label": "migration_staging.work_item__priority",
+      "tag": "desk reference",
+      "row": 2,
+      "col": 2,
+      "width": 272,
+      "sources": [
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 114,
+          "end_line": 123
+        }
+      ],
+      "attributes": [
+        {
+          "name": "tenant_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.tenant_id"
+        },
+        {
+          "name": "app_instance_id",
+          "type": "uuid",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.app_instance_id"
+        },
+        {
+          "name": "id",
+          "type": "bigint",
+          "key": ["pk", "fk"],
+          "references": "desk_work_item.id"
+        },
+        { "name": "priority", "type": "smallint" }
+      ]
+    },
+    {
+      "id": "desk_work_item_fact",
+      "label": "desk.work_item_fact",
+      "tag": "desk reference",
+      "row": 3,
+      "col": 2,
+      "sources": [
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 131,
+          "end_line": 143
+        }
+      ],
+      "attributes": [
+        { "name": "fact_seq", "type": "bigint", "key": "pk" },
+        { "name": "fact_id", "type": "uuid" },
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "work_item_id", "type": "bigint" },
+        { "name": "work_item_public_id", "type": "uuid" },
+        { "name": "ledger_seq", "type": "bigint" },
+        { "name": "event_type", "type": "text" },
+        { "name": "payload", "type": "no_null_jsonb_object" },
+        { "name": "occurred_at", "type": "timestamptz", "key": "pk" }
+      ]
+    },
+    {
+      "id": "desk_resource_reservation",
+      "label": "desk.resource_reservation",
+      "tag": "desk reference",
+      "row": 4,
+      "col": 2,
+      "sources": [
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 54,
+          "end_line": 65
+        }
+      ],
+      "attributes": [
+        { "name": "id", "type": "bigint", "key": "uk" },
+        { "name": "tenant_id", "type": "uuid", "key": "pk" },
+        { "name": "app_instance_id", "type": "uuid", "key": "pk" },
+        { "name": "public_id", "type": "uuid", "key": "uk" },
+        { "name": "resource_id", "type": "uuid", "key": "pk" },
+        { "name": "valid_during", "type": "bounded_tstzrange", "key": "pk" },
+        { "name": "holder", "type": "text" }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "id": "app_instances_entitlements",
+      "from": "runtime_app_instances",
+      "to": "runtime_tenant_entitlements",
+      "label": "scoped by",
+      "fromCardinality": "many",
+      "toCardinality": "one"
+    },
+    {
+      "id": "quota_usage_app_instances",
+      "from": "runtime_tenant_quota_usage",
+      "to": "runtime_app_instances",
+      "label": "tracks quota",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "task_bindings_metadata",
+      "from": "runtime_contract_task_bindings",
+      "to": "runtime_contract_metadata",
+      "label": "command/event",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "assignment_work_item",
+      "from": "desk_work_item_assignment",
+      "to": "desk_work_item",
+      "label": "assigned to",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "priority_sidecar_work_item",
+      "from": "staging_work_item_priority",
+      "to": "desk_work_item",
+      "label": "sidecar",
+      "fromCardinality": "one",
+      "toCardinality": "one",
+      "identifying": true
+    },
+    {
+      "id": "fact_ledger_work_item",
+      "from": "desk_work_item_fact",
+      "to": "desk_work_item",
+      "label": "ledger facts",
+      "fromCardinality": "many",
+      "toCardinality": "one",
+      "identifying": false,
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "rose",
+      "title": "Quotas, KekRing & Crypto-Shredding",
+      "items": [
+        "runtime.tenant_quota_usage enforces entity and storage caps (P0013); tenant_keys stores KEK-wrapped DEKs.",
+        "tenant_offboarding_receipt is append-only (ENABLE ALWAYS) and records shred proof with P0016 (410 Gone)."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "PG 19 Temporal, Outbox & Backfill",
+      "items": [
+        "desk.resource_reservation enforces PRIMARY KEY (..., valid_during WITHOUT OVERLAPS).",
+        "runtime.outbox adds commit_tli, commit_lsn, contract_id, and channel for read_sse_backfill (zero new tables)."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Catalog & Type Epoch Tables",
+      "items": [
+        "runtime.error_catalog seeds 21 rows (incl. P0016) while blocking pruned v2 codes P0008 and P0014.",
+        "See companion 37-table full ERD for all 7 schemas and 285 non-null columns."
+      ]
+    }
+  ]
+}

@@ -93,62 +93,44 @@ const currentPath = Astro.url.pathname;
   </nav>
 </aside>
 
-<script is:inline>
-  (() => {
-    const SIDE_KEY = 'pgaaf-nav-side';
-    const HOVER_KEY = 'pgaaf-nav-hover';
-    const OPEN_KEY = 'pgaaf-nav-open';
+<script>
+  import { getPreferences, savePreferences, subscribePreferences } from '../../lib/user-preferences';
 
-    const nav = document.querySelector('[data-global-nav]');
-    const edge = document.querySelector('[data-global-nav-edge]');
-    const backdrop = document.querySelector('[data-global-nav-backdrop]');
+  function bindGlobalNav() {
+    const nav = document.querySelector<HTMLElement>('[data-global-nav]');
+    const edge = document.querySelector<HTMLButtonElement>('[data-global-nav-edge]');
+    const backdrop = document.querySelector<HTMLElement>('[data-global-nav-backdrop]');
     if (!nav || !edge || !backdrop || nav.dataset.bound) return;
     nav.dataset.bound = '1';
 
-    const closeBtn = nav.querySelector('[data-global-nav-close]');
-    const hoverBtn = nav.querySelector('[data-nav-hover-toggle]');
-    const sideBtns = nav.querySelectorAll('[data-nav-side-btn]');
-    const filterInput = nav.querySelector('[data-nav-filter]');
-    const expandAllBtn = nav.querySelector('[data-nav-expand-all]');
-    const collapseAllBtn = nav.querySelector('[data-nav-collapse-all]');
-    const toggles = document.querySelectorAll('[data-global-nav-toggle]');
+    const closeBtn = nav.querySelector<HTMLButtonElement>('[data-global-nav-close]');
+    const hoverBtn = nav.querySelector<HTMLButtonElement>('[data-nav-hover-toggle]');
+    const sideBtns = nav.querySelectorAll<HTMLButtonElement>('[data-nav-side-btn]');
+    const filterInput = nav.querySelector<HTMLInputElement>('[data-nav-filter]');
+    const expandAllBtn = nav.querySelector<HTMLButtonElement>('[data-nav-expand-all]');
+    const collapseAllBtn = nav.querySelector<HTMLButtonElement>('[data-nav-collapse-all]');
+    const toggles = document.querySelectorAll<HTMLButtonElement>('[data-global-nav-toggle]');
 
     let pinnedOpen = false;
     let hoverOpen = false;
     let hoverEnabled = false;
-    let closeTimer = null;
-    let lastTrigger = null;
+    let closeTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastTrigger: HTMLElement | null = null;
 
     const canHover = () => window.matchMedia('(hover: hover) and (pointer: fine)').matches;
 
-    function getSide() {
-      try {
-        const s = localStorage.getItem(SIDE_KEY);
-        return s === 'right' ? 'right' : 'left';
-      } catch {
-        return 'left';
-      }
-    }
-
-    function applySide(side) {
-      const normalized = side === 'right' ? 'right' : 'left';
-      nav.dataset.side = normalized;
-      edge.dataset.side = normalized;
-      try {
-        localStorage.setItem(SIDE_KEY, normalized);
-      } catch {}
+    function renderSide(side: 'left' | 'right') {
+      nav!.dataset.side = side;
+      edge!.dataset.side = side;
       sideBtns.forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(btn.dataset.navSideBtn === normalized));
+        btn.setAttribute('aria-pressed', String(btn.dataset.navSideBtn === side));
       });
     }
 
-    function applyHoverPref(enabled) {
+    function renderHoverPref(enabled: boolean) {
       hoverEnabled = Boolean(enabled);
-      nav.dataset.hoverExpand = String(hoverEnabled);
-      edge.dataset.hoverExpand = String(hoverEnabled);
-      try {
-        localStorage.setItem(HOVER_KEY, String(hoverEnabled));
-      } catch {}
+      nav!.dataset.hoverExpand = String(hoverEnabled);
+      edge!.dataset.hoverExpand = String(hoverEnabled);
       if (hoverBtn) {
         hoverBtn.setAttribute('aria-pressed', String(hoverEnabled));
         hoverBtn.textContent = hoverEnabled ? 'Hover: On' : 'Hover: Off';
@@ -157,29 +139,28 @@ const currentPath = Astro.url.pathname;
 
     function renderOpenState() {
       const isOpen = pinnedOpen || hoverOpen;
-      nav.dataset.open = String(isOpen);
-      nav.setAttribute('aria-hidden', String(!isOpen));
-      backdrop.hidden = !pinnedOpen;
+      nav!.dataset.open = String(isOpen);
+      nav!.setAttribute('aria-hidden', String(!isOpen));
+      backdrop!.hidden = !pinnedOpen;
       toggles.forEach((btn) => {
         btn.setAttribute('aria-expanded', String(isOpen));
       });
-      try {
-        localStorage.setItem(OPEN_KEY, String(pinnedOpen));
-      } catch {}
     }
 
-    function openPinned(trigger) {
-      clearTimeout(closeTimer);
+    function openPinned(trigger?: HTMLElement | null) {
+      if (closeTimer) clearTimeout(closeTimer);
       lastTrigger = trigger || lastTrigger;
       pinnedOpen = true;
       hoverOpen = false;
+      savePreferences({ navPinnedOpen: true });
       renderOpenState();
     }
 
     function closeAll(restoreFocus = false) {
-      clearTimeout(closeTimer);
+      if (closeTimer) clearTimeout(closeTimer);
       pinnedOpen = false;
       hoverOpen = false;
+      savePreferences({ navPinnedOpen: false });
       renderOpenState();
       if (restoreFocus && lastTrigger && typeof lastTrigger.focus === 'function') {
         lastTrigger.focus();
@@ -188,48 +169,49 @@ const currentPath = Astro.url.pathname;
 
     function scheduleHoverClose() {
       if (!hoverOpen || pinnedOpen) return;
-      clearTimeout(closeTimer);
+      if (closeTimer) clearTimeout(closeTimer);
       closeTimer = setTimeout(() => {
-        if (nav.contains(document.activeElement)) return;
+        if (nav!.contains(document.activeElement)) return;
         hoverOpen = false;
         renderOpenState();
       }, 220);
     }
 
     // Open top-level section and any ancestor containing current page.
-    const groups = nav.querySelectorAll('details.pgaaf-tree-group');
+    const groups = nav.querySelectorAll<HTMLDetailsElement>('details.pgaaf-tree-group');
     if (groups.length > 0) groups[0].open = true;
-    const activeLink = nav.querySelector('.pgaaf-tree-link[aria-current="page"]');
+    const activeLink = nav.querySelector<HTMLElement>('.pgaaf-tree-link[aria-current="page"]');
     if (activeLink) {
-      let node = activeLink.parentElement;
+      let node: HTMLElement | null = activeLink.parentElement;
       while (node && node !== nav) {
-        if (node.tagName === 'DETAILS') node.open = true;
+        if (node.tagName === 'DETAILS') (node as HTMLDetailsElement).open = true;
         node = node.parentElement;
       }
     }
 
-    // Restore saved prefs.
-    applySide(getSide());
-    let savedHover = false;
-    let savedOpen = false;
-    try {
-      savedHover = localStorage.getItem(HOVER_KEY) === 'true';
-      savedOpen = localStorage.getItem(OPEN_KEY) === 'true';
-    } catch {}
-    applyHoverPref(savedHover);
-    pinnedOpen = savedOpen;
+    // Restore saved prefs from unified store.
+    const initial = getPreferences();
+    renderSide(initial.navSide);
+    renderHoverPref(initial.navHoverExpand);
+    pinnedOpen = initial.navPinnedOpen;
     renderOpenState();
 
-    // Header toggles
+    // Sync live with cross-tab or preferences drawer changes.
+    subscribePreferences(({ prefs }) => {
+      renderSide(prefs.navSide);
+      renderHoverPref(prefs.navHoverExpand);
+      if (prefs.navPinnedOpen !== pinnedOpen) {
+        pinnedOpen = prefs.navPinnedOpen;
+        renderOpenState();
+      }
+    });
+
     toggles.forEach((btn) => {
       if (btn.dataset.navToggleBound) return;
       btn.dataset.navToggleBound = '1';
       btn.addEventListener('click', () => {
-        if (pinnedOpen || hoverOpen) {
-          closeAll(false);
-        } else {
-          openPinned(btn);
-        }
+        if (pinnedOpen || hoverOpen) closeAll(false);
+        else openPinned(btn);
       });
     });
 
@@ -237,10 +219,15 @@ const currentPath = Astro.url.pathname;
     backdrop.addEventListener('click', () => closeAll(true));
 
     sideBtns.forEach((btn) => {
-      btn.addEventListener('click', () => applySide(btn.dataset.navSideBtn));
+      btn.addEventListener('click', () => {
+        const side = btn.dataset.navSideBtn === 'right' ? 'right' : 'left';
+        savePreferences({ navSide: side });
+      });
     });
 
-    hoverBtn?.addEventListener('click', () => applyHoverPref(!hoverEnabled));
+    hoverBtn?.addEventListener('click', () => {
+      savePreferences({ navHoverExpand: !hoverEnabled });
+    });
 
     edge.addEventListener('click', () => {
       if (pinnedOpen) closeAll(false);
@@ -249,7 +236,7 @@ const currentPath = Astro.url.pathname;
 
     edge.addEventListener('pointerenter', (e) => {
       if (!hoverEnabled || !canHover() || e.pointerType !== 'mouse') return;
-      clearTimeout(closeTimer);
+      if (closeTimer) clearTimeout(closeTimer);
       if (!pinnedOpen) {
         hoverOpen = true;
         renderOpenState();
@@ -257,7 +244,7 @@ const currentPath = Astro.url.pathname;
     });
 
     nav.addEventListener('pointerenter', () => {
-      clearTimeout(closeTimer);
+      if (closeTimer) clearTimeout(closeTimer);
     });
 
     nav.addEventListener('pointerleave', (e) => {
@@ -277,38 +264,43 @@ const currentPath = Astro.url.pathname;
     });
 
     expandAllBtn?.addEventListener('click', () => {
-      nav.querySelectorAll('details.pgaaf-tree-group').forEach((d) => {
+      nav.querySelectorAll<HTMLDetailsElement>('details.pgaaf-tree-group').forEach((d) => {
         d.open = true;
       });
     });
 
     collapseAllBtn?.addEventListener('click', () => {
-      nav.querySelectorAll('details.pgaaf-tree-group').forEach((d) => {
+      nav.querySelectorAll<HTMLDetailsElement>('details.pgaaf-tree-group').forEach((d) => {
         d.open = false;
       });
     });
 
     filterInput?.addEventListener('input', () => {
       const q = filterInput.value.trim().toLowerCase();
-      const items = nav.querySelectorAll('a.pgaaf-tree-link');
+      const items = nav.querySelectorAll<HTMLAnchorElement>('a.pgaaf-tree-link');
       items.forEach((a) => {
         const li = a.closest('li');
         if (!li) return;
         const match = !q || (a.dataset.navLabel || '').includes(q);
         li.hidden = !match;
       });
-      nav.querySelectorAll('details.pgaaf-tree-group').forEach((details) => {
+      nav.querySelectorAll<HTMLDetailsElement>('details.pgaaf-tree-group').forEach((details) => {
         const parentLi = details.closest('li');
         if (!q) {
           if (parentLi) parentLi.hidden = false;
           return;
         }
-        const hasVisible = Boolean(details.querySelector('a.pgaaf-tree-link') && Array.from(details.querySelectorAll('a.pgaaf-tree-link')).some((a) => !a.closest('li')?.hidden));
+        const hasVisible = Array.from(
+          details.querySelectorAll<HTMLAnchorElement>('a.pgaaf-tree-link'),
+        ).some((a) => !a.closest('li')?.hidden);
         if (parentLi) parentLi.hidden = !hasVisible;
         if (hasVisible) details.open = true;
       });
     });
-  })();
+  }
+
+  bindGlobalNav();
+  document.addEventListener('astro:after-swap', bindGlobalNav);
 </script>
 
 <style is:global>

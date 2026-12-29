@@ -1,0 +1,964 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface UaNode {
+  id: string;
+  type: string;
+  name: string;
+  filePath?: string;
+  lineRange?: [number, number];
+  summary: string;
+  tags: string[];
+  complexity: 'simple' | 'moderate' | 'complex';
+}
+
+interface UaEdge {
+  source: string;
+  target: string;
+  type: string;
+  direction: 'forward' | 'backward' | 'bidirectional';
+  description?: string;
+  weight: number;
+}
+
+interface UaLayer {
+  id: string;
+  name: string;
+  description: string;
+  nodeIds: string[];
+}
+
+interface UaTourStep {
+  order: number;
+  title: string;
+  description: string;
+  nodeIds: string[];
+  languageLesson?: string;
+}
+
+interface UaGraph {
+  version: string;
+  kind?: string;
+  project: {
+    name: string;
+    languages: string[];
+    frameworks: string[];
+    description: string;
+    analyzedAt: string;
+    gitCommitHash: string;
+  };
+  nodes: UaNode[];
+  edges: UaEdge[];
+  layers: UaLayer[];
+  tour: UaTourStep[];
+}
+
+const uaPath = path.resolve(process.cwd(), '..', '.ua', 'knowledge-graph.json');
+const graph = JSON.parse(fs.readFileSync(uaPath, 'utf8')) as UaGraph;
+
+const nodeById = new Map<string, UaNode>(graph.nodes.map((n) => [n.id, n]));
+const layerByNode = new Map<string, UaLayer>();
+for (const layer of graph.layers) {
+  for (const nid of layer.nodeIds) {
+    layerByNode.set(nid, layer);
+  }
+}
+
+const nodeTypes = Array.from(new Set(graph.nodes.map((n) => n.type))).sort();
+
+// Pre-compute vertical 2-column SVG geometry (<= 2 shapes per horizontal row).
+const SVG_W = 680;
+const BAND_PAD_X = 24;
+const BAND_TOP = 38;
+const NODE_W = 292;
+const NODE_H = 44;
+const COL_GAP = 24;
+const ROW_GAP = 12;
+const BAND_GAP = 18;
+
+const LAYER_TONES = [
+  'var(--pgaaf-accent)',
+  'var(--pgaaf-secondary)',
+  'var(--pgaaf-success)',
+  'var(--pgaaf-warning)',
+  'var(--pgaaf-accent)',
+  'var(--pgaaf-secondary)',
+  'var(--pgaaf-warning)',
+  'var(--pgaaf-success)',
+];
+
+let cursorY = 18;
+const laidOutLayers = graph.layers.map((layer, lIdx) => {
+  const tone = LAYER_TONES[lIdx % LAYER_TONES.length];
+  const validNodes = layer.nodeIds.map((id) => nodeById.get(id)).filter((n): n is UaNode => Boolean(n));
+  const rows = Math.max(1, Math.ceil(validNodes.length / 2));
+  const bandH = BAND_TOP + rows * NODE_H + (rows - 1) * ROW_GAP + 14;
+  const bandY = cursorY;
+
+  const boxes = validNodes.map((n, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const x = BAND_PAD_X + 12 + col * (NODE_W + COL_GAP);
+    const y = bandY + BAND_TOP + row * (NODE_H + ROW_GAP);
+    return { node: n, x, y, w: NODE_W, h: NODE_H, tone };
+  });
+
+  cursorY += bandH + BAND_GAP;
+  return { layer, bandY, bandH, tone, boxes };
+});
+
+const SVG_H = cursorY + 8;
+
+const degreeIn = new Map<string, number>();
+const degreeOut = new Map<string, number>();
+for (const e of graph.edges) {
+  degreeOut.set(e.source, (degreeOut.get(e.source) ?? 0) + 1);
+  degreeIn.set(e.target, (degreeIn.get(e.target) ?? 0) + 1);
+}
+
+const payloadJson = JSON.stringify({
+  nodes: graph.nodes.map((n) => ({
+    ...n,
+    layerId: layerByNode.get(n.id)?.id ?? '',
+    layerName: layerByNode.get(n.id)?.name ?? 'Unassigned',
+  })),
+  edges: graph.edges,
+  tour: graph.tour,
+}).replace(/</g, '\\u003c');
+
+const firstNode = graph.nodes[0];
+const firstStep = graph.tour[0];
+---
+
+<section class="ua-root" data-ua-viewer data-view="layers">
+  <div class="ua-kpi-grid">
+    <div class="ua-kpi"><span>Nodes</span><strong>{graph.nodes.length}</strong></div>
+    <div class="ua-kpi"><span>Edges</span><strong>{graph.edges.length}</strong></div>
+    <div class="ua-kpi"><span>Layers</span><strong>{graph.layers.length}</strong></div>
+    <div class="ua-kpi"><span>Tour Steps</span><strong>{graph.tour.length}</strong></div>
+    <div class="ua-kpi"><span>Commit</span><strong><code>{graph.project.gitCommitHash.slice(0, 8)}</code></strong></div>
+    <div class="ua-kpi"><span>Access</span><strong>Static · Public</strong></div>
+  </div>
+
+  <div class="ua-toolbar" role="toolbar" aria-label="Understand-Anything viewer modes">
+    <div class="ua-btn-group" role="group" aria-label="Select view">
+      <button type="button" class="pgaaf-chip-btn" data-ua-view-btn="layers" aria-pressed="true">
+        Layers Map
+      </button>
+      <button type="button" class="pgaaf-chip-btn" data-ua-view-btn="tour" aria-pressed="false">
+        Guided Tour
+      </button>
+      <button type="button" class="pgaaf-chip-btn" data-ua-view-btn="catalog" aria-pressed="false">
+        Node &amp; Edge Catalog
+      </button>
+    </div>
+
+    <a class="pgaaf-chip-btn ua-raw-link" href="/PGaAF/understand/knowledge-graph.json" target="_blank" rel="noopener">
+      Open JSON
+    </a>
+  </div>
+
+  <div class="ua-panel" data-ua-panel="layers">
+    <div class="ua-layers-layout">
+      <div class="ua-svg-wrap">
+        <svg
+          class="ua-svg"
+          viewBox={`0 0 ${SVG_W} ${SVG_H}`}
+          role="img"
+          aria-labelledby="ua-svg-title ua-svg-desc"
+        >
+          <title id="ua-svg-title">PGaAF v3 Architectural Knowledge Graph Layers</title>
+          <desc id="ua-svg-desc">Vertical 2-column layered map of all {graph.nodes.length} nodes across {graph.layers.length} architectural layers. Click or press Enter on any node to inspect its dependencies.</desc>
+          <rect x="0" y="0" width={SVG_W} height={SVG_H} rx="12" fill="var(--pgaaf-bg)" />
+
+          {laidOutLayers.map((band) => (
+            <g>
+              <rect
+                x={BAND_PAD_X}
+                y={band.bandY}
+                width={SVG_W - BAND_PAD_X * 2}
+                height={band.bandH}
+                rx="10"
+                fill="var(--pgaaf-surface)"
+                stroke={band.tone}
+                stroke-width="1.4"
+                stroke-dasharray="5 3"
+              />
+              <text
+                x={BAND_PAD_X + 12}
+                y={band.bandY + 23}
+                fill={band.tone}
+                font-size="12"
+                font-weight="700"
+                font-family="var(--pgaaf-font-sans)"
+              >
+                {band.layer.name} ({band.boxes.length})
+              </text>
+
+              {band.boxes.map((box) => (
+                <g
+                  class="ua-node"
+                  data-ua-node={box.node.id}
+                  data-selected={String(box.node.id === firstNode?.id)}
+                  tabindex="0"
+                  role="button"
+                  aria-label={`${box.node.name} (${box.node.type}): ${box.node.summary}`}
+                >
+                  <rect
+                    x={box.x}
+                    y={box.y}
+                    width={box.w}
+                    height={box.h}
+                    rx="7"
+                    fill="var(--pgaaf-surface-alt)"
+                    stroke={box.tone}
+                    stroke-width="1.4"
+                    class="ua-node-rect"
+                  />
+                  <rect x={box.x} y={box.y} width="4" height={box.h} rx="2" fill={box.tone} />
+                  <text
+                    x={box.x + 12}
+                    y={box.y + 19}
+                    fill="var(--pgaaf-text)"
+                    font-size="11.2"
+                    font-weight="700"
+                    font-family="var(--pgaaf-font-sans)"
+                  >
+                    {box.node.name.length > 34 ? `${box.node.name.slice(0, 33)}…` : box.node.name}
+                  </text>
+                  <text
+                    x={box.x + 12}
+                    y={box.y + 34}
+                    fill="var(--pgaaf-text-muted)"
+                    font-size="9.5"
+                    font-family="var(--pgaaf-font-mono)"
+                  >
+                    {box.node.type} · {box.node.complexity} · in {degreeIn.get(box.node.id) ?? 0} / out {degreeOut.get(box.node.id) ?? 0}
+                  </text>
+                </g>
+              ))}
+            </g>
+          ))}
+        </svg>
+      </div>
+
+      <aside class="ua-inspector" aria-label="Selected node details" aria-live="polite" data-ua-inspector></aside>
+    </div>
+  </div>
+
+  <div class="ua-panel" data-ua-panel="tour" hidden>
+    <div class="ua-tour-bar">
+      <div class="ua-btn-group">
+        <button type="button" class="pgaaf-chip-btn" data-ua-tour-prev>Prev</button>
+        <span class="ua-counter" data-ua-tour-counter>Step 1 of {graph.tour.length}</span>
+        <button type="button" class="pgaaf-chip-btn" data-ua-tour-next>Next</button>
+      </div>
+      <span class="ua-hint">Keys: ← / → to step through tour</span>
+    </div>
+
+    <div class="ua-tour-layout">
+      <ol class="ua-tour-list">
+        {graph.tour.map((step, idx) => (
+          <li>
+            <button
+              type="button"
+              class="ua-tour-step-btn"
+              data-ua-tour-btn={idx}
+              aria-current={idx === 0 ? 'step' : undefined}
+            >
+              <span class="ua-step-num">{step.order}</span>
+              <span>{step.title}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+
+      <article class="ua-tour-card" aria-live="polite" data-ua-tour-card>
+        <p class="ua-eyebrow" data-ua-tour-order>Step {firstStep?.order}</p>
+        <h2 data-ua-tour-title>{firstStep?.title}</h2>
+        <p data-ua-tour-desc>{firstStep?.description}</p>
+        <p class="ua-lesson" data-ua-tour-lesson hidden={!firstStep?.languageLesson}>
+          <strong>Insight:</strong> <span>{firstStep?.languageLesson ?? ''}</span>
+        </p>
+        <h3>Inspect Nodes in This Step</h3>
+        <div class="ua-pill-links" data-ua-tour-nodes></div>
+      </article>
+    </div>
+  </div>
+
+  <div class="ua-panel" data-ua-panel="catalog" hidden>
+    <div class="ua-cat-controls">
+      <label class="ua-sr" for="ua-search-input">Search nodes and files</label>
+      <input
+        id="ua-search-input"
+        type="search"
+        class="ua-search"
+        placeholder="Search name, path, summary, tag (press /)..."
+        data-ua-search
+      />
+      <div class="ua-filter-group" role="group" aria-label="Filter by node type">
+        <button type="button" class="pgaaf-chip-btn" data-ua-type="all" aria-pressed="true">All ({graph.nodes.length})</button>
+        {nodeTypes.map((t) => (
+          <button type="button" class="pgaaf-chip-btn" data-ua-type={t} aria-pressed="false">
+            {t}
+          </button>
+        ))}
+      </div>
+    </div>
+
+    <div class="ua-filter-group ua-layer-filters" role="group" aria-label="Filter by architectural layer">
+      <button type="button" class="pgaaf-chip-btn" data-ua-layer="all" aria-pressed="true">All layers</button>
+      {graph.layers.map((l) => (
+        <button type="button" class="pgaaf-chip-btn" data-ua-layer={l.id} aria-pressed="false">
+          {l.name}
+        </button>
+      ))}
+    </div>
+
+    <div class="ua-table-wrap">
+      <table>
+        <thead>
+          <tr><th>Node</th><th>Type</th><th>Layer</th><th>Complexity</th><th>In / Out</th><th>Summary</th></tr>
+        </thead>
+        <tbody data-ua-table-body>
+          {graph.nodes.map((n) => {
+            const layer = layerByNode.get(n.id);
+            return (
+              <tr
+                data-ua-row
+                data-type={n.type}
+                data-layer={layer?.id ?? ''}
+                data-text={`${n.name} ${n.filePath ?? ''} ${n.summary} ${n.tags.join(' ')} ${layer?.name ?? ''}`.toLowerCase()}
+              >
+                <td>
+                  <button type="button" class="ua-table-node-btn" data-ua-pick-node={n.id}>
+                    <strong>{n.name}</strong>
+                    <code>{n.filePath ?? n.id}</code>
+                  </button>
+                </td>
+                <td><code>{n.type}</code></td>
+                <td>{layer?.name ?? '—'}</td>
+                <td>{n.complexity}</td>
+                <td>{degreeIn.get(n.id) ?? 0} / {degreeOut.get(n.id) ?? 0}</td>
+                <td>{n.summary}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script type="application/json" data-ua-payload set:html={payloadJson}></script>
+</section>
+
+<script is:inline>
+  (() => {
+    const root = document.querySelector('[data-ua-viewer]');
+    if (!root || root.dataset.bound === '1') return;
+    root.dataset.bound = '1';
+
+    const payloadEl = root.querySelector('[data-ua-payload]');
+    if (!payloadEl) return;
+    const data = JSON.parse(payloadEl.textContent || '{}');
+    const nodes = data.nodes || [];
+    const edges = data.edges || [];
+    const tour = data.tour || [];
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+
+    const viewBtns = root.querySelectorAll('[data-ua-view-btn]');
+    const panels = root.querySelectorAll('[data-ua-panel]');
+    const inspector = root.querySelector('[data-ua-inspector]');
+    const svgNodes = root.querySelectorAll('[data-ua-node]');
+
+    const tourCounter = root.querySelector('[data-ua-tour-counter]');
+    const tourOrder = root.querySelector('[data-ua-tour-order]');
+    const tourTitle = root.querySelector('[data-ua-tour-title]');
+    const tourDesc = root.querySelector('[data-ua-tour-desc]');
+    const tourLesson = root.querySelector('[data-ua-tour-lesson]');
+    const tourNodesWrap = root.querySelector('[data-ua-tour-nodes]');
+    const tourBtns = root.querySelectorAll('[data-ua-tour-btn]');
+    const tourPrev = root.querySelector('[data-ua-tour-prev]');
+    const tourNext = root.querySelector('[data-ua-tour-next]');
+
+    const searchInput = root.querySelector('[data-ua-search]');
+    const typeBtns = root.querySelectorAll('[data-ua-type]');
+    const layerBtns = root.querySelectorAll('[data-ua-layer]');
+    const rows = root.querySelectorAll('[data-ua-row]');
+
+    let activeView = 'layers';
+    let selectedNodeId = nodes[0]?.id || '';
+    let tourIdx = 0;
+    let activeType = 'all';
+    let activeLayer = 'all';
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function setView(view) {
+      activeView = view;
+      root.dataset.view = view;
+      viewBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uaViewBtn === view)));
+      panels.forEach((p) => {
+        p.hidden = p.dataset.uaPanel !== view;
+      });
+    }
+
+    function renderInspector(nodeId) {
+      const node = nodeMap.get(nodeId);
+      if (!node || !inspector) return;
+      selectedNodeId = nodeId;
+      svgNodes.forEach((g) => g.setAttribute('data-selected', String(g.getAttribute('data-ua-node') === nodeId)));
+
+      const incoming = edges.filter((e) => e.target === nodeId);
+      const outgoing = edges.filter((e) => e.source === nodeId);
+
+      const renderEdgeList = (list, dir) => {
+        if (!list.length) return '<p class="ua-muted">None.</p>';
+        return `<ul class="ua-edge-list">${list
+          .map((e) => {
+            const peerId = dir === 'out' ? e.target : e.source;
+            const peer = nodeMap.get(peerId);
+            return `<li><button type="button" class="ua-jump-btn" data-ua-jump="${esc(peerId)}"><code>${esc(e.type)}</code> <span>${esc(peer?.name || peerId)}</span></button></li>`;
+          })
+          .join('')}</ul>`;
+      };
+
+      inspector.innerHTML = `
+        <p class="ua-eyebrow">${esc(node.layerName)}</p>
+        <h2 class="ua-insp-title">${esc(node.name)}</h2>
+        <p class="ua-insp-summary">${esc(node.summary)}</p>
+        <dl class="ua-dl">
+          <dt>Path</dt><dd><code>${esc(node.filePath || node.id)}</code></dd>
+          <dt>Type</dt><dd><code>${esc(node.type)}</code></dd>
+          <dt>Complexity</dt><dd>${esc(node.complexity)}</dd>
+          <dt>Tags</dt><dd>${(node.tags || []).map((t) => `<code class="ua-tag">${esc(t)}</code>`).join(' ')}</dd>
+        </dl>
+        <div class="ua-edge-sec">
+          <h3>Outgoing (${outgoing.length})</h3>
+          ${renderEdgeList(outgoing, 'out')}
+        </div>
+        <div class="ua-edge-sec">
+          <h3>Incoming (${incoming.length})</h3>
+          ${renderEdgeList(incoming, 'in')}
+        </div>
+      `;
+
+      inspector.querySelectorAll('[data-ua-jump]').forEach((btn) => {
+        btn.addEventListener('click', () => renderInspector(btn.dataset.uaJump));
+      });
+    }
+
+    function renderTour(nextIdx) {
+      if (!tour.length) return;
+      tourIdx = Math.max(0, Math.min(tour.length - 1, nextIdx));
+      const step = tour[tourIdx];
+      if (tourCounter) tourCounter.textContent = `Step ${tourIdx + 1} of ${tour.length}`;
+      if (tourOrder) tourOrder.textContent = `Step ${step.order} of ${tour.length}`;
+      if (tourTitle) tourTitle.textContent = step.title;
+      if (tourDesc) tourDesc.textContent = step.description;
+      if (tourLesson) {
+        if (step.languageLesson) {
+          tourLesson.hidden = false;
+          const sp = tourLesson.querySelector('span');
+          if (sp) sp.textContent = step.languageLesson;
+        } else {
+          tourLesson.hidden = true;
+        }
+      }
+      if (tourNodesWrap) {
+        tourNodesWrap.innerHTML = (step.nodeIds || [])
+          .map((id) => {
+            const n = nodeMap.get(id);
+            return `<button type="button" class="pgaaf-chip-btn" data-ua-tour-jump="${esc(id)}">${esc(n?.name || id)}</button>`;
+          })
+          .join('');
+        tourNodesWrap.querySelectorAll('[data-ua-tour-jump]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            setView('layers');
+            renderInspector(btn.dataset.uaTourJump);
+          });
+        });
+      }
+      tourBtns.forEach((btn, idx) => {
+        if (idx === tourIdx) btn.setAttribute('aria-current', 'step');
+        else btn.removeAttribute('aria-current');
+      });
+    }
+
+    function applyCatalogFilters() {
+      const q = (searchInput?.value || '').trim().toLowerCase();
+      rows.forEach((row) => {
+        const okType = activeType === 'all' || row.dataset.type === activeType;
+        const okLayer = activeLayer === 'all' || row.dataset.layer === activeLayer;
+        const okQ = !q || (row.dataset.text || '').includes(q);
+        row.hidden = !(okType && okLayer && okQ);
+      });
+    }
+
+    viewBtns.forEach((btn) => {
+      btn.addEventListener('click', () => setView(btn.dataset.uaViewBtn || 'layers'));
+    });
+
+    svgNodes.forEach((g) => {
+      const id = g.getAttribute('data-ua-node');
+      g.addEventListener('click', () => renderInspector(id));
+      g.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          renderInspector(id);
+        }
+      });
+    });
+
+    tourPrev?.addEventListener('click', () => renderTour(tourIdx - 1));
+    tourNext?.addEventListener('click', () => renderTour(tourIdx + 1));
+    tourBtns.forEach((btn) => {
+      btn.addEventListener('click', () => renderTour(Number(btn.dataset.uaTourBtn)));
+    });
+
+    searchInput?.addEventListener('input', applyCatalogFilters);
+    typeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeType = btn.dataset.uaType || 'all';
+        typeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        applyCatalogFilters();
+      });
+    });
+    layerBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        activeLayer = btn.dataset.uaLayer || 'all';
+        layerBtns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        applyCatalogFilters();
+      });
+    });
+
+    root.querySelectorAll('[data-ua-pick-node]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        setView('layers');
+        renderInspector(btn.dataset.uaPickNode);
+      });
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.target && e.target.closest('input, textarea, select')) return;
+      if (e.key === '/' && activeView === 'catalog') {
+        e.preventDefault();
+        searchInput?.focus();
+      } else if (activeView === 'tour' && e.key === 'ArrowRight') {
+        e.preventDefault();
+        renderTour(tourIdx + 1);
+      } else if (activeView === 'tour' && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        renderTour(tourIdx - 1);
+      }
+    });
+
+    if (selectedNodeId) renderInspector(selectedNodeId);
+    renderTour(0);
+  })();
+</script>
+
+<style>
+  .ua-root {
+    display: flex;
+    flex-direction: column;
+    gap: 1.15rem;
+  }
+
+  .ua-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .ua-kpi {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+  }
+
+  .ua-kpi span {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ua-kpi strong {
+    font-size: 1.05rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .ua-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+  }
+
+  .ua-btn-group {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .ua-raw-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .ua-panel {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem;
+  }
+
+  .ua-layers-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(270px, 1fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  @media (max-width: 920px) {
+    .ua-layers-layout,
+    .ua-tour-layout {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  .ua-svg-wrap {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.45rem;
+    overflow: auto;
+    max-height: var(--pgaaf-diagram-wide-max-h);
+  }
+
+  .ua-svg {
+    display: block;
+    width: 100%;
+    max-width: min(100%, 72vw);
+    height: auto;
+    margin: 0 auto;
+  }
+
+  .ua-node {
+    cursor: pointer;
+    transition: opacity 160ms var(--ease-out);
+  }
+
+  .ua-node[data-selected="true"] .ua-node-rect {
+    stroke-width: 2.6;
+    fill: var(--pgaaf-surface);
+  }
+
+  .ua-inspector {
+    position: sticky;
+    top: calc(var(--pgaaf-header-h) + 1rem);
+    max-height: calc(100vh - var(--pgaaf-header-h) - var(--pgaaf-audio-bar-h) - 2rem);
+    overflow-y: auto;
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 1rem;
+  }
+
+  .ua-eyebrow {
+    margin: 0 0 0.25rem;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-secondary);
+    text-transform: uppercase;
+  }
+
+  .ua-insp-title {
+    margin: 0;
+    font-size: 1.1rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .ua-insp-summary {
+    margin: 0.4rem 0 0;
+    font-size: 0.85rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ua-dl {
+    margin: 0.8rem 0 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.35rem 0.65rem;
+    font-size: 0.8rem;
+  }
+
+  .ua-dl dt {
+    color: var(--pgaaf-text-muted);
+    font-weight: 600;
+  }
+
+  .ua-dl dd {
+    margin: 0;
+    word-break: break-word;
+  }
+
+  .ua-tag {
+    display: inline-block;
+    margin: 0.08rem 0.2rem 0.08rem 0;
+    padding: 0.05rem 0.32rem;
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    font-size: 0.7rem;
+  }
+
+  .ua-edge-sec {
+    margin-top: 0.85rem;
+  }
+
+  .ua-edge-sec h3 {
+    margin: 0 0 0.35rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ua-edge-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .ua-jump-btn {
+    width: 100%;
+    text-align: left;
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.35rem 0.55rem;
+    font-size: 0.78rem;
+    cursor: pointer;
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+  }
+
+  .ua-jump-btn:hover {
+    border-color: var(--pgaaf-accent);
+  }
+
+  .ua-muted {
+    margin: 0;
+    font-size: 0.8rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ua-tour-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.9rem;
+  }
+
+  .ua-counter,
+  .ua-hint {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ua-tour-layout {
+    display: grid;
+    grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.5fr);
+    gap: 1rem;
+    align-items: start;
+  }
+
+  .ua-tour-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .ua-tour-step-btn {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    text-align: left;
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text-muted);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.48rem 0.65rem;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .ua-tour-step-btn[aria-current="step"] {
+    background: var(--pgaaf-surface-alt);
+    border-color: var(--pgaaf-accent);
+    color: var(--pgaaf-text);
+  }
+
+  .ua-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.35rem;
+    height: 1.35rem;
+    border-radius: 999px;
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-accent);
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    flex-shrink: 0;
+  }
+
+  .ua-tour-card {
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 1.15rem;
+  }
+
+  .ua-tour-card h2 {
+    margin: 0 0 0.5rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .ua-tour-card h3 {
+    margin: 1rem 0 0.45rem;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text);
+  }
+
+  .ua-tour-card p {
+    margin: 0.35rem 0 0;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .ua-lesson {
+    margin-top: 0.75rem !important;
+    padding: 0.65rem 0.8rem;
+    border-left: 3px solid var(--pgaaf-warning);
+    background: var(--pgaaf-surface);
+    border-radius: 0 var(--pgaaf-radius-sm) var(--pgaaf-radius-sm) 0;
+    color: var(--pgaaf-text) !important;
+  }
+
+  .ua-pill-links {
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .ua-cat-controls {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .ua-search {
+    background: var(--pgaaf-bg);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.42rem 0.7rem;
+    font-size: 0.84rem;
+    min-width: 250px;
+    flex: 1;
+    max-width: 380px;
+  }
+
+  .ua-filter-group {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .ua-layer-filters {
+    margin-top: 0.65rem;
+  }
+
+  .ua-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .ua-table-wrap {
+    margin-top: 0.9rem;
+    overflow-x: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.45rem 0.55rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  th {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-bg);
+  }
+
+  .ua-table-node-btn {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    color: var(--pgaaf-accent);
+    cursor: pointer;
+    font-size: 0.8rem;
+  }
+
+  .ua-table-node-btn code {
+    font-size: 0.7rem;
+    color: var(--pgaaf-text-muted);
+  }
+</style>

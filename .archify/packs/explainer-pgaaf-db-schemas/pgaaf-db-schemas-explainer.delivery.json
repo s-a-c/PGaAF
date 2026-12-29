@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "15b6d6a8-accb-4049-8b71-b703808e3ed5",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/explainer-pgaaf-db-schemas-20261224-133828/candidate.archify.md",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/explainer-pgaaf-db-schemas-20261224-133828/pgaaf-db-schemas-explainer.html",
+  "specification": {
+    "sha256": "3d7d70ecb0e68dd2283d6c08afee7706b6b032d84ab8d94f58460d1f01804802",
+    "bytes": 12247
+  },
+  "artifact": {
+    "sha256": "c72448f74689cc948948739da716fe329681c5f20089d8b9692810ee83626e63",
+    "bytes": 2309005
+  },
+  "explainer": {
+    "preparedSha256": "33b86b2c7b65116982aa4508fd51615ef13db96419fb179eeaa014f89cc5cb16",
+    "dependencies": [
+      {
+        "kind": "repository",
+        "id": "rls-helper",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "676c9cc9c849fdb682be9549d710d1a9a43943e13c420bb9b133faa5269a0301",
+        "bytes": 1062
+      },
+      {
+        "kind": "repository",
+        "id": "ledger-guard",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "457bf870853f88e38e74c866717fb2c59441b99ae685b50ea52a6a92a334fc93",
+        "bytes": 459
+      },
+      {
+        "kind": "repository",
+        "id": "roles-ext",
+        "path": "sql/kernel/01_roles_and_extensions.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "934d0ecc85fc03df72f23e1c93e1a3cfe2927552882128b84ed345acab65a93e",
+        "bytes": 3039
+      },
+      {
+        "kind": "repository",
+        "id": "runtime-tables",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "be67bcc1e210b2cf880b310b8da3f51db3f5523187db7ea1804f6d32aebf0c9b",
+        "bytes": 2982
+      },
+      {
+        "kind": "repository",
+        "id": "offboard-receipt",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "3960b33e2d1d24962794c743fc55625c0df3f208acb0c83062a7d5f5ce36b156",
+        "bytes": 682
+      },
+      {
+        "kind": "repository",
+        "id": "type-epoch",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "4d5feecf607492a737d93bd3933d8805eefe49f53c40f7f16205e9d0e86e4686",
+        "bytes": 1585
+      },
+      {
+        "kind": "repository",
+        "id": "error-catalog",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "ffc94d718e7798f54fb24e853dc61d40a78363373986a50e0a0f6c1638fa3624",
+        "bytes": 5517
+      },
+      {
+        "kind": "repository",
+        "id": "outbox-table",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "725342be4f8083c04c1e5c6e47351555f2d117be8869d616bc44cf7fc853ab49",
+        "bytes": 1379
+      },
+      {
+        "kind": "repository",
+        "id": "outbox-claim",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "889028f77be233fd8562b9649c0e6303dcf58c5b8675baf3f4a5d1202d1e63e5",
+        "bytes": 1925
+      },
+      {
+        "kind": "repository",
+        "id": "sse-backfill",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "b4da097971aa28163b22e07e6a85e6a6cdeee0b3cd441a13bbe6ba217fde7e81",
+        "bytes": 1783
+      },
+      {
+        "kind": "repository",
+        "id": "desk-ddl",
+        "path": "sql/kernel/03_ledgerdesk_reference.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "eeac6391314c2d1097344f541ac852b7ad9cbb2e7e156426d0aafb4fe6198c1e",
+        "bytes": 4198
+      },
+      {
+        "kind": "repository",
+        "id": "atelier-ddl",
+        "path": "sql/kernel/04_atelier_app.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "98f2fcd2fe48121b9b84c75834bb80b2a119be9e91c063917c8e43281992f14c",
+        "bytes": 5078
+      },
+      {
+        "kind": "repository",
+        "id": "b3zl-ddl",
+        "path": "sql/kernel/05_b3zl_app.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "95c5b907d9ade861c6aa3e8704bfcbbaeda84d3c7b5d5a2b9e4ac8b59efc45b0",
+        "bytes": 5781
+      },
+      {
+        "kind": "repository",
+        "id": "seam-vector",
+        "path": "sql/seams/03_pgvector_rls_seam.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "74767cc971d79bd1d32f00696e47a420f192240b9c76f4952e64fbe986d0ff0e",
+        "bytes": 1630
+      },
+      {
+        "kind": "repository",
+        "id": "seam-b3zl-vector",
+        "path": "sql/seams/05_b3zl_vector_seam.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "053c0c63b71da07e724bf0a65fd10c18bfee795f6060b9397e1c9b1b5298c108",
+        "bytes": 1391
+      },
+      {
+        "kind": "repository",
+        "id": "seam-partman",
+        "path": "sql/seams/04_pg_partman_a3_seam.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "759db808e00b2f60e341b832aec5af9c6bda4467f8dcbfbf4077112136729224",
+        "bytes": 1445
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "pgaaf-core-erd",
+        "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/explainer-pgaaf-db-schemas-20261224-133828/pgaaf-core.erd.json",
+        "relativePath": "pgaaf-core.erd.json",
+        "sha256": "fbd3e9604e54414a750aa100416cc157f95b6a23ce5339259085427606dd7234",
+        "bytes": 12265
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "pg-role-boundaries",
+        "inline": true,
+        "sha256": "de3f1cbb35f04469241d5e7639a6ebe791a02c50c2838bcfea91c048a09736c3",
+        "bytes": 1377
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "commit-pipeline",
+        "inline": true,
+        "sha256": "cdbb06dc398798f461305f17c73b7130ffb8bffdeff7304c6aeead4380357ef5",
+        "bytes": 1278
+      }
+    ]
+  }
+}

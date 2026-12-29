@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "b556af8f-6c03-41b9-9288-1d815c715d37",
+  "status": "current",
+  "command": "deliver",
+  "type": "explainer",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/explainer-pgaaf-20261224-133828/candidate.archify.md",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/explainer-pgaaf-20261224-133828/pgaaf-architecture-explainer.html",
+  "specification": {
+    "sha256": "93ccfada13b92f4bd01d365190cf4157b570dd3ce2c1345dc29194437057f80a",
+    "bytes": 9458
+  },
+  "artifact": {
+    "sha256": "5b35ed2b037a815bb914f62086dbf6316a5561e2474fa0d993cc882b6f3f259d",
+    "bytes": 1444160
+  },
+  "explainer": {
+    "preparedSha256": "351f24f9ab239b61aea4b5e3e4fe34dd4e8d08b4f79cf0d51100c1ede7a16e78",
+    "dependencies": [
+      {
+        "kind": "repository",
+        "id": "core-axioms",
+        "path": "crates/core-axioms/src/lib.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "0909687b9072a038c0991badeccbcd03e3e609abdb28bb39a08be75361209cad",
+        "bytes": 552
+      },
+      {
+        "kind": "repository",
+        "id": "foundation-types",
+        "path": "crates/foundation/src/lib.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "fd80ddac04cf7bd50b4782195c7ce4d31a907e0fb36fb068a68d6bf86c2dc4b5",
+        "bytes": 1795
+      },
+      {
+        "kind": "repository",
+        "id": "strata-pool",
+        "path": "crates/strata/src/pool.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "7a915b0434b688ad2f1870676117ae4ed2c9f6da56163d41831ccf01c4016ed3",
+        "bytes": 720
+      },
+      {
+        "kind": "repository",
+        "id": "strata-router",
+        "path": "crates/strata/src/lib.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "3a5b59c123bc20594258cb32d0986f2d114d708bbc664945a7977c1dbe0f3c7c",
+        "bytes": 2730
+      },
+      {
+        "kind": "repository",
+        "id": "strata-crypto",
+        "path": "crates/strata/src/crypto.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "7b6547a3f02729df92ad33c383da7e54b1ad3c233e1349070bd49dc8915445c8",
+        "bytes": 1905
+      },
+      {
+        "kind": "repository",
+        "id": "gateway-backend",
+        "path": "crates/bin/gateway/src/backend.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "129b995cdb675c5b875400c240ad4f9f5762da7f33e74661906e83eae8d06d61",
+        "bytes": 2860
+      },
+      {
+        "kind": "repository",
+        "id": "runtime-rls",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "676c9cc9c849fdb682be9549d710d1a9a43943e13c420bb9b133faa5269a0301",
+        "bytes": 1062
+      },
+      {
+        "kind": "repository",
+        "id": "sse-backfill",
+        "path": "sql/kernel/02_runtime_schema.sql",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "b4da097971aa28163b22e07e6a85e6a6cdeee0b3cd441a13bbe6ba217fde7e81",
+        "bytes": 1783
+      },
+      {
+        "kind": "repository",
+        "id": "ledgerdesk-decide",
+        "path": "crates/decisions/ledgerdesk/src/lib.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "1d4fcbc0e958b9afd353c2913127caba919e9f8f6ff310d8425decb680dffe98",
+        "bytes": 1767
+      },
+      {
+        "kind": "repository",
+        "id": "static-dag",
+        "path": "crates/conformance/tests/static_dag_and_purity.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "2a080a36c378ccac30a30f6f4d5849f3ecc75eda16bef3d3711192effefd3cf4",
+        "bytes": 769
+      },
+      {
+        "kind": "repository",
+        "id": "dba-ops-cli",
+        "path": "crates/bin/dba-ops/src/lib.rs",
+        "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+        "sha256": "3147236ff394ca16645ba74cccfde26fb68fd4b54bbf6b93c1acda66cc5f7fa3",
+        "bytes": 3381
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "request-flow",
+        "inline": true,
+        "sha256": "5df975b5693f2972a18c9ef57f19fba9c62e038fca2b8fea7b7366cec6043dfd",
+        "bytes": 1162
+      },
+      {
+        "kind": "diagram-spec",
+        "id": "causal-seq",
+        "inline": true,
+        "sha256": "c89506bac1f035a98c77685a28e11d568c00f37c982cd85378129c139e35c7c8",
+        "bytes": 1711
+      }
+    ]
+  }
+}

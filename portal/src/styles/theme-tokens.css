@@ -13,6 +13,8 @@
   --pgaaf-radius-sm: 6px;
   --pgaaf-audio-bar-h: 58px;
   --pgaaf-header-h: 56px;
+  --pgaaf-diagram-max-h: clamp(260px, calc(100dvh - var(--pgaaf-header-h) - var(--pgaaf-audio-bar-h) - 9rem), 820px);
+  --pgaaf-diagram-wide-max-h: clamp(280px, calc(100dvh - var(--pgaaf-header-h) - var(--pgaaf-audio-bar-h) - 7rem), 880px);
   --pgaaf-focus-width: 2px;
   --pgaaf-focus-offset: 2px;
   --pgaaf-font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;

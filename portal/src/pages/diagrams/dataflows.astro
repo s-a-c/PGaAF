@@ -1,0 +1,323 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import MermaidDiagramCard from '../../components/diagrams/MermaidDiagramCard.astro';
+import { DATAFLOW_DIAGRAMS } from '../../components/diagrams/dataflows-data';
+
+const base = '/PGaAF';
+const categories = ['All', 'Runtime & Reactivity', 'Compiler & Surfaces', 'Security & Ops', 'Portal & CI'];
+---
+
+<PortalLayout
+  title="Dataflow Diagrams (DFD-1..6)"
+  description="Six end-to-end theme-synced PGaAF v3 dataflow diagrams covering writes, causal reads, two-plane reactivity, Forma compilation, security/crypto, migrations, and Portal CI."
+>
+  <nav class="df-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/diagrams/`}>Diagrams Hub</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">Dataflow Diagrams</span>
+  </nav>
+
+  <header class="df-hero">
+    <p class="df-eyebrow">End-to-End Flow Architecture · Theme-Synced Mermaid</p>
+    <h1>PGaAF v3 Dataflow Diagrams (DFD-1..6)</h1>
+    <p class="df-lede">
+      Six complete dataflow diagrams tracing how requests, events, compiled contracts, cryptographic keys,
+      migrations, and portal artifacts move across verified PGaAF v3 boundaries. Every diagram includes
+      an accessible input/transform/output stage table.
+    </p>
+    <div class="df-actions">
+      <a class="pgaaf-chip-btn df-chip-link" href={`${base}/diagrams/erd-and-schemas/`}>
+        Complete ERD &amp; DB Schemas
+      </a>
+      <a class="pgaaf-chip-btn df-chip-link" href={`${base}/diagrams/`}>
+        20 Accessible Diagram Pairs
+      </a>
+      <a class="pgaaf-chip-btn df-chip-link" href={`${base}/archify/`}>
+        Archify Viewer
+      </a>
+      <a class="pgaaf-chip-btn df-chip-link" href={`${base}/understand/dashboard/`}>
+        Understand Dashboard
+      </a>
+    </div>
+  </header>
+
+  <div class="df-controls" data-dfd-controls>
+    <div class="df-pills" role="group" aria-label="Filter dataflow diagrams by category">
+      {categories.map((cat) => (
+        <button
+          type="button"
+          class="pgaaf-chip-btn"
+          data-dfd-cat={cat}
+          aria-pressed={cat === 'All' ? 'true' : 'false'}
+        >
+          {cat}
+        </button>
+      ))}
+    </div>
+    <div class="df-jumps" aria-label="Jump to diagram">
+      {DATAFLOW_DIAGRAMS.map((d) => (
+        <a class="pgaaf-chip-btn df-chip-link" href={`#${d.id}`}>{d.code}</a>
+      ))}
+    </div>
+  </div>
+
+  <div class="df-list">
+    {DATAFLOW_DIAGRAMS.map((dfd) => (
+      <section
+        class="df-card"
+        id={dfd.id}
+        data-dfd-card
+        data-cat={dfd.category}
+        aria-labelledby={`${dfd.id}-heading`}
+      >
+        <div class="df-card-head">
+          <div class="df-tags">
+            <span class="df-code">{dfd.code}</span>
+            <span class="df-cat">{dfd.category}</span>
+          </div>
+          <h2 id={`${dfd.id}-heading`}>{dfd.title}</h2>
+          <p class="df-summary">{dfd.summary}</p>
+          <div class="df-anchors">
+            {dfd.anchors.map((a) => <code>{a}</code>)}
+          </div>
+        </div>
+
+        <MermaidDiagramCard
+          id={dfd.id}
+          title={`${dfd.code}: ${dfd.title}`}
+          code={dfd.mermaid}
+          orientation="TB"
+        />
+
+        <div class="df-table-wrap">
+          <h3>Stage-by-Stage Dataflow Contract</h3>
+          <table>
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Input</th>
+                <th>Transform</th>
+                <th>Output</th>
+                <th>Guarantee</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dfd.stages.map((s) => (
+                <tr>
+                  <td><strong>{s.stage}</strong></td>
+                  <td>{s.input}</td>
+                  <td>{s.transform}</td>
+                  <td>{s.output}</td>
+                  <td>{s.guarantees}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="df-related">
+          {dfd.relatedLinks.map((lnk) => (
+            <a class="pgaaf-chip-btn df-chip-link" href={lnk.href}>{lnk.label}</a>
+          ))}
+        </div>
+      </section>
+    ))}
+  </div>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const btns = document.querySelectorAll('[data-dfd-cat]');
+    const cards = document.querySelectorAll('[data-dfd-card]');
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = btn.dataset.dfdCat || 'All';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        cards.forEach((card) => {
+          card.hidden = cat !== 'All' && card.dataset.cat !== cat;
+        });
+      });
+    });
+  })();
+</script>
+
+<style>
+  .df-crumb {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+  }
+
+  .df-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .df-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .df-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .df-lede {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .df-actions,
+  .df-related {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .df-chip-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .df-controls {
+    margin: 1.25rem 0 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .df-pills,
+  .df-jumps {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .df-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1.35rem;
+  }
+
+  .df-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.25rem;
+    scroll-margin-top: calc(var(--pgaaf-header-h) + 1rem);
+  }
+
+  .df-tags {
+    display: flex;
+    gap: 0.4rem;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .df-code {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--pgaaf-accent-contrast);
+    background: var(--pgaaf-accent);
+    border-radius: 999px;
+    padding: 0.1rem 0.55rem;
+  }
+
+  .df-cat {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.48rem;
+  }
+
+  .df-card-head h2 {
+    margin: 0.45rem 0 0.3rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .df-summary {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text-muted);
+    max-width: 74ch;
+  }
+
+  .df-anchors {
+    margin-top: 0.55rem;
+    display: flex;
+    gap: 0.32rem;
+    flex-wrap: wrap;
+  }
+
+  .df-anchors code {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-secondary);
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.06rem 0.32rem;
+  }
+
+  .df-table-wrap {
+    margin-top: 1rem;
+    overflow-x: auto;
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.75rem;
+  }
+
+  .df-table-wrap h3 {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+    color: var(--pgaaf-accent);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.45rem 0.55rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  th {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+    background: var(--pgaaf-surface);
+  }
+</style>

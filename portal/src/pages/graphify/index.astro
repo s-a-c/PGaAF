@@ -1,0 +1,152 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import GraphifyExplorer from '../../components/graphify/GraphifyExplorer.astro';
+
+const base = '/PGaAF';
+---
+
+<PortalLayout
+  title="Graphify Chunked Explorer"
+  description="Keyboard-searchable, lazy-loaded explorer over 16 balanced community shards generated from graphify-out/graph.json."
+>
+  <header class="gp-hero">
+    <p class="gp-eyebrow">Dual-Mode Graph Viewer · Lazy-Loaded Shards</p>
+    <h1>Graphify Code &amp; Knowledge Explorer</h1>
+    <p class="gp-lede">
+      Explores the full 6,048-node PGaAF v3 Graphify graph without downloading the raw 6.9 MB JSON up front.
+      Press <code>/</code> to search and lazy-load only the active community shard.
+    </p>
+    <div class="gp-dual-bar">
+      <span class="gp-pill">Local rebuild: <code>graphify update .</code></span>
+      <span class="gp-pill">Re-shard: <code>bun run refresh-graphs</code></span>
+      <span class="gp-pill">Preview: <code>bun run serve</code></span>
+    </div>
+  </header>
+
+  <section class="gp-dash-section" aria-labelledby="gp-dash-heading">
+    <h2 id="gp-dash-heading">Dashboards &amp; Knowledge Graphs</h2>
+    <div class="gp-dash-grid">
+      <a class="pgaaf-card-button" href={`${base}/graphify/dashboard.html`} target="_blank" rel="noopener">
+        <span class="gp-tag">Dashboard</span>
+        <h3>Graphify Interactive Canvas Dashboard</h3>
+        <p>Full native <code>graphify-out/graph.html</code> canvas visualizer with community colors, search, and neighborhood inspection.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Launch dashboard →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/graphify/manifest.json`} target="_blank" rel="noopener">
+        <span class="gp-tag">Knowledge Graph</span>
+        <h3>Graphify Manifest &amp; Hubs (JSON)</h3>
+        <p>Top 15 God Nodes, all 260 communities, relation counts, and shard byte budgets for 6,048 nodes.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/graphify/search-index.json`} target="_blank" rel="noopener">
+        <span class="gp-tag">Knowledge Graph</span>
+        <h3>Compact Search Index (JSON)</h3>
+        <p>Flattened 6,048-node knowledge index mapping symbols, files, types, communities, and shard IDs.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/graphify/GRAPH_REPORT.md`} target="_blank" rel="noopener">
+        <span class="gp-tag">Report</span>
+        <h3>Graphify Architecture Report (MD)</h3>
+        <p>Generated structural summary from <code>graphify-out/GRAPH_REPORT.md</code> covering communities and hubs.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open report →</span>
+      </a>
+    </div>
+  </section>
+
+  <div class="gp-body">
+    <GraphifyExplorer />
+  </div>
+</PortalLayout>
+
+<style>
+  .gp-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .gp-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .gp-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .gp-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gp-dual-bar {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .gp-pill {
+    font-size: 0.78rem;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+  }
+
+  .gp-body {
+    margin-top: 1.5rem;
+  }
+
+  .gp-dash-section {
+    margin-top: 1.5rem;
+  }
+
+  .gp-dash-section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .gp-dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .gp-dash-grid h3 {
+    margin: 0.4rem 0 0.25rem;
+    font-size: 1rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .gp-dash-grid p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .gp-tag {
+    align-self: flex-start;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.45rem;
+  }
+</style>

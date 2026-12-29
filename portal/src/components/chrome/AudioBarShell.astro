@@ -1,17 +1,121 @@
 ---
 /**
- * Persistent bottom audio bar shell. Starts muted by default.
- * Wave 5 (leaf 1.5.2) wires live Narration Bundles and Web Audio API cues.
+ * Persistent bottom audio bar shell & unified Sound/Preferences drawer.
+ * Starts muted by default (narrationMuted: true, hover/click SFX off).
+ * All settings persist across every Astro and Starlight page via localStorage
+ * and sync live across browser tabs.
  */
+import { SOUND_THEMES } from '../../lib/audio-cues';
 ---
 
 <aside
   class="pgaaf-audio-bar"
   role="region"
-  aria-label="Narration audio player"
+  aria-label="Narration audio player and sound preferences"
   data-audio-shell
   data-muted="true"
 >
+  <div id="pgaaf-prefs-drawer" class="pgaaf-prefs-drawer" hidden aria-label="Sound and user preferences">
+    <div class="pgaaf-prefs-inner">
+      <div class="pgaaf-prefs-head">
+        <div>
+          <strong>Preferences &amp; Sound Effects</strong>
+          <p class="pgaaf-prefs-note">
+            All choices persist across every page and browser tab. Color themes automatically select a matching default sound theme unless overridden below.
+          </p>
+        </div>
+        <button
+          type="button"
+          class="pgaaf-audio-btn"
+          data-prefs-reset
+          data-sfx-handled="1"
+        >
+          Reset Defaults
+        </button>
+      </div>
+
+      <div class="pgaaf-prefs-grid">
+        <div class="pgaaf-pref-card">
+          <label class="pgaaf-pref-label" for="pgaaf-sound-theme-select">Sound Theme</label>
+          <select
+            id="pgaaf-sound-theme-select"
+            class="pgaaf-audio-select pgaaf-pref-select"
+            data-sound-theme-select
+          >
+            <option value="auto" data-auto-sound-option>Auto (match color theme)</option>
+            {SOUND_THEMES.map((t) => (
+              <option value={t.id}>{t.label}</option>
+            ))}
+          </select>
+          <p class="pgaaf-pref-desc" data-sound-theme-desc></p>
+          <div class="pgaaf-pref-actions">
+            <button type="button" class="pgaaf-audio-btn" data-sfx-test-hover data-sfx-handled="1">
+              Test Hover
+            </button>
+            <button type="button" class="pgaaf-audio-btn" data-sfx-test-click data-sfx-handled="1">
+              Test Click
+            </button>
+          </div>
+        </div>
+
+        <div class="pgaaf-pref-card">
+          <span class="pgaaf-pref-label">Event Activation (Separate Controls)</span>
+          <div class="pgaaf-pref-toggle-row">
+            <button
+              type="button"
+              class="pgaaf-audio-btn"
+              data-sfx-click-toggle
+              data-sfx-handled="1"
+              aria-pressed="false"
+            >
+              Click SFX: Off
+            </button>
+            <button
+              type="button"
+              class="pgaaf-audio-btn"
+              data-sfx-hover-toggle
+              data-sfx-handled="1"
+              aria-pressed="false"
+            >
+              Hover SFX: Off
+            </button>
+          </div>
+          <p class="pgaaf-pref-desc">
+            Hover audio requires a fine mouse pointer and unlocks after your first interaction with the page.
+          </p>
+        </div>
+
+        <div class="pgaaf-pref-card">
+          <label class="pgaaf-pref-label" for="pgaaf-sfx-volume">
+            Sound Effect Volume · <span data-sfx-volume-label>65%</span>
+          </label>
+          <input
+            id="pgaaf-sfx-volume"
+            type="range"
+            class="pgaaf-audio-scrub"
+            min="0"
+            max="100"
+            step="5"
+            value="65"
+            data-sfx-volume
+          />
+          <dl class="pgaaf-pref-status">
+            <dt>Color Theme</dt>
+            <dd><code data-pref-color-theme>catppuccin-mocha</code></dd>
+            <dt>Active Sound</dt>
+            <dd><code data-pref-active-sound>velvet (auto)</code></dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="pgaaf-transcript-drawer" class="pgaaf-transcript-drawer" hidden>
+    <p data-audio-transcript-body>
+      No narration clip is active on this route yet. Narration bundles arrive in Wave 5 with synced WebVTT captions.
+    </p>
+  </div>
+
   <div class="pgaaf-audio-inner">
     <button
       type="button"
@@ -51,6 +155,7 @@
         type="button"
         class="pgaaf-audio-btn"
         data-audio-mute
+        data-sfx-handled="1"
         aria-pressed="true"
         aria-label="Unmute narration"
       >
@@ -61,6 +166,7 @@
         type="button"
         class="pgaaf-audio-btn"
         data-audio-captions
+        data-sfx-handled="1"
         aria-pressed="true"
         aria-label="Toggle captions"
       >
@@ -71,16 +177,55 @@
         type="button"
         class="pgaaf-audio-btn"
         data-audio-cues
+        data-sfx-handled="1"
         aria-pressed="false"
-        aria-label="Toggle UI sound cues"
+        aria-label="Toggle all UI sound cues"
+        title="Master toggle for UI sound effects"
       >
         Cues
       </button>
 
       <button
         type="button"
+        class="pgaaf-audio-btn pgaaf-sfx-inline-btn"
+        data-sfx-click-toggle
+        data-sfx-handled="1"
+        aria-pressed="false"
+        aria-label="Toggle click sound effects"
+        title="Activate or mute click sound effects"
+      >
+        Click
+      </button>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn pgaaf-sfx-inline-btn"
+        data-sfx-hover-toggle
+        data-sfx-handled="1"
+        aria-pressed="false"
+        aria-label="Toggle hover sound effects"
+        title="Activate or mute hover sound effects"
+      >
+        Hover
+      </button>
+
+      <button
+        type="button"
+        class="pgaaf-audio-btn"
+        data-prefs-drawer-toggle
+        data-sfx-handled="1"
+        aria-expanded="false"
+        aria-controls="pgaaf-prefs-drawer"
+        title="Open sound theme and preference settings"
+      >
+        Prefs
+      </button>
+
+      <button
+        type="button"
         class="pgaaf-audio-btn"
         data-audio-transcript-toggle
+        data-sfx-handled="1"
         aria-expanded="false"
         aria-controls="pgaaf-transcript-drawer"
       >
@@ -88,50 +233,298 @@
       </button>
     </div>
   </div>
-
-  <div id="pgaaf-transcript-drawer" class="pgaaf-transcript-drawer" hidden>
-    <p data-audio-transcript-body>
-      No narration clip is active on this route yet. Narration bundles arrive in Wave 5 with synced WebVTT captions.
-    </p>
-  </div>
 </aside>
 
-<script is:inline>
-  (() => {
-    const shell = document.querySelector('[data-audio-shell]');
-    if (!shell || shell.dataset.bound) return;
+<script>
+  import {
+    getDefaultSoundTheme,
+    getSoundThemeMeta,
+    playSoundCue,
+    resolveSoundTheme,
+    type SoundThemePreference,
+  } from '../../lib/audio-cues';
+  import {
+    getPreferences,
+    initGlobalSoundEffects,
+    resetPreferences,
+    savePreferences,
+    subscribePreferences,
+    type PortalPreferences,
+  } from '../../lib/user-preferences';
+
+  function bindAudioAndPrefsShell() {
+    initGlobalSoundEffects();
+
+    const shell = document.querySelector<HTMLElement>('[data-audio-shell]');
+    if (!shell || shell.dataset.bound === '1') return;
     shell.dataset.bound = '1';
 
-    const muteBtn = shell.querySelector('[data-audio-mute]');
-    const ccBtn = shell.querySelector('[data-audio-captions]');
-    const cuesBtn = shell.querySelector('[data-audio-cues]');
-    const txBtn = shell.querySelector('[data-audio-transcript-toggle]');
-    const txDrawer = shell.querySelector('#pgaaf-transcript-drawer');
+    const muteBtn = shell.querySelector<HTMLButtonElement>('[data-audio-mute]');
+    const ccBtn = shell.querySelector<HTMLButtonElement>('[data-audio-captions]');
+    const speedSel = shell.querySelector<HTMLSelectElement>('[data-audio-speed]');
+    const cuesBtn = shell.querySelector<HTMLButtonElement>('[data-audio-cues]');
+    const txBtn = shell.querySelector<HTMLButtonElement>('[data-audio-transcript-toggle]');
+    const txDrawer = shell.querySelector<HTMLElement>('#pgaaf-transcript-drawer');
+    const prefsBtn = shell.querySelector<HTMLButtonElement>('[data-prefs-drawer-toggle]');
+    const prefsDrawer = shell.querySelector<HTMLElement>('#pgaaf-prefs-drawer');
+    const soundSel = shell.querySelector<HTMLSelectElement>('[data-sound-theme-select]');
+    const autoOpt = shell.querySelector<HTMLOptionElement>('[data-auto-sound-option]');
+    const soundDesc = shell.querySelector<HTMLElement>('[data-sound-theme-desc]');
+    const volInput = shell.querySelector<HTMLInputElement>('[data-sfx-volume]');
+    const volLabel = shell.querySelector<HTMLElement>('[data-sfx-volume-label]');
+    const colorReadout = shell.querySelector<HTMLElement>('[data-pref-color-theme]');
+    const soundReadout = shell.querySelector<HTMLElement>('[data-pref-active-sound]');
+    const resetBtn = shell.querySelector<HTMLButtonElement>('[data-prefs-reset]');
+    const testHoverBtn = shell.querySelector<HTMLButtonElement>('[data-sfx-test-hover]');
+    const testClickBtn = shell.querySelector<HTMLButtonElement>('[data-sfx-test-click]');
+    const hoverToggles = shell.querySelectorAll<HTMLButtonElement>('[data-sfx-hover-toggle]');
+    const clickToggles = shell.querySelectorAll<HTMLButtonElement>('[data-sfx-click-toggle]');
+
+    function render(prefs: PortalPreferences) {
+      const defaultSound = getDefaultSoundTheme(prefs.colorTheme);
+      const resolvedSound = resolveSoundTheme(prefs.colorTheme, prefs.soundTheme);
+      const defaultMeta = getSoundThemeMeta(defaultSound);
+      const resolvedMeta = getSoundThemeMeta(resolvedSound);
+      const anyCues = prefs.soundHoverEnabled || prefs.soundClickEnabled;
+
+      shell!.dataset.muted = String(prefs.narrationMuted);
+      if (muteBtn) {
+        muteBtn.setAttribute('aria-pressed', String(prefs.narrationMuted));
+        muteBtn.setAttribute('aria-label', prefs.narrationMuted ? 'Unmute narration' : 'Mute narration');
+        muteBtn.textContent = prefs.narrationMuted ? 'Muted' : 'Sound';
+      }
+      if (ccBtn) {
+        ccBtn.setAttribute('aria-pressed', String(prefs.narrationCaptions));
+      }
+      if (speedSel && speedSel.value !== String(prefs.narrationSpeed)) {
+        speedSel.value = String(prefs.narrationSpeed);
+      }
+      if (cuesBtn) {
+        cuesBtn.setAttribute('aria-pressed', String(anyCues));
+      }
+      if (txBtn && txDrawer) {
+        txBtn.setAttribute('aria-expanded', String(prefs.transcriptOpen));
+        txDrawer.hidden = !prefs.transcriptOpen;
+      }
+
+      hoverToggles.forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(prefs.soundHoverEnabled));
+        btn.textContent = btn.classList.contains('pgaaf-sfx-inline-btn')
+          ? 'Hover'
+          : `Hover SFX: ${prefs.soundHoverEnabled ? 'On' : 'Off'}`;
+      });
+      clickToggles.forEach((btn) => {
+        btn.setAttribute('aria-pressed', String(prefs.soundClickEnabled));
+        btn.textContent = btn.classList.contains('pgaaf-sfx-inline-btn')
+          ? 'Click'
+          : `Click SFX: ${prefs.soundClickEnabled ? 'On' : 'Off'}`;
+      });
+
+      if (autoOpt) {
+        autoOpt.textContent = `Auto (match theme · ${defaultMeta.label})`;
+      }
+      if (soundSel && soundSel.value !== prefs.soundTheme) {
+        soundSel.value = prefs.soundTheme;
+      }
+      if (soundDesc) {
+        soundDesc.textContent = resolvedMeta.description;
+      }
+      const volPct = Math.round(prefs.soundVolume * 100);
+      if (volInput && Number(volInput.value) !== volPct) {
+        volInput.value = String(volPct);
+      }
+      if (volLabel) {
+        volLabel.textContent = `${volPct}%`;
+      }
+      if (colorReadout) {
+        colorReadout.textContent = prefs.colorTheme;
+      }
+      if (soundReadout) {
+        soundReadout.textContent =
+          prefs.soundTheme === 'auto' ? `${resolvedSound} (auto)` : `${resolvedSound} (manual)`;
+      }
+    }
+
+    function maybePlayToggle(enabled: boolean, prefs: PortalPreferences) {
+      if (!prefs.soundClickEnabled && !enabled) return;
+      const theme = resolveSoundTheme(prefs.colorTheme, prefs.soundTheme);
+      if (enabled && prefs.soundClickEnabled) {
+        playSoundCue('toggleOn', { theme, volume: prefs.soundVolume, allowResume: true });
+      }
+    }
+
+    render(getPreferences());
+    subscribePreferences(({ prefs }) => render(prefs));
 
     muteBtn?.addEventListener('click', () => {
-      const nextMuted = shell.dataset.muted !== 'true';
-      shell.dataset.muted = String(nextMuted);
-      muteBtn.setAttribute('aria-pressed', String(nextMuted));
-      muteBtn.setAttribute('aria-label', nextMuted ? 'Unmute narration' : 'Mute narration');
-      muteBtn.textContent = nextMuted ? 'Muted' : 'Sound';
+      const cur = getPreferences();
+      const next = savePreferences({ narrationMuted: !cur.narrationMuted });
+      if (next.soundClickEnabled) {
+        playSoundCue(next.narrationMuted ? 'toggleOff' : 'toggleOn', {
+          theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+          volume: next.soundVolume,
+          allowResume: true,
+        });
+      }
     });
 
     ccBtn?.addEventListener('click', () => {
-      const next = ccBtn.getAttribute('aria-pressed') !== 'true';
-      ccBtn.setAttribute('aria-pressed', String(next));
+      const cur = getPreferences();
+      const next = savePreferences({ narrationCaptions: !cur.narrationCaptions });
+      if (next.soundClickEnabled) {
+        playSoundCue(next.narrationCaptions ? 'toggleOn' : 'toggleOff', {
+          theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+          volume: next.soundVolume,
+          allowResume: true,
+        });
+      }
+    });
+
+    speedSel?.addEventListener('change', () => {
+      savePreferences({ narrationSpeed: Number(speedSel.value) });
     });
 
     cuesBtn?.addEventListener('click', () => {
-      const next = cuesBtn.getAttribute('aria-pressed') !== 'true';
-      cuesBtn.setAttribute('aria-pressed', String(next));
+      const cur = getPreferences();
+      const currentlyAny = cur.soundHoverEnabled || cur.soundClickEnabled;
+      if (currentlyAny) {
+        const prevVol = cur.soundVolume;
+        const theme = resolveSoundTheme(cur.colorTheme, cur.soundTheme);
+        savePreferences({
+          soundHoverEnabled: false,
+          soundClickEnabled: false,
+          lastActiveSfxMask: {
+            hover: cur.soundHoverEnabled,
+            click: cur.soundClickEnabled,
+          },
+        });
+        if (cur.soundClickEnabled) {
+          playSoundCue('toggleOff', { theme, volume: prevVol, allowResume: true });
+        }
+      } else {
+        const mask = cur.lastActiveSfxMask;
+        const restoreHover = mask.hover;
+        const restoreClick = mask.click || !mask.hover;
+        const next = savePreferences({
+          soundHoverEnabled: restoreHover,
+          soundClickEnabled: restoreClick,
+        });
+        playSoundCue('toggleOn', {
+          theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+          volume: next.soundVolume,
+          allowResume: true,
+        });
+      }
+    });
+
+    hoverToggles.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = getPreferences();
+        const nextHover = !cur.soundHoverEnabled;
+        const next = savePreferences({ soundHoverEnabled: nextHover });
+        const theme = resolveSoundTheme(next.colorTheme, next.soundTheme);
+        if (nextHover) {
+          playSoundCue('hoverCard', { theme, volume: next.soundVolume, allowResume: true });
+        } else if (next.soundClickEnabled) {
+          playSoundCue('toggleOff', { theme, volume: next.soundVolume, allowResume: true });
+        }
+      });
+    });
+
+    clickToggles.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cur = getPreferences();
+        const nextClick = !cur.soundClickEnabled;
+        const next = savePreferences({ soundClickEnabled: nextClick });
+        const theme = resolveSoundTheme(next.colorTheme, next.soundTheme);
+        if (nextClick) {
+          playSoundCue('toggleOn', { theme, volume: next.soundVolume, allowResume: true });
+        } else {
+          playSoundCue('toggleOff', { theme, volume: next.soundVolume, allowResume: true });
+        }
+      });
+    });
+
+    soundSel?.addEventListener('change', () => {
+      const value = soundSel.value as SoundThemePreference;
+      const next = savePreferences({ soundTheme: value });
+      playSoundCue('themePreview', {
+        theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+        volume: next.soundVolume,
+        allowResume: true,
+      });
+    });
+
+    volInput?.addEventListener('input', () => {
+      const nextVol = Math.max(0, Math.min(1, Number(volInput.value) / 100));
+      savePreferences({ soundVolume: nextVol });
+    });
+
+    volInput?.addEventListener('change', () => {
+      const cur = getPreferences();
+      if (cur.soundClickEnabled || cur.soundHoverEnabled) {
+        playSoundCue('click', {
+          theme: resolveSoundTheme(cur.colorTheme, cur.soundTheme),
+          volume: cur.soundVolume,
+          allowResume: true,
+        });
+      }
+    });
+
+    testHoverBtn?.addEventListener('click', () => {
+      const cur = getPreferences();
+      playSoundCue('hoverCard', {
+        theme: resolveSoundTheme(cur.colorTheme, cur.soundTheme),
+        volume: cur.soundVolume,
+        allowResume: true,
+      });
+    });
+
+    testClickBtn?.addEventListener('click', () => {
+      const cur = getPreferences();
+      playSoundCue('click', {
+        theme: resolveSoundTheme(cur.colorTheme, cur.soundTheme),
+        volume: cur.soundVolume,
+        allowResume: true,
+      });
+    });
+
+    resetBtn?.addEventListener('click', () => {
+      resetPreferences();
     });
 
     txBtn?.addEventListener('click', () => {
-      const open = txBtn.getAttribute('aria-expanded') !== 'true';
-      txBtn.setAttribute('aria-expanded', String(open));
-      if (txDrawer) txDrawer.hidden = !open;
+      const cur = getPreferences();
+      const next = savePreferences({ transcriptOpen: !cur.transcriptOpen });
+      maybePlayToggle(next.transcriptOpen, next);
     });
-  })();
+
+    prefsBtn?.addEventListener('click', () => {
+      if (!prefsDrawer) return;
+      const open = prefsDrawer.hidden;
+      prefsDrawer.hidden = !open;
+      prefsBtn.setAttribute('aria-expanded', String(open));
+      const cur = getPreferences();
+      if (cur.soundClickEnabled) {
+        playSoundCue(open ? 'toggleOn' : 'toggleOff', {
+          theme: resolveSoundTheme(cur.colorTheme, cur.soundTheme),
+          volume: cur.soundVolume,
+          allowResume: true,
+        });
+      }
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && prefsDrawer && !prefsDrawer.hidden) {
+        prefsDrawer.hidden = true;
+        prefsBtn?.setAttribute('aria-expanded', 'false');
+        prefsBtn?.focus();
+      }
+    });
+  }
+
+  bindAudioAndPrefsShell();
+  document.addEventListener('astro:after-swap', bindAudioAndPrefsShell);
 </script>
 
 <style>
@@ -151,7 +544,7 @@
   .pgaaf-audio-inner {
     display: flex;
     align-items: center;
-    gap: 0.75rem;
+    gap: 0.7rem;
     max-width: 1400px;
     margin: 0 auto;
     padding: 0.45rem 1rem;
@@ -162,7 +555,7 @@
     flex-direction: column;
     gap: 0.2rem;
     flex: 1;
-    min-width: 140px;
+    min-width: 120px;
   }
 
   .pgaaf-audio-title {
@@ -182,8 +575,9 @@
   .pgaaf-audio-controls {
     display: flex;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.3rem;
     flex-wrap: nowrap;
+    overflow-x: auto;
   }
 
   .pgaaf-audio-btn,
@@ -192,15 +586,17 @@
     color: var(--pgaaf-text);
     border: 1px solid var(--pgaaf-border);
     border-radius: var(--pgaaf-radius-sm);
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     font-weight: 600;
-    padding: 0.28rem 0.5rem;
+    padding: 0.26rem 0.48rem;
     min-height: 30px;
     cursor: pointer;
+    white-space: nowrap;
     transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), transform 120ms var(--ease-out);
   }
 
-  .pgaaf-audio-btn[aria-pressed="true"] {
+  .pgaaf-audio-btn[aria-pressed="true"],
+  .pgaaf-audio-btn[aria-expanded="true"] {
     background: var(--pgaaf-accent);
     color: var(--pgaaf-accent-contrast);
     border-color: var(--pgaaf-accent);
@@ -215,8 +611,96 @@
     transform: scale(0.97);
   }
 
+  .pgaaf-prefs-drawer {
+    border-bottom: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-bg);
+    padding: 0.9rem 1rem;
+    max-height: min(55vh, 360px);
+    overflow-y: auto;
+  }
+
+  .pgaaf-prefs-inner {
+    max-width: 1400px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+  }
+
+  .pgaaf-prefs-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-prefs-note {
+    margin: 0.2rem 0 0;
+    font-size: 0.8rem;
+    color: var(--pgaaf-text-muted);
+    max-width: 72ch;
+  }
+
+  .pgaaf-prefs-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.75rem;
+  }
+
+  .pgaaf-pref-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem 0.9rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .pgaaf-pref-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+  }
+
+  .pgaaf-pref-select {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .pgaaf-pref-desc {
+    margin: 0;
+    font-size: 0.76rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .pgaaf-pref-actions,
+  .pgaaf-pref-toggle-row {
+    display: flex;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-pref-status {
+    margin: 0.1rem 0 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 0.2rem 0.6rem;
+    font-size: 0.75rem;
+  }
+
+  .pgaaf-pref-status dt {
+    color: var(--pgaaf-text-muted);
+    font-weight: 600;
+  }
+
+  .pgaaf-pref-status dd {
+    margin: 0;
+  }
+
   .pgaaf-transcript-drawer {
-    border-top: 1px solid var(--pgaaf-border);
+    border-bottom: 1px solid var(--pgaaf-border);
     background: var(--pgaaf-bg);
     padding: 0.75rem 1rem;
     font-size: 0.85rem;
@@ -233,12 +717,18 @@
     clip: rect(0, 0, 0, 0);
   }
 
-  @media (max-width: 720px) {
+  @media (max-width: 900px) {
     .pgaaf-audio-meta {
       display: none;
     }
     .pgaaf-audio-inner {
       justify-content: space-between;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .pgaaf-sfx-inline-btn {
+      display: none;
     }
   }
 </style>

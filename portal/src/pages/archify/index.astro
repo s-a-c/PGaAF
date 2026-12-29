@@ -1,0 +1,305 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import ArchifyStoryPlayer from '../../components/archify/ArchifyStoryPlayer.astro';
+import { getArchifyPacks, loadStoryPack } from '../../components/archify/archify-packs';
+
+const base = '/PGaAF';
+const packs = getArchifyPacks();
+const story = loadStoryPack();
+const categories = ['All', 'Architecture', 'Story', 'ERD', 'Code Analysis', 'Explainers'];
+---
+
+<PortalLayout
+  title="Archify Dual-Mode Pack Viewer"
+  description="Six curated PGaAF v3 Archify packs tracked in PGaAF/main/.archify/packs/ and served statically under /PGaAF/archify/ with theme-synced story SVGs."
+>
+  <header class="av-hero">
+    <p class="av-eyebrow">Dual-Mode Graph Viewer · Static Pages + Local Bun</p>
+    <h1>Archify Curated v3 Packs</h1>
+    <p class="av-lede">
+      Six verified Dec 24 packs promoted into <code>PGaAF/main/.archify/packs/</code> (zero external symlinks)
+      and mirrored to <code>portal/public/archify/</code> for deterministic GitHub Pages builds.
+    </p>
+    <div class="av-dual-bar">
+      <span class="av-pill">6 curated packs · 43 files · 3.9 MB</span>
+      <span class="av-pill">Local refresh: <code>bun run refresh-graphs</code></span>
+      <span class="av-pill">Local preview: <code>bun run serve</code></span>
+    </div>
+  </header>
+
+  <section class="av-dash-section" aria-labelledby="av-dash-heading">
+    <h2 id="av-dash-heading">Dashboards &amp; Knowledge Graphs</h2>
+    <div class="av-dash-grid">
+      <a class="pgaaf-card-button" href={`${base}/archify/story-pgaaf-architecture/pgaaf-overview.stage.html`} target="_blank" rel="noopener">
+        <span class="av-cat">Dashboard</span>
+        <h3 class="av-card-title">Archify Story Stage Dashboard</h3>
+        <p class="av-card-desc">Standalone interactive playback stage for the 4-scene PGaAF v3 architecture walkthrough.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Launch stage →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/archify/code-analysis-pgaaf/`}>
+        <span class="av-cat">Dashboard</span>
+        <h3 class="av-card-title">Code Analysis Dashboard</h3>
+        <p class="av-card-desc">Filterable rust-syn diagnostics, module fan-in/fan-out coupling metrics, and review status.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open dashboard →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/archify/code-analysis-pgaaf/analysis/module-graph.json`} target="_blank" rel="noopener">
+        <span class="av-cat">Knowledge Graph</span>
+        <h3 class="av-card-title">Module Dependency Graph (JSON)</h3>
+        <p class="av-card-desc">24 compiled Rust module targets and 48 static dependency edges in Archify JSON format.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/archify/packs-manifest.json`} target="_blank" rel="noopener">
+        <span class="av-cat">Knowledge Graph</span>
+        <h3 class="av-card-title">Archify Packs Manifest (JSON)</h3>
+        <p class="av-card-desc">Machine-readable index of all 6 curated packs, SVGs, dashboards, and source artifacts.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/diagrams/erd-and-schemas/`}>
+        <span class="av-cat">DB Schemas</span>
+        <h3 class="av-card-title">Complete ERD &amp; DB Schemas</h3>
+        <p class="av-card-desc">All 10 PostgreSQL 19 schemas, 41 tables, 19 custom types, and 5 roles in Mermaid &amp; DDL.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open ERDs →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/diagrams/dataflows/`}>
+        <span class="av-cat">Dataflows</span>
+        <h3 class="av-card-title">Dataflow Diagrams (DFD-1..6)</h3>
+        <p class="av-card-desc">Six end-to-end dataflow diagrams covering writes, reactivity, Forma, security, ops, and CI.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open DFDs →</span>
+      </a>
+    </div>
+  </section>
+
+  <div class="av-controls" role="region" aria-label="Filter Archify packs">
+    <div class="av-pills" role="group" aria-label="Pack category">
+      {categories.map((cat) => (
+        <button
+          type="button"
+          class="pgaaf-chip-btn"
+          data-av-cat={cat}
+          aria-pressed={cat === 'All' ? 'true' : 'false'}
+        >
+          {cat}
+        </button>
+      ))}
+    </div>
+    <label class="av-sr" for="av-search">Search Archify packs</label>
+    <input id="av-search" type="search" class="av-search" placeholder="Search packs, diagrams, metrics..." data-av-search />
+  </div>
+
+  <div class="av-grid" data-av-grid>
+    {packs.map((pack) => (
+      <a
+        class="pgaaf-card-button"
+        href={`${base}/archify/${pack.slug}/`}
+        data-av-card
+        data-cat={pack.category}
+        data-text={`${pack.title} ${pack.category} ${pack.description} ${pack.metrics.join(' ')} ${pack.slug}`.toLowerCase()}
+      >
+        <div class="av-card-head">
+          <span class="av-cat">{pack.category}</span>
+          <span class="av-date">{pack.date}</span>
+        </div>
+        <h2 class="av-card-title">{pack.title}</h2>
+        <p class="av-card-desc">{pack.description}</p>
+        <div class="av-metrics">
+          {pack.metrics.map((m) => <code>{m}</code>)}
+        </div>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open pack →</span>
+      </a>
+    ))}
+  </div>
+
+  <section class="av-story-section" aria-label="Featured architecture story walkthrough">
+    <ArchifyStoryPlayer story={story} />
+  </section>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const btns = document.querySelectorAll('[data-av-cat]');
+    const search = document.querySelector('[data-av-search]');
+    const cards = document.querySelectorAll('[data-av-card]');
+    let cat = 'All';
+
+    function update() {
+      const q = (search?.value || '').trim().toLowerCase();
+      cards.forEach((card) => {
+        const okCat = cat === 'All' || card.dataset.cat === cat;
+        const okQ = !q || (card.dataset.text || '').includes(q);
+        card.hidden = !(okCat && okQ);
+      });
+    }
+
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        cat = btn.dataset.avCat || 'All';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        update();
+      });
+    });
+
+    search?.addEventListener('input', update);
+  })();
+</script>
+
+<style>
+  .av-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .av-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .av-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .av-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .av-dual-bar {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .av-pill {
+    font-size: 0.78rem;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+  }
+
+  .av-controls {
+    margin: 1.5rem 0 1rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .av-pills {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+  }
+
+  .av-search {
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.38rem 0.65rem;
+    font-size: 0.84rem;
+    min-width: 230px;
+  }
+
+  .av-sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+
+  .av-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 0.95rem;
+  }
+
+  .av-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+  }
+
+  .av-cat {
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.45rem;
+  }
+
+  .av-date {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .av-card-title {
+    margin: 0;
+    font-size: 1.05rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .av-card-desc {
+    margin: 0.4rem 0 0;
+    font-size: 0.85rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .av-metrics {
+    margin-top: 0.65rem;
+    display: flex;
+    gap: 0.3rem;
+    flex-wrap: wrap;
+  }
+
+  .av-metrics code {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 4px;
+    padding: 0.08rem 0.35rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .av-story-section {
+    margin-top: 2rem;
+  }
+
+  .av-dash-section {
+    margin-top: 1.5rem;
+  }
+
+  .av-dash-section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .av-dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+    gap: 0.9rem;
+  }
+</style>

@@ -1,0 +1,2436 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-29T08:24:11.113Z",
+  "builtAtCommit": "723142ce86562cfbf22620318f4f750ce23f2955",
+  "sourceFile": "graphify-out/graph.json",
+  "dashboardFile": "dashboard.html",
+  "reportFile": "GRAPH_REPORT.md",
+  "sourceBytes": 7249185,
+  "sourceGzipBytes": 485455,
+  "shardCount": 16,
+  "totals": {
+    "nodes": 6048,
+    "edges": 15974,
+    "communities": 260,
+    "shards": 16
+  },
+  "fileTypes": {
+    "code": 4928,
+    "document": 394,
+    "rationale": 38,
+    "concept": 688
+  },
+  "relations": {
+    "imports_from": 3289,
+    "calls": 3318,
+    "contains": 3201,
+    "references": 4230,
+    "method": 914,
+    "reads_from": 136,
+    "writes_to": 180,
+    "depends_on": 40,
+    "imports": 8,
+    "case_of": 316,
+    "defines": 48,
+    "executes": 5,
+    "implements": 164,
+    "indexes": 11,
+    "rationale_for": 17,
+    "triggers": 13,
+    "cites": 13,
+    "conceptually_related_to": 39,
+    "shares_data_with": 23,
+    "semantically_similar_to": 9
+  },
+  "godNodes": [
+    {
+      "id": "crates_foundation_src_lib_surfaceerror",
+      "label": "SurfaceError",
+      "file_type": "code",
+      "source_file": "crates/foundation/src/lib.rs",
+      "community": 1,
+      "community_name": "SurfaceError",
+      "shardId": 0,
+      "degree": 180
+    },
+    {
+      "id": "crates_foundation_src_lib_authcontext",
+      "label": "AuthContext",
+      "file_type": "code",
+      "source_file": "crates/foundation/src/lib.rs",
+      "community": 1,
+      "community_name": "SurfaceError",
+      "shardId": 0,
+      "degree": 178
+    },
+    {
+      "id": "crates_bin_dba_ops_src_inspect_operatorerror",
+      "label": "OperatorError",
+      "file_type": "code",
+      "source_file": "crates/bin/dba-ops/src/inspect.rs",
+      "community": 4,
+      "community_name": "DBA-Ops Partition",
+      "shardId": 2,
+      "degree": 141
+    },
+    {
+      "id": "crates_strata_src_lib",
+      "label": "strata/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/strata/src/lib.rs",
+      "community": 3,
+      "community_name": "strata/src/lib.rs",
+      "shardId": 2,
+      "degree": 129
+    },
+    {
+      "id": "crates_surfaces_a2ui_src_router",
+      "label": "a2ui/src/router.rs",
+      "file_type": "code",
+      "source_file": "crates/surfaces/a2ui/src/router.rs",
+      "community": 40,
+      "community_name": "a2ui/src/router.rs",
+      "shardId": 13,
+      "degree": 114
+    },
+    {
+      "id": "crates_surfaces_a2ui_src_lib",
+      "label": "a2ui/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/surfaces/a2ui/src/lib.rs",
+      "community": 66,
+      "community_name": "a2ui/src/lib.rs",
+      "shardId": 15,
+      "degree": 111
+    },
+    {
+      "id": "crates_foundation_src_lib_discoveryenvelope",
+      "label": "DiscoveryEnvelope",
+      "file_type": "code",
+      "source_file": "crates/foundation/src/lib.rs",
+      "community": 1,
+      "community_name": "SurfaceError",
+      "shardId": 0,
+      "degree": 109
+    },
+    {
+      "id": "crates_forma_src_ir_formair",
+      "label": "FormaIR",
+      "file_type": "code",
+      "source_file": "crates/forma/src/ir.rs",
+      "community": 53,
+      "community_name": "Forma IR (commands rs)",
+      "shardId": 12,
+      "degree": 97
+    },
+    {
+      "id": "crates_conformance_tests_static_dag_and_purity",
+      "label": "static_dag_and_purity.rs",
+      "file_type": "code",
+      "source_file": "crates/conformance/tests/static_dag_and_purity.rs",
+      "community": 34,
+      "community_name": "Conformance Static DAG And Purity",
+      "shardId": 9,
+      "degree": 84
+    },
+    {
+      "id": "crates_bin_cli_src_lib",
+      "label": "bin/cli/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/bin/cli/src/lib.rs",
+      "community": 0,
+      "community_name": "bin/cli/src/lib.rs",
+      "shardId": 14,
+      "degree": 83
+    },
+    {
+      "id": "crates_bin_dba_ops_src_partition",
+      "label": "partition.rs",
+      "file_type": "code",
+      "source_file": "crates/bin/dba-ops/src/partition.rs",
+      "community": 4,
+      "community_name": "DBA-Ops Partition",
+      "shardId": 2,
+      "degree": 82
+    },
+    {
+      "id": "crates_bin_gateway_src_lib",
+      "label": "gateway/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/bin/gateway/src/lib.rs",
+      "community": 102,
+      "community_name": "gateway/src/lib.rs",
+      "shardId": 1,
+      "degree": 81
+    },
+    {
+      "id": "crates_foundation_src_lib",
+      "label": "foundation/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/foundation/src/lib.rs",
+      "community": 35,
+      "community_name": "foundation/src/lib.rs",
+      "shardId": 3,
+      "degree": 80
+    },
+    {
+      "id": "crates_forma_src_lib",
+      "label": "forma/src/lib.rs",
+      "file_type": "code",
+      "source_file": "crates/forma/src/lib.rs",
+      "community": 19,
+      "community_name": "forma/src/lib.rs",
+      "shardId": 12,
+      "degree": 79
+    },
+    {
+      "id": "crates_surfaces_mcp_src_tasks",
+      "label": "tasks.rs",
+      "file_type": "code",
+      "source_file": "crates/surfaces/mcp/src/tasks.rs",
+      "community": 213,
+      "community_name": "tasks.rs",
+      "shardId": 8,
+      "degree": 79
+    }
+  ],
+  "communities": [
+    {
+      "id": 1,
+      "name": "SurfaceError",
+      "nodeCount": 104,
+      "edgeCount": 848,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 27,
+      "name": "pool.rs",
+      "nodeCount": 101,
+      "edgeCount": 255,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 4,
+      "name": "DBA-Ops Partition",
+      "nodeCount": 98,
+      "edgeCount": 395,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 86,
+      "name": "backend.rs",
+      "nodeCount": 97,
+      "edgeCount": 319,
+      "shardId": 3,
+      "topFileType": "concept"
+    },
+    {
+      "id": 2,
+      "name": "telemetry.rs",
+      "nodeCount": 87,
+      "edgeCount": 219,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 51,
+      "name": "ErrorCatalogEntry",
+      "nodeCount": 85,
+      "edgeCount": 266,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 43,
+      "name": "TenantId",
+      "nodeCount": 82,
+      "edgeCount": 413,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 14,
+      "name": "DBA-Ops Inspect",
+      "nodeCount": 77,
+      "edgeCount": 322,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 37,
+      "name": "TelemetrySink",
+      "nodeCount": 73,
+      "edgeCount": 318,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 5,
+      "name": "Forma Linter",
+      "nodeCount": 70,
+      "edgeCount": 190,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 59,
+      "name": "wave1_surfaces.rs",
+      "nodeCount": 68,
+      "edgeCount": 540,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 16,
+      "name": "TUI Surface Client",
+      "nodeCount": 67,
+      "edgeCount": 315,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 19,
+      "name": "forma/src/lib.rs",
+      "nodeCount": 66,
+      "edgeCount": 336,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 40,
+      "name": "a2ui/src/router.rs",
+      "nodeCount": 66,
+      "edgeCount": 382,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 31,
+      "name": "Atelier Generated Types (TempWireStatus)",
+      "nodeCount": 62,
+      "edgeCount": 135,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 32,
+      "name": "TUI Surface UI",
+      "nodeCount": 61,
+      "edgeCount": 173,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 101,
+      "name": "gateway_password",
+      "nodeCount": 61,
+      "edgeCount": 411,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 6,
+      "name": "DBA-Ops Binary Core",
+      "nodeCount": 60,
+      "edgeCount": 239,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 34,
+      "name": "Conformance Static DAG And Purity",
+      "nodeCount": 60,
+      "edgeCount": 148,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 87,
+      "name": "PrincipalId",
+      "nodeCount": 60,
+      "edgeCount": 291,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 7,
+      "name": "DBA-Ops PITR",
+      "nodeCount": 59,
+      "edgeCount": 187,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 13,
+      "name": "Forma IR Validate",
+      "nodeCount": 59,
+      "edgeCount": 270,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 29,
+      "name": "Forma Compat",
+      "nodeCount": 59,
+      "edgeCount": 210,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 18,
+      "name": "outbox.rs",
+      "nodeCount": 57,
+      "edgeCount": 170,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 20,
+      "name": "Strata Epoch",
+      "nodeCount": 57,
+      "edgeCount": 226,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 24,
+      "name": "surfaces/cli/src/lib.rs",
+      "nodeCount": 57,
+      "edgeCount": 181,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 23,
+      "name": "Strata Wire",
+      "nodeCount": 56,
+      "edgeCount": 134,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 35,
+      "name": "foundation/src/lib.rs",
+      "nodeCount": 56,
+      "edgeCount": 297,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 30,
+      "name": "DBA-Ops Repack",
+      "nodeCount": 54,
+      "edgeCount": 185,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 26,
+      "name": "Strata Core (CausalToken)",
+      "nodeCount": 53,
+      "edgeCount": 285,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 52,
+      "name": "b3zl/src/lib.rs",
+      "nodeCount": 53,
+      "edgeCount": 244,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 15,
+      "name": "Forma Upgrade",
+      "nodeCount": 51,
+      "edgeCount": 337,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 22,
+      "name": "dev_bootstrap.rs",
+      "nodeCount": 51,
+      "edgeCount": 175,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 68,
+      "name": "uuid",
+      "nodeCount": 51,
+      "edgeCount": 262,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 118,
+      "name": "HttpError",
+      "nodeCount": 51,
+      "edgeCount": 226,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 121,
+      "name": "m11_mcp_tasks_and_completions.rs",
+      "nodeCount": 50,
+      "edgeCount": 200,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 0,
+      "name": "bin/cli/src/lib.rs",
+      "nodeCount": 49,
+      "edgeCount": 214,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 25,
+      "name": "PgTstzRange",
+      "nodeCount": 49,
+      "edgeCount": 167,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 112,
+      "name": "optional_seams.rs",
+      "nodeCount": 49,
+      "edgeCount": 151,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 11,
+      "name": "Core Axioms Core",
+      "nodeCount": 47,
+      "edgeCount": 121,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 47,
+      "name": "B3ZL Decision Module (AggregateKey)",
+      "nodeCount": 47,
+      "edgeCount": 202,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 53,
+      "name": "Forma IR (commands rs)",
+      "nodeCount": 47,
+      "edgeCount": 380,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 38,
+      "name": "Slint Desktop Surface Core",
+      "nodeCount": 46,
+      "edgeCount": 144,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 104,
+      "name": "http/src/router.rs",
+      "nodeCount": 46,
+      "edgeCount": 194,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 49,
+      "name": "deserialize",
+      "nodeCount": 45,
+      "edgeCount": 202,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 176,
+      "name": "bin/cli/src/completions.rs",
+      "nodeCount": 44,
+      "edgeCount": 113,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 41,
+      "name": "PG19 Harness Docker Compose.Chaos",
+      "nodeCount": 43,
+      "edgeCount": 57,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 28,
+      "name": "m9_1_pitr_repack_quota_offboard.rs",
+      "nodeCount": 42,
+      "edgeCount": 217,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 80,
+      "name": "PgGatewayBackend",
+      "nodeCount": 42,
+      "edgeCount": 248,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 208,
+      "name": "wave7_ops_failover_telemetry.rs",
+      "nodeCount": 41,
+      "edgeCount": 178,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 77,
+      "name": "Research 0398 Index",
+      "nodeCount": 40,
+      "edgeCount": 117,
+      "shardId": 13,
+      "topFileType": "document"
+    },
+    {
+      "id": 57,
+      "name": "Script Local CI",
+      "nodeCount": 39,
+      "edgeCount": 63,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 102,
+      "name": "gateway/src/lib.rs",
+      "nodeCount": 39,
+      "edgeCount": 121,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 213,
+      "name": "tasks.rs",
+      "nodeCount": 39,
+      "edgeCount": 194,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 218,
+      "name": "mcp_routes.rs",
+      "nodeCount": 38,
+      "edgeCount": 153,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 8,
+      "name": "crypto.rs",
+      "nodeCount": 36,
+      "edgeCount": 144,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 12,
+      "name": "rex_live.rs",
+      "nodeCount": 36,
+      "edgeCount": 114,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 39,
+      "name": "with",
+      "nodeCount": 35,
+      "edgeCount": 39,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 66,
+      "name": "a2ui/src/lib.rs",
+      "nodeCount": 34,
+      "edgeCount": 175,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 92,
+      "name": "pages.rs",
+      "nodeCount": 34,
+      "edgeCount": 174,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 134,
+      "name": "scaffold.rs",
+      "nodeCount": 34,
+      "edgeCount": 129,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 55,
+      "name": "CLI Oauth",
+      "nodeCount": 33,
+      "edgeCount": 110,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 56,
+      "name": "PG19 Harness Docker Compose.Pitr",
+      "nodeCount": 33,
+      "edgeCount": 38,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 36,
+      "name": "dx1_scaffolding_and_tutorial.rs",
+      "nodeCount": 32,
+      "edgeCount": 119,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 42,
+      "name": "TUI Surface Core",
+      "nodeCount": 32,
+      "edgeCount": 128,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 63,
+      "name": "Strata TLS",
+      "nodeCount": 32,
+      "edgeCount": 103,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 60,
+      "name": "PG19 Harness Docker Compose",
+      "nodeCount": 31,
+      "edgeCount": 37,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 61,
+      "name": "http/src/lib.rs",
+      "nodeCount": 31,
+      "edgeCount": 130,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 64,
+      "name": "SQL Atelier Schema",
+      "nodeCount": 31,
+      "edgeCount": 87,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 225,
+      "name": "dba-ops/src/upgrade.rs",
+      "nodeCount": 31,
+      "edgeCount": 160,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 50,
+      "name": "Commands",
+      "nodeCount": 30,
+      "edgeCount": 45,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 73,
+      "name": "WaitForLsnOutcome",
+      "nodeCount": 30,
+      "edgeCount": 59,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 46,
+      "name": "health.rs",
+      "nodeCount": 29,
+      "edgeCount": 89,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 91,
+      "name": "m10_wave8_ux_sse_rex_kek.rs",
+      "nodeCount": 29,
+      "edgeCount": 102,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 44,
+      "name": "20261223_m9_1_quotas_keys_offboarding.sql",
+      "nodeCount": 28,
+      "edgeCount": 62,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 69,
+      "name": "Strata Pool Tests",
+      "nodeCount": 28,
+      "edgeCount": 52,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 75,
+      "name": "Conformance Wave5 Interactive Atelier",
+      "nodeCount": 28,
+      "edgeCount": 99,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 79,
+      "name": "SQL B3ZL Schema",
+      "nodeCount": 28,
+      "edgeCount": 175,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 124,
+      "name": "Wave 7 Production Ops, Failover, and Telemetry Hardening Decisions (M9)",
+      "nodeCount": 28,
+      "edgeCount": 28,
+      "shardId": 3,
+      "topFileType": "document"
+    },
+    {
+      "id": 45,
+      "name": "SQL Runtime Schema",
+      "nodeCount": 27,
+      "edgeCount": 72,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 67,
+      "name": "Forma Upgrade Plan",
+      "nodeCount": 27,
+      "edgeCount": 121,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 71,
+      "name": "A2UI Surface Regex",
+      "nodeCount": 27,
+      "edgeCount": 49,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 229,
+      "name": ".handle_tools_call",
+      "nodeCount": 27,
+      "edgeCount": 182,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 3,
+      "name": "strata/src/lib.rs",
+      "nodeCount": 26,
+      "edgeCount": 163,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 17,
+      "name": "build_web_router",
+      "nodeCount": 26,
+      "edgeCount": 92,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 62,
+      "name": "views.rs",
+      "nodeCount": 26,
+      "edgeCount": 122,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 65,
+      "name": "Conformance Wave1 Surfaces",
+      "nodeCount": 26,
+      "edgeCount": 84,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 238,
+      "name": "A2uiOptional<T>",
+      "nodeCount": 26,
+      "edgeCount": 43,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 48,
+      "name": "Rex Surface OSC",
+      "nodeCount": 25,
+      "edgeCount": 101,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 70,
+      "name": "Strata Quota",
+      "nodeCount": 25,
+      "edgeCount": 56,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 84,
+      "name": "types.rs",
+      "nodeCount": 25,
+      "edgeCount": 118,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 239,
+      "name": "DiscoveredOperation",
+      "nodeCount": 25,
+      "edgeCount": 127,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 240,
+      "name": "budget.rs",
+      "nodeCount": 25,
+      "edgeCount": 123,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 241,
+      "name": "codec.rs",
+      "nodeCount": 25,
+      "edgeCount": 122,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 21,
+      "name": "tier2_distributed.rs",
+      "nodeCount": 24,
+      "edgeCount": 138,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 216,
+      "name": "init.rs",
+      "nodeCount": 24,
+      "edgeCount": 58,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 10,
+      "name": ".start",
+      "nodeCount": 23,
+      "edgeCount": 58,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 54,
+      "name": "runtime.enforce_tenant_quota",
+      "nodeCount": 23,
+      "edgeCount": 43,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 78,
+      "name": "SQL Runtime Schema (pg catalog)",
+      "nodeCount": 23,
+      "edgeCount": 72,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 100,
+      "name": "MCP Surface Tests",
+      "nodeCount": 23,
+      "edgeCount": 85,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 33,
+      "name": "TypeCatalog",
+      "nodeCount": 22,
+      "edgeCount": 88,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 74,
+      "name": "0601-contents.md",
+      "nodeCount": 22,
+      "edgeCount": 39,
+      "shardId": 10,
+      "topFileType": "document"
+    },
+    {
+      "id": 82,
+      "name": "SQL B3ZL Schema (05 b3zl)",
+      "nodeCount": 22,
+      "edgeCount": 56,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 99,
+      "name": "CryptoError",
+      "nodeCount": 22,
+      "edgeCount": 98,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 242,
+      "name": "AgentToRendererEnvelope",
+      "nodeCount": 22,
+      "edgeCount": 120,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 243,
+      "name": "execute_register_revision_staged",
+      "nodeCount": 22,
+      "edgeCount": 115,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 9,
+      "name": "WarpStrand",
+      "nodeCount": 21,
+      "edgeCount": 36,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 93,
+      "name": "CI CI env",
+      "nodeCount": 21,
+      "edgeCount": 39,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 244,
+      "name": "project_components",
+      "nodeCount": 21,
+      "edgeCount": 67,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 76,
+      "name": "Milestone M10 Wave 8 Conflict UX, SSE Backfill, Rex Panes, and KEK Rotation Decisions",
+      "nodeCount": 20,
+      "edgeCount": 35,
+      "shardId": 9,
+      "topFileType": "concept"
+    },
+    {
+      "id": 83,
+      "name": "CLI Contract",
+      "nodeCount": 20,
+      "edgeCount": 85,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 161,
+      "name": "codegen_rust.rs",
+      "nodeCount": 20,
+      "edgeCount": 78,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 165,
+      "name": "cli.rs",
+      "nodeCount": 20,
+      "edgeCount": 94,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 72,
+      "name": "Rex Surface OSC (osc 7501)",
+      "nodeCount": 19,
+      "edgeCount": 56,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 85,
+      "name": "m8_1_self_upgrade_compat.rs",
+      "nodeCount": 19,
+      "edgeCount": 70,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 88,
+      "name": "Bin Cargo",
+      "nodeCount": 19,
+      "edgeCount": 40,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 96,
+      "name": "handle_command",
+      "nodeCount": 19,
+      "edgeCount": 96,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 210,
+      "name": "router/commands.rs",
+      "nodeCount": 19,
+      "edgeCount": 94,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 211,
+      "name": "Core PG 19 Kernel SQL README (01-05)",
+      "nodeCount": 19,
+      "edgeCount": 26,
+      "shardId": 8,
+      "topFileType": "concept"
+    },
+    {
+      "id": 221,
+      "name": "generate-sbom.py",
+      "nodeCount": 19,
+      "edgeCount": 35,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 89,
+      "name": "PGaAF v3 Architecture, Tracker, and EGM Alignment Decisions",
+      "nodeCount": 18,
+      "edgeCount": 18,
+      "shardId": 3,
+      "topFileType": "document"
+    },
+    {
+      "id": 90,
+      "name": "DBA-Ops Binary Docs",
+      "nodeCount": 18,
+      "edgeCount": 21,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 94,
+      "name": "PG19 Harness Docker Compose.Seams",
+      "nodeCount": 18,
+      "edgeCount": 17,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 115,
+      "name": "pg19-postgis",
+      "nodeCount": 18,
+      "edgeCount": 17,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 117,
+      "name": "CI CI a8-headless-ci",
+      "nodeCount": 18,
+      "edgeCount": 42,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 154,
+      "name": "web/src/auth.rs",
+      "nodeCount": 18,
+      "edgeCount": 57,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 222,
+      "name": "GatewayHandle",
+      "nodeCount": 18,
+      "edgeCount": 79,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 95,
+      "name": "Gateway Binary Docs",
+      "nodeCount": 17,
+      "edgeCount": 24,
+      "shardId": 12,
+      "topFileType": "document"
+    },
+    {
+      "id": 97,
+      "name": "Atelier Decision Docs",
+      "nodeCount": 17,
+      "edgeCount": 23,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 98,
+      "name": "Forma Compat (ChangeCategory)",
+      "nodeCount": 17,
+      "edgeCount": 19,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 106,
+      "name": "PostgreSQL 19 extensions grill decisions for PGaAF v3",
+      "nodeCount": 17,
+      "edgeCount": 17,
+      "shardId": 6,
+      "topFileType": "document"
+    },
+    {
+      "id": 110,
+      "name": "Research Documentation Contents",
+      "nodeCount": 17,
+      "edgeCount": 36,
+      "shardId": 5,
+      "topFileType": "document"
+    },
+    {
+      "id": 58,
+      "name": "MasterKek",
+      "nodeCount": 16,
+      "edgeCount": 61,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 81,
+      "name": "hygiene.rs",
+      "nodeCount": 16,
+      "edgeCount": 33,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 109,
+      "name": "Milestone S1 Optional Adapter Seams Decisions (ADR-072 to ADR-075)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 4,
+      "topFileType": "document"
+    },
+    {
+      "id": 116,
+      "name": "PGaAF v3 Architecture Drift Reconciliation Decisions",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 9,
+      "topFileType": "document"
+    },
+    {
+      "id": 123,
+      "name": "Wave 6 Deep B3ZL Domain and Atelier SQL AST Projections Decisions (M8)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 15,
+      "topFileType": "document"
+    },
+    {
+      "id": 127,
+      "name": "Wave 5 Interactive Surfaces and Live Atelier Authoring Plan",
+      "nodeCount": 16,
+      "edgeCount": 20,
+      "shardId": 1,
+      "topFileType": "document"
+    },
+    {
+      "id": 148,
+      "name": "Milestone S2 Optional Adapter Seams and Rejection Gate Decisions (ADR-076 to ADR-080)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 11,
+      "topFileType": "document"
+    },
+    {
+      "id": 214,
+      "name": "Milestone DX1 App Scaffolding, Local PG 19 Bootstrap, and Atelier Tutorials Decisions (ADR-081 to ADR-085)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 2,
+      "topFileType": "document"
+    },
+    {
+      "id": 223,
+      "name": "Milestone DX2 Signed Release Binaries, OCI Images, and SBOM Decisions (ADR-086 to ADR-090)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 12,
+      "topFileType": "document"
+    },
+    {
+      "id": 245,
+      "name": "Milestone M11 Multi-App MCP Budgets, Task Streaming, and Shell Completions Decisions (ADR-091 to ADR-095)",
+      "nodeCount": 16,
+      "edgeCount": 16,
+      "shardId": 7,
+      "topFileType": "document"
+    },
+    {
+      "id": 105,
+      "name": "Glossary: Immediate policy_epoch Eviction",
+      "nodeCount": 15,
+      "edgeCount": 16,
+      "shardId": 6,
+      "topFileType": "concept"
+    },
+    {
+      "id": 107,
+      "name": "CI Gemini Review ADDITIONAL_CONTEXT",
+      "nodeCount": 15,
+      "edgeCount": 15,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 145,
+      "name": "Milestone M4 Wave 2 Implementation Seam Decisions",
+      "nodeCount": 15,
+      "edgeCount": 15,
+      "shardId": 13,
+      "topFileType": "document"
+    },
+    {
+      "id": 147,
+      "name": "Post-M5 Backlog Wave Design Decisions (S-1015 to S-1018)",
+      "nodeCount": 15,
+      "edgeCount": 15,
+      "shardId": 4,
+      "topFileType": "document"
+    },
+    {
+      "id": 153,
+      "name": "PGaAF v3 Archify Findings Resolution Design",
+      "nodeCount": 15,
+      "edgeCount": 16,
+      "shardId": 5,
+      "topFileType": "document"
+    },
+    {
+      "id": 162,
+      "name": "Graphify Modularity and Bridge Audit Redesign Decisions",
+      "nodeCount": 15,
+      "edgeCount": 15,
+      "shardId": 9,
+      "topFileType": "document"
+    },
+    {
+      "id": 224,
+      "name": "steps",
+      "nodeCount": 15,
+      "edgeCount": 37,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 246,
+      "name": "ir_schema.rs",
+      "nodeCount": 15,
+      "edgeCount": 40,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 247,
+      "name": "RexError",
+      "nodeCount": 15,
+      "edgeCount": 50,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 108,
+      "name": "Forma Docs",
+      "nodeCount": 14,
+      "edgeCount": 22,
+      "shardId": 11,
+      "topFileType": "concept"
+    },
+    {
+      "id": 125,
+      "name": "CI CI ci.yml",
+      "nodeCount": 14,
+      "edgeCount": 21,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 230,
+      "name": "build-oci",
+      "nodeCount": 14,
+      "edgeCount": 21,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 248,
+      "name": "Multi-App MCP Budgets, Task Streaming, and Shell Completions",
+      "nodeCount": 14,
+      "edgeCount": 14,
+      "shardId": 3,
+      "topFileType": "document"
+    },
+    {
+      "id": 111,
+      "name": "Gateway Binary Docs (DomainRegistry)",
+      "nodeCount": 13,
+      "edgeCount": 17,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 113,
+      "name": "Strata Docs",
+      "nodeCount": 13,
+      "edgeCount": 23,
+      "shardId": 12,
+      "topFileType": "concept"
+    },
+    {
+      "id": 114,
+      "name": "Foundation Docs",
+      "nodeCount": 13,
+      "edgeCount": 32,
+      "shardId": 8,
+      "topFileType": "concept"
+    },
+    {
+      "id": 159,
+      "name": "seam_partman.enforce_leaf_immutability_triggers",
+      "nodeCount": 13,
+      "edgeCount": 13,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 226,
+      "name": "dry_run",
+      "nodeCount": 13,
+      "edgeCount": 13,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 103,
+      "name": "desk.unassign_work_item",
+      "nodeCount": 12,
+      "edgeCount": 47,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 163,
+      "name": "WorkItemStatus",
+      "nodeCount": 12,
+      "edgeCount": 17,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 227,
+      "name": "build-desktop",
+      "nodeCount": 12,
+      "edgeCount": 20,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 228,
+      "name": "release-package.sh",
+      "nodeCount": 12,
+      "edgeCount": 21,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 119,
+      "name": "Glossary: DecisionOutput",
+      "nodeCount": 11,
+      "edgeCount": 18,
+      "shardId": 3,
+      "topFileType": "concept"
+    },
+    {
+      "id": 249,
+      "name": "Ed25519JwksAuthenticator",
+      "nodeCount": 11,
+      "edgeCount": 34,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 250,
+      "name": "McpServer",
+      "nodeCount": 11,
+      "edgeCount": 38,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 122,
+      "name": "Ledgerdesk Decision Docs",
+      "nodeCount": 10,
+      "edgeCount": 11,
+      "shardId": 10,
+      "topFileType": "concept"
+    },
+    {
+      "id": 126,
+      "name": "CI Gemini Review default",
+      "nodeCount": 10,
+      "edgeCount": 11,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 209,
+      "name": "jobs",
+      "nodeCount": 10,
+      "edgeCount": 17,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 128,
+      "name": "CLI Binary Docs",
+      "nodeCount": 9,
+      "edgeCount": 11,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 129,
+      "name": "Glossary: KEK Rotation Module",
+      "nodeCount": 9,
+      "edgeCount": 12,
+      "shardId": 0,
+      "topFileType": "concept"
+    },
+    {
+      "id": 130,
+      "name": "B3ZL Generated Types (B3ZL Command)",
+      "nodeCount": 9,
+      "edgeCount": 10,
+      "shardId": 13,
+      "topFileType": "concept"
+    },
+    {
+      "id": 131,
+      "name": "CLI Surface Docs",
+      "nodeCount": 9,
+      "edgeCount": 15,
+      "shardId": 6,
+      "topFileType": "concept"
+    },
+    {
+      "id": 132,
+      "name": "CI Gemini Review gemini-review.yml",
+      "nodeCount": 9,
+      "edgeCount": 10,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 133,
+      "name": "CI Gemini Review review",
+      "nodeCount": 9,
+      "edgeCount": 10,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 231,
+      "name": "outputs",
+      "nodeCount": 9,
+      "edgeCount": 10,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 251,
+      "name": "permissions",
+      "nodeCount": 9,
+      "edgeCount": 19,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 135,
+      "name": "Slint Desktop Surface Docs",
+      "nodeCount": 8,
+      "edgeCount": 15,
+      "shardId": 5,
+      "topFileType": "concept"
+    },
+    {
+      "id": 140,
+      "name": "CI CI on",
+      "nodeCount": 8,
+      "edgeCount": 8,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 141,
+      "name": "CI CI arguments",
+      "nodeCount": 8,
+      "edgeCount": 11,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 232,
+      "name": "AuthAction",
+      "nodeCount": 8,
+      "edgeCount": 12,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 233,
+      "name": "RexStatusState",
+      "nodeCount": 8,
+      "edgeCount": 11,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 252,
+      "name": "Gateway Semaphore, Sharded LISTEN & Causal Routing (S-1002)",
+      "nodeCount": 8,
+      "edgeCount": 16,
+      "shardId": 3,
+      "topFileType": "concept"
+    },
+    {
+      "id": 253,
+      "name": "Local Dev Bootstrap and CLI Reference",
+      "nodeCount": 8,
+      "edgeCount": 8,
+      "shardId": 1,
+      "topFileType": "document"
+    },
+    {
+      "id": 254,
+      "name": "Signed Releases, OCI Images, and SBOM Verification",
+      "nodeCount": 8,
+      "edgeCount": 8,
+      "shardId": 13,
+      "topFileType": "document"
+    },
+    {
+      "id": 136,
+      "name": "ADR 0502 Axiom Core Rejection",
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "shardId": 0,
+      "topFileType": "concept"
+    },
+    {
+      "id": 138,
+      "name": "ADR 0513 Wave2 Hypermedia Web",
+      "nodeCount": 7,
+      "edgeCount": 9,
+      "shardId": 12,
+      "topFileType": "concept"
+    },
+    {
+      "id": 139,
+      "name": "ADR 0507 Contract Metadata Discover",
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "shardId": 6,
+      "topFileType": "concept"
+    },
+    {
+      "id": 142,
+      "name": "Glossary: cmd_migrate_apply_atelier",
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "shardId": 14,
+      "topFileType": "concept"
+    },
+    {
+      "id": 143,
+      "name": "FallbackTokenBucket",
+      "nodeCount": 7,
+      "edgeCount": 14,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 144,
+      "name": "Ledgerdesk Generated Types (LedgerDesk Generated)",
+      "nodeCount": 7,
+      "edgeCount": 11,
+      "shardId": 4,
+      "topFileType": "concept"
+    },
+    {
+      "id": 146,
+      "name": "Strata Pool (BoundedClient T)",
+      "nodeCount": 7,
+      "edgeCount": 8,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 149,
+      "name": "ADR 0529 M8 1 Atelier",
+      "nodeCount": 7,
+      "edgeCount": 12,
+      "shardId": 7,
+      "topFileType": "concept"
+    },
+    {
+      "id": 150,
+      "name": "CI Gemini Review access_token_scope",
+      "nodeCount": 7,
+      "edgeCount": 7,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 155,
+      "name": "ADR 0504 Gather Decide Commit (Dual Path)",
+      "nodeCount": 7,
+      "edgeCount": 9,
+      "shardId": 10,
+      "topFileType": "concept"
+    },
+    {
+      "id": 164,
+      "name": "spawn_sse_reader",
+      "nodeCount": 7,
+      "edgeCount": 10,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 255,
+      "name": "Web Surface Core (src)",
+      "nodeCount": 7,
+      "edgeCount": 13,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 256,
+      "name": "PG 19 Server-Only Relational Invariants & PGlite Excision",
+      "nodeCount": 7,
+      "edgeCount": 13,
+      "shardId": 9,
+      "topFileType": "concept"
+    },
+    {
+      "id": 257,
+      "name": "PG 19 Custom Datatypes Grill Decisions (q1-q8)",
+      "nodeCount": 7,
+      "edgeCount": 12,
+      "shardId": 1,
+      "topFileType": "concept"
+    },
+    {
+      "id": 120,
+      "name": "ADR 0504 Gather Decide Commit",
+      "nodeCount": 6,
+      "edgeCount": 7,
+      "shardId": 0,
+      "topFileType": "concept"
+    },
+    {
+      "id": 151,
+      "name": "TempWireTitle",
+      "nodeCount": 6,
+      "edgeCount": 10,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 152,
+      "name": "MCP Surface Docs",
+      "nodeCount": 6,
+      "edgeCount": 11,
+      "shardId": 13,
+      "topFileType": "concept"
+    },
+    {
+      "id": 156,
+      "name": "FormaIR and Content-Addressed FormaPackage (FORMA_IR_SHA256)",
+      "nodeCount": 6,
+      "edgeCount": 8,
+      "shardId": 6,
+      "topFileType": "concept"
+    },
+    {
+      "id": 157,
+      "name": "CI CI env (env)",
+      "nodeCount": 6,
+      "edgeCount": 7,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 158,
+      "name": "CI Gemini Review id",
+      "nodeCount": 6,
+      "edgeCount": 8,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 212,
+      "name": "TUI Surface Core (src)",
+      "nodeCount": 6,
+      "edgeCount": 10,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 215,
+      "name": "Rex Surface Core (src)",
+      "nodeCount": 6,
+      "edgeCount": 7,
+      "shardId": 4,
+      "topFileType": "code"
+    },
+    {
+      "id": 258,
+      "name": "Wave 3 Foreign-Host Wire Contracts (Slint, A2UI v1.0, Rex / S-1007)",
+      "nodeCount": 6,
+      "edgeCount": 11,
+      "shardId": 2,
+      "topFileType": "concept"
+    },
+    {
+      "id": 137,
+      "name": "ADR 0502 Axiom Core Rejection (Axiom A5)",
+      "nodeCount": 5,
+      "edgeCount": 6,
+      "shardId": 5,
+      "topFileType": "concept"
+    },
+    {
+      "id": 160,
+      "name": "A2UI Surface Docs",
+      "nodeCount": 5,
+      "edgeCount": 9,
+      "shardId": 7,
+      "topFileType": "concept"
+    },
+    {
+      "id": 219,
+      "name": "Formatter",
+      "nodeCount": 5,
+      "edgeCount": 8,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 259,
+      "name": "LedgerDeskError",
+      "nodeCount": 5,
+      "edgeCount": 7,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 167,
+      "name": "CI CI optional-seams-lan",
+      "nodeCount": 4,
+      "edgeCount": 6,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 168,
+      "name": "CI Gemini Review pr_number",
+      "nodeCount": 4,
+      "edgeCount": 4,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 169,
+      "name": "Glossary: Null-Impossible Domain",
+      "nodeCount": 4,
+      "edgeCount": 3,
+      "shardId": 3,
+      "topFileType": "concept"
+    },
+    {
+      "id": 170,
+      "name": "SQL Seam pgvector RLS",
+      "nodeCount": 4,
+      "edgeCount": 5,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 206,
+      "name": "01_contrib_optin.sql",
+      "nodeCount": 4,
+      "edgeCount": 4,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 220,
+      "name": "ReadRoute",
+      "nodeCount": 4,
+      "edgeCount": 5,
+      "shardId": 9,
+      "topFileType": "code"
+    },
+    {
+      "id": 171,
+      "name": "DBA-Ops Dba Ops",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 172,
+      "name": "DBA-Ops Binary Core (dba ops)",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 173,
+      "name": "Glossary: CommandReceiptV1",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 14,
+      "topFileType": "concept"
+    },
+    {
+      "id": 174,
+      "name": "Core Axioms Docs",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 4,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 175,
+      "name": "Atelier Generated Types (PgEnumLabel PgDomainValue)",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 178,
+      "name": "Glossary: Gate 5 Optional",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 8,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 179,
+      "name": "Bounded Context Glossary Map",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 13,
+      "topFileType": "concept"
+    },
+    {
+      "id": 180,
+      "name": "PG19 Harness Start Standby",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 15,
+      "topFileType": "code"
+    },
+    {
+      "id": 207,
+      "name": "02_pgaudit_seam.sql",
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "shardId": 1,
+      "topFileType": "code"
+    },
+    {
+      "id": 234,
+      "name": "pgaaf.rs",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 2,
+      "topFileType": "code"
+    },
+    {
+      "id": 235,
+      "name": "cli/src/main.rs",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 3,
+      "topFileType": "code"
+    },
+    {
+      "id": 236,
+      "name": "pgaaf-gateway.rs",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 11,
+      "topFileType": "code"
+    },
+    {
+      "id": 237,
+      "name": "gateway/src/main.rs",
+      "nodeCount": 3,
+      "edgeCount": 3,
+      "shardId": 14,
+      "topFileType": "code"
+    },
+    {
+      "id": 166,
+      "name": "init-primary-postgis.sh",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 177,
+      "name": "Research 0398 Index (Model B)",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 6,
+      "topFileType": "concept"
+    },
+    {
+      "id": 181,
+      "name": "Strata Pool (CoordinatorShared M)",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 7,
+      "topFileType": "code"
+    },
+    {
+      "id": 182,
+      "name": "Surfaces Build",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 0,
+      "topFileType": "code"
+    },
+    {
+      "id": 183,
+      "name": "Research 0398 Index (WAIT FOR)",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 9,
+      "topFileType": "concept"
+    },
+    {
+      "id": 184,
+      "name": "Git Pre-Push Hook",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 10,
+      "topFileType": "code"
+    },
+    {
+      "id": 185,
+      "name": "Glossary: Leaf Surface Crate",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 4,
+      "topFileType": "concept"
+    },
+    {
+      "id": 186,
+      "name": "PG19 Harness Init Primary",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 5,
+      "topFileType": "code"
+    },
+    {
+      "id": 187,
+      "name": "PG19 Harness Init Primary PITR",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 8,
+      "topFileType": "code"
+    },
+    {
+      "id": 188,
+      "name": "PG19 Harness Init Primary Seams",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 12,
+      "topFileType": "code"
+    },
+    {
+      "id": 189,
+      "name": "Script CI Job Log",
+      "nodeCount": 2,
+      "edgeCount": 1,
+      "shardId": 6,
+      "topFileType": "code"
+    },
+    {
+      "id": 190,
+      "name": "Bare-Repo Worktree Layout",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 7,
+      "topFileType": "concept"
+    },
+    {
+      "id": 191,
+      "name": "Local PG 19 Harness",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 0,
+      "topFileType": "concept"
+    },
+    {
+      "id": 192,
+      "name": "Generation-Stamped Failover Quarantine",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 9,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 193,
+      "name": "Post-Materialization Causal LSN Sampling",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 10,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 194,
+      "name": "PgTstzRange",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 195,
+      "name": "Model A WASM (First-Party wasm32-wasip2,",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 15,
+      "topFileType": "concept"
+    },
+    {
+      "id": 196,
+      "name": "Composition Binary",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 1,
+      "topFileType": "concept"
+    },
+    {
+      "id": 197,
+      "name": "Contract Realization View",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 2,
+      "topFileType": "concept"
+    },
+    {
+      "id": 198,
+      "name": "Core MCP Tier",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 3,
+      "topFileType": "concept"
+    },
+    {
+      "id": 199,
+      "name": "Dual-Path Session Trust",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 7,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 200,
+      "name": "Generic Forma Command",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 11,
+      "topFileType": "concept"
+    },
+    {
+      "id": 201,
+      "name": "Headless Workspace Partition",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 14,
+      "topFileType": "concept"
+    },
+    {
+      "id": 202,
+      "name": "Read-Only Projection",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 0,
+      "topFileType": "concept"
+    },
+    {
+      "id": 203,
+      "name": "Schema Switcher",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 9,
+      "topFileType": "concept"
+    },
+    {
+      "id": 204,
+      "name": "Memory Safety forbid(unsafe_code) Invariant",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 10,
+      "topFileType": "rationale"
+    },
+    {
+      "id": 205,
+      "name": "01_roles_and_extensions.sql",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 13,
+      "topFileType": "code"
+    },
+    {
+      "id": 217,
+      "name": "Domain FORCE RLS Hardening (Drop pgaaf_kernel_exec Bypass) and P0013 Quota",
+      "nodeCount": 1,
+      "edgeCount": 0,
+      "shardId": 15,
+      "topFileType": "concept"
+    }
+  ],
+  "shards": [
+    {
+      "shardId": 0,
+      "file": "shard-00.json",
+      "nodeCount": 341,
+      "edgeCount": 1453,
+      "communityCount": 16,
+      "rawBytes": 298211,
+      "gzipBytes": 21706
+    },
+    {
+      "shardId": 1,
+      "file": "shard-01.json",
+      "nodeCount": 407,
+      "edgeCount": 1186,
+      "communityCount": 16,
+      "rawBytes": 260364,
+      "gzipBytes": 20860
+    },
+    {
+      "shardId": 2,
+      "file": "shard-02.json",
+      "nodeCount": 348,
+      "edgeCount": 1424,
+      "communityCount": 14,
+      "rawBytes": 311442,
+      "gzipBytes": 24517
+    },
+    {
+      "shardId": 3,
+      "file": "shard-03.json",
+      "nodeCount": 388,
+      "edgeCount": 1264,
+      "communityCount": 16,
+      "rawBytes": 271916,
+      "gzipBytes": 22552
+    },
+    {
+      "shardId": 4,
+      "file": "shard-04.json",
+      "nodeCount": 422,
+      "edgeCount": 1127,
+      "communityCount": 17,
+      "rawBytes": 273460,
+      "gzipBytes": 21805
+    },
+    {
+      "shardId": 5,
+      "file": "shard-05.json",
+      "nodeCount": 404,
+      "edgeCount": 1200,
+      "communityCount": 16,
+      "rawBytes": 284216,
+      "gzipBytes": 22370
+    },
+    {
+      "shardId": 6,
+      "file": "shard-06.json",
+      "nodeCount": 392,
+      "edgeCount": 1249,
+      "communityCount": 17,
+      "rawBytes": 292525,
+      "gzipBytes": 23593
+    },
+    {
+      "shardId": 7,
+      "file": "shard-07.json",
+      "nodeCount": 368,
+      "edgeCount": 1344,
+      "communityCount": 16,
+      "rawBytes": 298048,
+      "gzipBytes": 22780
+    },
+    {
+      "shardId": 8,
+      "file": "shard-08.json",
+      "nodeCount": 387,
+      "edgeCount": 1268,
+      "communityCount": 16,
+      "rawBytes": 278677,
+      "gzipBytes": 22602
+    },
+    {
+      "shardId": 9,
+      "file": "shard-09.json",
+      "nodeCount": 383,
+      "edgeCount": 1285,
+      "communityCount": 17,
+      "rawBytes": 295273,
+      "gzipBytes": 23821
+    },
+    {
+      "shardId": 10,
+      "file": "shard-10.json",
+      "nodeCount": 334,
+      "edgeCount": 1481,
+      "communityCount": 16,
+      "rawBytes": 274264,
+      "gzipBytes": 21459
+    },
+    {
+      "shardId": 11,
+      "file": "shard-11.json",
+      "nodeCount": 374,
+      "edgeCount": 1320,
+      "communityCount": 16,
+      "rawBytes": 274494,
+      "gzipBytes": 21531
+    },
+    {
+      "shardId": 12,
+      "file": "shard-12.json",
+      "nodeCount": 349,
+      "edgeCount": 1420,
+      "communityCount": 16,
+      "rawBytes": 280593,
+      "gzipBytes": 22586
+    },
+    {
+      "shardId": 13,
+      "file": "shard-13.json",
+      "nodeCount": 392,
+      "edgeCount": 1249,
+      "communityCount": 18,
+      "rawBytes": 292244,
+      "gzipBytes": 23527
+    },
+    {
+      "shardId": 14,
+      "file": "shard-14.json",
+      "nodeCount": 353,
+      "edgeCount": 1404,
+      "communityCount": 15,
+      "rawBytes": 298020,
+      "gzipBytes": 21374
+    },
+    {
+      "shardId": 15,
+      "file": "shard-15.json",
+      "nodeCount": 406,
+      "edgeCount": 1193,
+      "communityCount": 18,
+      "rawBytes": 278317,
+      "gzipBytes": 22345
+    }
+  ],
+  "searchIndex": {
+    "file": "search-index.json",
+    "rawBytes": 769450,
+    "gzipBytes": 104694
+  },
+  "totalsBytes": {
+    "shardsRawBytes": 4562064,
+    "shardsGzipBytes": 359428,
+    "maxShardRawBytes": 311442,
+    "maxShardGzipBytes": 24517
+  }
+}

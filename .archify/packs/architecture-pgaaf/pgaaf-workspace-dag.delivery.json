@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "0ca9f220-4ab5-4eb5-b861-8ba98f381ea6",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-workspace-dag.json",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-workspace-dag.html",
+  "specification": {
+    "sha256": "a63a00149b2b83dc95e607ebd128046c5ca126c926e02cb0d78dc66332f8fbd0",
+    "bytes": 8098
+  },
+  "artifact": {
+    "sha256": "5af5b127e44b0c4dcebe582f1fa9327b074df0a933fd413e99b17f40e5f81311",
+    "bytes": 1251013
+  }
+}

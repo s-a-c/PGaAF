@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "lifecycle",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.json",
+    "sha256": "5e6bff528400f8a0340fd0f299a8cd29f5472070199a924ea83a682b600c227d",
+    "bytes": 5056
+  },
+  "artifact": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.html",
+    "sha256": "c9d61adcda1fd3b57573000206018eb4982a8bf445b10fe1d909d0e58c498522",
+    "bytes": 1213945
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.finalize.json",
+    "summaryReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.finalize-summary.json",
+    "browserCheckReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+    "count": 8
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.4.0",
+    "availableVersion": "3.4.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-24T13:39:40.949Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2339,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 1,
+      "routesOverSuggestedStretch": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "id": "dlq-replay",
+            "from": "dead_letter",
+            "to": "pending",
+            "label": "dba-ops replay",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 4,
+          "stretch": 1.585
+        }
+      ],
+      "truncated": false
+    },
+    "repair": "Advisory only: this mode places or routes these relationships itself. Report them; do not remove relationships or meaning to reduce crossings."
+  }
+}

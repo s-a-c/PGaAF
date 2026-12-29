@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "architecture",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-overview.json",
+    "sha256": "17d5b06363149457f2d151b525ea1370c9c9861f6646e61841942ca2f7765776",
+    "bytes": 11499
+  },
+  "artifact": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-overview.html",
+    "sha256": "c2e8adb8f2b95ee616b70815876b74d8ba588cae4a4fff13bbb31123bc771d6e",
+    "bytes": 1249393
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-overview.finalize.json",
+    "summaryReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-overview.finalize-summary.json",
+    "browserCheckReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-overview.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+    "count": 25
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.4.0",
+    "availableVersion": "3.4.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-24T13:39:40.949Z",
+    "source": "network",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 5881,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "id": "gateway-decisions",
+            "from": "gateway",
+            "to": "decisions",
+            "label": "PureDecide::decide",
+            "collectionIndex": 6,
+            "artifactIndex": 7
+          },
+          "bends": 3,
+          "stretch": 1.106,
+          "directCorridorBlockers": [
+            {
+              "id": "strata",
+              "label": "Strata PG Driver",
+              "box": [
+                70,
+                370.5,
+                202,
+                72
+              ]
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    },
+    "repair": "Trace each path to its arrowhead at desktop size. Keep clear paths and user-fixed geometry. Only if a path is hard to follow in an editable draft, try one placement repair from references/architecture-layout-repair.md and rerun finalize."
+  }
+}

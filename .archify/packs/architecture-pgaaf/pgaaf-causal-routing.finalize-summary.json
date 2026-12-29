@@ -1,0 +1,448 @@
+{
+  "schemaVersion": 1,
+  "ok": false,
+  "command": "finalize",
+  "status": "fail",
+  "type": "sequence",
+  "quality": "showcase",
+  "specification": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.json",
+    "sha256": "c863162d4d72bc38d2a696fa0d04e271f0c2a45ecf3574e3b2d7607c673f2c49",
+    "bytes": 7571
+  },
+  "artifact": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+    "sha256": "242c3c27c8f4c5af122ae4668cf8c2497e11707c5760339c7a59201eadc38eaf",
+    "bytes": 1215451
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "fail"
+  },
+  "failedStage": "browser-check",
+  "diagnostics": [
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1440,
+          "height": 900,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 137.11,
+              "right": 364.23,
+              "bottom": 148.73
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.03,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1600,
+          "height": 1000,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 137,
+              "right": 364.41,
+              "bottom": 149
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.21,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1920,
+          "height": 1080,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 136.8,
+              "right": 364.33,
+              "bottom": 148.76
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.13,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 2048,
+          "height": 1320,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 136.52,
+              "right": 364.17,
+              "bottom": 148.58
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 2.97,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1440,
+          "height": 900,
+          "theme": "dark"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 137.11,
+              "right": 364.23,
+              "bottom": 148.73
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.03,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 2048,
+          "height": 1320,
+          "theme": "dark"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "1. Gather-Decide-Commit (Quotas, AEAD & ConflictContext)",
+        "role": "sequence-segment",
+        "owner": "0",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 136.52,
+              "right": 364.17,
+              "bottom": 148.58
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 133,
+              "right": 361.2,
+              "bottom": 151
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 2.97,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"3. Quarantine, 503 Breaker, SSE Backfill & Epoch Eviction\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1440,
+          "height": 900,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "3. Quarantine, 503 Breaker, SSE Backfill & Epoch Eviction",
+        "role": "sequence-segment",
+        "owner": "2",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 606.11,
+              "right": 369.63,
+              "bottom": 617.73
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 602,
+              "right": 366.4,
+              "bottom": 620
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.23,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    },
+    {
+      "code": "viewer/primary-label-collision",
+      "severity": "error",
+      "message": "Label \"3. Quarantine, 503 Breaker, SSE Backfill & Epoch Eviction\" spills outside its bounds or overlaps other rendered content.",
+      "subject": {
+        "artifact": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+        "viewport": {
+          "width": 1600,
+          "height": 1000,
+          "theme": "light"
+        },
+        "diagramType": "sequence"
+      },
+      "evidence": {
+        "label": "3. Quarantine, 503 Breaker, SSE Backfill & Epoch Eviction",
+        "role": "sequence-segment",
+        "owner": "2",
+        "qualityProfile": "showcase",
+        "collisions": [
+          {
+            "line": 1,
+            "coordinateUnit": "svg",
+            "rect": {
+              "left": 62,
+              "top": 606,
+              "right": 369.8,
+              "bottom": 618
+            },
+            "kind": "spill",
+            "competitor": "own-label-mask",
+            "box": {
+              "left": 56,
+              "top": 602,
+              "right": 366.4,
+              "bottom": 620
+            },
+            "spill": {
+              "left": 0,
+              "top": 0,
+              "right": 3.4,
+              "bottom": 0
+            }
+          }
+        ]
+      },
+      "supportedFixes": [
+        "shorten the segment caption or adjust its range so the title clears the participant cards, deliver the updated source, and rerun browser-check"
+      ]
+    }
+  ],
+  "diagnosticSummary": {
+    "total": 12,
+    "shown": 8,
+    "truncated": true,
+    "omittedByCode": {
+      "viewer/primary-label-collision": 4
+    }
+  },
+  "evidence": {
+    "receipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.finalize.json",
+    "summaryReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.finalize-summary.json",
+    "browserCheckReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.browser-check.json"
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.4.0",
+    "availableVersion": "3.4.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-24T13:39:40.949Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 2410,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  }
+}

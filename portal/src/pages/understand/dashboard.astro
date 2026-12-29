@@ -1,0 +1,326 @@
+---
+import fs from 'node:fs';
+import path from 'node:path';
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import UnderstandViewer from '../../components/understand/UnderstandViewer.astro';
+
+interface UaNode {
+  id: string;
+  type: string;
+  name: string;
+  filePath?: string;
+}
+
+interface UaEdge {
+  source: string;
+  target: string;
+  type: string;
+  description?: string;
+  weight: number;
+}
+
+interface UaLayer {
+  id: string;
+  name: string;
+  description: string;
+  nodeIds: string[];
+}
+
+interface UaGraph {
+  project: { name: string; gitCommitHash: string; analyzedAt: string };
+  nodes: UaNode[];
+  edges: UaEdge[];
+  layers: UaLayer[];
+  tour: unknown[];
+}
+
+const base = '/PGaAF';
+const uaPath = path.resolve(process.cwd(), '..', '.ua', 'knowledge-graph.json');
+const graph = JSON.parse(fs.readFileSync(uaPath, 'utf8')) as UaGraph;
+const nodeById = new Map(graph.nodes.map((n) => [n.id, n]));
+
+const edgeTypes = Array.from(new Set(graph.edges.map((e) => e.type))).sort();
+
+const layerMetrics = graph.layers.map((layer) => {
+  const set = new Set(layer.nodeIds);
+  const incoming = graph.edges.filter((e) => set.has(e.target) && !set.has(e.source)).length;
+  const outgoing = graph.edges.filter((e) => set.has(e.source) && !set.has(e.target)).length;
+  const internal = graph.edges.filter((e) => set.has(e.source) && set.has(e.target)).length;
+  return { ...layer, count: layer.nodeIds.length, incoming, outgoing, internal };
+});
+---
+
+<PortalLayout
+  title="Understand-Anything Knowledge Graph Dashboard"
+  description="Static, public, interactive dependency dashboard and layer-density view over .ua/knowledge-graph.json."
+>
+  <nav class="uad-crumb" aria-label="Breadcrumb">
+    <a href={`${base}/understand/`}>Understand-Anything</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">Interactive Dashboard</span>
+  </nav>
+
+  <header class="uad-hero">
+    <p class="uad-eyebrow">Static Knowledge Graph Dashboard · Zero Auth Gate</p>
+    <h1>Understand-Anything Architecture Dashboard</h1>
+    <p class="uad-lede">
+      Layer health, cross-layer dependency density, and filterable edge topology derived from
+      <code>.ua/knowledge-graph.json</code> ({graph.nodes.length} nodes · {graph.edges.length} edges · {graph.layers.length} layers).
+    </p>
+    <div class="uad-quick-links">
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/understand/knowledge-graph.json`} target="_blank" rel="noopener">
+        knowledge-graph.json
+      </a>
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/understand/meta.json`} target="_blank" rel="noopener">
+        meta.json
+      </a>
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/graphify/dashboard.html`} target="_blank" rel="noopener">
+        Graphify Dashboard
+      </a>
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/archify/story-pgaaf-architecture/pgaaf-overview.stage.html`} target="_blank" rel="noopener">
+        Archify Stage Dashboard
+      </a>
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/diagrams/erd-and-schemas/`}>
+        Complete ERD &amp; Schemas
+      </a>
+      <a class="pgaaf-chip-btn uad-chip-link" href={`${base}/diagrams/dataflows/`}>
+        Dataflow Diagrams
+      </a>
+    </div>
+  </header>
+
+  <section class="uad-section" aria-labelledby="layer-health-heading">
+    <h2 id="layer-health-heading">Layer Density &amp; Coupling Matrix</h2>
+    <div class="uad-layer-grid">
+      {layerMetrics.map((m) => (
+        <article class="uad-layer-card">
+          <h3>{m.name}</h3>
+          <p>{m.description}</p>
+          <dl class="uad-dl">
+            <div><dt>Nodes</dt><dd>{m.count}</dd></div>
+            <div><dt>In</dt><dd>{m.incoming}</dd></div>
+            <div><dt>Out</dt><dd>{m.outgoing}</dd></div>
+            <div><dt>Internal</dt><dd>{m.internal}</dd></div>
+          </dl>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="uad-section" data-uad-edges aria-labelledby="edge-matrix-heading">
+    <h2 id="edge-matrix-heading">Dependency Matrix by Edge Type ({graph.edges.length} edges)</h2>
+    <div class="uad-filter-row" role="group" aria-label="Filter dependency matrix by edge type">
+      <button type="button" class="pgaaf-chip-btn" data-uad-edge-btn="all" aria-pressed="true">
+        All ({graph.edges.length})
+      </button>
+      {edgeTypes.map((et) => (
+        <button type="button" class="pgaaf-chip-btn" data-uad-edge-btn={et} aria-pressed="false">
+          {et} ({graph.edges.filter((e) => e.type === et).length})
+        </button>
+      ))}
+    </div>
+
+    <div class="uad-table-wrap">
+      <table>
+        <thead>
+          <tr><th>Source</th><th>Relation</th><th>Target</th><th>Weight</th><th>Description</th></tr>
+        </thead>
+        <tbody>
+          {graph.edges.map((e) => (
+            <tr data-uad-edge-row data-edge-type={e.type}>
+              <td><strong>{nodeById.get(e.source)?.name ?? e.source}</strong></td>
+              <td><code>{e.type}</code></td>
+              <td><strong>{nodeById.get(e.target)?.name ?? e.target}</strong></td>
+              <td>{e.weight}</td>
+              <td>{e.description ?? '—'}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="uad-section" aria-labelledby="explorer-heading">
+    <h2 id="explorer-heading">Interactive Knowledge Graph Explorer</h2>
+    <UnderstandViewer />
+  </section>
+</PortalLayout>
+
+<script is:inline>
+  (() => {
+    const wrap = document.querySelector('[data-uad-edges]');
+    if (!wrap || wrap.dataset.bound === '1') return;
+    wrap.dataset.bound = '1';
+    const btns = wrap.querySelectorAll('[data-uad-edge-btn]');
+    const rows = wrap.querySelectorAll('[data-uad-edge-row]');
+    btns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const type = btn.dataset.uadEdgeBtn || 'all';
+        btns.forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
+        rows.forEach((row) => {
+          row.hidden = type !== 'all' && row.dataset.edgeType !== type;
+        });
+      });
+    });
+  })();
+</script>
+
+<style>
+  .uad-crumb {
+    display: flex;
+    gap: 0.45rem;
+    align-items: center;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    margin-bottom: 1rem;
+  }
+
+  .uad-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .uad-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .uad-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.6rem, 3.1vw, 2.25rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .uad-lede {
+    margin: 0;
+    max-width: 72ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .uad-quick-links {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.45rem;
+    flex-wrap: wrap;
+  }
+
+  .uad-chip-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .uad-section {
+    margin-top: 1.75rem;
+  }
+
+  .uad-section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.25rem;
+    color: var(--pgaaf-text);
+  }
+
+  .uad-layer-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.85rem;
+  }
+
+  .uad-layer-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+  }
+
+  .uad-layer-card h3 {
+    margin: 0;
+    font-size: 0.96rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .uad-layer-card p {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .uad-dl {
+    margin: auto 0 0;
+    padding-top: 0.55rem;
+    border-top: 1px solid var(--pgaaf-border);
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 0.35rem;
+    text-align: center;
+  }
+
+  .uad-dl dt {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .uad-dl dd {
+    margin: 0.1rem 0 0;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .uad-filter-row {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+  }
+
+  .uad-table-wrap {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 0.75rem;
+    overflow-x: auto;
+    max-height: 460px;
+    overflow-y: auto;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.8rem;
+  }
+
+  th,
+  td {
+    text-align: left;
+    padding: 0.45rem 0.55rem;
+    border-bottom: 1px solid var(--pgaaf-border);
+    vertical-align: top;
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    background: var(--pgaaf-surface-alt);
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--pgaaf-text-muted);
+  }
+</style>

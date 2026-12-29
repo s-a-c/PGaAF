@@ -1,0 +1,39 @@
+---
+/**
+ * Reusable theme-synced Mermaid diagram card matching the exact DOM contract
+ * expected by `MermaidHydrator.astro`.
+ */
+
+interface Props {
+  id: string;
+  title: string;
+  code: string;
+  orientation?: 'TB' | 'LR' | 'default';
+}
+
+const { id, title, code, orientation = 'TB' } = Astro.props;
+const trimmed = code.trim();
+const safeBody = trimmed.replace(/<\/script/gi, '<\\/script');
+---
+
+<figure
+  class="pgaaf-mermaid-figure not-content"
+  data-pgaaf-mermaid
+  data-mermaid-id={id}
+  data-mermaid-orientation={orientation}
+  role="figure"
+  aria-label={title}
+>
+  <figcaption class="pgaaf-mermaid-head">
+    <span class="pgaaf-mermaid-title">{title}</span>
+    <span class="pgaaf-mermaid-status" data-mermaid-status aria-live="polite">Mermaid · theme-synced</span>
+  </figcaption>
+  <div class="pgaaf-mermaid-stage" data-mermaid-stage>
+    <pre class="pgaaf-mermaid-fallback"><code>{trimmed}</code></pre>
+  </div>
+  <script type="text/plain" data-mermaid-src set:html={safeBody}></script>
+  <details class="pgaaf-mermaid-source-details">
+    <summary>Mermaid source</summary>
+    <pre class="pgaaf-mermaid-source-pre"><code>{trimmed}</code></pre>
+  </details>
+</figure>

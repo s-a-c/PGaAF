@@ -44,6 +44,7 @@
     type="button"
     class="pgaaf-chip-btn"
     data-hc-toggle
+    data-sfx-handled="1"
     aria-pressed="false"
     title="Toggle high-contrast WCAG AAA mode"
   >
@@ -54,108 +55,112 @@
     type="button"
     class="pgaaf-chip-btn"
     data-motion-toggle
+    data-sfx-handled="1"
     aria-pressed="false"
-    title="Toggle reduced motion"
+    title="Toggle reduced-motion preference"
   >
     Still
   </button>
 </div>
 
-<script is:inline>
-  (() => {
-    const THEME_KEY = 'pgaaf-portal-theme';
-    const PREV_KEY = 'pgaaf-portal-prev-theme';
-    const MOTION_KEY = 'pgaaf-portal-reduced-motion';
+<script>
+  import { playSoundCue, resolveSoundTheme } from '../../lib/audio-cues';
+  import {
+    getPreferences,
+    isEffectiveReducedMotion,
+    isLightTheme,
+    savePreferences,
+    subscribePreferences,
+    type PortalPreferences,
+  } from '../../lib/user-preferences';
 
-    const isLightTheme = (t) => t.endsWith('-light') || t === 'catppuccin-latte';
+  function renderThemeControls(prefs: PortalPreferences) {
+    const theme = prefs.colorTheme;
+    const isHc = theme === 'hc-dark' || theme === 'hc-light';
+    const isReduced = isEffectiveReducedMotion(prefs);
 
-    function applyTheme(theme) {
-      document.documentElement.dataset.portalTheme = theme;
-      document.documentElement.dataset.theme = isLightTheme(theme) ? 'light' : 'dark';
-      try {
-        localStorage.setItem(THEME_KEY, theme);
-      } catch {}
-      document.querySelectorAll('[data-theme-select]').forEach((el) => {
-        if (el.value !== theme) el.value = theme;
-      });
-      const isHc = theme === 'hc-dark' || theme === 'hc-light';
-      document.querySelectorAll('[data-hc-toggle]').forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(isHc));
-      });
-      window.dispatchEvent(new CustomEvent('pgaaf:theme-change', { detail: { theme } }));
-    }
+    document.querySelectorAll<HTMLSelectElement>('[data-theme-select]').forEach((el) => {
+      if (el.value !== theme) el.value = theme;
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-hc-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(isHc));
+    });
+    document.querySelectorAll<HTMLButtonElement>('[data-motion-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(isReduced));
+    });
+  }
 
-    function applyMotion(reduced) {
-      if (reduced) {
-        document.documentElement.dataset.reducedMotion = 'true';
-      } else {
-        delete document.documentElement.dataset.reducedMotion;
-      }
-      try {
-        localStorage.setItem(MOTION_KEY, String(reduced));
-      } catch {}
-      document.querySelectorAll('[data-motion-toggle]').forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(reduced));
-      });
-      window.dispatchEvent(new CustomEvent('pgaaf:motion-change', { detail: { reduced } }));
-    }
+  function bindThemeControls() {
+    const initial = getPreferences();
+    renderThemeControls(initial);
 
-    function syncControls() {
-      const currentTheme = document.documentElement.dataset.portalTheme || 'catppuccin-mocha';
-      document.querySelectorAll('[data-theme-select]').forEach((el) => {
-        el.value = currentTheme;
-        if (!el.dataset.bound) {
-          el.dataset.bound = '1';
-          el.addEventListener('change', (e) => applyTheme(e.target.value));
+    document.querySelectorAll<HTMLSelectElement>('[data-theme-select]').forEach((el) => {
+      if (el.dataset.bound === '1') return;
+      el.dataset.bound = '1';
+      el.addEventListener('change', () => {
+        const nextTheme = el.value;
+        const prev = getPreferences();
+        const next = savePreferences({ colorTheme: nextTheme });
+        if (next.soundHoverEnabled || next.soundClickEnabled) {
+          const soundTheme = resolveSoundTheme(next.colorTheme, next.soundTheme);
+          if (next.soundTheme === 'auto' || prev.colorTheme !== next.colorTheme) {
+            playSoundCue('themePreview', {
+              theme: soundTheme,
+              volume: next.soundVolume,
+              allowResume: true,
+            });
+          }
         }
       });
+    });
 
-      const isHc = currentTheme === 'hc-dark' || currentTheme === 'hc-light';
-      document.querySelectorAll('[data-hc-toggle]').forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(isHc));
-        if (!btn.dataset.bound) {
-          btn.dataset.bound = '1';
-          btn.addEventListener('click', () => {
-            const cur = document.documentElement.dataset.portalTheme || 'catppuccin-mocha';
-            if (cur === 'hc-dark' || cur === 'hc-light') {
-              let prev = 'catppuccin-mocha';
-              try {
-                prev = localStorage.getItem(PREV_KEY) || prev;
-              } catch {}
-              applyTheme(prev);
-            } else {
-              try {
-                localStorage.setItem(PREV_KEY, cur);
-              } catch {}
-              applyTheme(isLightTheme(cur) ? 'hc-light' : 'hc-dark');
-            }
+    document.querySelectorAll<HTMLButtonElement>('[data-hc-toggle]').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        const cur = getPreferences();
+        let next: PortalPreferences;
+        let enablingHc = false;
+        if (cur.colorTheme === 'hc-dark' || cur.colorTheme === 'hc-light') {
+          next = savePreferences({ colorTheme: cur.prevColorTheme || 'catppuccin-mocha' });
+        } else {
+          enablingHc = true;
+          next = savePreferences({
+            prevColorTheme: cur.colorTheme,
+            colorTheme: isLightTheme(cur.colorTheme) ? 'hc-light' : 'hc-dark',
+          });
+        }
+        if (next.soundClickEnabled) {
+          playSoundCue(enablingHc ? 'toggleOn' : 'toggleOff', {
+            theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+            volume: next.soundVolume,
+            allowResume: true,
           });
         }
       });
+    });
 
-      const prefersReduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      let storedReduce = null;
-      try {
-        storedReduce = localStorage.getItem(MOTION_KEY);
-      } catch {}
-      const initialReduced = storedReduce !== null ? storedReduce === 'true' : prefersReduce;
-      if (initialReduced) document.documentElement.dataset.reducedMotion = 'true';
-
-      document.querySelectorAll('[data-motion-toggle]').forEach((btn) => {
-        btn.setAttribute('aria-pressed', String(initialReduced));
-        if (!btn.dataset.bound) {
-          btn.dataset.bound = '1';
-          btn.addEventListener('click', () => {
-            const next = document.documentElement.dataset.reducedMotion !== 'true';
-            applyMotion(next);
+    document.querySelectorAll<HTMLButtonElement>('[data-motion-toggle]').forEach((btn) => {
+      if (btn.dataset.bound === '1') return;
+      btn.dataset.bound = '1';
+      btn.addEventListener('click', () => {
+        const cur = getPreferences();
+        const nextReduced = !isEffectiveReducedMotion(cur);
+        const next = savePreferences({ reducedMotion: nextReduced });
+        if (next.soundClickEnabled) {
+          playSoundCue(nextReduced ? 'toggleOn' : 'toggleOff', {
+            theme: resolveSoundTheme(next.colorTheme, next.soundTheme),
+            volume: next.soundVolume,
+            allowResume: true,
           });
         }
       });
-    }
+    });
+  }
 
-    syncControls();
-    document.addEventListener('astro:after-swap', syncControls);
-  })();
+  subscribePreferences(({ prefs }) => renderThemeControls(prefs));
+  bindThemeControls();
+  document.addEventListener('astro:after-swap', bindThemeControls);
 </script>
 
 <style>

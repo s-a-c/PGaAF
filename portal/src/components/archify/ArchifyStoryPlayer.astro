@@ -1,0 +1,369 @@
+---
+import type { StoryPackData } from './archify-packs';
+
+interface Props {
+  story: StoryPackData;
+}
+
+const { story } = Astro.props;
+const first = story.flatPoints[0];
+const pointsJson = JSON.stringify(story.flatPoints).replace(/</g, '\\u003c');
+const urlsJson = JSON.stringify(story.svgUrls).replace(/</g, '\\u003c');
+---
+
+<section
+  class="asp-root"
+  data-story-player
+  data-mode="animated"
+  data-point-index="0"
+  tabindex="0"
+  aria-label={`${story.title}. Use Left and Right arrow keys to step across ${story.flatPoints.length} points, and S to toggle Still SVG.`}
+>
+  <header class="asp-head">
+    <div>
+      <p class="asp-eyebrow">Theme-Synced Archify Story SVG · 4 Scenes · {story.flatPoints.length} Points</p>
+      <h2>{story.title}</h2>
+      <p class="asp-intro">{story.intro}</p>
+    </div>
+    <div class="asp-toolbar" role="toolbar" aria-label="Story playback controls">
+      <button type="button" class="pgaaf-chip-btn" data-story-mode="animated" aria-pressed="true">
+        Animated
+      </button>
+      <button type="button" class="pgaaf-chip-btn" data-story-mode="still" aria-pressed="false">
+        Still SVG
+      </button>
+      <a class="pgaaf-chip-btn asp-open-link" data-story-raw-link href={story.svgUrls.dark} target="_blank" rel="noopener">
+        Open SVG
+      </a>
+    </div>
+  </header>
+
+  <div class="asp-stage">
+    <img
+      data-story-img
+      src={story.svgUrls.dark}
+      alt={`PGaAF v3 Architecture Walkthrough story diagram: ${story.intro}`}
+      width="960"
+      height="560"
+      loading="eager"
+    />
+  </div>
+
+  <div class="asp-stepper">
+    <div class="asp-step-controls" role="group" aria-label="Step through story points">
+      <button type="button" class="pgaaf-chip-btn" data-story-prev>Prev</button>
+      <span class="asp-counter" data-story-counter>
+        Point 1 of {story.flatPoints.length}
+      </span>
+      <button type="button" class="pgaaf-chip-btn" data-story-next>Next</button>
+    </div>
+
+    <div class="asp-live" aria-live="polite">
+      <span class="asp-scene-label" data-story-scene>Scene 1: {first?.sceneTitle}</span>
+      <strong class="asp-point-title" data-story-title>{first?.title}</strong>
+      <p class="asp-point-text" data-story-text>{first?.text}</p>
+    </div>
+    <p class="asp-hint">Keys: ← / → step · Home / End jump · S toggle Still SVG</p>
+  </div>
+
+  <details class="asp-transcript">
+    <summary>Accessible scene-by-scene transcript ({story.scenes.length} scenes, {story.flatPoints.length} points)</summary>
+    <div class="asp-scenes">
+      {story.scenes.map((scene, sIdx) => (
+        <div class="asp-scene-card">
+          <h3>Scene {sIdx + 1}: {scene.title}</h3>
+          <ol>
+            {scene.points.map((pt) => (
+              <li>
+                <strong>{pt.title}</strong> — {pt.text}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ))}
+      <p class="asp-outro"><strong>Takeaway:</strong> {story.outro}</p>
+    </div>
+  </details>
+
+  <script type="application/json" data-story-points set:html={pointsJson}></script>
+  <script type="application/json" data-story-urls set:html={urlsJson}></script>
+</section>
+
+<script is:inline>
+  (() => {
+    document.querySelectorAll('[data-story-player]').forEach((root) => {
+      if (root.dataset.bound === '1') return;
+      root.dataset.bound = '1';
+
+      const img = root.querySelector('[data-story-img]');
+      const rawLink = root.querySelector('[data-story-raw-link]');
+      const counter = root.querySelector('[data-story-counter]');
+      const sceneEl = root.querySelector('[data-story-scene]');
+      const titleEl = root.querySelector('[data-story-title]');
+      const textEl = root.querySelector('[data-story-text]');
+      const modeBtns = root.querySelectorAll('[data-story-mode]');
+      const prevBtn = root.querySelector('[data-story-prev]');
+      const nextBtn = root.querySelector('[data-story-next]');
+      const pointsEl = root.querySelector('[data-story-points]');
+      const urlsEl = root.querySelector('[data-story-urls]');
+      if (!img || !pointsEl || !urlsEl) return;
+
+      const points = JSON.parse(pointsEl.textContent || '[]');
+      const urls = JSON.parse(urlsEl.textContent || '{}');
+      let index = 0;
+
+      const isReduced = () =>
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        document.documentElement.dataset.reducedMotion === 'true';
+
+      let mode = isReduced() ? 'still' : 'animated';
+
+      function syncSvgSource() {
+        const isLight = document.documentElement.dataset.theme === 'light';
+        const key = mode === 'still' ? (isLight ? 'stillLight' : 'stillDark') : isLight ? 'light' : 'dark';
+        const target = urls[key] || urls.dark;
+        if (target && img.getAttribute('src') !== target) {
+          img.setAttribute('src', target);
+        }
+        if (target && rawLink) {
+          rawLink.setAttribute('href', target);
+        }
+        root.dataset.mode = mode;
+        modeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.storyMode === mode)));
+      }
+
+      function renderPoint(nextIndex) {
+        if (!points.length) return;
+        index = Math.max(0, Math.min(points.length - 1, nextIndex));
+        root.dataset.pointIndex = String(index);
+        const pt = points[index];
+        if (counter) counter.textContent = `Point ${index + 1} of ${points.length}`;
+        if (sceneEl) sceneEl.textContent = `Scene ${pt.sceneIndex + 1}: ${pt.sceneTitle}`;
+        if (titleEl) titleEl.textContent = pt.title;
+        if (textEl) textEl.textContent = pt.text;
+      }
+
+      modeBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          mode = btn.dataset.storyMode === 'still' ? 'still' : 'animated';
+          syncSvgSource();
+        });
+      });
+
+      prevBtn?.addEventListener('click', () => renderPoint(index - 1));
+      nextBtn?.addEventListener('click', () => renderPoint(index + 1));
+
+      root.addEventListener('keydown', (e) => {
+        if (e.target && e.target.closest('button, a, input, select, summary')) return;
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          renderPoint(index + 1);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          renderPoint(index - 1);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          renderPoint(0);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          renderPoint(points.length - 1);
+        } else if (e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          mode = mode === 'still' ? 'animated' : 'still';
+          syncSvgSource();
+        }
+      });
+
+      window.addEventListener('pgaaf:theme-change', syncSvgSource);
+      window.addEventListener('pgaaf:motion-change', (ev) => {
+        if (ev.detail?.reduced) mode = 'still';
+        syncSvgSource();
+      });
+
+      syncSvgSource();
+      renderPoint(0);
+    });
+  })();
+</script>
+
+<style>
+  .asp-root {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+
+  .asp-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+  }
+
+  .asp-eyebrow {
+    margin: 0 0 0.25rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .asp-head h2 {
+    margin: 0;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .asp-intro {
+    margin: 0.35rem 0 0;
+    max-width: 68ch;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .asp-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+  }
+
+  .asp-open-link {
+    display: inline-flex;
+    align-items: center;
+    text-decoration: none;
+  }
+
+  .asp-stage {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    overflow: hidden;
+    padding: 0.5rem;
+  }
+
+  .asp-stage img {
+    display: block;
+    width: min(100%, calc(var(--pgaaf-diagram-max-h) * 1.7143));
+    height: auto;
+    max-height: var(--pgaaf-diagram-max-h);
+    margin: 0 auto;
+    border-radius: var(--pgaaf-radius-sm);
+  }
+
+  .asp-stepper {
+    background: var(--pgaaf-bg);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.9rem 1rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  .asp-step-controls {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .asp-counter {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.78rem;
+    color: var(--pgaaf-text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .asp-live {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+  }
+
+  .asp-scene-label {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    color: var(--pgaaf-secondary);
+  }
+
+  .asp-point-title {
+    font-size: 1rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .asp-point-text {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--pgaaf-text);
+  }
+
+  .asp-hint {
+    margin: 0;
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .asp-transcript {
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    background: var(--pgaaf-bg);
+    padding: 0.65rem 0.9rem;
+  }
+
+  .asp-transcript summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 0.86rem;
+    color: var(--pgaaf-text);
+  }
+
+  .asp-scenes {
+    margin-top: 0.75rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.75rem;
+  }
+
+  .asp-scene-card {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.75rem;
+  }
+
+  .asp-scene-card h3 {
+    margin: 0 0 0.45rem;
+    font-size: 0.9rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .asp-scene-card ol {
+    margin: 0;
+    padding-left: 1.2rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.82rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .asp-scene-card strong {
+    color: var(--pgaaf-text);
+  }
+
+  .asp-outro {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-size: 0.85rem;
+    color: var(--pgaaf-text-muted);
+    padding-top: 0.25rem;
+  }
+</style>

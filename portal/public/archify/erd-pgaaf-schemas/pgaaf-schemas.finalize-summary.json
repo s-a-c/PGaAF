@@ -1,0 +1,94 @@
+{
+  "schemaVersion": 1,
+  "ok": true,
+  "command": "finalize",
+  "status": "pass",
+  "type": "erd",
+  "quality": "standard",
+  "specification": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/candidate.json",
+    "sha256": "13791e48135b7ee9f49a0d0cc85d69ad42f8c810bafb4c1d3afe6759744d0c3d",
+    "bytes": 50902
+  },
+  "artifact": {
+    "path": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/pgaaf-schemas.html",
+    "sha256": "13c5572ae2e7c4406fbf9c48af032d84f7dc3907fd275fc96d08d2b070a21506",
+    "bytes": 1442972
+  },
+  "gates": {
+    "validate": "pass",
+    "deliver": "pass",
+    "check": "pass",
+    "browser-check": "pass"
+  },
+  "diagnostics": [],
+  "diagnosticSummary": {
+    "total": 0,
+    "shown": 0,
+    "truncated": false
+  },
+  "evidence": {
+    "receipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/pgaaf-schemas.finalize.json",
+    "summaryReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/pgaaf-schemas.finalize-summary.json",
+    "browserCheckReceipt": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/pgaaf-schemas.browser-check.json"
+  },
+  "repositoryReferences": {
+    "status": "verified",
+    "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+    "count": 37
+  },
+  "update": {
+    "status": "current",
+    "installedVersion": "3.4.0",
+    "availableVersion": "3.4.0",
+    "releaseNotes": null,
+    "checkedAt": "2026-12-24T13:39:40.949Z",
+    "source": "cache",
+    "noticeRequired": false,
+    "noticeText": null
+  },
+  "visualReview": "not-requested",
+  "durationMs": 3609,
+  "browserCheck": {
+    "requested": true,
+    "ran": true
+  },
+  "visualReviewRecommendation": {
+    "action": "inspect-route-readability",
+    "signals": {
+      "routesOverSuggestedBends": 1
+    },
+    "reason": "Automated gates passed, but crossings or detours still need perceptual review before claiming visual quality.",
+    "affectedRoutes": {
+      "crossings": [],
+      "detours": [
+        {
+          "relationship": {
+            "id": "atelier_fact_project",
+            "from": "atelier_model_project_fact",
+            "to": "atelier_model_project",
+            "label": "ledger facts",
+            "collectionIndex": 7,
+            "artifactIndex": 8
+          },
+          "bends": 3,
+          "stretch": 1.105,
+          "directCorridorBlockers": [
+            {
+              "id": "atelier_model_project_latest_revision",
+              "label": "atelier.model_project_latest_revision",
+              "box": [
+                778.5,
+                340,
+                272,
+                116
+              ]
+            }
+          ]
+        }
+      ],
+      "truncated": false
+    },
+    "repair": "Advisory only: this mode places or routes these relationships itself. Report them; do not remove relationships or meaning to reduce crossings."
+  }
+}

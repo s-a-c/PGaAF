@@ -1,0 +1,149 @@
+{
+  "version": 2,
+  "title": "PGaAF v3 Architecture Walkthrough (Post-M9.1/M10)",
+  "intro": "Follow a request from eight zero-driver surfaces through pure Rust decisions, hybrid quotas, KekRing AEAD, and BoundedManager into a hardened PostgreSQL 19 cluster.",
+  "outro": "Driver-free surfaces, pure A4 decisions, P0009 ConflictContext dialogs, eviction-first (TLI, LSN) SSE backfill, live Rex panes, and online KEK rotation keep PGaAF v3 fail-closed end to end.",
+  "scenes": [
+    {
+      "title": "Zero-Driver Surface Perimeter",
+      "points": [
+        {
+          "anchor": "client_surfaces",
+          "via": "clients-client-surfaces",
+          "title": "Client surfaces stay driver-free",
+          "text": "CLI, TUI, Desktop-Slint, and live Rex panes (OSC 7501/7577) accept commands and render P0009 ConflictContext dialogs without linking any PostgreSQL driver.",
+          "caption": "Clients enter through local CLI, TUI, Desktop-Slint, or live Rex panes."
+        },
+        {
+          "anchor": "server_surfaces",
+          "via": ["clients-server-surfaces", "client-to-server-surfaces"],
+          "action": "parallel",
+          "title": "Gateway surfaces converge traffic & SSE",
+          "text": "Direct HTTPS, MCP, Web, A2UI, and Rex callers meet GatewayHttpClient requests at the server surface adapters with Last-Event-ID backfill support.",
+          "caption": "Local clients and remote callers converge on the gateway surfaces."
+        },
+        {
+          "anchor": "foundation",
+          "via": "server-surfaces-foundation",
+          "title": "Surface Foundation enforces envelopes & 409 clarity",
+          "text": "All eight surface crates depend solely on pgaaf-foundation, which validates SurfaceEnvelope, defines ConflictContext, and disambiguates HTTP 409 errors.",
+          "caption": "Requests cross Surface Foundation before reaching the gateway runtime.",
+          "code": {
+            "node": "foundation",
+            "source": 0,
+            "fromLine": 35,
+            "toLine": 52
+          }
+        }
+      ]
+    },
+    {
+      "title": "Gather-Decide-Commit, Quotas & Crypto",
+      "points": [
+        {
+          "anchor": "gateway",
+          "via": "foundation-gateway",
+          "title": "Gateway Runtime orchestrates commands & SSE backfill",
+          "text": "PgGatewayBackend verifies startup FORMA_IR_SHA256 alignment, hosts Prometheus /metrics and OTLP export, serves eviction-first SSE backfill, and runs G-D-C.",
+          "caption": "Surface Foundation hands the envelope to PgGatewayBackend."
+        },
+        {
+          "anchor": "jwks_auth",
+          "via": "gateway-jwks",
+          "title": "OAuth 2.1 JWKS verifies callers",
+          "text": "The gateway verifies Ed25519 JWTs against JWKS before binding app.tenant_id, app.instance_id, and app.principal_id inside the database transaction.",
+          "caption": "The gateway authenticates every caller via Ed25519 JWT.",
+          "code": {
+            "node": "jwks_auth",
+            "source": 0,
+            "fromLine": 56,
+            "toLine": 73
+          }
+        },
+        {
+          "anchor": "decisions",
+          "via": "gateway-decisions",
+          "title": "Axiom A4 pure domain decisions",
+          "text": "LedgerDesk, Atelier (with SQL AST projections), and B3zl (with cycle-free DAGs) evaluate PureDecide::decide strictly in memory with zero I/O.",
+          "caption": "Pure Rust decision crates compute domain invariants and facts.",
+          "code": {
+            "node": "decisions",
+            "source": 0,
+            "fromLine": 45,
+            "toLine": 62
+          }
+        },
+        {
+          "anchor": "strata",
+          "via": "gateway-strata",
+          "title": "Strata guards pools, quotas & KekRing AEAD",
+          "text": "Strata combines BoundedManager, Clean RESET ALL recycling, hybrid write-rate quotas (P0013), and zeroized KekRing AEAD envelopes for tenant DEKs.",
+          "caption": "Gateway dispatches commits through Strata BoundedManager and KekRing.",
+          "code": {
+            "node": "strata",
+            "source": 2,
+            "fromLine": 130,
+            "toLine": 149
+          }
+        },
+        {
+          "anchor": "pg_primary",
+          "via": "strata-primary",
+          "title": "PostgreSQL 19 Primary commits under FORCE RLS",
+          "text": "SECURITY DEFINER procedures enforce quotas, check 7-day command_idempotency and ledger_seq (P0009), append immutable A3 facts, and enqueue runtime.outbox.",
+          "caption": "Primary commits atomically under composite FORCE RLS.",
+          "code": {
+            "node": "pg_primary",
+            "source": 0,
+            "fromLine": 97,
+            "toLine": 106
+          }
+        },
+        {
+          "anchor": "forma",
+          "via": "forma-primary",
+          "title": "Forma & DBA Ops own DDL, PITR, REPACK & keys",
+          "text": "dba-ops runs mTLS migrate/upgrade/rollback, automated PITR drills, REPACK (CONCURRENTLY) via GRANT MAINTAIN, tenant offboard (P0016), and online rotate-kek.",
+          "caption": "Forma and DBA Ops provision, compact, back up, and rotate keys."
+        }
+      ]
+    },
+    {
+      "title": "Multi-Standby Causal Failover",
+      "points": [
+        {
+          "anchor": "pg_standby",
+          "via": ["primary-standby-wal", "strata-standby"],
+          "action": "trace",
+          "title": "MultiStandbyRing & 503 circuit breaker",
+          "text": "Primary streams WAL to standbys. MultiStandbyRing checks timeline_id, quarantines stale slots, and runs WAIT FOR LSN NO_THROW with 503 shedding on saturation.",
+          "caption": "Causal reads fence standby replay and shed cleanly under saturation.",
+          "code": {
+            "node": "pg_standby",
+            "source": 0,
+            "fromLine": 1061,
+            "toLine": 1078
+          }
+        }
+      ]
+    },
+    {
+      "title": "Strict-FIFO Outbox & SSE Backfill",
+      "points": [
+        {
+          "anchor": "outbox_worker",
+          "via": "outbox-primary",
+          "title": "Dual-use outbox worker & replay cursor",
+          "text": "pgaaf_outbox_worker calls EXECUTE-only outbox_claim/ack/nack while runtime.outbox retains (commit_tli, commit_lsn, contract_id, channel) for read_sse_backfill.",
+          "caption": "The outbox drains strict-FIFO intents and serves SSE reconnect backfill.",
+          "code": {
+            "node": "outbox_worker",
+            "source": 0,
+            "fromLine": 488,
+            "toLine": 505
+          }
+        }
+      ]
+    }
+  ]
+}

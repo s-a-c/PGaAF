@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "1136482c-46f0-424f-b1db-f6dd8af7f041",
+  "status": "current",
+  "command": "deliver",
+  "type": "lifecycle",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.json",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-outbox-lifecycle.html",
+  "specification": {
+    "sha256": "5e6bff528400f8a0340fd0f299a8cd29f5472070199a924ea83a682b600c227d",
+    "bytes": 5056
+  },
+  "artifact": {
+    "sha256": "c9d61adcda1fd3b57573000206018eb4982a8bf445b10fe1d909d0e58c498522",
+    "bytes": 1213945
+  }
+}

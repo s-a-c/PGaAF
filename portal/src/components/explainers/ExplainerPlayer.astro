@@ -452,8 +452,10 @@ const narrationJson = JSON.stringify(ep.narration);
 
   .exp-svg {
     display: block;
-    width: 100%;
+    width: min(100%, calc(var(--pgaaf-diagram-max-h) * 0.5856));
     height: auto;
+    max-height: var(--pgaaf-diagram-max-h);
+    margin: 0 auto;
   }
 
   @media (max-width: 780px) {

@@ -1,0 +1,315 @@
+{
+  "schema_version": 1,
+  "diagram_type": "sequence",
+  "meta": {
+    "title": "PGaAF v3 Gather-Decide-Commit, Causal Failover & SSE Backfill",
+    "locale": "en",
+    "output": ".archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+    "quality_profile": "showcase",
+    "parentHref": "pgaaf-overview.html",
+    "repository": {
+      "url": "https://github.com/s-a-c/PGaAF.git",
+      "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03"
+    }
+  },
+  "participants": [
+    {
+      "id": "client",
+      "type": "external",
+      "label": "Client / Surface",
+      "sublabel": "Web / TUI / Slint / Rex",
+      "sources": [
+        {
+          "path": "crates/bin/cli/src/main.rs",
+          "line": 326,
+          "end_line": 370
+        }
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Gateway",
+      "sublabel": "PgGatewayBackend · SSE",
+      "sources": [
+        {
+          "path": "crates/bin/gateway/src/backend.rs",
+          "line": 916,
+          "end_line": 980
+        },
+        {
+          "path": "crates/bin/gateway/src/backend.rs",
+          "line": 1212,
+          "end_line": 1235
+        }
+      ]
+    },
+    {
+      "id": "auth",
+      "type": "security",
+      "label": "JWKS Auth",
+      "sublabel": "Ed25519 JWT",
+      "sources": [
+        {
+          "path": "crates/bin/gateway/src/auth.rs",
+          "line": 56,
+          "end_line": 120
+        }
+      ]
+    },
+    {
+      "id": "decision",
+      "type": "backend",
+      "label": "PureDecide",
+      "sublabel": "zero-I/O domain",
+      "sources": [
+        {
+          "path": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 45,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "id": "primary",
+      "type": "database",
+      "label": "PG19 Primary",
+      "sublabel": "RLS + WAL + Backfill",
+      "sources": [
+        {
+          "path": "crates/strata/src/lib.rs",
+          "line": 680,
+          "end_line": 725
+        },
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 1776,
+          "end_line": 1830
+        }
+      ]
+    },
+    {
+      "id": "standby",
+      "type": "database",
+      "label": "Standby Ring",
+      "sublabel": "WAIT FOR LSN",
+      "sources": [
+        {
+          "path": "crates/strata/src/lib.rs",
+          "line": 821,
+          "end_line": 895
+        },
+        {
+          "path": "crates/strata/src/pool.rs",
+          "line": 1061,
+          "end_line": 1115
+        }
+      ]
+    }
+  ],
+  "segments": [
+    {
+      "from": 155,
+      "to": 424,
+      "label": "1. Gather-Decide-Commit (Write & Quotas)"
+    },
+    {
+      "from": 438,
+      "to": 608,
+      "label": "2. Multi-Standby Causal Read (WAIT FOR LSN)"
+    },
+    {
+      "from": 624,
+      "to": 790,
+      "label": "3. Quarantine, 503 Breaker & SSE Backfill"
+    }
+  ],
+  "messages": [
+    {
+      "id": "cmd-post",
+      "from": "client",
+      "to": "gateway",
+      "y": 175,
+      "label": "POST command + Idempotency-Key",
+      "variant": "emphasis"
+    },
+    {
+      "id": "jwt-verify",
+      "from": "gateway",
+      "to": "auth",
+      "y": 208,
+      "label": "verify Ed25519 JWT (JWKS)",
+      "variant": "security"
+    },
+    {
+      "id": "jwt-ok",
+      "from": "auth",
+      "to": "gateway",
+      "y": 240,
+      "label": "AuthContext (tenant, roles, epoch)",
+      "variant": "return"
+    },
+    {
+      "id": "pure-decide",
+      "from": "gateway",
+      "to": "decision",
+      "y": 274,
+      "label": "PureDecide::decide(slice, cmd, ctx)",
+      "variant": "emphasis",
+      "note": "Write-rate bucket + KekRing unwrap; pure Rust returns facts & intents"
+    },
+    {
+      "id": "pg-commit",
+      "from": "gateway",
+      "to": "primary",
+      "y": 344,
+      "label": "set_config(app.*) + quota + commit",
+      "variant": "emphasis"
+    },
+    {
+      "id": "pg-commit-ret",
+      "from": "primary",
+      "to": "gateway",
+      "y": 376,
+      "label": "receipt + (tli, LSN) | P0009/P0013/P0016",
+      "variant": "return"
+    },
+    {
+      "id": "cmd-resp",
+      "from": "gateway",
+      "to": "client",
+      "y": 408,
+      "label": "200 + X-Pg-Commit-Token | 409 ConflictContext",
+      "variant": "return"
+    },
+    {
+      "id": "query-get",
+      "from": "client",
+      "to": "gateway",
+      "y": 454,
+      "label": "GET query + X-Pg-After-Token",
+      "variant": "emphasis"
+    },
+    {
+      "id": "standby-wait",
+      "from": "gateway",
+      "to": "standby",
+      "y": 488,
+      "label": "ring pick + check tli + WAIT FOR LSN NO_THROW",
+      "variant": "default",
+      "note": "BoundedManager semaphore; quarantines stale timeline slots"
+    },
+    {
+      "id": "standby-ret",
+      "from": "standby",
+      "to": "gateway",
+      "y": 558,
+      "label": "rows + X-Pg-Observed-Token",
+      "variant": "return"
+    },
+    {
+      "id": "query-resp",
+      "from": "gateway",
+      "to": "client",
+      "y": 590,
+      "label": "200 JSON + X-Pgaaf-Read-Route",
+      "variant": "return"
+    },
+    {
+      "id": "primary-fallback",
+      "from": "gateway",
+      "to": "primary",
+      "y": 646,
+      "label": "Fallback read (quarantine / timeout / token-bucket)",
+      "variant": "dashed"
+    },
+    {
+      "id": "sse-backfill",
+      "from": "gateway",
+      "to": "primary",
+      "y": 684,
+      "label": "Last-Event-ID -> read_sse_backfill (1..=256)",
+      "variant": "default"
+    },
+    {
+      "id": "breaker-503",
+      "from": "gateway",
+      "to": "client",
+      "y": 722,
+      "label": "503 Retry-After: 1 | event: resync",
+      "variant": "security"
+    },
+    {
+      "id": "policy-evict",
+      "from": "primary",
+      "to": "gateway",
+      "y": 758,
+      "label": "NOTIFY pgaaf_policy_epoch / schema_type_epoch",
+      "variant": "security"
+    }
+  ],
+  "activations": [
+    {
+      "participant": "gateway",
+      "from": 175,
+      "to": 412,
+      "type": "backend"
+    },
+    {
+      "participant": "auth",
+      "from": 204,
+      "to": 244,
+      "type": "security"
+    },
+    {
+      "participant": "decision",
+      "from": 270,
+      "to": 310,
+      "type": "backend"
+    },
+    {
+      "participant": "primary",
+      "from": 340,
+      "to": 380,
+      "type": "database"
+    },
+    {
+      "participant": "gateway",
+      "from": 454,
+      "to": 594,
+      "type": "backend"
+    },
+    {
+      "participant": "standby",
+      "from": 484,
+      "to": 562,
+      "type": "database"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "P0009 ConflictContext & Quotas",
+      "items": [
+        "Commands fail fast on P0009 with ConflictContext (entity_key, expected/actual ledger_seq, <= 8,192 B server_head).",
+        "Quota breaches return P0013 (429); offboarded tenants return P0016 (410 Gone) without touching A3 ledgers."
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "Fallback Routes & 503 Breaker",
+      "items": [
+        "MultiStandbyRing quarantines stale timelines and falls back to primary within a token-bucket breaker.",
+        "When fallback or BoundedManager semaphore saturates, surfaces shed with HTTP 503 + Retry-After: 1."
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Eviction-First SSE Backfill & Epochs",
+      "items": [
+        "All 3 SSE routes subscribe before checking policy_epoch and querying runtime.read_sse_backfill on primary.",
+        "HashSet<i64> deduplicates overlap; stale TLI, retention gaps, >256 overflow, or lag emit event: resync."
+      ]
+    }
+  ]
+}

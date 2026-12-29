@@ -44,6 +44,27 @@ const categories = ['All', 'Architecture', 'Data & Types', 'Reactivity', 'Securi
     </p>
   </header>
 
+  <section class="dg-spotlight" aria-label="Complete schema and dataflow suites">
+    <a class="pgaaf-card-button" href={`${base}/diagrams/erd-and-schemas/`}>
+      <div class="dg-card-head">
+        <span class="dg-num">ERD</span>
+        <span class="dg-cat">10 Schemas · 41 Tables</span>
+      </div>
+      <h2 class="dg-card-title">Complete ERD &amp; DB Schema Diagrams</h2>
+      <p class="dg-card-desc">Six theme-synced Mermaid ERDs plus a live-parsed DDL catalog of every kernel, app, sidecar, and Gate 5 seam table, type, and role.</p>
+      <span class="pgaaf-card-arrow" aria-hidden="true">Open ERDs →</span>
+    </a>
+    <a class="pgaaf-card-button" href={`${base}/diagrams/dataflows/`}>
+      <div class="dg-card-head">
+        <span class="dg-num">DFD</span>
+        <span class="dg-cat">6 End-to-End Flows</span>
+      </div>
+      <h2 class="dg-card-title">Dataflow Diagrams (DFD-1..6)</h2>
+      <p class="dg-card-desc">Complete dataflow diagrams for Gather-Decide-Commit, reactivity/SSE backfill, Forma compilation, crypto/trust, migrations, and Portal CI.</p>
+      <span class="pgaaf-card-arrow" aria-hidden="true">Open DFDs →</span>
+    </a>
+  </section>
+
   <div class="dg-controls" role="region" aria-label="Filter diagrams">
     <div class="dg-pills" role="group" aria-label="Diagram category">
       {categories.map((cat) => (
@@ -174,6 +195,13 @@ const categories = ['All', 'Architecture', 'Data & Types', 'Reactivity', 'Securi
   .dg-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 0.95rem;
+  }
+
+  .dg-spotlight {
+    margin-top: 1.25rem;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 0.95rem;
   }
 

@@ -347,8 +347,12 @@ const base = '/PGaAF';
 
   .ig-panel :global(.ig-svg-figure img) {
     display: block;
-    width: 100%;
+    width: auto;
+    max-width: 100%;
+    max-height: var(--pgaaf-diagram-wide-max-h);
     height: auto;
+    object-fit: contain;
+    margin: 0 auto;
     border-radius: 6px;
   }
 

@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "ca145476-ec0e-44a2-bfeb-8026a49811fc",
+  "status": "current",
+  "command": "deliver",
+  "type": "erd",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/candidate.json",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/erd-pgaaf-schemas-20261224-133828/pgaaf-schemas.html",
+  "specification": {
+    "sha256": "13791e48135b7ee9f49a0d0cc85d69ad42f8c810bafb4c1d3afe6759744d0c3d",
+    "bytes": 50902
+  },
+  "artifact": {
+    "sha256": "13c5572ae2e7c4406fbf9c48af032d84f7dc3907fd275fc96d08d2b070a21506",
+    "bytes": 1442972
+  }
+}

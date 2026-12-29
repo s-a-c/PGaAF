@@ -1,0 +1,4583 @@
+{
+  "schema_version": 1,
+  "repository": {
+    "revision": null,
+    "baseRevision": "b5a54641f14185efb72a0d5b950a2abfadd45c03",
+    "sourceKind": "working-tree",
+    "root": ".",
+    "url": "https://github.com/s-a-c/PGaAF.git",
+    "language": "rust",
+    "adapter": "rust-syn@2.0.119",
+    "adapterRevision": 15,
+    "snapshotId": "91e58da21e428916c4b65de35d102a34381d99a8d419896b9136ece15efa4704"
+  },
+  "rules": [
+    "coupling/import-cycle",
+    "coupling/cycle",
+    "coupling/hub",
+    "coupling/concentration",
+    "coupling/internal-leak",
+    "architecture/boundary",
+    "complexity/function"
+  ],
+  "summary": {
+    "errors": 0,
+    "warnings": 1,
+    "info": 75,
+    "suppressed": 1
+  },
+  "analysis": {
+    "analyzer": {
+      "name": "@archify/code-analysis",
+      "version": "0.1.0-dev.1"
+    },
+    "language": "rust",
+    "adapter": "rust-syn@2.0.119",
+    "adapterRevision": 15,
+    "configDigest": "278e7853bed78b002b82b7f97b2a6496534c9ceb79b659cce9b9586279a0a385",
+    "ruleVersions": {
+      "architecture/boundary": 1,
+      "complexity/function": 1,
+      "coupling/concentration": 1,
+      "coupling/cycle": 2,
+      "coupling/hub": 1,
+      "coupling/import-cycle": 3
+    },
+    "coverage": {
+      "files": 86,
+      "excludedRoles": [
+        "generated",
+        "test"
+      ],
+      "parseErrors": []
+    }
+  },
+  "diagnostics": [
+    {
+      "id": "COMP-99f34b115f4e",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "async_main in crates/bin/cli/src/main.rs has cyclomatic complexity 16 (141 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/cli/src/main.rs",
+        "function": "async_main",
+        "line": 1041,
+        "endLine": 1181
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 1,
+        "deepestLine": 1054,
+        "length": 141
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/cli/src/main.rs"
+        ],
+        "lines": [
+          1041,
+          1181
+        ],
+        "sha256": "793f5929f4c515eed859a2d34674eaeb79b8628191d7b5b1ce79022287f14315"
+      }
+    },
+    {
+      "id": "COMP-76c328ec0c7a",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "oauth::discover_oauth_endpoints in crates/bin/cli/src/oauth.rs has cyclomatic complexity 17 (67 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/cli/src/oauth.rs",
+        "function": "oauth::discover_oauth_endpoints",
+        "line": 114,
+        "endLine": 180
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 4,
+        "deepestLine": 165,
+        "length": 67
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/cli/src/oauth.rs"
+        ],
+        "lines": [
+          114,
+          180
+        ],
+        "sha256": "4be40716fdbc8f38334b71aa21661f20d1b5d236101ff05772a066dc8be1778a"
+      }
+    },
+    {
+      "id": "COMP-624f2d6aa448",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "rex_live::handle_rex_watch in crates/bin/cli/src/rex_live.rs has cyclomatic complexity 17 (71 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/cli/src/rex_live.rs",
+        "function": "rex_live::handle_rex_watch",
+        "line": 514,
+        "endLine": 584
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 3,
+        "deepestLine": 564,
+        "length": 71
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/cli/src/rex_live.rs"
+        ],
+        "lines": [
+          514,
+          584
+        ],
+        "sha256": "97af15209b27d1a5b181e9fe9d770cc94535c6639481c3ac9bf1adf2187c57ee"
+      }
+    },
+    {
+      "id": "COMP-868a01c609de",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "inspect::parse_inspect_args in crates/bin/dba-ops/src/inspect.rs has cyclomatic complexity 20 (135 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/inspect.rs",
+        "function": "inspect::parse_inspect_args",
+        "line": 418,
+        "endLine": 552
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 3,
+        "deepestLine": 448,
+        "length": 135
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/inspect.rs"
+        ],
+        "lines": [
+          418,
+          552
+        ],
+        "sha256": "c9771cda8fbcfcfc3f7b64e48d1cd8691d0328529b03015170338ed6871b6ed7"
+      }
+    },
+    {
+      "id": "COMP-5afcd72d4009",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "apply_compiled_sql_units in crates/bin/dba-ops/src/lib.rs has cyclomatic complexity 21 (154 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/lib.rs",
+        "function": "apply_compiled_sql_units",
+        "line": 456,
+        "endLine": 609
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 3,
+        "deepestLine": 475,
+        "length": 154
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/lib.rs"
+        ],
+        "lines": [
+          456,
+          609
+        ],
+        "sha256": "eb96186bcc67f353dc0ce6397364761591908f587bbbda627adc154663d9697f"
+      }
+    },
+    {
+      "id": "COMP-f439eaea5116",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "cmd_migrate_apply_atelier in crates/bin/dba-ops/src/lib.rs has cyclomatic complexity 20 (281 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/lib.rs",
+        "function": "cmd_migrate_apply_atelier",
+        "line": 658,
+        "endLine": 938
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 2,
+        "deepestLine": 729,
+        "length": 281
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/lib.rs"
+        ],
+        "lines": [
+          658,
+          938
+        ],
+        "sha256": "a9b8e093c3f40d1052fd1c1053bf3d58b831866377a420aa87158fd5ac3a7443"
+      }
+    },
+    {
+      "id": "COMP-93f87d355e94",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "offboard::execute_offboard in crates/bin/dba-ops/src/offboard.rs has cyclomatic complexity 16 (377 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/offboard.rs",
+        "function": "offboard::execute_offboard",
+        "line": 188,
+        "endLine": 564
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 214,
+        "length": 377
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/offboard.rs"
+        ],
+        "lines": [
+          188,
+          564
+        ],
+        "sha256": "2112ddd45fe20233e72721458c5aa05fbd28a11eede3a11d4e19b3d59c0af70e"
+      }
+    },
+    {
+      "id": "COMP-a0d09beda50e",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "partition::parse_partition_args in crates/bin/dba-ops/src/partition.rs has cyclomatic complexity 20 (103 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/partition.rs",
+        "function": "partition::parse_partition_args",
+        "line": 347,
+        "endLine": 449
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 3,
+        "deepestLine": 427,
+        "length": 103
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/partition.rs"
+        ],
+        "lines": [
+          347,
+          449
+        ],
+        "sha256": "4c6900de5c42ec05e3611be630196c55d7a0825883a61fedcbfab0a9b44c0b9f"
+      }
+    },
+    {
+      "id": "COMP-60cb2b65927a",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "pitr::execute_drill in crates/bin/dba-ops/src/pitr.rs has cyclomatic complexity 18 (184 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/pitr.rs",
+        "function": "pitr::execute_drill",
+        "line": 701,
+        "endLine": 884
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 18,
+        "nesting": 2,
+        "deepestLine": 772,
+        "length": 184
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/pitr.rs"
+        ],
+        "lines": [
+          701,
+          884
+        ],
+        "sha256": "22f2e7e68fec17581e5bd71868f7f637521eb0dc3a73e0672420568894fb7da5"
+      }
+    },
+    {
+      "id": "COMP-3e864111af86",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "pitr::parse_pitr_args in crates/bin/dba-ops/src/pitr.rs has cyclomatic complexity 18 (121 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/pitr.rs",
+        "function": "pitr::parse_pitr_args",
+        "line": 178,
+        "endLine": 298
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 18,
+        "nesting": 3,
+        "deepestLine": 257,
+        "length": 121
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/pitr.rs"
+        ],
+        "lines": [
+          178,
+          298
+        ],
+        "sha256": "a4207a796ef7c06725f74b4afb5808b270bfda2b23ec125f69eb63d6cee4a6a5"
+      }
+    },
+    {
+      "id": "COMP-bdb1d16e49fd",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "pitr::prepare_docker_dsn_and_cert_mounts in crates/bin/dba-ops/src/pitr.rs has cyclomatic complexity 19 (69 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/pitr.rs",
+        "function": "pitr::prepare_docker_dsn_and_cert_mounts",
+        "line": 362,
+        "endLine": 430
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 19,
+        "nesting": 4,
+        "deepestLine": 392,
+        "length": 69
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/pitr.rs"
+        ],
+        "lines": [
+          362,
+          430
+        ],
+        "sha256": "0771473b4cef9fe5a29cc414ccbe576359b6dab2e957661d200693daa0b47e2c"
+      }
+    },
+    {
+      "id": "COMP-73198924f3cc",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "repack::parse_repack_args in crates/bin/dba-ops/src/repack.rs has cyclomatic complexity 20 (103 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/repack.rs",
+        "function": "repack::parse_repack_args",
+        "line": 256,
+        "endLine": 358
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 3,
+        "deepestLine": 309,
+        "length": 103
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/repack.rs"
+        ],
+        "lines": [
+          256,
+          358
+        ],
+        "sha256": "36b67adceb0db831bf7b2931cac63481448c98a4ac4e8ef61f19a9f392ede947"
+      }
+    },
+    {
+      "id": "COMP-bf31047c0782",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::execute_rollback_locked in crates/bin/dba-ops/src/upgrade.rs has cyclomatic complexity 17 (122 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/upgrade.rs",
+        "function": "upgrade::execute_rollback_locked",
+        "line": 578,
+        "endLine": 699
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 2,
+        "deepestLine": 614,
+        "length": 122
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/upgrade.rs"
+        ],
+        "lines": [
+          578,
+          699
+        ],
+        "sha256": "93614b8d41e84f891febc7944636d682dd9ed924ea958e27d7340d2f04c3468a"
+      }
+    },
+    {
+      "id": "COMP-f7ec25322af5",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::execute_upgrade_locked in crates/bin/dba-ops/src/upgrade.rs has cyclomatic complexity 22 (142 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/dba-ops/src/upgrade.rs",
+        "function": "upgrade::execute_upgrade_locked",
+        "line": 422,
+        "endLine": 563
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 22,
+        "nesting": 3,
+        "deepestLine": 446,
+        "length": 142
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/upgrade.rs"
+        ],
+        "lines": [
+          422,
+          563
+        ],
+        "sha256": "0a8a16af8dbf43bb40acba0d04f16af5c09a2e73751272c55edb361a382985b7"
+      }
+    },
+    {
+      "id": "COMP-1984379967da",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "backend::PgGatewayBackend::execute_command in crates/bin/gateway/src/backend.rs has cyclomatic complexity 16 and nesting depth 5 (189 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/gateway/src/backend.rs",
+        "function": "backend::PgGatewayBackend::execute_command",
+        "line": 916,
+        "endLine": 1104
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 5,
+        "deepestLine": 1064,
+        "length": 189
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/backend.rs"
+        ],
+        "lines": [
+          916,
+          1104
+        ],
+        "sha256": "344583c56f85ece84eb89102e1a2ec86212775a03a0cf89de4e23ad8b93c3ee1"
+      }
+    },
+    {
+      "id": "COMP-ebb54ac57354",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "::GatewayServer::start_with_required_schemas_and_kek_ring in crates/bin/gateway/src/lib.rs has cyclomatic complexity 16 (212 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/gateway/src/lib.rs",
+        "function": "::GatewayServer::start_with_required_schemas_and_kek_ring",
+        "line": 405,
+        "endLine": 616
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 412,
+        "length": 212
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/lib.rs"
+        ],
+        "lines": [
+          405,
+          616
+        ],
+        "sha256": "593c0d6565af70ed063b4c20525018917b5a31a29dc3d1333338c549281443aa"
+      }
+    },
+    {
+      "id": "COMP-667aaf1de139",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "registry::atelier::AtelierDomainModule::execute_query in crates/bin/gateway/src/registry/atelier.rs has cyclomatic complexity 20 (335 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/gateway/src/registry/atelier.rs",
+        "function": "registry::atelier::AtelierDomainModule::execute_query",
+        "line": 478,
+        "endLine": 812
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 3,
+        "deepestLine": 539,
+        "length": 335
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/registry/atelier.rs"
+        ],
+        "lines": [
+          478,
+          812
+        ],
+        "sha256": "f1bbf1557ad89b4909440919890e07241fbf957ab04cfbe4cbc6217dad8d9a7c"
+      }
+    },
+    {
+      "id": "COMP-dbdc60e3d02e",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "registry::b3zl::B3zlDomainModule::execute_query in crates/bin/gateway/src/registry/b3zl.rs has cyclomatic complexity 15 (247 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/bin/gateway/src/registry/b3zl.rs",
+        "function": "registry::b3zl::B3zlDomainModule::execute_query",
+        "line": 395,
+        "endLine": 641
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 3,
+        "deepestLine": 438,
+        "length": 247
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/registry/b3zl.rs"
+        ],
+        "lines": [
+          395,
+          641
+        ],
+        "sha256": "cb1411755e0066b86830fee8aede8e489acec71424f98bb7ad2485b6094e86c9"
+      }
+    },
+    {
+      "id": "COMP-1235beb623ef",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "::LinkBeads::decide in crates/decisions/b3zl/src/lib.rs has nesting depth 5 (85 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/decisions/b3zl/src/lib.rs",
+        "function": "::LinkBeads::decide",
+        "line": 289,
+        "endLine": 373
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 11,
+        "nesting": 5,
+        "deepestLine": 326,
+        "length": 85
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/decisions/b3zl/src/lib.rs"
+        ],
+        "lines": [
+          289,
+          373
+        ],
+        "sha256": "b42b19aa054cc0e2ebb3a641e6ff329774b629eee0b7781074c4ecf134feee1e"
+      }
+    },
+    {
+      "id": "COMP-67e2833bf516",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_rust::generate_rust_module in crates/forma/src/codegen_rust.rs has cyclomatic complexity 16 (83 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_rust.rs",
+        "function": "codegen_rust::generate_rust_module",
+        "line": 7,
+        "endLine": 89
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 72,
+        "length": 83
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_rust.rs"
+        ],
+        "lines": [
+          7,
+          89
+        ],
+        "sha256": "80c04af78cef0b92238f6f31c57c4922bfb69ff1460b27fd5ba77a5a41ec1905"
+      }
+    },
+    {
+      "id": "COMP-f46950c6d1d4",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_sql::commands::emit_create_entity_function in crates/forma/src/codegen_sql/commands.rs has cyclomatic complexity 23 (271 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_sql/commands.rs",
+        "function": "codegen_sql::commands::emit_create_entity_function",
+        "line": 112,
+        "endLine": 382
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 23,
+        "nesting": 2,
+        "deepestLine": 196,
+        "length": 271
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_sql/commands.rs"
+        ],
+        "lines": [
+          112,
+          382
+        ],
+        "sha256": "7b5e8fe6091997a27ea3f18a42c90798cf8be5e57bea1e218163189574d6cf4d"
+      }
+    },
+    {
+      "id": "COMP-3a320172bf10",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_sql::commands::emit_update_entity_function in crates/forma/src/codegen_sql/commands.rs has cyclomatic complexity 17 (268 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_sql/commands.rs",
+        "function": "codegen_sql::commands::emit_update_entity_function",
+        "line": 384,
+        "endLine": 651
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 2,
+        "deepestLine": 463,
+        "length": 268
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_sql/commands.rs"
+        ],
+        "lines": [
+          384,
+          651
+        ],
+        "sha256": "af71b5da1d550536042ab052b77fa863c7ee33f58f3739352e9eb97136d6f632"
+      }
+    },
+    {
+      "id": "COMP-53dcf6e8a625",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_sql::routines::recordset_raw_type in crates/forma/src/codegen_sql/routines.rs has cyclomatic complexity 15 (19 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_sql/routines.rs",
+        "function": "codegen_sql::routines::recordset_raw_type",
+        "line": 187,
+        "endLine": 205
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 1,
+        "deepestLine": 188,
+        "length": 19
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_sql/routines.rs"
+        ],
+        "lines": [
+          187,
+          205
+        ],
+        "sha256": "46f9afdd1890bab9b99e71645d454dff702e91da49a8e8b68ffcd385e036e208"
+      }
+    },
+    {
+      "id": "COMP-587bb3113403",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_sql::tables::emit_entity_table in crates/forma/src/codegen_sql/tables.rs has cyclomatic complexity 16 (167 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_sql/tables.rs",
+        "function": "codegen_sql::tables::emit_entity_table",
+        "line": 116,
+        "endLine": 282
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 3,
+        "deepestLine": 138,
+        "length": 167
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_sql/tables.rs"
+        ],
+        "lines": [
+          116,
+          282
+        ],
+        "sha256": "43760aaa32cd6c6fcc2862d550138e23cfd98dbfa13c249e24059af6b9194106"
+      }
+    },
+    {
+      "id": "COMP-24ab0caac99a",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "codegen_sql::tables::emit_tables_rls_sql in crates/forma/src/codegen_sql/tables.rs has cyclomatic complexity 15 (110 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/codegen_sql/tables.rs",
+        "function": "codegen_sql::tables::emit_tables_rls_sql",
+        "line": 5,
+        "endLine": 114
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 3,
+        "deepestLine": 53,
+        "length": 110
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/codegen_sql/tables.rs"
+        ],
+        "lines": [
+          5,
+          114
+        ],
+        "sha256": "f822c5f588f8aed4b73228005d27da34e6e0783da62c854e09b79f0d6689093d"
+      }
+    },
+    {
+      "id": "COMP-926880908eb7",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "compat::classify_domain_constraint_change in crates/forma/src/compat.rs has cyclomatic complexity 20 (27 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/compat.rs",
+        "function": "compat::classify_domain_constraint_change",
+        "line": 188,
+        "endLine": 214
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 1,
+        "deepestLine": 203,
+        "length": 27
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/compat.rs"
+        ],
+        "lines": [
+          188,
+          214
+        ],
+        "sha256": "de61032d66ae82776b2121b87e5bf1e830fa703c929e68bf93a4a8da0aae38c1"
+      }
+    },
+    {
+      "id": "COMP-f2ffde2303fb",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "compat::diff_commands in crates/forma/src/compat.rs has cyclomatic complexity 19 (102 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/compat.rs",
+        "function": "compat::diff_commands",
+        "line": 1224,
+        "endLine": 1325
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 19,
+        "nesting": 4,
+        "deepestLine": 1283,
+        "length": 102
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/compat.rs"
+        ],
+        "lines": [
+          1224,
+          1325
+        ],
+        "sha256": "1d1580f98f39733ff7d07f6a3094e9e905145bf270892515807ec9626470b290"
+      }
+    },
+    {
+      "id": "COMP-fb549c022fd4",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "compat::diff_entity_columns in crates/forma/src/compat.rs has cyclomatic complexity 15 (129 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/compat.rs",
+        "function": "compat::diff_entity_columns",
+        "line": 533,
+        "endLine": 661
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 4,
+        "deepestLine": 569,
+        "length": 129
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/compat.rs"
+        ],
+        "lines": [
+          533,
+          661
+        ],
+        "sha256": "10d364ffae038ca586341c19cf41fe969f39c33b4811fad1330e457c020f87d3"
+      }
+    },
+    {
+      "id": "COMP-1bf4e8a4492b",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "compat::diff_entity_constraints_and_indexes in crates/forma/src/compat.rs has cyclomatic complexity 22 (167 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/compat.rs",
+        "function": "compat::diff_entity_constraints_and_indexes",
+        "line": 810,
+        "endLine": 976
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 22,
+        "nesting": 2,
+        "deepestLine": 818,
+        "length": 167
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/compat.rs"
+        ],
+        "lines": [
+          810,
+          976
+        ],
+        "sha256": "72a4e58455dff35831fcc5d97cff7c3ef6de93f2cc534d3a26bf3f3460875dbf"
+      }
+    },
+    {
+      "id": "COMP-954d66782add",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "compat::diff_queries in crates/forma/src/compat.rs has cyclomatic complexity 17 (112 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/compat.rs",
+        "function": "compat::diff_queries",
+        "line": 1111,
+        "endLine": 1222
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 4,
+        "deepestLine": 1150,
+        "length": 112
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/compat.rs"
+        ],
+        "lines": [
+          1111,
+          1222
+        ],
+        "sha256": "acc51883ce3ae57df14803f4e3eb17f65351232df65f32d417205421cfa95a4f"
+      }
+    },
+    {
+      "id": "COMP-315153c326d4",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "ir_schema::is_bare_pg_type in crates/forma/src/ir_schema.rs has cyclomatic complexity 16 (45 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/ir_schema.rs",
+        "function": "ir_schema::is_bare_pg_type",
+        "line": 22,
+        "endLine": 66
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 1,
+        "deepestLine": 24,
+        "length": 45
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/ir_schema.rs"
+        ],
+        "lines": [
+          22,
+          66
+        ],
+        "sha256": "de40319b3b1b12d5220654920f0633b878f7096bfe227153f6c9c1c3ea8a39be"
+      }
+    },
+    {
+      "id": "COMP-31cf94aeeb96",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "ir_schema::scan_ascii_pattern_tokens in crates/forma/src/ir_schema.rs has cyclomatic complexity 21 (77 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/ir_schema.rs",
+        "function": "ir_schema::scan_ascii_pattern_tokens",
+        "line": 83,
+        "endLine": 159
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 3,
+        "deepestLine": 92,
+        "length": 77
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/ir_schema.rs"
+        ],
+        "lines": [
+          83,
+          159
+        ],
+        "sha256": "00181500c1a520710173788e47599060a6356c25ffa8784f883912f99ee445c7"
+      }
+    },
+    {
+      "id": "COMP-0138b1117246",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "ir_validate::validate_generic_command in crates/forma/src/ir_validate.rs has cyclomatic complexity 23 (110 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/ir_validate.rs",
+        "function": "ir_validate::validate_generic_command",
+        "line": 522,
+        "endLine": 631
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 23,
+        "nesting": 3,
+        "deepestLine": 536,
+        "length": 110
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/ir_validate.rs"
+        ],
+        "lines": [
+          522,
+          631
+        ],
+        "sha256": "7409a612001ec22f579c851bcca1f0eae6e91f3ed31905a48a6172e987f1c990"
+      }
+    },
+    {
+      "id": "COMP-c92d5674be43",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "ir_validate::validate_structured_domain_def in crates/forma/src/ir_validate.rs has cyclomatic complexity 21 (67 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/ir_validate.rs",
+        "function": "ir_validate::validate_structured_domain_def",
+        "line": 101,
+        "endLine": 167
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 2,
+        "deepestLine": 105,
+        "length": 67
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/ir_validate.rs"
+        ],
+        "lines": [
+          101,
+          167
+        ],
+        "sha256": "fe60f40d8a362ed916b11c8b9a25bc2ff611535a37e908c2e530b67190e253ae"
+      }
+    },
+    {
+      "id": "COMP-02f73296578b",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "linter::expr_compound_children_reference_aliases in crates/forma/src/linter.rs has cyclomatic complexity 18 (60 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/linter.rs",
+        "function": "linter::expr_compound_children_reference_aliases",
+        "line": 628,
+        "endLine": 687
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 18,
+        "nesting": 1,
+        "deepestLine": 629,
+        "length": 60
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/linter.rs"
+        ],
+        "lines": [
+          628,
+          687
+        ],
+        "sha256": "25f6ecf328065977ab2c89c7fd9653f44041eebccec4a565490aa57bd696e94f"
+      }
+    },
+    {
+      "id": "COMP-d0d4f1f4f0b6",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "linter::has_dollar_quote_opener in crates/forma/src/linter.rs has cyclomatic complexity 15 (29 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/linter.rs",
+        "function": "linter::has_dollar_quote_opener",
+        "line": 91,
+        "endLine": 119
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 4,
+        "deepestLine": 104,
+        "length": 29
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/linter.rs"
+        ],
+        "lines": [
+          91,
+          119
+        ],
+        "sha256": "230089f5e9507338cef26c275345ecfe695ee276f2af57dda5e995242f197dc5"
+      }
+    },
+    {
+      "id": "COMP-ab92b14296c2",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "linter::is_single_select_expr in crates/forma/src/linter.rs has cyclomatic complexity 15 (30 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/linter.rs",
+        "function": "linter::is_single_select_expr",
+        "line": 154,
+        "endLine": 183
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 1,
+        "deepestLine": 158,
+        "length": 30
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/linter.rs"
+        ],
+        "lines": [
+          154,
+          183
+        ],
+        "sha256": "ed00d2609b9eebb07fac87f2a0fea76ae7eb3fb0d5ec33a7dbc0b808a392e8fd"
+      }
+    },
+    {
+      "id": "COMP-6ff32469f520",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "linter::walk_expr in crates/forma/src/linter.rs has cyclomatic complexity 21 (134 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/linter.rs",
+        "function": "linter::walk_expr",
+        "line": 812,
+        "endLine": 945
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 4,
+        "deepestLine": 932,
+        "length": 134
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/linter.rs"
+        ],
+        "lines": [
+          812,
+          945
+        ],
+        "sha256": "edcd7469ff470bf24d06e6dbd00c20b783c8ed689cfe447064fde8b3f6cd7341"
+      }
+    },
+    {
+      "id": "COMP-297baa57aa6b",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "linter::walk_statement in crates/forma/src/linter.rs has cyclomatic complexity 17 (62 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/linter.rs",
+        "function": "linter::walk_statement",
+        "line": 295,
+        "endLine": 356
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 4,
+        "deepestLine": 340,
+        "length": 62
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/linter.rs"
+        ],
+        "lines": [
+          295,
+          356
+        ],
+        "sha256": "827b121b2ff679a8bb9b4839437063a1f2ade6d5b5e6934242df90ad5eaf4526"
+      }
+    },
+    {
+      "id": "COMP-ee517511c7fa",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::emit_expand_existing_entity_sql in crates/forma/src/upgrade.rs has cyclomatic complexity 17 (97 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade.rs",
+        "function": "upgrade::emit_expand_existing_entity_sql",
+        "line": 311,
+        "endLine": 407
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 4,
+        "deepestLine": 333,
+        "length": 97
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade.rs"
+        ],
+        "lines": [
+          311,
+          407
+        ],
+        "sha256": "ea1855a4fed1a07aa0a4d2a7ca6a06d528021fbc4449d2deeac99d6e6e5de6e9"
+      }
+    },
+    {
+      "id": "COMP-79a38d68e49a",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::emit_expand_types_tables_sql in crates/forma/src/upgrade.rs has nesting depth 5 (103 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade.rs",
+        "function": "upgrade::emit_expand_types_tables_sql",
+        "line": 470,
+        "endLine": 572
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 13,
+        "nesting": 5,
+        "deepestLine": 515,
+        "length": 103
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade.rs"
+        ],
+        "lines": [
+          470,
+          572
+        ],
+        "sha256": "362dd7ebc2d25dac7c2d38161602351f893127a299b9d1ef8c4d8f629bd079c0"
+      }
+    },
+    {
+      "id": "COMP-35b009f8566f",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::emit_shadow_swap_entity_sql in crates/forma/src/upgrade.rs has cyclomatic complexity 18 (168 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade.rs",
+        "function": "upgrade::emit_shadow_swap_entity_sql",
+        "line": 715,
+        "endLine": 882
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 18,
+        "nesting": 3,
+        "deepestLine": 752,
+        "length": 168
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade.rs"
+        ],
+        "lines": [
+          715,
+          882
+        ],
+        "sha256": "64a3b1148ff391f4e70e5eb856342798351d3cde699033fb8418330d4c9ff7d7"
+      }
+    },
+    {
+      "id": "COMP-906b0ff1c895",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade::plan_upgrade in crates/forma/src/upgrade.rs has nesting depth 5 (76 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade.rs",
+        "function": "upgrade::plan_upgrade",
+        "line": 51,
+        "endLine": 126
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 7,
+        "nesting": 5,
+        "deepestLine": 78,
+        "length": 76
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade.rs"
+        ],
+        "lines": [
+          51,
+          126
+        ],
+        "sha256": "3caa1a686ab504fc2c2960dcc76f2ac1445c7f09727d704af6f8a6b959d6d608"
+      }
+    },
+    {
+      "id": "COMP-a4e45b601c79",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade_rollback::emit_restore_removed_entity_constraints_sql in crates/forma/src/upgrade_rollback.rs has cyclomatic complexity 16 (92 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade_rollback.rs",
+        "function": "upgrade_rollback::emit_restore_removed_entity_constraints_sql",
+        "line": 575,
+        "endLine": 666
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 584,
+        "length": 92
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "lines": [
+          575,
+          666
+        ],
+        "sha256": "430843a82094ee4cebc5571dbb0a9e14584a1c8866cd4867d57e0515d24f60c8"
+      }
+    },
+    {
+      "id": "COMP-80d5557df0ac",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade_rollback::emit_rollback_added_entities_and_domains_sql in crates/forma/src/upgrade_rollback.rs has nesting depth 5 (72 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade_rollback.rs",
+        "function": "upgrade_rollback::emit_rollback_added_entities_and_domains_sql",
+        "line": 502,
+        "endLine": 573
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 14,
+        "nesting": 5,
+        "deepestLine": 527,
+        "length": 72
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "lines": [
+          502,
+          573
+        ],
+        "sha256": "7b8aba7ca420375475dd1115729d8b8a3a9e0aa9c39f3469ba895fce2a2ce8b3"
+      }
+    },
+    {
+      "id": "COMP-e7f6d1d37728",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade_rollback::emit_rollback_existing_entity_sql in crates/forma/src/upgrade_rollback.rs has cyclomatic complexity 19 (114 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade_rollback.rs",
+        "function": "upgrade_rollback::emit_rollback_existing_entity_sql",
+        "line": 668,
+        "endLine": 781
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 19,
+        "nesting": 4,
+        "deepestLine": 711,
+        "length": 114
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "lines": [
+          668,
+          781
+        ],
+        "sha256": "673cc088958bb6bbd96e7d9fbfa0f1e301e04785d069271a381616b3d7f11214"
+      }
+    },
+    {
+      "id": "COMP-f350928f3b85",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "upgrade_rollback::emit_rollback_restore_from_contracts_sql in crates/forma/src/upgrade_rollback.rs has cyclomatic complexity 16 (125 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/forma/src/upgrade_rollback.rs",
+        "function": "upgrade_rollback::emit_rollback_restore_from_contracts_sql",
+        "line": 865,
+        "endLine": 989
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 3,
+        "deepestLine": 900,
+        "length": 125
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "lines": [
+          865,
+          989
+        ],
+        "sha256": "6478ffe159e6b6ce214a289b4d4b4a6c91f71d48f068c6cf338e51989c25b1aa"
+      }
+    },
+    {
+      "id": "COMP-63aaf76cb627",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "regex::validate_portable_client_regex in crates/surfaces/a2ui/src/regex.rs has cyclomatic complexity 15 (66 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/a2ui/src/regex.rs",
+        "function": "regex::validate_portable_client_regex",
+        "line": 148,
+        "endLine": 213
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 3,
+        "deepestLine": 176,
+        "length": 66
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/a2ui/src/regex.rs"
+        ],
+        "lines": [
+          148,
+          213
+        ],
+        "sha256": "20efd046d5db04ef7004349c287e7963195d790383785152f2a498ce62e220c6"
+      }
+    },
+    {
+      "id": "COMP-f59c20df5c82",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::handle_a2ui_action in crates/surfaces/a2ui/src/router.rs has cyclomatic complexity 21 (127 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/a2ui/src/router.rs",
+        "function": "router::handle_a2ui_action",
+        "line": 669,
+        "endLine": 795
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 2,
+        "deepestLine": 722,
+        "length": 127
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/a2ui/src/router.rs"
+        ],
+        "lines": [
+          669,
+          795
+        ],
+        "sha256": "abb0afc3256026eddc17c2d58f899d80ad3c14593d7c722c7d3084d26355620b"
+      }
+    },
+    {
+      "id": "COMP-04478d2862cf",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::handle_a2ui_stream in crates/surfaces/a2ui/src/router.rs has cyclomatic complexity 17 (105 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/a2ui/src/router.rs",
+        "function": "router::handle_a2ui_stream",
+        "line": 563,
+        "endLine": 667
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 17,
+        "nesting": 2,
+        "deepestLine": 590,
+        "length": 105
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/a2ui/src/router.rs"
+        ],
+        "lines": [
+          563,
+          667
+        ],
+        "sha256": "8bb49dbd449f2e4c266195528755c156814f773eaef3556f22f665630cfa5611"
+      }
+    },
+    {
+      "id": "COMP-b9181794b831",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "render_table in crates/surfaces/cli/src/lib.rs has nesting depth 5 (49 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/cli/src/lib.rs",
+        "function": "render_table",
+        "line": 503,
+        "endLine": 551
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 9,
+        "nesting": 5,
+        "deepestLine": 510,
+        "length": 49
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/cli/src/lib.rs"
+        ],
+        "lines": [
+          503,
+          551
+        ],
+        "sha256": "33bc9c8158c39231267e809f4a30d624e5c6cb4e480e2f2fa8c49d88145252bb"
+      }
+    },
+    {
+      "id": "COMP-2be19a5d0689",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "handle_desktop_sse_message in crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs has cyclomatic complexity 16 (59 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+        "function": "handle_desktop_sse_message",
+        "line": 378,
+        "endLine": 436
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 416,
+        "length": 59
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs"
+        ],
+        "lines": [
+          378,
+          436
+        ],
+        "sha256": "543f00d7950b55f568c59b6eac81d694ba18fbf5a127ff8f2202db5d67788e38"
+      }
+    },
+    {
+      "id": "COMP-d8b8cb01c498",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "run_sse_loop in crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs has cyclomatic complexity 18 and nesting depth 5 (77 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs",
+        "function": "run_sse_loop",
+        "line": 449,
+        "endLine": 525
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 18,
+        "nesting": 5,
+        "deepestLine": 480,
+        "length": 77
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/desktop-slint/src/bin/pgaaf-desktop.rs"
+        ],
+        "lines": [
+          449,
+          525
+        ],
+        "sha256": "5f1903f692e2d0bdf03237b092dee2160c830f367309f7c4e7c771a4bcf0fa9a"
+      }
+    },
+    {
+      "id": "COMP-9bb2246d0493",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::handle_events in crates/surfaces/http/src/router.rs has cyclomatic complexity 23 (212 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/http/src/router.rs",
+        "function": "router::handle_events",
+        "line": 321,
+        "endLine": 532
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 23,
+        "nesting": 4,
+        "deepestLine": 387,
+        "length": 212
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/http/src/router.rs"
+        ],
+        "lines": [
+          321,
+          532
+        ],
+        "sha256": "a7dd0c146f07df4c5841844693fd2f5a0d61c4e53b470e0e805763fbb414faed"
+      }
+    },
+    {
+      "id": "COMP-eae57af50e94",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "::McpServer::handle_jsonrpc in crates/surfaces/mcp/src/lib.rs has cyclomatic complexity 16 (100 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/mcp/src/lib.rs",
+        "function": "::McpServer::handle_jsonrpc",
+        "line": 132,
+        "endLine": 231
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 2,
+        "deepestLine": 191,
+        "length": 100
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/mcp/src/lib.rs"
+        ],
+        "lines": [
+          132,
+          231
+        ],
+        "sha256": "f188f798a3c0ffc0ac7b91609acfb3e61ab10cb3d2bda100cd0e8ab162c13258"
+      }
+    },
+    {
+      "id": "COMP-39846d7e176e",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "::McpServer::handle_tools_call in crates/surfaces/mcp/src/lib.rs has cyclomatic complexity 21 (215 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/mcp/src/lib.rs",
+        "function": "::McpServer::handle_tools_call",
+        "line": 307,
+        "endLine": 521
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 21,
+        "nesting": 3,
+        "deepestLine": 427,
+        "length": 215
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/mcp/src/lib.rs"
+        ],
+        "lines": [
+          307,
+          521
+        ],
+        "sha256": "309d5be57a031f03183aca2286ae0ff34f1a2eb3f78739869532fa48528d097b"
+      }
+    },
+    {
+      "id": "COMP-d7c42c38a8cc",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "client::handle_sse_message in crates/surfaces/tui/src/client.rs has cyclomatic complexity 22 (80 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/tui/src/client.rs",
+        "function": "client::handle_sse_message",
+        "line": 621,
+        "endLine": 700
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 22,
+        "nesting": 3,
+        "deepestLine": 647,
+        "length": 80
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/tui/src/client.rs"
+        ],
+        "lines": [
+          621,
+          700
+        ],
+        "sha256": "9dc06afb2d7c4f8893e2b6616bb26453a0773ddb6c247d9e4efb179cbdddf390"
+      }
+    },
+    {
+      "id": "COMP-d895ce881ab6",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "client::load_active_schema in crates/surfaces/tui/src/client.rs has cyclomatic complexity 16 (88 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/tui/src/client.rs",
+        "function": "client::load_active_schema",
+        "line": 531,
+        "endLine": 618
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 16,
+        "nesting": 4,
+        "deepestLine": 590,
+        "length": 88
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/tui/src/client.rs"
+        ],
+        "lines": [
+          531,
+          618
+        ],
+        "sha256": "7c82138750f26087f079bf0ffaf59ce57758c3f1daffff15ff7aec9b25201a3f"
+      }
+    },
+    {
+      "id": "COMP-f556b05bd8ab",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "client::run_interactive in crates/surfaces/tui/src/client.rs has cyclomatic complexity 15 (137 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/tui/src/client.rs",
+        "function": "client::run_interactive",
+        "line": 1080,
+        "endLine": 1216
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 3,
+        "deepestLine": 1161,
+        "length": 137
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/tui/src/client.rs"
+        ],
+        "lines": [
+          1080,
+          1216
+        ],
+        "sha256": "b4afbb34ce0f641e4395fba95c211485119008513307b8654dd1d6bc2f18e8f1"
+      }
+    },
+    {
+      "id": "COMP-958c988f7a31",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "client::submit_prompt_command in crates/surfaces/tui/src/client.rs has nesting depth 5 (40 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/tui/src/client.rs",
+        "function": "client::submit_prompt_command",
+        "line": 838,
+        "endLine": 877
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 10,
+        "nesting": 5,
+        "deepestLine": 869,
+        "length": 40
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/tui/src/client.rs"
+        ],
+        "lines": [
+          838,
+          877
+        ],
+        "sha256": "9ec0114aa4ffb667115eefc7f2870227e32bcf1901cf4b27d7291497af13a8b7"
+      }
+    },
+    {
+      "id": "COMP-de80a1ca2b00",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "ui::CommandPromptState::handle_key in crates/surfaces/tui/src/ui.rs has cyclomatic complexity 20 and nesting depth 5 (126 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/tui/src/ui.rs",
+        "function": "ui::CommandPromptState::handle_key",
+        "line": 214,
+        "endLine": 339
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 20,
+        "nesting": 5,
+        "deepestLine": 318,
+        "length": 126
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/tui/src/ui.rs"
+        ],
+        "lines": [
+          214,
+          339
+        ],
+        "sha256": "57a147c4fd1d0dfe7068f620e89aa3f4e7143f67365a831c54587dff7388ff69"
+      }
+    },
+    {
+      "id": "COMP-25cebbda3e14",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::handle_web_command in crates/surfaces/web/src/router.rs has cyclomatic complexity 24 (133 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/web/src/router.rs",
+        "function": "router::handle_web_command",
+        "line": 377,
+        "endLine": 509
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 24,
+        "nesting": 3,
+        "deepestLine": 443,
+        "length": 133
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/web/src/router.rs"
+        ],
+        "lines": [
+          377,
+          509
+        ],
+        "sha256": "0fd95100585a2b5e27253472b9acaa60605faa4c8b7810d70b7b3c7b9785621b"
+      }
+    },
+    {
+      "id": "COMP-8d19d6920b0c",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::handle_web_events in crates/surfaces/web/src/router.rs has cyclomatic complexity 24 (280 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/web/src/router.rs",
+        "function": "router::handle_web_events",
+        "line": 921,
+        "endLine": 1200
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 24,
+        "nesting": 4,
+        "deepestLine": 1007,
+        "length": 280
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/web/src/router.rs"
+        ],
+        "lines": [
+          921,
+          1200
+        ],
+        "sha256": "ac4f3f614a16189b09c56b72a5a2ed1022b8afea2e349c15f0d56f2364bdf9b2"
+      }
+    },
+    {
+      "id": "COMP-e8f8287c15c9",
+      "code": "complexity/function",
+      "dimension": "complexity",
+      "severity": "info",
+      "confidence": 1,
+      "message": "router::render_conflict_page_response in crates/surfaces/web/src/router.rs has cyclomatic complexity 15 (130 lines). More independent paths make it harder to read and to test fully; this is a maintenance signal, not a defect.",
+      "subject": {
+        "file": "crates/surfaces/web/src/router.rs",
+        "function": "router::render_conflict_page_response",
+        "line": 529,
+        "endLine": 658
+      },
+      "evidence": {
+        "threshold": {
+          "complexity": 15,
+          "nesting": 5
+        },
+        "thresholds": {
+          "info": {
+            "complexity": 15,
+            "nesting": 5
+          },
+          "warning": {
+            "complexity": 25,
+            "nesting": 6
+          }
+        },
+        "complexity": 15,
+        "nesting": 3,
+        "deepestLine": 567,
+        "length": 130
+      },
+      "supportedFixes": [
+        "start at the deepest nested block: extract it into a named helper with its own tests",
+        "replace long if/elif chains on one value with a lookup table or dispatch",
+        "return early for edge cases so the main path is not nested",
+        "if the branching is inherent, raise the threshold in the analysis config rather than splitting artificially"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/web/src/router.rs"
+        ],
+        "lines": [
+          529,
+          658
+        ],
+        "sha256": "fff6bbe600e72f634c6f61e2c857c3ef6b8a94ff4e8ebc4803984fbd5ca7e6a1"
+      }
+    },
+    {
+      "id": "COUP-12b5d48e02e9",
+      "code": "coupling/concentration",
+      "dimension": "coupling",
+      "severity": "info",
+      "confidence": 1,
+      "message": "rust:crates/core-axioms/Cargo.toml#lib:pgaaf_core_axioms: 21 of the other 23 modules depend on it directly or through other modules (91%). It depends on no other module, the usual shape of a shared kernel: keep it small and stable.",
+      "subject": {
+        "module": "rust-crates-core-axioms-cargo-toml-lib-pgaaf_core_axioms"
+      },
+      "evidence": {
+        "reasons": [
+          "reach"
+        ],
+        "reach": {
+          "dependents": 21,
+          "direct": 17,
+          "dependencies": 0,
+          "modules": 23,
+          "share": 0.91,
+          "sample": [
+            "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+            "rust-crates-bin-dba-ops-cargo-toml-lib-pgaaf_bin_dba_ops",
+            "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+            "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+            "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+            "rust-crates-decisions-atelier-cargo-toml-lib-pgaaf_decision_atelier",
+            "rust-crates-decisions-b3zl-cargo-toml-lib-pgaaf_decision_b3zl",
+            "rust-crates-decisions-ledgerdesk-cargo-toml-lib-pgaaf_decision_ledgerdesk",
+            "rust-crates-forma-cargo-toml-bin-forma",
+            "rust-crates-forma-cargo-toml-lib-pgaaf_forma",
+            "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation",
+            "rust-crates-strata-cargo-toml-lib-pgaaf_strata"
+          ]
+        },
+        "threshold": {
+          "reachShare": 0.5,
+          "sizeShare": 0.4,
+          "minModules": 6
+        }
+      },
+      "supportedFixes": [
+        "keep what dependents use small and stable: every change to it has to be checked against all of them",
+        "check whether most dependents need everything in it; a part only one or two modules use can live next to them",
+        "if this concentration is intended (a shared kernel, one cohesive responsibility), accept the finding with that reason"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/core-axioms/src/lib.rs"
+        ],
+        "sha256": "54ad9721e01de11074d305683639373696d7a689e2e3e6ab6d534920db4e03cb"
+      }
+    },
+    {
+      "id": "COUP-b489c54c6a81",
+      "code": "coupling/concentration",
+      "dimension": "coupling",
+      "severity": "warning",
+      "confidence": 1,
+      "message": "rust:crates/foundation/Cargo.toml#lib:pgaaf_foundation: 13 of the other 23 modules depend on it directly or through other modules (57%). This is a static fact about where the project is concentrated, not proof that the module should be split.",
+      "subject": {
+        "module": "rust-crates-foundation-cargo-toml-lib-pgaaf_foundation"
+      },
+      "evidence": {
+        "reasons": [
+          "reach"
+        ],
+        "reach": {
+          "dependents": 13,
+          "direct": 11,
+          "dependencies": 1,
+          "modules": 23,
+          "share": 0.57,
+          "sample": [
+            "rust-crates-bin-cli-cargo-toml-bin-pgaaf-bin-cli",
+            "rust-crates-bin-gateway-cargo-toml-bin-pgaaf-bin-gateway",
+            "rust-crates-bin-gateway-cargo-toml-lib-pgaaf_bin_gateway",
+            "rust-crates-conformance-cargo-toml-lib-pgaaf_conformance",
+            "rust-crates-surfaces-a2ui-cargo-toml-lib-pgaaf_surface_a2ui",
+            "rust-crates-surfaces-cli-cargo-toml-lib-pgaaf_surface_cli",
+            "rust-crates-surfaces-desktop-slint-cargo-toml-bin-pgaaf-desktop",
+            "rust-crates-surfaces-desktop-slint-cargo-toml-lib-pgaaf_surface_desktop_slint",
+            "rust-crates-surfaces-http-cargo-toml-lib-pgaaf_surface_http",
+            "rust-crates-surfaces-mcp-cargo-toml-lib-pgaaf_surface_mcp",
+            "rust-crates-surfaces-rex-cargo-toml-lib-pgaaf_surface_rex",
+            "rust-crates-surfaces-tui-cargo-toml-lib-pgaaf_surface_tui"
+          ]
+        },
+        "threshold": {
+          "reachShare": 0.5,
+          "sizeShare": 0.4,
+          "minModules": 6
+        }
+      },
+      "supportedFixes": [
+        "keep what dependents use small and stable: every change to it has to be checked against all of them",
+        "check whether most dependents need everything in it; a part only one or two modules use can live next to them",
+        "if this concentration is intended (a shared kernel, one cohesive responsibility), accept the finding with that reason"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/foundation/src/gateway_client.rs",
+          "crates/foundation/src/lib.rs",
+          "crates/foundation/src/sse.rs"
+        ],
+        "sha256": "10042e042a9ce0572d99fdcf790000052fe202784bd8afb299e4b3a516f4f429"
+      }
+    },
+    {
+      "id": "COUP-223f710031ee",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/bin/cli/src/main.rs → crates/bin/cli/src/rex_live.rs → crates/bin/cli/src/main.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/bin/cli/src/main.rs",
+          "crates/bin/cli/src/rex_live.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/bin/cli/src/main.rs",
+          "crates/bin/cli/src/rex_live.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/bin/cli/src/main.rs",
+            "to": "crates/bin/cli/src/rex_live.rs",
+            "line": 20
+          },
+          {
+            "file": "crates/bin/cli/src/rex_live.rs",
+            "to": "crates/bin/cli/src/main.rs",
+            "line": 3
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/bin/cli/src/main.rs",
+            "to": "crates/bin/cli/src/rex_live.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/cli/src/main.rs",
+            "to": "crates/bin/cli/src/rex_live.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/cli/src/main.rs",
+            "to": "crates/bin/cli/src/rex_live.rs",
+            "line": 5,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/cli/src/rex_live.rs",
+            "to": "crates/bin/cli/src/main.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/cli/src/rex_live.rs",
+            "to": "crates/bin/cli/src/main.rs",
+            "line": 3,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 5,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/cli/src/main.rs",
+          "crates/bin/cli/src/rex_live.rs"
+        ],
+        "sha256": "6aab9b5e1c8511d4083fc6c1871aac4704802b5b00db737bee6e176f54dd9af4"
+      }
+    },
+    {
+      "id": "COUP-260cfe083980",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "8 Rust files form a structural dependency cycle: crates/bin/dba-ops/src/inspect.rs → crates/bin/dba-ops/src/lib.rs → crates/bin/dba-ops/src/inspect.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/bin/dba-ops/src/inspect.rs",
+          "crates/bin/dba-ops/src/lib.rs",
+          "crates/bin/dba-ops/src/offboard.rs",
+          "crates/bin/dba-ops/src/partition.rs",
+          "crates/bin/dba-ops/src/pitr.rs",
+          "crates/bin/dba-ops/src/repack.rs",
+          "crates/bin/dba-ops/src/rotate_kek.rs",
+          "crates/bin/dba-ops/src/upgrade.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/bin/dba-ops/src/inspect.rs",
+          "crates/bin/dba-ops/src/lib.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/bin/dba-ops/src/inspect.rs",
+            "to": "crates/bin/dba-ops/src/lib.rs",
+            "line": 3
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/bin/dba-ops/src/inspect.rs",
+            "to": "crates/bin/dba-ops/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/inspect.rs",
+            "to": "crates/bin/dba-ops/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/offboard.rs",
+            "line": 4,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/partition.rs",
+            "line": 5,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/pitr.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/repack.rs",
+            "line": 7,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/rotate_kek.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/lib.rs",
+            "to": "crates/bin/dba-ops/src/upgrade.rs",
+            "line": 9,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/lib.rs",
+            "line": 12,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/lib.rs",
+            "line": 12,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/dba-ops/src/offboard.rs",
+            "to": "crates/bin/dba-ops/src/inspect.rs",
+            "line": 3,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 75,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/dba-ops/src/inspect.rs",
+          "crates/bin/dba-ops/src/lib.rs",
+          "crates/bin/dba-ops/src/offboard.rs",
+          "crates/bin/dba-ops/src/partition.rs",
+          "crates/bin/dba-ops/src/pitr.rs",
+          "crates/bin/dba-ops/src/repack.rs",
+          "crates/bin/dba-ops/src/rotate_kek.rs",
+          "crates/bin/dba-ops/src/upgrade.rs"
+        ],
+        "sha256": "81329b0276ee328e5ec34b284da2accfa50463eafb46274e26111129385c3045"
+      }
+    },
+    {
+      "id": "COUP-87fb1aadac7c",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/bin/gateway/src/backend.rs → crates/bin/gateway/src/backend_sse.rs → crates/bin/gateway/src/backend.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/bin/gateway/src/backend.rs",
+          "crates/bin/gateway/src/backend_sse.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/bin/gateway/src/backend.rs",
+          "crates/bin/gateway/src/backend_sse.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/bin/gateway/src/backend.rs",
+            "to": "crates/bin/gateway/src/backend_sse.rs",
+            "line": 2
+          },
+          {
+            "file": "crates/bin/gateway/src/backend_sse.rs",
+            "to": "crates/bin/gateway/src/backend.rs",
+            "line": 1
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/bin/gateway/src/backend.rs",
+            "to": "crates/bin/gateway/src/backend_sse.rs",
+            "line": 2,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/backend_sse.rs",
+            "to": "crates/bin/gateway/src/backend.rs",
+            "line": 1,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 2,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/backend.rs",
+          "crates/bin/gateway/src/backend_sse.rs"
+        ],
+        "sha256": "c18f096b0401458e36f2b9d448f8449d0ed6d3b9c8fe9695f3c447cee7b94880"
+      }
+    },
+    {
+      "id": "COUP-ca461a5b1671",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "3 Rust files form a structural dependency cycle: crates/bin/gateway/src/registry.rs → crates/bin/gateway/src/registry/atelier.rs → crates/bin/gateway/src/registry.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/bin/gateway/src/registry.rs",
+          "crates/bin/gateway/src/registry/atelier.rs",
+          "crates/bin/gateway/src/registry/b3zl.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/bin/gateway/src/registry.rs",
+          "crates/bin/gateway/src/registry/atelier.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 1
+          },
+          {
+            "file": "crates/bin/gateway/src/registry/atelier.rs",
+            "to": "crates/bin/gateway/src/registry.rs",
+            "line": 1
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/b3zl.rs",
+            "line": 2,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 4,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 4,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 4,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/atelier.rs",
+            "line": 5,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry.rs",
+            "to": "crates/bin/gateway/src/registry/b3zl.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry/atelier.rs",
+            "to": "crates/bin/gateway/src/registry.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry/atelier.rs",
+            "to": "crates/bin/gateway/src/registry.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry/b3zl.rs",
+            "to": "crates/bin/gateway/src/registry.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/bin/gateway/src/registry/b3zl.rs",
+            "to": "crates/bin/gateway/src/registry.rs",
+            "line": 1,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 11,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/bin/gateway/src/registry.rs",
+          "crates/bin/gateway/src/registry/atelier.rs",
+          "crates/bin/gateway/src/registry/b3zl.rs"
+        ],
+        "sha256": "3416df15bdd221ea374a24bfa65d63fea367906f9957e26225bedf73b272be8c"
+      }
+    },
+    {
+      "id": "COUP-a0240ab490e5",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/conformance/src/harness.rs → crates/conformance/src/lib.rs → crates/conformance/src/harness.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/conformance/src/harness.rs",
+          "crates/conformance/src/lib.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/conformance/src/harness.rs",
+          "crates/conformance/src/lib.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/conformance/src/harness.rs",
+            "to": "crates/conformance/src/lib.rs",
+            "line": 3
+          },
+          {
+            "file": "crates/conformance/src/lib.rs",
+            "to": "crates/conformance/src/harness.rs",
+            "line": 10
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/conformance/src/harness.rs",
+            "to": "crates/conformance/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/conformance/src/harness.rs",
+            "to": "crates/conformance/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/conformance/src/harness.rs",
+            "to": "crates/conformance/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/conformance/src/harness.rs",
+            "to": "crates/conformance/src/lib.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/conformance/src/lib.rs",
+            "to": "crates/conformance/src/harness.rs",
+            "line": 10,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 5,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/conformance/src/harness.rs",
+          "crates/conformance/src/lib.rs"
+        ],
+        "sha256": "ef7c6d150dd1cc127d0ec3e215e1cdfae85a92513bfcc50217679ce71303d5cc"
+      }
+    },
+    {
+      "id": "COUP-95983db70449",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/forma/src/ir.rs → crates/forma/src/ir_validate.rs → crates/forma/src/ir.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/forma/src/ir.rs",
+          "crates/forma/src/ir_validate.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/forma/src/ir.rs",
+          "crates/forma/src/ir_validate.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/forma/src/ir.rs",
+            "to": "crates/forma/src/ir_validate.rs",
+            "line": 2
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/forma/src/ir.rs",
+            "to": "crates/forma/src/ir_validate.rs",
+            "line": 2,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/ir_validate.rs",
+            "to": "crates/forma/src/ir.rs",
+            "line": 1,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 7,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/ir.rs",
+          "crates/forma/src/ir_validate.rs"
+        ],
+        "sha256": "d86a14133020e8d68ad929c0c219cfcefed6dfbee52d0e064c344f1c161bdbed"
+      }
+    },
+    {
+      "id": "COUP-930883e5ae71",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/forma/src/upgrade.rs → crates/forma/src/upgrade_rollback.rs → crates/forma/src/upgrade.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/forma/src/upgrade.rs",
+          "crates/forma/src/upgrade_rollback.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/forma/src/upgrade.rs",
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade.rs",
+            "to": "crates/forma/src/upgrade_rollback.rs",
+            "line": 18,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/forma/src/upgrade_rollback.rs",
+            "to": "crates/forma/src/upgrade.rs",
+            "line": 6,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 17,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/forma/src/upgrade.rs",
+          "crates/forma/src/upgrade_rollback.rs"
+        ],
+        "sha256": "ffa2e55791d5fdf82fa735500044577dc361948ac5ab557015f983206e131472"
+      }
+    },
+    {
+      "id": "COUP-bc560fc665cb",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "2 Rust files form a structural dependency cycle: crates/foundation/src/gateway_client.rs → crates/foundation/src/lib.rs → crates/foundation/src/gateway_client.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/foundation/src/gateway_client.rs",
+          "crates/foundation/src/lib.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/foundation/src/gateway_client.rs",
+          "crates/foundation/src/lib.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 1
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 3
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 1,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 287,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 287,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 287,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/gateway_client.rs",
+            "to": "crates/foundation/src/lib.rs",
+            "line": 287,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 3,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 7,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          },
+          {
+            "file": "crates/foundation/src/lib.rs",
+            "to": "crates/foundation/src/gateway_client.rs",
+            "line": 8,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 14,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/foundation/src/gateway_client.rs",
+          "crates/foundation/src/lib.rs"
+        ],
+        "sha256": "4b9d134d293ba6008d0c9a397eba8f0caad742c9a0a39cd6777bbafd41a10e6c"
+      }
+    },
+    {
+      "id": "COUP-cb66ce123cf3",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "4 Rust files form a structural dependency cycle: crates/strata/src/epoch.rs → crates/strata/src/lib.rs → crates/strata/src/epoch.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/strata/src/epoch.rs",
+          "crates/strata/src/lib.rs",
+          "crates/strata/src/outbox.rs",
+          "crates/strata/src/tls.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/strata/src/epoch.rs",
+          "crates/strata/src/lib.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/lib.rs",
+            "line": 7
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/tls.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/tls.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/tls.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/tls.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/epoch.rs",
+            "to": "crates/strata/src/lib.rs",
+            "line": 7,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 20,
+            "kind": "static"
+          },
+          {
+            "file": "crates/strata/src/lib.rs",
+            "to": "crates/strata/src/epoch.rs",
+            "line": 4,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 32,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/strata/src/epoch.rs",
+          "crates/strata/src/lib.rs",
+          "crates/strata/src/outbox.rs",
+          "crates/strata/src/tls.rs"
+        ],
+        "sha256": "51e129f5a594c71582b8e9e0aa40137305bb37877a3fb926bc70944da594a518"
+      }
+    },
+    {
+      "id": "COUP-5294b46a7edb",
+      "code": "coupling/import-cycle",
+      "dimension": "coupling",
+      "confidence": 0.7,
+      "severity": "info",
+      "message": "3 Rust files form a structural dependency cycle: crates/surfaces/rex/src/lib.rs → crates/surfaces/rex/src/lua.rs → crates/surfaces/rex/src/lib.rs. Rust mod/use declarations are compile-time source relationships, not runtime imports or partial initialization.",
+      "subject": {
+        "files": [
+          "crates/surfaces/rex/src/lib.rs",
+          "crates/surfaces/rex/src/lua.rs",
+          "crates/surfaces/rex/src/osc.rs"
+        ]
+      },
+      "evidence": {
+        "kind": "structural",
+        "risk": {
+          "loading": "not-assessed",
+          "coupling": "present",
+          "loadingNote": "Rust source dependencies do not imply runtime loading order or partial initialization."
+        },
+        "path": [
+          "crates/surfaces/rex/src/lib.rs",
+          "crates/surfaces/rex/src/lua.rs"
+        ],
+        "pathImports": [
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/lua.rs",
+            "line": 13
+          },
+          {
+            "file": "crates/surfaces/rex/src/lua.rs",
+            "to": "crates/surfaces/rex/src/lib.rs",
+            "line": 6
+          }
+        ],
+        "imports": [
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/lua.rs",
+            "line": 13,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/lua.rs",
+            "line": 13,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/lua.rs",
+            "line": 13,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 14,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/lua.rs",
+            "line": 4,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lib.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 5,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lua.rs",
+            "to": "crates/surfaces/rex/src/lib.rs",
+            "line": 6,
+            "kind": "static"
+          },
+          {
+            "file": "crates/surfaces/rex/src/lua.rs",
+            "to": "crates/surfaces/rex/src/osc.rs",
+            "line": 7,
+            "kind": "static"
+          }
+        ],
+        "totalImports": 17,
+        "lazyImports": 0,
+        "threshold": null
+      },
+      "supportedFixes": [
+        "review whether the mutual source dependency is intentional",
+        "extract a shared interface or value type if it separates responsibilities",
+        "preserve public APIs and initialization behavior when changing dependencies"
+      ],
+      "evidenceDigest": {
+        "files": [
+          "crates/surfaces/rex/src/lib.rs",
+          "crates/surfaces/rex/src/lua.rs",
+          "crates/surfaces/rex/src/osc.rs"
+        ],
+        "sha256": "008ef6dbc9fb3a04fa28ffe87b0194acc43359c9dfcbb87e4b2b520cc5af63bc"
+      }
+    }
+  ]
+}

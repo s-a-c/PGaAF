@@ -1,0 +1,451 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "PGaAF v3 System Overview",
+    "locale": "en",
+    "output": ".archify/architecture-pgaaf-20261224-133828/pgaaf-overview.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/s-a-c/PGaAF.git",
+      "revision": "b5a54641f14185efb72a0d5b950a2abfadd45c03"
+    },
+    "views": [
+      {
+        "id": "write-path",
+        "label": "Gather-Decide-Commit",
+        "focus": [
+          "clients",
+          "server_surfaces",
+          "foundation",
+          "gateway",
+          "decisions",
+          "strata",
+          "pg_primary"
+        ],
+        "note": "Commands authenticate at the gateway, enforce hybrid quotas, evaluate pure Rust decisions, and commit with FORCE RLS on primary."
+      },
+      {
+        "id": "causal-reads",
+        "label": "Causal Reads & SSE Backfill",
+        "focus": [
+          "client_surfaces",
+          "gateway",
+          "strata",
+          "pg_standby",
+          "pg_primary"
+        ],
+        "note": "Reads send X-Pg-After-Token across MultiStandbyRing (WAIT FOR LSN NO_THROW). Reconnects use Last-Event-ID via runtime.read_sse_backfill."
+      },
+      {
+        "id": "security-rls",
+        "label": "Security, Ops & Outbox",
+        "focus": [
+          "jwks_auth",
+          "foundation",
+          "gateway",
+          "forma",
+          "outbox_worker",
+          "pg_primary"
+        ],
+        "note": "Ed25519 JWKS, ConflictContext 409 disambiguation, KekRing AEAD shredding, strict-FIFO outbox, /metrics + OTLP, and mTLS dba-ops."
+      }
+    ]
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "clients",
+      "type": "external",
+      "label": "Clients & Agents",
+      "sublabel": "CLI / TUI / GUI / Rex / AI",
+      "sources": [
+        {
+          "path": "crates/bin/cli/src/main.rs",
+          "line": 326,
+          "end_line": 370
+        }
+      ]
+    },
+    {
+      "id": "client_surfaces",
+      "type": "frontend",
+      "label": "Client Surfaces",
+      "sublabel": "cli · tui · desktop-slint · rex",
+      "href": "pgaaf-workspace-dag.html",
+      "sources": [
+        {
+          "path": "crates/surfaces/cli/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/tui/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/desktop-slint/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        }
+      ]
+    },
+    {
+      "id": "server_surfaces",
+      "type": "frontend",
+      "label": "Gateway Surfaces",
+      "sublabel": "http · mcp · web · a2ui · rex",
+      "href": "pgaaf-workspace-dag.html",
+      "sources": [
+        {
+          "path": "crates/surfaces/http/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/mcp/src/lib.rs",
+          "line": 1,
+          "end_line": 40
+        },
+        {
+          "path": "crates/surfaces/rex/src/lib.rs",
+          "line": 1,
+          "end_line": 50
+        }
+      ]
+    },
+    {
+      "id": "foundation",
+      "type": "security",
+      "label": "Surface Foundation",
+      "sublabel": "ConflictContext · envelopes · SSE",
+      "sources": [
+        {
+          "path": "crates/foundation/src/lib.rs",
+          "line": 35,
+          "end_line": 95
+        }
+      ]
+    },
+    {
+      "id": "jwks_auth",
+      "type": "security",
+      "label": "OAuth 2.1 JWKS Auth",
+      "sublabel": "Ed25519 JWT verifier",
+      "sources": [
+        {
+          "path": "crates/bin/gateway/src/auth.rs",
+          "line": 56,
+          "end_line": 120
+        }
+      ]
+    },
+    {
+      "id": "gateway",
+      "type": "backend",
+      "label": "Gateway Runtime",
+      "sublabel": "PgGatewayBackend · SSE · KekRing",
+      "drilldowns": [
+        {
+          "href": "pgaaf-causal-routing.html",
+          "label": "Causal G-D-C & failover sequence",
+          "diagram_type": "sequence"
+        },
+        {
+          "href": "pgaaf-workspace-dag.html",
+          "label": "19-crate workspace DAG",
+          "diagram_type": "architecture"
+        }
+      ],
+      "sources": [
+        {
+          "path": "crates/bin/gateway/src/lib.rs",
+          "line": 61,
+          "end_line": 120
+        },
+        {
+          "path": "crates/bin/gateway/src/backend.rs",
+          "line": 916,
+          "end_line": 980
+        },
+        {
+          "path": "crates/bin/gateway/src/backend.rs",
+          "line": 1212,
+          "end_line": 1235
+        }
+      ]
+    },
+    {
+      "id": "decisions",
+      "type": "backend",
+      "label": "Pure Decisions",
+      "sublabel": "ledgerdesk · atelier · b3zl",
+      "tag": "Axiom A4",
+      "href": "pgaaf-workspace-dag.html",
+      "sources": [
+        {
+          "path": "crates/decisions/ledgerdesk/src/lib.rs",
+          "line": 45,
+          "end_line": 95
+        },
+        {
+          "path": "crates/core-axioms/src/lib.rs",
+          "line": 194,
+          "end_line": 208
+        }
+      ]
+    },
+    {
+      "id": "forma",
+      "type": "cloud",
+      "label": "Forma & DBA Ops",
+      "sublabel": "IR · pitr · repack · tenant · ops",
+      "sources": [
+        {
+          "path": "crates/forma/src/lib.rs",
+          "line": 1,
+          "end_line": 48
+        },
+        {
+          "path": "crates/bin/dba-ops/src/lib.rs",
+          "line": 1,
+          "end_line": 80
+        }
+      ]
+    },
+    {
+      "id": "strata",
+      "type": "backend",
+      "label": "Strata PG Driver",
+      "sublabel": "BoundedManager · Ring · Crypto",
+      "drilldowns": [
+        {
+          "href": "pgaaf-causal-routing.html",
+          "label": "Causal LSN & failover routing",
+          "diagram_type": "sequence"
+        },
+        {
+          "href": "pgaaf-outbox-lifecycle.html",
+          "label": "Outbox FIFO lifecycle",
+          "diagram_type": "lifecycle"
+        }
+      ],
+      "sources": [
+        {
+          "path": "crates/strata/src/lib.rs",
+          "line": 55,
+          "end_line": 88
+        },
+        {
+          "path": "crates/strata/src/pool.rs",
+          "line": 892,
+          "end_line": 940
+        },
+        {
+          "path": "crates/strata/src/crypto.rs",
+          "line": 130,
+          "end_line": 210
+        }
+      ]
+    },
+    {
+      "id": "outbox_worker",
+      "type": "messagebus",
+      "label": "Outbox FIFO Worker",
+      "sublabel": "pgaaf_outbox_worker",
+      "href": "pgaaf-outbox-lifecycle.html",
+      "sources": [
+        {
+          "path": "crates/strata/src/outbox.rs",
+          "line": 488,
+          "end_line": 560
+        },
+        {
+          "path": "crates/bin/gateway/src/main.rs",
+          "line": 18,
+          "end_line": 85
+        }
+      ]
+    },
+    {
+      "id": "pg_primary",
+      "type": "database",
+      "label": "PostgreSQL 19 Primary",
+      "sublabel": "runtime + desk + atelier + b3zl",
+      "tag": "FORCE RLS",
+      "href": "pgaaf-kernel-erd.html",
+      "sources": [
+        {
+          "path": "sql/kernel/02_runtime_schema.sql",
+          "line": 97,
+          "end_line": 106
+        },
+        {
+          "path": "sql/kernel/03_ledgerdesk_reference.sql",
+          "line": 77,
+          "end_line": 89
+        }
+      ]
+    },
+    {
+      "id": "pg_standby",
+      "type": "database",
+      "label": "PostgreSQL 19 Standbys",
+      "sublabel": "Multi-Standby Ring + WAIT FOR LSN",
+      "href": "pgaaf-causal-routing.html",
+      "sources": [
+        {
+          "path": "crates/strata/src/pool.rs",
+          "line": 1061,
+          "end_line": 1115
+        },
+        {
+          "path": "infra/pg19-harness/docker-compose.chaos.yml",
+          "line": 1,
+          "end_line": 79
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "security-group",
+      "label": "Zero-Driver Surface Perimeter",
+      "wraps": [
+        "client_surfaces",
+        "server_surfaces",
+        "foundation"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "PostgreSQL 19 Kernel Cluster",
+      "wraps": [
+        "pg_primary",
+        "pg_standby"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "clients-client-surfaces",
+      "from": "clients",
+      "to": "client_surfaces",
+      "label": "CLI / TUI / GUI / Rex"
+    },
+    {
+      "id": "clients-server-surfaces",
+      "from": "clients",
+      "to": "server_surfaces",
+      "label": "HTTPS / MCP / SSE",
+      "variant": "emphasis"
+    },
+    {
+      "id": "client-to-server-surfaces",
+      "from": "client_surfaces",
+      "to": "server_surfaces",
+      "label": "GatewayHttpClient",
+      "variant": "emphasis"
+    },
+    {
+      "id": "server-surfaces-foundation",
+      "from": "server_surfaces",
+      "to": "foundation",
+      "label": "SurfaceEnvelope"
+    },
+    {
+      "id": "foundation-gateway",
+      "from": "foundation",
+      "to": "gateway",
+      "label": "SurfaceBackend"
+    },
+    {
+      "id": "gateway-jwks",
+      "from": "gateway",
+      "to": "jwks_auth",
+      "label": "Ed25519 JWT",
+      "variant": "security"
+    },
+    {
+      "id": "gateway-decisions",
+      "from": "gateway",
+      "to": "decisions",
+      "label": "PureDecide::decide",
+      "variant": "emphasis"
+    },
+    {
+      "id": "gateway-strata",
+      "from": "gateway",
+      "to": "strata",
+      "label": "G-D-C + quotas",
+      "variant": "emphasis"
+    },
+    {
+      "id": "forma-primary",
+      "from": "forma",
+      "to": "pg_primary",
+      "label": "DDL / pitr / repack / ops",
+      "variant": "dashed"
+    },
+    {
+      "id": "strata-primary",
+      "from": "strata",
+      "to": "pg_primary",
+      "label": "writes + backfill + LISTEN",
+      "variant": "emphasis"
+    },
+    {
+      "id": "strata-standby",
+      "from": "strata",
+      "to": "pg_standby",
+      "label": "WAIT FOR LSN",
+      "variant": "dashed"
+    },
+    {
+      "id": "primary-standby-wal",
+      "from": "pg_primary",
+      "to": "pg_standby",
+      "label": "WAL stream",
+      "variant": "dashed"
+    },
+    {
+      "id": "outbox-primary",
+      "from": "outbox_worker",
+      "to": "pg_primary",
+      "label": "claim / ack / nack",
+      "variant": "dashed"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "Axiom Invariants",
+      "items": [
+        "All 8 surface crates depend solely on pgaaf-foundation (zero PG drivers).",
+        "Pure decision crates (A4) forbid I/O, network, process, and wall-clock APIs.",
+        "Gateway verifies FORMA_IR_SHA256 against runtime.schema_migrations at startup."
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "Failover, Quotas & Crypto (M9/M9.1)",
+      "items": [
+        "BoundedManager & MultiStandbyRing enforce Clean RESET ALL, timeline quarantine, and 503 shedding.",
+        "Hybrid quotas enforce entity/storage caps in PG 19 and write-rate buckets at Gateway (P0013).",
+        "KekRing AEAD wraps tenant DEKs; offboarding shreds DEKs with immutable A3 ledgers (P0016)."
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "Wave 8 UX & Ops Drilldowns (M10)",
+      "items": [
+        "P0009 ConflictContext disambiguates HTTP 409 across Web, TUI, and Desktop-Slint dialogs.",
+        "Eviction-first (TLI, LSN) SSE backfill reuses runtime.outbox; Rex watches OSC 7501/7577 panes.",
+        "dba-ops runs pitr drills, REPACK (CONCURRENTLY), tenant offboard, and online rotate-kek."
+      ]
+    }
+  ]
+}

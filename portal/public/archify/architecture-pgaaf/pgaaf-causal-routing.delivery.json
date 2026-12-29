@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "39a30a11-60fa-4911-89f9-02141714f140",
+  "status": "current",
+  "command": "deliver",
+  "type": "sequence",
+  "input": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.json",
+  "output": "/Users/s-a-c/Projects/s-a-c/PGaAF/.archify/architecture-pgaaf-20261224-133828/pgaaf-causal-routing.html",
+  "specification": {
+    "sha256": "ea693beebef36d0120042da753af010ce36b005a14e57dc39ce9ff61ebecfc7c",
+    "bytes": 7539
+  },
+  "artifact": {
+    "sha256": "01b5aa60b33c903b0cb88f8d51bd7707ca03d93c9c54e6c960658f8822d24281",
+    "bytes": 1215417
+  }
+}

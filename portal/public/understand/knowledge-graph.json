@@ -1,0 +1,1586 @@
+{
+  "version": "1.0.0",
+  "kind": "codebase",
+  "project": {
+    "name": "PGaAF v3",
+    "languages": [
+      "rust",
+      "sql",
+      "toml",
+      "typescript",
+      "astro",
+      "markdown"
+    ],
+    "frameworks": [
+      "postgresql-19",
+      "axum",
+      "ratatui",
+      "slint",
+      "astro-7",
+      "starlight"
+    ],
+    "description": "Server-only PostgreSQL 19.0 and 19-crate Rust 2024 transactional platform with eight zero-driver surfaces, pure Axiom A4 decisions, and an isolated Astro 7 documentation portal.",
+    "analyzedAt": "2026-12-29T03:51:10.865Z",
+    "gitCommitHash": "e2a6bf2067a38900d6de7b43390060e69df93b09"
+  },
+  "nodes": [
+    {
+      "id": "file:crates/core-axioms/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-core-axioms",
+      "filePath": "crates/core-axioms/Cargo.toml",
+      "lineRange": [
+        1,
+        12
+      ],
+      "summary": "Dependency-free Axiom Core defining A1–A8 invariants, CausalToken (timeline_id, lsn), and error taxonomy types. (1 Rust file(s), 724 LOC, 108 Graphify symbols).",
+      "tags": [
+        "rust",
+        "axiom-core",
+        "zero-deps"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/decisions/ledgerdesk/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-decision-ledgerdesk",
+      "filePath": "crates/decisions/ledgerdesk/Cargo.toml",
+      "lineRange": [
+        1,
+        11
+      ],
+      "summary": "Pure Axiom A4 zero-I/O decision crate for the ledgerdesk domain enforcing Gather-Decide-Commit purity. (2 Rust file(s), 611 LOC, 78 Graphify symbols).",
+      "tags": [
+        "rust",
+        "decision",
+        "axiom-a4",
+        "ledgerdesk"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/decisions/atelier/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-decision-atelier",
+      "filePath": "crates/decisions/atelier/Cargo.toml",
+      "lineRange": [
+        1,
+        12
+      ],
+      "summary": "Pure Axiom A4 zero-I/O decision crate for the atelier domain enforcing Gather-Decide-Commit purity. (2 Rust file(s), 1044 LOC, 121 Graphify symbols).",
+      "tags": [
+        "rust",
+        "decision",
+        "axiom-a4",
+        "atelier"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/decisions/b3zl/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-decision-b3zl",
+      "filePath": "crates/decisions/b3zl/Cargo.toml",
+      "lineRange": [
+        1,
+        11
+      ],
+      "summary": "Pure Axiom A4 zero-I/O decision crate for the b3zl domain enforcing Gather-Decide-Commit purity. (2 Rust file(s), 1226 LOC, 117 Graphify symbols).",
+      "tags": [
+        "rust",
+        "decision",
+        "axiom-a4",
+        "b3zl"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/forma/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-forma",
+      "filePath": "crates/forma/Cargo.toml",
+      "lineRange": [
+        1,
+        19
+      ],
+      "summary": "Forma model compiler translating TOML schemas to FormaIR, 3VL-checked SQL DDL packages, Rust ADTs, and OpenAPI/MCP contracts. (22 Rust file(s), 15809 LOC, 450 Graphify symbols).",
+      "tags": [
+        "rust",
+        "forma",
+        "compiler",
+        "3vl"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/strata/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-strata",
+      "filePath": "crates/strata/Cargo.toml",
+      "lineRange": [
+        1,
+        38
+      ],
+      "summary": "PostgreSQL 19 runtime driver crate providing BoundedManager pooling, CausalReadRouter (WAIT FOR LSN), quotas, and KekRing AEAD crypto. (10 Rust file(s), 7490 LOC, 546 Graphify symbols).",
+      "tags": [
+        "rust",
+        "strata",
+        "postgresql-19",
+        "crypto"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/foundation/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-foundation",
+      "filePath": "crates/foundation/Cargo.toml",
+      "lineRange": [
+        1,
+        23
+      ],
+      "summary": "Driver-free surface foundation providing ProblemDetails, P0009 ConflictContext envelopes, and shared discovery types. (4 Rust file(s), 2628 LOC, 168 Graphify symbols).",
+      "tags": [
+        "rust",
+        "foundation",
+        "zero-driver",
+        "contracts"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/surfaces/cli/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-cli",
+      "filePath": "crates/surfaces/cli/Cargo.toml",
+      "lineRange": [
+        1,
+        15
+      ],
+      "summary": "Zero-driver cli leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (2 Rust file(s), 1356 LOC, 78 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "cli"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/surfaces/http/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-http",
+      "filePath": "crates/surfaces/http/Cargo.toml",
+      "lineRange": [
+        1,
+        19
+      ],
+      "summary": "Zero-driver http leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (3 Rust file(s), 1392 LOC, 53 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "http"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/surfaces/mcp/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-mcp",
+      "filePath": "crates/surfaces/mcp/Cargo.toml",
+      "lineRange": [
+        1,
+        17
+      ],
+      "summary": "Zero-driver mcp leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (5 Rust file(s), 3204 LOC, 146 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "mcp"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/surfaces/tui/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-tui",
+      "filePath": "crates/surfaces/tui/Cargo.toml",
+      "lineRange": [
+        1,
+        14
+      ],
+      "summary": "Zero-driver tui leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (3 Rust file(s), 3133 LOC, 126 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "tui"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/surfaces/web/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-web",
+      "filePath": "crates/surfaces/web/Cargo.toml",
+      "lineRange": [
+        1,
+        21
+      ],
+      "summary": "Zero-driver web leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (10 Rust file(s), 4463 LOC, 133 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "web"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/surfaces/a2ui/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-a2ui",
+      "filePath": "crates/surfaces/a2ui/Cargo.toml",
+      "lineRange": [
+        1,
+        22
+      ],
+      "summary": "Zero-driver a2ui leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (5 Rust file(s), 3695 LOC, 205 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "a2ui"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/surfaces/rex/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-rex",
+      "filePath": "crates/surfaces/rex/Cargo.toml",
+      "lineRange": [
+        1,
+        17
+      ],
+      "summary": "Zero-driver rex leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (5 Rust file(s), 1048 LOC, 88 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "rex"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/surfaces/desktop-slint/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-surface-desktop-slint",
+      "filePath": "crates/surfaces/desktop-slint/Cargo.toml",
+      "lineRange": [
+        1,
+        28
+      ],
+      "summary": "Zero-driver desktop-slint leaf surface crate projecting runtime.discover_surface() 3.3 contracts without linking a PG driver. (4 Rust file(s), 2116 LOC, 77 Graphify symbols).",
+      "tags": [
+        "rust",
+        "surface",
+        "zero-driver",
+        "desktop-slint"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "file:crates/bin/gateway/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-bin-gateway",
+      "filePath": "crates/bin/gateway/Cargo.toml",
+      "lineRange": [
+        1,
+        40
+      ],
+      "summary": "Axum gateway binary serving HTTP, MCP, Web, SSE backfill, policy-epoch eviction, and the dual-use outbox worker. (12 Rust file(s), 6465 LOC, 253 Graphify symbols).",
+      "tags": [
+        "rust",
+        "binary",
+        "gateway"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/bin/cli/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-bin-cli",
+      "filePath": "crates/bin/cli/Cargo.toml",
+      "lineRange": [
+        1,
+        34
+      ],
+      "summary": "Operator and developer CLI binary hosting Forma/runtime commands, TUI launch, and Rex live pane integration. (9 Rust file(s), 4584 LOC, 202 Graphify symbols).",
+      "tags": [
+        "rust",
+        "binary",
+        "cli"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/bin/dba-ops/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-bin-dba-ops",
+      "filePath": "crates/bin/dba-ops/Cargo.toml",
+      "lineRange": [
+        1,
+        24
+      ],
+      "summary": "Direct mTLS operator binary for migrations, PITR drills, REPACK (CONCURRENTLY), KEK rotation, and tenant offboarding. (14 Rust file(s), 9974 LOC, 478 Graphify symbols).",
+      "tags": [
+        "rust",
+        "binary",
+        "dba-ops"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "file:crates/conformance/Cargo.toml",
+      "type": "file",
+      "name": "pgaaf-conformance",
+      "filePath": "crates/conformance/Cargo.toml",
+      "lineRange": [
+        1,
+        35
+      ],
+      "summary": "Conformance test suite asserting Axiom A1–A8 workspace DAG purity, zero-driver surface isolation, and contract parity. (24 Rust file(s), 21949 LOC, 417 Graphify symbols).",
+      "tags": [
+        "rust",
+        "conformance",
+        "tests"
+      ],
+      "complexity": "complex"
+    },
+    {
+      "id": "schema:sql/kernel/01_roles_and_extensions.sql",
+      "type": "schema",
+      "name": "01_roles_and_extensions.sql",
+      "filePath": "sql/kernel/01_roles_and_extensions.sql",
+      "lineRange": [
+        1,
+        102
+      ],
+      "summary": "01_roles_and_extensions.sql defines 0 function(s) and policy/role setup (102 lines).",
+      "tags": [
+        "sql",
+        "postgresql-19",
+        "kernel",
+        "force-rls"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "schema",
+      "name": "02_runtime_schema.sql",
+      "filePath": "sql/kernel/02_runtime_schema.sql",
+      "lineRange": [
+        1,
+        2075
+      ],
+      "summary": "02_runtime_schema.sql defines 16 table(s) and 27 function(s) (2075 lines).",
+      "tags": [
+        "sql",
+        "postgresql-19",
+        "kernel",
+        "force-rls"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "schema:sql/kernel/03_ledgerdesk_reference.sql",
+      "type": "schema",
+      "name": "03_ledgerdesk_reference.sql",
+      "filePath": "sql/kernel/03_ledgerdesk_reference.sql",
+      "lineRange": [
+        1,
+        1197
+      ],
+      "summary": "03_ledgerdesk_reference.sql defines 5 table(s) and 8 function(s) (1197 lines).",
+      "tags": [
+        "sql",
+        "postgresql-19",
+        "kernel",
+        "force-rls"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "schema:sql/kernel/04_atelier_app.sql",
+      "type": "schema",
+      "name": "04_atelier_app.sql",
+      "filePath": "sql/kernel/04_atelier_app.sql",
+      "lineRange": [
+        1,
+        1898
+      ],
+      "summary": "04_atelier_app.sql defines 9 table(s) and 17 function(s) (1898 lines).",
+      "tags": [
+        "sql",
+        "postgresql-19",
+        "kernel",
+        "force-rls"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "schema:sql/kernel/05_b3zl_app.sql",
+      "type": "schema",
+      "name": "05_b3zl_app.sql",
+      "filePath": "sql/kernel/05_b3zl_app.sql",
+      "lineRange": [
+        1,
+        1794
+      ],
+      "summary": "05_b3zl_app.sql defines 6 table(s) and 15 function(s) (1794 lines).",
+      "tags": [
+        "sql",
+        "postgresql-19",
+        "kernel",
+        "force-rls"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "resource:sql/seams/01_contrib_optin.sql",
+      "type": "resource",
+      "name": "01_contrib_optin.sql",
+      "filePath": "sql/seams/01_contrib_optin.sql",
+      "lineRange": [
+        1,
+        56
+      ],
+      "summary": "01_contrib_optin.sql defines 1 table(s) and 1 function(s) (56 lines). Optional Gate 5 adapter seam.",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "permissive"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "resource:sql/seams/02_pgaudit_seam.sql",
+      "type": "resource",
+      "name": "02_pgaudit_seam.sql",
+      "filePath": "sql/seams/02_pgaudit_seam.sql",
+      "lineRange": [
+        1,
+        55
+      ],
+      "summary": "02_pgaudit_seam.sql defines 1 table(s) and 0 function(s) (55 lines). Optional Gate 5 adapter seam.",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "permissive"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "resource:sql/seams/03_pgvector_rls_seam.sql",
+      "type": "resource",
+      "name": "03_pgvector_rls_seam.sql",
+      "filePath": "sql/seams/03_pgvector_rls_seam.sql",
+      "lineRange": [
+        1,
+        71
+      ],
+      "summary": "03_pgvector_rls_seam.sql defines 1 table(s) and 1 function(s) (71 lines). Optional Gate 5 adapter seam.",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "permissive"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "resource:sql/seams/04_pg_partman_a3_seam.sql",
+      "type": "resource",
+      "name": "04_pg_partman_a3_seam.sql",
+      "filePath": "sql/seams/04_pg_partman_a3_seam.sql",
+      "lineRange": [
+        1,
+        175
+      ],
+      "summary": "04_pg_partman_a3_seam.sql defines 2 table(s) and 2 function(s) (175 lines). Optional Gate 5 adapter seam.",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "permissive"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "resource:sql/seams/05_b3zl_vector_seam.sql",
+      "type": "resource",
+      "name": "05_b3zl_vector_seam.sql",
+      "filePath": "sql/seams/05_b3zl_vector_seam.sql",
+      "lineRange": [
+        1,
+        75
+      ],
+      "summary": "05_b3zl_vector_seam.sql defines 1 table(s) and 1 function(s) (75 lines). Optional Gate 5 adapter seam.",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "permissive"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "resource:sql/seams/06_postgis_spatial_seam.sql",
+      "type": "resource",
+      "name": "06_postgis_spatial_seam.sql",
+      "filePath": "sql/seams/06_postgis_spatial_seam.sql",
+      "lineRange": [
+        1,
+        182
+      ],
+      "summary": "06_postgis_spatial_seam.sql defines 1 table(s) and 3 function(s) (182 lines). Optional Gate 5 adapter seam (isolated GPL-2.0+ boundary).",
+      "tags": [
+        "sql",
+        "gate-5-seam",
+        "optional",
+        "gpl-isolated"
+      ],
+      "complexity": "simple"
+    },
+    {
+      "id": "config:forma/atelier/forma.toml",
+      "type": "config",
+      "name": "forma/atelier",
+      "filePath": "forma/atelier/forma.toml",
+      "lineRange": [
+        1,
+        46
+      ],
+      "summary": "Forma declarative model package for atelier (1 model file(s)) compiled into SQL DDL and Rust ADTs.",
+      "tags": [
+        "forma",
+        "toml",
+        "schema-source",
+        "atelier"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "config:forma/b3zl/forma.toml",
+      "type": "config",
+      "name": "forma/b3zl",
+      "filePath": "forma/b3zl/forma.toml",
+      "lineRange": [
+        1,
+        33
+      ],
+      "summary": "Forma declarative model package for b3zl (1 model file(s)) compiled into SQL DDL and Rust ADTs.",
+      "tags": [
+        "forma",
+        "toml",
+        "schema-source",
+        "b3zl"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "config:forma/ledgerdesk/forma.toml",
+      "type": "config",
+      "name": "forma/ledgerdesk",
+      "filePath": "forma/ledgerdesk/forma.toml",
+      "lineRange": [
+        1,
+        25
+      ],
+      "summary": "Forma declarative model package for ledgerdesk (1 model file(s)) compiled into SQL DDL and Rust ADTs.",
+      "tags": [
+        "forma",
+        "toml",
+        "schema-source",
+        "ledgerdesk"
+      ],
+      "complexity": "moderate"
+    },
+    {
+      "id": "config:archify.config.json",
+      "type": "config",
+      "name": "archify.config.json",
+      "filePath": "archify.config.json",
+      "summary": "Archify layer-boundary contract enforcing zero-driver surfaces, pure A4 decisions, and Axiom Core isolation.",
+      "tags": [
+        "archify",
+        "boundaries",
+        "governance"
+      ],
+      "complexity": "simple",
+      "lineRange": [
+        1,
+        48
+      ]
+    },
+    {
+      "id": "document:GLOSSARY.md",
+      "type": "document",
+      "name": "GLOSSARY.md",
+      "filePath": "GLOSSARY.md",
+      "summary": "Canonical PGaAF v3 domain glossary governing platform and portal terminology.",
+      "tags": [
+        "docs",
+        "glossary",
+        "v3-canonical"
+      ],
+      "complexity": "moderate",
+      "lineRange": [
+        1,
+        334
+      ]
+    },
+    {
+      "id": "document:docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+      "type": "document",
+      "name": "0502 Axiom Core & DAG",
+      "filePath": "docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+      "summary": "Core architecture spec locking Axioms A1–A8, the 5-Gate Rejection Gate, and the 19-crate workspace DAG.",
+      "tags": [
+        "docs",
+        "spec",
+        "axioms"
+      ],
+      "complexity": "complex",
+      "lineRange": [
+        1,
+        389
+      ]
+    },
+    {
+      "id": "document:docs/05-architecture/0565-documentation-initiative-orchestrator-design.md",
+      "type": "document",
+      "name": "0565 Portal Architecture",
+      "filePath": "docs/05-architecture/0565-documentation-initiative-orchestrator-design.md",
+      "summary": "Documentation portal design locking Astro 7 + Starlight + Bun, 20 v3 diagrams, Dual-Mode graph viewers, and CI isolation.",
+      "tags": [
+        "docs",
+        "spec",
+        "portal",
+        "i-3"
+      ],
+      "complexity": "complex",
+      "lineRange": [
+        1,
+        327
+      ]
+    },
+    {
+      "id": "document:docs/05-architecture/0567-portal-ui-and-editorial-design-decisions.md",
+      "type": "document",
+      "name": "0567 Portal UI & Tokens",
+      "filePath": "docs/05-architecture/0567-portal-ui-and-editorial-design-decisions.md",
+      "summary": "Stage 2 design record locking 10 explainers, 3 infographic sheets, HC AAA tokens, and .archify/ tracking.",
+      "tags": [
+        "docs",
+        "spec",
+        "wcag-aaa",
+        "i-3"
+      ],
+      "complexity": "moderate",
+      "lineRange": [
+        1,
+        170
+      ]
+    },
+    {
+      "id": "pipeline:scripts/local-ci.sh",
+      "type": "pipeline",
+      "name": "scripts/local-ci.sh",
+      "filePath": "scripts/local-ci.sh",
+      "summary": "Local CI runner executing 7 isolated Rust and PG 19 lanes (static, archify, gui-slint, pg19, seams, chaos, pitr).",
+      "tags": [
+        "ci",
+        "local-ci",
+        "axiom-a8"
+      ],
+      "complexity": "moderate",
+      "lineRange": [
+        1,
+        630
+      ]
+    },
+    {
+      "id": "pipeline:.github/workflows/ci.yml",
+      "type": "pipeline",
+      "name": "ci.yml (Rust + PG 19)",
+      "filePath": ".github/workflows/ci.yml",
+      "summary": "Axiom A8 headless Rust and PostgreSQL 19 CI workflow strictly isolated from Bun, Node, and Astro.",
+      "tags": [
+        "ci",
+        "github-actions",
+        "axiom-a8"
+      ],
+      "complexity": "moderate",
+      "lineRange": [
+        1,
+        430
+      ]
+    },
+    {
+      "id": "pipeline:.github/workflows/portal.yml",
+      "type": "pipeline",
+      "name": "portal.yml (Pages CI)",
+      "filePath": ".github/workflows/portal.yml",
+      "summary": "Isolated Portal CI Lane running Bun type-check, Astro build, A8 isolation check, and GitHub Pages deploy.",
+      "tags": [
+        "ci",
+        "github-pages",
+        "portal"
+      ],
+      "complexity": "simple",
+      "lineRange": [
+        1,
+        72
+      ]
+    },
+    {
+      "id": "config:portal/astro.config.mjs",
+      "type": "config",
+      "name": "portal/astro.config.mjs",
+      "filePath": "portal/astro.config.mjs",
+      "summary": "Astro 7 + Starlight 0.43 configuration mounting single-source docs/ at /PGaAF/ with 22-theme bootstrap and Mermaid plugins.",
+      "tags": [
+        "portal",
+        "astro",
+        "starlight",
+        "themes"
+      ],
+      "complexity": "moderate",
+      "lineRange": [
+        1,
+        108
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "source": "file:crates/decisions/ledgerdesk/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-decision-ledgerdesk depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/decisions/atelier/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-decision-atelier depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/decisions/b3zl/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-decision-b3zl depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/forma/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-forma depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/strata/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-strata depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/foundation/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-foundation depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/cli/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-cli depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/http/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-http depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/mcp/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-mcp depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/tui/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-tui depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/web/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-web depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/a2ui/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-a2ui depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/rex/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-rex depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/surfaces/desktop-slint/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-surface-desktop-slint depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/decisions/atelier/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-decision-atelier",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/decisions/b3zl/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-decision-b3zl",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/decisions/ledgerdesk/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-decision-ledgerdesk",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/forma/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-forma",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/strata/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-strata",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/surfaces/a2ui/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-surface-a2ui",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/surfaces/http/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-surface-http",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/surfaces/mcp/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-surface-mcp",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/surfaces/rex/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-surface-rex",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "file:crates/surfaces/web/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-gateway depends on pgaaf-surface-web",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/cli/Cargo.toml",
+      "target": "file:crates/forma/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-cli depends on pgaaf-forma",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/cli/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-cli depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/cli/Cargo.toml",
+      "target": "file:crates/surfaces/cli/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-cli depends on pgaaf-surface-cli",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/cli/Cargo.toml",
+      "target": "file:crates/surfaces/rex/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-cli depends on pgaaf-surface-rex",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/cli/Cargo.toml",
+      "target": "file:crates/surfaces/tui/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-cli depends on pgaaf-surface-tui",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/dba-ops/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-dba-ops depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/dba-ops/Cargo.toml",
+      "target": "file:crates/forma/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-dba-ops depends on pgaaf-forma",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/bin/dba-ops/Cargo.toml",
+      "target": "file:crates/strata/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-bin-dba-ops depends on pgaaf-strata",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/bin/gateway/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-bin-gateway",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-core-axioms",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/decisions/atelier/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-decision-atelier",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/decisions/b3zl/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-decision-b3zl",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/decisions/ledgerdesk/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-decision-ledgerdesk",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/strata/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-strata",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/bin/dba-ops/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-bin-dba-ops",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/forma/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-forma",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/foundation/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-foundation",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/surfaces/a2ui/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-surface-a2ui",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/surfaces/mcp/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-surface-mcp",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/surfaces/rex/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-surface-rex",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/conformance/Cargo.toml",
+      "target": "file:crates/surfaces/tui/Cargo.toml",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "pgaaf-conformance depends on pgaaf-surface-tui",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/forma/Cargo.toml",
+      "target": "config:forma/atelier/forma.toml",
+      "type": "transforms",
+      "direction": "forward",
+      "description": "Compiles Atelier TOML models into FormaPackage SQL & Rust ADTs",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/forma/Cargo.toml",
+      "target": "config:forma/b3zl/forma.toml",
+      "type": "transforms",
+      "direction": "forward",
+      "description": "Compiles B3ZL TOML models into FormaPackage SQL & Rust ADTs",
+      "weight": 0.67
+    },
+    {
+      "source": "file:crates/forma/Cargo.toml",
+      "target": "config:forma/ledgerdesk/forma.toml",
+      "type": "transforms",
+      "direction": "forward",
+      "description": "Compiles LedgerDesk TOML models into FormaPackage SQL & Rust ADTs",
+      "weight": 0.67
+    },
+    {
+      "source": "config:forma/ledgerdesk/forma.toml",
+      "target": "schema:sql/kernel/03_ledgerdesk_reference.sql",
+      "type": "defines_schema",
+      "direction": "forward",
+      "description": "Generates reference SQL schema for LedgerDesk",
+      "weight": 0.67
+    },
+    {
+      "source": "config:forma/atelier/forma.toml",
+      "target": "schema:sql/kernel/04_atelier_app.sql",
+      "type": "defines_schema",
+      "direction": "forward",
+      "description": "Generates Atelier metamodel and projection SQL schema",
+      "weight": 0.67
+    },
+    {
+      "source": "config:forma/b3zl/forma.toml",
+      "target": "schema:sql/kernel/05_b3zl_app.sql",
+      "type": "defines_schema",
+      "direction": "forward",
+      "description": "Generates B3ZL work ledger and temporal DAG SQL schema",
+      "weight": 0.67
+    },
+    {
+      "source": "schema:sql/kernel/02_runtime_schema.sql",
+      "target": "schema:sql/kernel/01_roles_and_extensions.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "02_runtime_schema.sql executes under least-privilege roles defined in 01_roles_and_extensions.sql",
+      "weight": 1
+    },
+    {
+      "source": "schema:sql/kernel/03_ledgerdesk_reference.sql",
+      "target": "schema:sql/kernel/01_roles_and_extensions.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "03_ledgerdesk_reference.sql executes under least-privilege roles defined in 01_roles_and_extensions.sql",
+      "weight": 1
+    },
+    {
+      "source": "schema:sql/kernel/04_atelier_app.sql",
+      "target": "schema:sql/kernel/01_roles_and_extensions.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "04_atelier_app.sql executes under least-privilege roles defined in 01_roles_and_extensions.sql",
+      "weight": 1
+    },
+    {
+      "source": "schema:sql/kernel/05_b3zl_app.sql",
+      "target": "schema:sql/kernel/01_roles_and_extensions.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "05_b3zl_app.sql executes under least-privilege roles defined in 01_roles_and_extensions.sql",
+      "weight": 1
+    },
+    {
+      "source": "file:crates/strata/Cargo.toml",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "reads_from",
+      "direction": "forward",
+      "description": "Executes Gather-Decide-Commit SQL, LISTEN/NOTIFY, and SSE backfill against runtime schema",
+      "weight": 1
+    },
+    {
+      "source": "file:crates/bin/gateway/Cargo.toml",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "writes_to",
+      "direction": "forward",
+      "description": "Commits tenant commands, idempotency receipts, and outbox rows via pgaaf_gateway_role",
+      "weight": 1
+    },
+    {
+      "source": "file:crates/bin/dba-ops/Cargo.toml",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "migrates",
+      "direction": "forward",
+      "description": "Applies expand/contract migrations, PITR drills, REPACK, and key rotations via mTLS",
+      "weight": 0.67
+    },
+    {
+      "source": "resource:sql/seams/01_contrib_optin.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 01_contrib_optin.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/02_pgaudit_seam.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 02_pgaudit_seam.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/03_pgvector_rls_seam.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 03_pgvector_rls_seam.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/04_pg_partman_a3_seam.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 04_pg_partman_a3_seam.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/05_b3zl_vector_seam.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 05_b3zl_vector_seam.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/06_postgis_spatial_seam.sql",
+      "target": "schema:sql/kernel/02_runtime_schema.sql",
+      "type": "depends_on",
+      "direction": "forward",
+      "description": "Optional Gate 5 seam 06_postgis_spatial_seam.sql extends the kernel contract without entering core A8",
+      "weight": 1
+    },
+    {
+      "source": "resource:sql/seams/05_b3zl_vector_seam.sql",
+      "target": "schema:sql/kernel/05_b3zl_app.sql",
+      "type": "related",
+      "direction": "forward",
+      "description": "Adds optional pgvector semantic search seam alongside b3zl.bead",
+      "weight": 1
+    },
+    {
+      "source": "config:archify.config.json",
+      "target": "file:crates/conformance/Cargo.toml",
+      "type": "configures",
+      "direction": "forward",
+      "description": "Aligns Archify layer rules with static DAG conformance tests",
+      "weight": 0.67
+    },
+    {
+      "source": "document:docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "documents",
+      "direction": "forward",
+      "description": "Specifies Axioms A1–A8 and zero-dependency core-axioms contract",
+      "weight": 0.67
+    },
+    {
+      "source": "document:docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+      "target": "config:archify.config.json",
+      "type": "documents",
+      "direction": "forward",
+      "description": "Defines workspace DAG constraints enforced by archify.config.json",
+      "weight": 0.67
+    },
+    {
+      "source": "document:docs/05-architecture/0565-documentation-initiative-orchestrator-design.md",
+      "target": "config:portal/astro.config.mjs",
+      "type": "documents",
+      "direction": "forward",
+      "description": "Locks unified portal routes, themes, dual-mode graph viewers, and /PGaAF/ base path",
+      "weight": 0.67
+    },
+    {
+      "source": "document:docs/05-architecture/0567-portal-ui-and-editorial-design-decisions.md",
+      "target": "config:portal/astro.config.mjs",
+      "type": "documents",
+      "direction": "forward",
+      "description": "Locks 10 explainers, 3 infographic sheets, HC AAA tokens, and .archify/ tracking",
+      "weight": 0.67
+    },
+    {
+      "source": "document:GLOSSARY.md",
+      "target": "file:crates/core-axioms/Cargo.toml",
+      "type": "documents",
+      "direction": "forward",
+      "description": "Defines canonical v3 domain vocabulary implemented across core-axioms",
+      "weight": 1
+    },
+    {
+      "source": "pipeline:scripts/local-ci.sh",
+      "target": "file:crates/conformance/Cargo.toml",
+      "type": "validates",
+      "direction": "forward",
+      "description": "Runs static and archify CI lanes against workspace conformance tests",
+      "weight": 0.67
+    },
+    {
+      "source": "pipeline:.github/workflows/ci.yml",
+      "target": "pipeline:scripts/local-ci.sh",
+      "type": "triggers",
+      "direction": "forward",
+      "description": "Executes isolated Axiom A8 Rust + PostgreSQL 19 verification lanes",
+      "weight": 0.67
+    },
+    {
+      "source": "pipeline:.github/workflows/portal.yml",
+      "target": "config:portal/astro.config.mjs",
+      "type": "deploys",
+      "direction": "forward",
+      "description": "Builds and deploys the isolated Astro 7 portal to GitHub Pages (/PGaAF/)",
+      "weight": 0.67
+    },
+    {
+      "source": "pipeline:.github/workflows/portal.yml",
+      "target": "pipeline:.github/workflows/ci.yml",
+      "type": "validates",
+      "direction": "forward",
+      "description": "Runs verify-a8-isolation.mjs to confirm ci.yml remains free of Bun/Node/Astro",
+      "weight": 1
+    }
+  ],
+  "layers": [
+    {
+      "id": "layer:axiom-core",
+      "name": "Axiom Core (A1–A8)",
+      "description": "Dependency-free core invariants, CausalToken types, and contract primitives.",
+      "nodeIds": [
+        "file:crates/core-axioms/Cargo.toml"
+      ]
+    },
+    {
+      "id": "layer:kernel-sql",
+      "name": "PostgreSQL 19 Kernel SQL",
+      "description": "Least-privilege roles, runtime schema, FORCE RLS, and app schemas (LedgerDesk, Atelier, B3ZL).",
+      "nodeIds": [
+        "schema:sql/kernel/01_roles_and_extensions.sql",
+        "schema:sql/kernel/02_runtime_schema.sql",
+        "schema:sql/kernel/03_ledgerdesk_reference.sql",
+        "schema:sql/kernel/04_atelier_app.sql",
+        "schema:sql/kernel/05_b3zl_app.sql"
+      ]
+    },
+    {
+      "id": "layer:domain-decisions",
+      "name": "Pure Decision Crates (A4)",
+      "description": "Zero-I/O pure business logic crates for LedgerDesk, Atelier, and B3ZL.",
+      "nodeIds": [
+        "file:crates/decisions/ledgerdesk/Cargo.toml",
+        "file:crates/decisions/atelier/Cargo.toml",
+        "file:crates/decisions/b3zl/Cargo.toml"
+      ]
+    },
+    {
+      "id": "layer:forma-and-strata",
+      "name": "Forma Compiler & Strata Driver",
+      "description": "TOML-to-SQL/ADT compiler, 3VL linting, BoundedManager pooling, causal routing, and KekRing AEAD.",
+      "nodeIds": [
+        "file:crates/forma/Cargo.toml",
+        "file:crates/strata/Cargo.toml",
+        "config:forma/atelier/forma.toml",
+        "config:forma/b3zl/forma.toml",
+        "config:forma/ledgerdesk/forma.toml"
+      ]
+    },
+    {
+      "id": "layer:surfaces-and-foundation",
+      "name": "Foundation & 8 Zero-Driver Surfaces",
+      "description": "Shared ProblemDetails/ConflictContext envelopes and all 8 driver-free leaf surface crates.",
+      "nodeIds": [
+        "file:crates/foundation/Cargo.toml",
+        "file:crates/surfaces/cli/Cargo.toml",
+        "file:crates/surfaces/http/Cargo.toml",
+        "file:crates/surfaces/mcp/Cargo.toml",
+        "file:crates/surfaces/tui/Cargo.toml",
+        "file:crates/surfaces/web/Cargo.toml",
+        "file:crates/surfaces/a2ui/Cargo.toml",
+        "file:crates/surfaces/rex/Cargo.toml",
+        "file:crates/surfaces/desktop-slint/Cargo.toml"
+      ]
+    },
+    {
+      "id": "layer:binaries-and-conformance",
+      "name": "Binaries & Conformance",
+      "description": "Executable gateway, CLI, mTLS dba-ops binaries, and static DAG conformance suite.",
+      "nodeIds": [
+        "file:crates/bin/gateway/Cargo.toml",
+        "file:crates/bin/cli/Cargo.toml",
+        "file:crates/bin/dba-ops/Cargo.toml",
+        "file:crates/conformance/Cargo.toml"
+      ]
+    },
+    {
+      "id": "layer:optional-gate5-seams",
+      "name": "Gate 5 Optional Adapter Seams",
+      "description": "Isolated opt-in PostgreSQL extensions (contrib, pgaudit, pgvector, pg_partman, PostGIS).",
+      "nodeIds": [
+        "resource:sql/seams/01_contrib_optin.sql",
+        "resource:sql/seams/02_pgaudit_seam.sql",
+        "resource:sql/seams/03_pgvector_rls_seam.sql",
+        "resource:sql/seams/04_pg_partman_a3_seam.sql",
+        "resource:sql/seams/05_b3zl_vector_seam.sql",
+        "resource:sql/seams/06_postgis_spatial_seam.sql"
+      ]
+    },
+    {
+      "id": "layer:governance-ci-and-portal",
+      "name": "Governance, CI Lanes & Portal",
+      "description": "Architecture specs, Archify boundary config, separated A8/Portal CI workflows, and Astro 7 portal.",
+      "nodeIds": [
+        "config:archify.config.json",
+        "document:GLOSSARY.md",
+        "document:docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+        "document:docs/05-architecture/0565-documentation-initiative-orchestrator-design.md",
+        "document:docs/05-architecture/0567-portal-ui-and-editorial-design-decisions.md",
+        "pipeline:scripts/local-ci.sh",
+        "pipeline:.github/workflows/ci.yml",
+        "pipeline:.github/workflows/portal.yml",
+        "config:portal/astro.config.mjs"
+      ]
+    }
+  ],
+  "tour": [
+    {
+      "order": 1,
+      "title": "Axiom Core (A1–A8) & Vocabulary",
+      "description": "Start with dependency-free core-axioms and the 0502 spec to see the invariants, CausalToken (timeline_id, lsn), and canonical glossary that govern every crate.",
+      "nodeIds": [
+        "file:crates/core-axioms/Cargo.toml",
+        "document:docs/05-architecture/0502-axiom-core-rejection-gate-and-workspace-dag.md",
+        "document:GLOSSARY.md"
+      ],
+      "languageLesson": "Rust workspace DAG isolation keeps core-axioms dependency-free so domain rules stay portable across servers and tests."
+    },
+    {
+      "order": 2,
+      "title": "PostgreSQL 19 Kernel & FORCE RLS",
+      "description": "Inspect least-privilege PG 19 roles, the runtime kernel schema, and the three application schemas (LedgerDesk, Atelier, B3ZL).",
+      "nodeIds": [
+        "schema:sql/kernel/01_roles_and_extensions.sql",
+        "schema:sql/kernel/02_runtime_schema.sql",
+        "schema:sql/kernel/04_atelier_app.sql",
+        "schema:sql/kernel/05_b3zl_app.sql"
+      ],
+      "languageLesson": "Security-definer seams and FORCE RLS isolate tenants inside PostgreSQL rather than relying on ad-hoc application WHERE clauses."
+    },
+    {
+      "order": 3,
+      "title": "Pure Axiom A4 Decision Crates",
+      "description": "Explore LedgerDesk, Atelier, and B3ZL decision crates: pure functions that validate invariants and compute state transitions with zero I/O.",
+      "nodeIds": [
+        "file:crates/decisions/ledgerdesk/Cargo.toml",
+        "file:crates/decisions/atelier/Cargo.toml",
+        "file:crates/decisions/b3zl/Cargo.toml"
+      ]
+    },
+    {
+      "order": 4,
+      "title": "Forma Compiler & Strata PG Driver",
+      "description": "Trace TOML schema sources compiled by Forma into SQL DDL and Rust ADTs, then executed through Strata pooling, causal routing, and KekRing AEAD crypto.",
+      "nodeIds": [
+        "file:crates/forma/Cargo.toml",
+        "config:forma/atelier/forma.toml",
+        "config:forma/b3zl/forma.toml",
+        "file:crates/strata/Cargo.toml"
+      ]
+    },
+    {
+      "order": 5,
+      "title": "Foundation & Zero-Driver Leaf Surfaces",
+      "description": "Review pgaaf-foundation envelopes (ProblemDetails, P0009 ConflictContext) and the eight driver-free leaf surfaces projecting discover_surface() 3.3.",
+      "nodeIds": [
+        "file:crates/foundation/Cargo.toml",
+        "file:crates/surfaces/cli/Cargo.toml",
+        "file:crates/surfaces/http/Cargo.toml",
+        "file:crates/surfaces/mcp/Cargo.toml",
+        "file:crates/surfaces/web/Cargo.toml",
+        "file:crates/surfaces/tui/Cargo.toml",
+        "file:crates/surfaces/a2ui/Cargo.toml",
+        "file:crates/surfaces/rex/Cargo.toml",
+        "file:crates/surfaces/desktop-slint/Cargo.toml"
+      ]
+    },
+    {
+      "order": 6,
+      "title": "Executable Binaries & Conformance",
+      "description": "See how gateway, cli, and mTLS dba-ops assemble Strata, decisions, and surfaces — verified by static DAG conformance tests.",
+      "nodeIds": [
+        "file:crates/bin/gateway/Cargo.toml",
+        "file:crates/bin/cli/Cargo.toml",
+        "file:crates/bin/dba-ops/Cargo.toml",
+        "file:crates/conformance/Cargo.toml"
+      ]
+    },
+    {
+      "order": 7,
+      "title": "Gate 5 Optional Adapter Seams",
+      "description": "Optional extensions (pgaudit, pgvector, pg_partman, contrib, and GPL-2.0+ isolated PostGIS) live cleanly under sql/seams/ outside core A8.",
+      "nodeIds": [
+        "resource:sql/seams/02_pgaudit_seam.sql",
+        "resource:sql/seams/03_pgvector_rls_seam.sql",
+        "resource:sql/seams/04_pg_partman_a3_seam.sql",
+        "resource:sql/seams/06_postgis_spatial_seam.sql"
+      ]
+    },
+    {
+      "order": 8,
+      "title": "Separated A8 CI & Documentation Portal",
+      "description": "Verify how local-ci.sh and ci.yml stay strictly Rust + PG 19 while portal.yml builds and publishes this unified Astro 7 portal to /PGaAF/.",
+      "nodeIds": [
+        "pipeline:scripts/local-ci.sh",
+        "pipeline:.github/workflows/ci.yml",
+        "pipeline:.github/workflows/portal.yml",
+        "config:portal/astro.config.mjs"
+      ]
+    }
+  ]
+}

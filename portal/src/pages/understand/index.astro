@@ -1,0 +1,152 @@
+---
+import PortalLayout from '../../layouts/PortalLayout.astro';
+import UnderstandViewer from '../../components/understand/UnderstandViewer.astro';
+
+const base = '/PGaAF';
+---
+
+<PortalLayout
+  title="Understand-Anything Static Viewer"
+  description="Static, public, zero-gate architectural knowledge graph viewer backed by .ua/knowledge-graph.json for GitHub Pages."
+>
+  <header class="up-hero">
+    <p class="up-eyebrow">Dual-Mode Graph Viewer · Static &amp; Public</p>
+    <h1>Understand-Anything Knowledge Graph</h1>
+    <p class="up-lede">
+      Interactive architectural layers, guided 8-step tour, and searchable node/edge catalog built
+      directly from <code>.ua/knowledge-graph.json</code> with zero localhost auth gates for GitHub Pages.
+    </p>
+    <div class="up-dual-bar">
+      <span class="up-pill">Schema: <code>@understand-anything/core</code> v1.0.0</span>
+      <span class="up-pill">Refresh: <code>bun run refresh-graphs</code></span>
+      <span class="up-pill">Preview: <code>bun run serve</code></span>
+    </div>
+  </header>
+
+  <section class="up-dash-section" aria-labelledby="up-dash-heading">
+    <h2 id="up-dash-heading">Dashboards &amp; Knowledge Graphs</h2>
+    <div class="up-dash-grid">
+      <a class="pgaaf-card-button" href={`${base}/understand/dashboard/`}>
+        <span class="up-tag">Dashboard</span>
+        <h3>Understand-Anything Dashboard</h3>
+        <p>Full-width layer density matrix, filterable edge-type topology table, and embedded knowledge graph explorer.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open dashboard →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/understand/knowledge-graph.json`} target="_blank" rel="noopener">
+        <span class="up-tag">Knowledge Graph</span>
+        <h3>Knowledge Graph JSON</h3>
+        <p>Validated <code>.ua/knowledge-graph.json</code> (42 nodes, 77 edges, 8 layers, 8 guided tour steps).</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/understand/meta.json`} target="_blank" rel="noopener">
+        <span class="up-tag">Metadata</span>
+        <h3>Analysis Metadata (meta.json)</h3>
+        <p>Git revision hash, schema version, timestamp, and node count for the published graph snapshot.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open JSON →</span>
+      </a>
+      <a class="pgaaf-card-button" href={`${base}/diagrams/erd-and-schemas/`}>
+        <span class="up-tag">DB Schemas</span>
+        <h3>Complete ERD &amp; Dataflows</h3>
+        <p>Explore complete PostgreSQL 19 ERDs (10 schemas, 41 tables) alongside the 6 end-to-end dataflow diagrams.</p>
+        <span class="pgaaf-card-arrow" aria-hidden="true">Open ERDs →</span>
+      </a>
+    </div>
+  </section>
+
+  <div class="up-body">
+    <UnderstandViewer />
+  </div>
+</PortalLayout>
+
+<style>
+  .up-hero {
+    background: var(--pgaaf-surface);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius);
+    padding: 1.75rem;
+    background-image: linear-gradient(to right, var(--pgaaf-grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--pgaaf-grid) 1px, transparent 1px);
+    background-size: 28px 28px;
+  }
+
+  .up-eyebrow {
+    margin: 0 0 0.45rem;
+    font-size: 0.74rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pgaaf-accent);
+  }
+
+  .up-hero h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.65rem, 3.2vw, 2.3rem);
+    line-height: 1.15;
+    color: var(--pgaaf-text);
+  }
+
+  .up-lede {
+    margin: 0;
+    max-width: 68ch;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .up-dual-bar {
+    margin-top: 1rem;
+    display: flex;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .up-pill {
+    font-size: 0.78rem;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+  }
+
+  .up-body {
+    margin-top: 1.5rem;
+  }
+
+  .up-dash-section {
+    margin-top: 1.5rem;
+  }
+
+  .up-dash-section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.2rem;
+    color: var(--pgaaf-text);
+  }
+
+  .up-dash-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.9rem;
+  }
+
+  .up-dash-grid h3 {
+    margin: 0.4rem 0 0.25rem;
+    font-size: 1rem;
+    color: var(--pgaaf-accent);
+  }
+
+  .up-dash-grid p {
+    margin: 0;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .up-tag {
+    align-self: flex-start;
+    font-size: 0.7rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+    background: var(--pgaaf-surface-alt);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: 999px;
+    padding: 0.08rem 0.45rem;
+  }
+</style>

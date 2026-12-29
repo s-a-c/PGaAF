@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "baseline": {
+    "entries": 1,
+    "accepted": [
+      "COUP-b489c54c6a81"
+    ],
+    "changed": [],
+    "stale": []
+  },
+  "comparison": null,
+  "findings": {
+    "COMP-99f34b115f4e": {
+      "status": "open"
+    },
+    "COMP-76c328ec0c7a": {
+      "status": "open"
+    },
+    "COMP-624f2d6aa448": {
+      "status": "open"
+    },
+    "COMP-868a01c609de": {
+      "status": "open"
+    },
+    "COMP-5afcd72d4009": {
+      "status": "open"
+    },
+    "COMP-f439eaea5116": {
+      "status": "open"
+    },
+    "COMP-93f87d355e94": {
+      "status": "open"
+    },
+    "COMP-a0d09beda50e": {
+      "status": "open"
+    },
+    "COMP-60cb2b65927a": {
+      "status": "open"
+    },
+    "COMP-3e864111af86": {
+      "status": "open"
+    },
+    "COMP-bdb1d16e49fd": {
+      "status": "open"
+    },
+    "COMP-73198924f3cc": {
+      "status": "open"
+    },
+    "COMP-bf31047c0782": {
+      "status": "open"
+    },
+    "COMP-f7ec25322af5": {
+      "status": "open"
+    },
+    "COMP-1984379967da": {
+      "status": "open"
+    },
+    "COMP-ebb54ac57354": {
+      "status": "open"
+    },
+    "COMP-667aaf1de139": {
+      "status": "open"
+    },
+    "COMP-dbdc60e3d02e": {
+      "status": "open"
+    },
+    "COMP-1235beb623ef": {
+      "status": "open"
+    },
+    "COMP-67e2833bf516": {
+      "status": "open"
+    },
+    "COMP-f46950c6d1d4": {
+      "status": "open"
+    },
+    "COMP-3a320172bf10": {
+      "status": "open"
+    },
+    "COMP-53dcf6e8a625": {
+      "status": "open"
+    },
+    "COMP-587bb3113403": {
+      "status": "open"
+    },
+    "COMP-24ab0caac99a": {
+      "status": "open"
+    },
+    "COMP-926880908eb7": {
+      "status": "open"
+    },
+    "COMP-f2ffde2303fb": {
+      "status": "open"
+    },
+    "COMP-fb549c022fd4": {
+      "status": "open"
+    },
+    "COMP-1bf4e8a4492b": {
+      "status": "open"
+    },
+    "COMP-954d66782add": {
+      "status": "open"
+    },
+    "COMP-315153c326d4": {
+      "status": "open"
+    },
+    "COMP-31cf94aeeb96": {
+      "status": "open"
+    },
+    "COMP-0138b1117246": {
+      "status": "open"
+    },
+    "COMP-c92d5674be43": {
+      "status": "open"
+    },
+    "COMP-02f73296578b": {
+      "status": "open"
+    },
+    "COMP-d0d4f1f4f0b6": {
+      "status": "open"
+    },
+    "COMP-ab92b14296c2": {
+      "status": "open"
+    },
+    "COMP-6ff32469f520": {
+      "status": "open"
+    },
+    "COMP-297baa57aa6b": {
+      "status": "open"
+    },
+    "COMP-ee517511c7fa": {
+      "status": "open"
+    },
+    "COMP-79a38d68e49a": {
+      "status": "open"
+    },
+    "COMP-35b009f8566f": {
+      "status": "open"
+    },
+    "COMP-906b0ff1c895": {
+      "status": "open"
+    },
+    "COMP-a4e45b601c79": {
+      "status": "open"
+    },
+    "COMP-80d5557df0ac": {
+      "status": "open"
+    },
+    "COMP-e7f6d1d37728": {
+      "status": "open"
+    },
+    "COMP-f350928f3b85": {
+      "status": "open"
+    },
+    "COMP-63aaf76cb627": {
+      "status": "open"
+    },
+    "COMP-f59c20df5c82": {
+      "status": "open"
+    },
+    "COMP-04478d2862cf": {
+      "status": "open"
+    },
+    "COMP-b9181794b831": {
+      "status": "open"
+    },
+    "COMP-2be19a5d0689": {
+      "status": "open"
+    },
+    "COMP-d8b8cb01c498": {
+      "status": "open"
+    },
+    "COMP-9bb2246d0493": {
+      "status": "open"
+    },
+    "COMP-eae57af50e94": {
+      "status": "open"
+    },
+    "COMP-39846d7e176e": {
+      "status": "open"
+    },
+    "COMP-d7c42c38a8cc": {
+      "status": "open"
+    },
+    "COMP-d895ce881ab6": {
+      "status": "open"
+    },
+    "COMP-f556b05bd8ab": {
+      "status": "open"
+    },
+    "COMP-958c988f7a31": {
+      "status": "open"
+    },
+    "COMP-de80a1ca2b00": {
+      "status": "open"
+    },
+    "COMP-25cebbda3e14": {
+      "status": "open"
+    },
+    "COMP-8d19d6920b0c": {
+      "status": "open"
+    },
+    "COMP-e8f8287c15c9": {
+      "status": "open"
+    },
+    "COUP-12b5d48e02e9": {
+      "status": "open"
+    },
+    "COUP-b489c54c6a81": {
+      "status": "accepted",
+      "reason": "Baseline Acceptance: intentional Axiom Core perimeter hub (pgaaf_foundation 57% reach across 23 modules; Leaf Surface Crates depend solely on foundation with zero PG drivers)."
+    },
+    "COUP-223f710031ee": {
+      "status": "open"
+    },
+    "COUP-260cfe083980": {
+      "status": "open"
+    },
+    "COUP-87fb1aadac7c": {
+      "status": "open"
+    },
+    "COUP-ca461a5b1671": {
+      "status": "open"
+    },
+    "COUP-a0240ab490e5": {
+      "status": "open"
+    },
+    "COUP-95983db70449": {
+      "status": "open"
+    },
+    "COUP-930883e5ae71": {
+      "status": "open"
+    },
+    "COUP-bc560fc665cb": {
+      "status": "open"
+    },
+    "COUP-cb66ce123cf3": {
+      "status": "open"
+    },
+    "COUP-5294b46a7edb": {
+      "status": "open"
+    }
+  },
+  "findingsSha256": "e4e11de4c1adb9ccd352423d6ec5459736359636a722ef679678ddae8c3af05c"
+}
