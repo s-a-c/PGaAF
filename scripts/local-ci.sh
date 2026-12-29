@@ -348,8 +348,8 @@ run_gui_slint_lane() {
     echo ">>> [gui-slint] cargo test --package pgaaf-surface-desktop-slint"
     cargo test --package pgaaf-surface-desktop-slint
 
-    echo ">>> [gui-slint] cargo deny check (full 19-crate workspace)"
-    cargo deny check
+    echo ">>> [gui-slint] cargo deny --config deny-gui.toml check -A license-exception-not-encountered (full 19-crate workspace)"
+    cargo deny --config deny-gui.toml check -A license-exception-not-encountered
 }
 
 ensure_pg19_harness() {

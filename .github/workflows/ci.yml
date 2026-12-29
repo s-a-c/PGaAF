@@ -269,6 +269,8 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --config deny-gui.toml
+          command-arguments: -A license-exception-not-encountered
 
   optional-seams-lane:
     name: Optional Adapter Seams (S-1014 Gate 4 & Gate 5)

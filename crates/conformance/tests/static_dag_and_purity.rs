@@ -1354,3 +1354,71 @@ fn postgis_layer_has_zero_agpl_tsl_or_deferred_deps() {
         violations.join("\n")
     );
 }
+
+fn extract_deny_shared_sections(content: &str) -> BTreeMap<String, Vec<String>> {
+    let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut current: Option<String> = None;
+
+    for raw in content.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            current = match line {
+                "[licenses]" | "[bans]" | "[sources]" => Some(line.to_string()),
+                _ => None,
+            };
+            continue;
+        }
+        if let Some(sec) = &current {
+            sections.entry(sec.clone()).or_default().push(line.to_string());
+        }
+    }
+
+    sections
+}
+
+#[test]
+fn deny_configs_maintain_headless_a8_isolation_and_policy_parity() {
+    let root = workspace_root();
+    let headless = std::fs::read_to_string(root.join("deny.toml")).expect("read deny.toml");
+    let gui = std::fs::read_to_string(root.join("deny-gui.toml")).expect("read deny-gui.toml");
+
+    // Negative control: mutating [bans] must break shared-section parity.
+    let mutated = gui.replace("libdbus-sys", "fake-mutated-crate");
+    assert_ne!(
+        extract_deny_shared_sections(&headless),
+        extract_deny_shared_sections(&mutated),
+        "negative control: parity check must detect [bans] drift"
+    );
+
+    assert_eq!(
+        extract_deny_shared_sections(&headless),
+        extract_deny_shared_sections(&gui),
+        "deny.toml and deny-gui.toml must keep identical [licenses].allow, [bans], and [sources]"
+    );
+
+    let forbidden_headless = ["gpl", "slint", "clipboard-win", "error-code", "libfuzzer-sys"];
+    for (idx, raw) in headless.lines().enumerate() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let lower = trimmed.to_lowercase();
+        for term in forbidden_headless {
+            assert!(
+                !lower.contains(term),
+                "deny.toml:{} must not reference GUI/copyleft term `{term}`: {trimmed}",
+                idx + 1
+            );
+        }
+    }
+
+    for (name, content) in [("deny.toml", &headless), ("deny-gui.toml", &gui)] {
+        assert!(
+            !content.contains("pgaaf-conformance"),
+            "{name} must not carry stale postgres-types wrapper `pgaaf-conformance`"
+        );
+    }
+}

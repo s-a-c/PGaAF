@@ -1,6 +1,7 @@
-# PGaAF v3 workspace-wide cargo-deny policy (0502 §4.4, 0322 §2.1).
+# PGaAF v3 headless A8 cargo-deny policy (0502 §4.4, 0322 §2.1).
 # Headless A8 CI runs: cargo deny --exclude pgaaf-surface-desktop-slint check
-# GUI CI lane runs:    cargo deny check
+# GUI CI lane runs:    cargo deny --config deny-gui.toml check -A license-exception-not-encountered
+# Keep [licenses].allow, [bans], and [sources] identical to deny-gui.toml (enforced by static_dag_and_purity).
 
 [licenses]
 allow = [
@@ -14,62 +15,6 @@ allow = [
 ]
 
 [[licenses.exceptions]]
-crate = "slint"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "slint-build"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-core"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "slint-macros"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-backend-selector"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-backend-testing"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-backend-winit"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-common"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-compiler"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-core-macros"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "i-slint-renderer-skia"
-allow = ["GPL-3.0-only", "LicenseRef-Slint-Royalty-free-2.0"]
-
-[[licenses.exceptions]]
-crate = "clipboard-win"
-allow = ["BSL-1.0"]
-
-[[licenses.exceptions]]
-crate = "error-code"
-allow = ["BSL-1.0"]
-
-[[licenses.exceptions]]
-crate = "libfuzzer-sys"
-allow = ["MIT", "Apache-2.0", "NCSA"]
-
-[[licenses.exceptions]]
 crate = "webpki-root-certs"
 allow = ["CDLA-Permissive-2.0"]
 
@@ -80,7 +25,7 @@ deny = [
     { name = "pq-sys" },
     { name = "libdbus-sys" },
     { name = "openssl-sys" },
-    { name = "postgres-types", wrappers = ["pgaaf-strata", "pgaaf-conformance", "tokio-postgres"] },
+    { name = "postgres-types", wrappers = ["pgaaf-strata", "tokio-postgres"] },
 ]
 
 [sources]

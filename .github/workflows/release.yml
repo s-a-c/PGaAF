@@ -75,6 +75,8 @@ jobs:
         uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # EmbarkStudios/cargo-deny-action@v2
         with:
           command: check
+          arguments: --config deny-gui.toml
+          command-arguments: -A license-exception-not-encountered
 
       - name: Run DX2 release packaging conformance suite
         run: |
