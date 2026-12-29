@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:04.650
+Episode 10: Crypto-Shredding Offboarding and Separated CI Lanes.
+
+2
+00:00:04.650 --> 00:00:07.550
+Step 1: Protect tenant secrets with KekRing.
+
+3
+00:00:07.550 --> 00:00:12.225
+The runtime.tenant_keys table stores wrapped per-tenant key material.
+
+4
+00:00:12.225 --> 00:00:16.037
+FORCE ROW LEVEL SECURITY isolates each key row by tenant.
+
+5
+00:00:16.037 --> 00:00:19.212
+Gateway restarts never lose key-wrapping audit records.
+
+6
+00:00:19.212 --> 00:00:22.500
+Step 2: Shred tenant keys and record receipt.
+
+7
+00:00:22.500 --> 00:00:25.475
+Tenant offboarding removes the tenant key permanently.
+
+8
+00:00:25.475 --> 00:00:30.587
+It appends an immutable row in runtime.tenant_offboarding_receipt.
+
+9
+00:00:30.587 --> 00:00:37.087
+Later requests for that tenant fail with HTTP 410 and SQLSTATE P0016.
+
+10
+00:00:37.087 --> 00:00:40.675
+Step 3: Gate merges with 7 local CI lanes.
+
+11
+00:00:40.675 --> 00:00:49.837
+The local-ci.sh script runs static, archify, gui-slint, pg19, seams, chaos, and pitr lanes.
+
+12
+00:00:49.837 --> 00:00:53.475
+Every source file stays under 1500 lines.
+
+13
+00:00:53.475 --> 00:00:56.912
+Every function stays at complexity 25 or lower.
+
+14
+00:00:56.912 --> 00:01:00.737
+Step 4: Sign distroless OCI images and SBOMs.
+
+15
+00:01:00.737 --> 00:01:06.312
+The release.yml workflow builds distroless OCI images and CycloneDX SBOMs.
+
+16
+00:01:06.312 --> 00:01:11.362
+It attaches SLSA v1 provenance and cosign signatures to each release.
+
+17
+00:01:11.362 --> 00:01:14.812
+Operators check signatures before they deploy to production.
+
+18
+00:01:14.812 --> 00:01:18.525
+Step 5: Ship documentation through the Portal CI Lane.
+
+19
+00:01:18.525 --> 00:01:24.512
+The portal.yml workflow builds Astro 7 and checks internal links and A8 isolation.
+
+20
+00:01:24.512 --> 00:01:27.262
+It deploys static output to GitHub Pages.
+
+21
+00:01:27.262 --> 00:01:30.850
+Rust CI stays free of Bun, Node, and Astro.

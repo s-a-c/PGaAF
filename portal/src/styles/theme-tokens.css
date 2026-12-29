@@ -451,6 +451,25 @@ html[data-portal-theme] {
 
 /* ── Global Accessibility, Glow Interactions & Motion Baseline ──────────── */
 
+.pgaaf-chip-btn {
+  background: var(--pgaaf-surface-alt);
+  color: var(--pgaaf-text);
+  border: 1px solid var(--pgaaf-border);
+  border-radius: var(--pgaaf-radius-sm);
+  font-family: var(--pgaaf-font-sans);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.32rem 0.55rem;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.pgaaf-chip-btn[aria-pressed="true"] {
+  background: var(--pgaaf-accent);
+  color: var(--pgaaf-accent-contrast);
+  border-color: var(--pgaaf-accent);
+}
+
 .pgaaf-interactive-btn,
 .pgaaf-chip-btn,
 .pgaaf-audio-btn,

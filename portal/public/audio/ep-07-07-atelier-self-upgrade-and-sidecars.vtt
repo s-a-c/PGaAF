@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:05.400
+Episode 7: Atelier Self-Upgrade and Expand/Contract Migrations.
+
+2
+00:00:05.400 --> 00:00:08.687
+Step 1: Commit enum additions in Transaction 1.
+
+3
+00:00:08.687 --> 00:00:13.450
+PostgreSQL forbids use of new enum values inside the same transaction.
+
+4
+00:00:13.450 --> 00:00:17.950
+Forma therefore commits 01_types.sql first by itself.
+
+5
+00:00:17.950 --> 00:00:23.050
+Compatibility reports compare old and new FormaIR before any DDL runs.
+
+6
+00:00:23.050 --> 00:00:27.562
+Step 2: Apply facets and bump schema_type_epoch.
+
+7
+00:00:27.562 --> 00:00:32.200
+Transaction 2 installs tables, functions, and contract facets.
+
+8
+00:00:32.200 --> 00:00:36.312
+It then increments runtime.schema_type_epoch.
+
+9
+00:00:36.312 --> 00:00:40.700
+Clients detect the new epoch and get fresh discover_surface metadata.
+
+10
+00:00:40.700 --> 00:00:44.825
+Step 3: Expand with a 1:1 NOT NULL sidecar table.
+
+11
+00:00:44.825 --> 00:00:49.025
+When a new column lacks a static default, Forma creates a sidecar table.
+
+12
+00:00:49.025 --> 00:00:53.662
+The sidecar lives in migration_staging with a 1:1 primary key.
+
+13
+00:00:53.662 --> 00:00:58.350
+Staging tables hold zero nullable columns and need zero CI allowlists.
+
+14
+00:00:58.350 --> 00:01:01.250
+Step 4: Backfill with dual-write parity.
+
+15
+00:01:01.250 --> 00:01:05.712
+Atelier updates both the primary row and the sidecar row on each write.
+
+16
+00:01:05.712 --> 00:01:09.412
+Backfill workers copy historical keys in bounded batches.
+
+17
+00:01:09.412 --> 00:01:12.987
+Queries never use LEFT JOIN reads against unbackfilled rows.
+
+18
+00:01:12.987 --> 00:01:17.150
+Step 5: Cutover, drop staging, and reclaim space.
+
+19
+00:01:17.150 --> 00:01:22.512
+After 100 percent of rows converge, Forma promotes the extension and removes staging.
+
+20
+00:01:22.512 --> 00:01:26.475
+Operators then run REPACK CONCURRENTLY to reclaim table space.
+
+21
+00:01:26.475 --> 00:01:30.487
+Every remaining table keeps ENABLE and FORCE ROW LEVEL SECURITY.

@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:04.625
+Episode 4: Two-Plane Reactivity and Policy Epoch Eviction.
+
+2
+00:00:04.625 --> 00:00:07.650
+Step 1: Emit signals only after commit.
+
+3
+00:00:07.650 --> 00:00:13.325
+PostgreSQL 19 sends pg_notify payloads only after commit succeeds.
+
+4
+00:00:13.325 --> 00:00:17.625
+It exposes new runtime.outbox rows at that same commit point.
+
+5
+00:00:17.625 --> 00:00:20.775
+Rolled-back transactions never leak phantom events.
+
+6
+00:00:20.775 --> 00:00:24.250
+Step 2: Coalesce Plane 1 invalidation bursts.
+
+7
+00:00:24.250 --> 00:00:29.150
+CoalescedEventStream folds rapid invalidations inside a 50 millisecond window.
+
+8
+00:00:29.150 --> 00:00:33.537
+It tracks SseBackfillCursor so reconnecting clients catch up safely.
+
+9
+00:00:33.537 --> 00:00:37.125
+Plane 2 client sync stays deferred under Rejection Gate 2.
+
+10
+00:00:37.125 --> 00:00:40.412
+Step 3: Deliver durable effects on Plane 3.
+
+11
+00:00:40.412 --> 00:00:45.475
+The pgaaf_outbox_worker role claims rows with FOR UPDATE SKIP LOCKED.
+
+12
+00:00:45.475 --> 00:00:48.187
+It reads zero non-outbox user tables.
+
+13
+00:00:48.187 --> 00:00:52.350
+The worker runs with NOSUPERUSER and NOBYPASSRLS.
+
+14
+00:00:52.350 --> 00:00:55.562
+Step 4: Evict revoked streams immediately.
+
+15
+00:00:55.562 --> 00:01:05.237
+When an operator increments runtime.principal_bindings.policy_epoch, PostgreSQL notifies pgaaf_policy_epoch.
+
+16
+00:01:05.237 --> 00:01:09.675
+The gateway runs match_eviction_epoch against active streams.
+
+17
+00:01:09.675 --> 00:01:14.912
+Stale SSE and MCP streams stop with SQLSTATE P0004.
+
+18
+00:01:14.912 --> 00:01:19.137
+Step 5: Update Web, MCP, and Rex panes.
+
+19
+00:01:19.137 --> 00:01:24.787
+Clients reconnect with SseBackfillCursor or refresh discover_surface metadata.
+
+20
+00:01:24.787 --> 00:01:32.000
+Rex terminal panes receive OSC 7501 and OSC 7577 updates.
+
+21
+00:01:32.000 --> 00:01:35.475
+Unauthorized tenants never observe cross-tenant payloads.

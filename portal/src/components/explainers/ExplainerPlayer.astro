@@ -51,9 +51,14 @@ const narrationJson = JSON.stringify(ep.narration);
         <button type="button" class="pgaaf-chip-btn" data-exp-play aria-pressed="false">Auto-step</button>
         <button type="button" class="pgaaf-chip-btn" data-exp-reset>Reset</button>
       </div>
-      <span class="exp-hook-badge" title="Wave 5 audio narration bundle target">
-        Narration hook: <code>{ep.narration.episodeId}</code> (Wave 5)
-      </span>
+      <button
+        type="button"
+        class="pgaaf-chip-btn"
+        data-exp-listen
+        title="Load and play this episode's STE100 narration bundle"
+      >
+        Listen: {ep.narration.episodeId}
+      </button>
     </div>
 
     <div class="exp-body-grid">
@@ -139,7 +144,7 @@ const narrationJson = JSON.stringify(ep.narration);
     </div>
 
     <details class="exp-bundle">
-      <summary>Wave 5 narration bundle metadata ({ep.narration.episodeId})</summary>
+      <summary>Narration bundle metadata ({ep.narration.episodeId}) — Ready</summary>
       <dl class="exp-dl">
         <dt>Script source</dt>
         <dd><code>{ep.narration.scriptSource}</code></dd>
@@ -213,6 +218,7 @@ const narrationJson = JSON.stringify(ep.narration);
       const nextBtn = root.querySelector('[data-exp-next]');
       const playBtn = root.querySelector('[data-exp-play]');
       const resetBtn = root.querySelector('[data-exp-reset]');
+      const listenBtn = root.querySelector('[data-exp-listen]');
       const jumpBtns = root.querySelectorAll('[data-exp-jump]');
       const vnodes = root.querySelectorAll('[data-vnode]');
 
@@ -223,15 +229,23 @@ const narrationJson = JSON.stringify(ep.narration);
         window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
         document.documentElement.dataset.reducedMotion === 'true';
 
-      function syncAudioShell(step) {
-        const titleNode = document.querySelector('[data-audio-title]');
-        const txNode = document.querySelector('[data-audio-transcript-body]');
-        if (titleNode && manifest?.episodeId) {
-          titleNode.textContent = `${manifest.episodeId}: ${step.heading} (Wave 5 audio pending · muted)`;
-        }
-        if (txNode) {
-          txNode.textContent = steps.map((s, i) => `${i + 1}. ${s.heading}: ${s.narration}`).join(' ');
-        }
+      function dispatchNarrationLoad(autoPlay) {
+        if (!manifest?.episodeId) return;
+        const heading = document.querySelector('h1')?.textContent?.trim() || manifest.episodeId;
+        window.dispatchEvent(
+          new CustomEvent('pgaaf:narration-load', {
+            detail: {
+              episodeId: manifest.episodeId,
+              stem: `${manifest.episodeId}-${manifest.slug}`,
+              title: heading,
+              audioOpus: manifest.audioOpus,
+              audioMp3: manifest.audioMp3,
+              captionsVtt: manifest.captionsVtt,
+              fallbackSteps: steps.map((s) => ({ heading: s.heading, narration: s.narration })),
+              autoPlay,
+            },
+          }),
+        );
       }
 
       function stopPlay() {
@@ -285,7 +299,6 @@ const narrationJson = JSON.stringify(ep.narration);
           if (i === idx) btn.setAttribute('aria-current', 'step');
           else btn.removeAttribute('aria-current');
         });
-        syncAudioShell(step);
       }
 
       prevBtn?.addEventListener('click', () => {
@@ -299,6 +312,9 @@ const narrationJson = JSON.stringify(ep.narration);
       resetBtn?.addEventListener('click', () => {
         stopPlay();
         apply(0);
+      });
+      listenBtn?.addEventListener('click', () => {
+        dispatchNarrationLoad(true);
       });
       playBtn?.addEventListener('click', () => {
         if (timer) stopPlay();
@@ -340,7 +356,7 @@ const narrationJson = JSON.stringify(ep.narration);
         if (ev.detail?.reduced) stopPlay();
       });
 
-      if (steps.length > 0) syncAudioShell(steps[0]);
+      if (steps.length > 0) dispatchNarrationLoad(false);
     });
   })();
 </script>

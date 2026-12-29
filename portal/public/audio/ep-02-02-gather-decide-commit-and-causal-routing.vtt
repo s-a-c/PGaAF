@@ -1,0 +1,89 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:03.625
+Episode 2: Gather-Decide-Commit and Causal Routing.
+
+2
+00:00:03.625 --> 00:00:07.325
+Step 1: Check caller identity and session context.
+
+3
+00:00:07.325 --> 00:00:12.162
+The gateway checks the OAuth 2.1 bearer token with JWKS keys.
+
+4
+00:00:12.162 --> 00:00:19.625
+It sets app.tenant_id, app.instance_id, and app.principal_id inside the transaction.
+
+5
+00:00:19.625 --> 00:00:25.425
+Local set_config clears every context value when the transaction commits or rolls back.
+
+6
+00:00:25.425 --> 00:00:28.550
+Step 2: Gather snapshot outside write locks.
+
+7
+00:00:28.550 --> 00:00:32.875
+Strata reads the DecisionSlice snapshot from PostgreSQL 19.
+
+8
+00:00:32.875 --> 00:00:36.137
+It holds zero row locks while domain logic runs.
+
+9
+00:00:36.137 --> 00:00:39.650
+Read queries never change state or emit outbox events.
+
+10
+00:00:39.650 --> 00:00:42.325
+Step 3: Run pure Decide logic.
+
+11
+00:00:42.325 --> 00:00:46.325
+The decision crate evaluates domain rules over typed inputs.
+
+12
+00:00:46.325 --> 00:00:50.612
+It returns new facts and precondition proofs with zero database calls.
+
+13
+00:00:50.612 --> 00:00:56.150
+Rejected commands return SQLSTATE P0001 with zero rollback round trips.
+
+14
+00:00:56.150 --> 00:00:59.675
+Step 4: Commit with idempotency and row locks.
+
+15
+00:00:59.675 --> 00:01:05.937
+Commit checks the SHA-256 request digest in runtime.command_idempotency.
+
+16
+00:01:05.937 --> 00:01:11.825
+It locks aggregate heads in ascending key order, appends facts, and writes runtime.outbox.
+
+17
+00:01:11.825 --> 00:01:16.175
+A changed payload hash raises SQLSTATE P0010.
+
+18
+00:01:16.175 --> 00:01:20.700
+A stale ledger_seq raises SQLSTATE P0009.
+
+19
+00:01:20.700 --> 00:01:24.712
+Step 5: Route follow-up reads with timeline and LSN.
+
+20
+00:01:24.712 --> 00:01:28.725
+The command receipt returns timeline_id and lsn.
+
+21
+00:01:28.725 --> 00:01:33.700
+Streaming standbys run WAIT FOR LSN with a bounded timeout and NO_THROW.
+
+22
+00:01:33.700 --> 00:01:39.187
+If client_tli differs from server_tli, the gateway routes the read to primary.

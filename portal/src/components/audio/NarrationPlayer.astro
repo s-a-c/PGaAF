@@ -1,0 +1,211 @@
+---
+/**
+ * Narration audio element (muted by default), synced WebVTT caption bar, and
+ * accessible interactive transcript drawer mounted inside AudioBarShell.
+ */
+import { EXPLAINER_EPISODES } from '../explainers/explainers-data';
+
+const catalog = EXPLAINER_EPISODES.map((ep) => ({
+  episodeId: ep.narration.episodeId,
+  stem: `${ep.narration.episodeId}-${ep.slug}`,
+  title: ep.title,
+  audioOpus: ep.narration.audioOpus,
+  audioMp3: ep.narration.audioMp3,
+  captionsVtt: ep.narration.captionsVtt,
+  fallbackSteps: ep.steps.map((s) => ({ heading: s.heading, narration: s.narration })),
+}));
+const catalogJson = JSON.stringify(catalog);
+---
+
+<audio
+  class="pgaaf-narration-audio"
+  data-narration-audio
+  preload="metadata"
+  muted
+  aria-hidden="true"
+>
+  <source data-audio-src-opus type="audio/ogg; codecs=opus" />
+  <source data-audio-src-mp3 type="audio/mpeg" />
+  <track data-audio-track kind="captions" srclang="en" label="English captions" default />
+</audio>
+
+<div
+  class="pgaaf-caption-bar"
+  data-audio-caption-bar
+  hidden
+  role="status"
+  aria-live="polite"
+  aria-atomic="true"
+>
+  <p data-audio-caption-text></p>
+</div>
+
+<div
+  id="pgaaf-transcript-drawer"
+  class="pgaaf-transcript-drawer"
+  hidden
+  role="region"
+  aria-label="Narration transcript"
+>
+  <div class="pgaaf-tx-head">
+    <div class="pgaaf-tx-picker-wrap">
+      <label class="pgaaf-tx-label" for="pgaaf-audio-episode-picker">Episode narration</label>
+      <select
+        id="pgaaf-audio-episode-picker"
+        class="pgaaf-audio-select pgaaf-tx-select"
+        data-audio-episode-picker
+      >
+        <option value="">Choose an episode...</option>
+        {catalog.map((item) => (
+          <option value={item.stem}>{item.episodeId.toUpperCase()} · {item.title}</option>
+        ))}
+      </select>
+    </div>
+    <span class="pgaaf-tx-meta">Voice: <code>en-US-AndrewNeural</code> · STE100 · WebVTT</span>
+  </div>
+
+  <div class="pgaaf-tx-list" data-audio-transcript-body>
+    <p class="pgaaf-tx-empty">
+      Select an episode above or open any Explainer Episode to load synced Opus/MP3 narration, WebVTT captions, and transcript.
+    </p>
+  </div>
+
+  <script type="application/json" data-narration-catalog set:html={catalogJson}></script>
+</div>
+
+<script>
+  import { initNarrationController } from './narration-controller';
+
+  initNarrationController();
+  document.addEventListener('astro:after-swap', initNarrationController);
+</script>
+
+<style is:global>
+  .pgaaf-narration-audio {
+    display: none;
+  }
+
+  .pgaaf-caption-bar {
+    border-bottom: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-surface-alt);
+    color: var(--pgaaf-text);
+    padding: 0.45rem 1rem;
+    text-align: center;
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .pgaaf-caption-bar p {
+    margin: 0 auto;
+    max-width: 78ch;
+  }
+
+  .pgaaf-transcript-drawer {
+    border-bottom: 1px solid var(--pgaaf-border);
+    background: var(--pgaaf-bg);
+    padding: 0.75rem 1rem;
+    font-size: 0.84rem;
+    color: var(--pgaaf-text-muted);
+    max-height: min(42vh, 260px);
+    overflow-y: auto;
+  }
+
+  .pgaaf-tx-head {
+    max-width: 1400px;
+    margin: 0 auto 0.6rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-tx-picker-wrap {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+  }
+
+  .pgaaf-tx-label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--pgaaf-text);
+  }
+
+  .pgaaf-tx-select {
+    max-width: min(360px, 78vw);
+  }
+
+  .pgaaf-tx-meta {
+    font-size: 0.75rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .pgaaf-tx-list {
+    max-width: 1400px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .pgaaf-tx-empty {
+    margin: 0;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .pgaaf-tx-fallback {
+    margin: 0;
+    padding-left: 1.25rem;
+    color: var(--pgaaf-text-muted);
+  }
+
+  .pgaaf-tx-cue {
+    display: grid;
+    grid-template-columns: 3.1rem 1fr;
+    gap: 0.6rem;
+    align-items: baseline;
+    width: 100%;
+    text-align: left;
+    background: var(--pgaaf-surface);
+    color: var(--pgaaf-text);
+    border: 1px solid var(--pgaaf-border);
+    border-radius: var(--pgaaf-radius-sm);
+    padding: 0.38rem 0.6rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+    transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .pgaaf-tx-cue:hover {
+      border-color: var(--pgaaf-accent);
+      background: var(--pgaaf-surface-alt);
+    }
+  }
+
+  .pgaaf-tx-cue[aria-current="true"] {
+    border-color: var(--pgaaf-accent);
+    background: var(--pgaaf-surface-alt);
+    box-shadow: inset 3px 0 0 var(--pgaaf-accent);
+  }
+
+  .pgaaf-tx-time {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--pgaaf-accent);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .pgaaf-tx-text {
+    color: var(--pgaaf-text);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .pgaaf-tx-cue {
+      transition: none;
+    }
+  }
+</style>

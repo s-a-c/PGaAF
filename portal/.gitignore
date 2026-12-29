@@ -4,3 +4,4 @@ dist/
 public/docs/
 playwright-report/
 test-results/
+.tmp-narration/

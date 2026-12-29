@@ -6,6 +6,7 @@
  * and sync live across browser tabs.
  */
 import { SOUND_THEMES } from '../../lib/audio-cues';
+import NarrationPlayer from '../audio/NarrationPlayer.astro';
 ---
 
 <aside
@@ -110,11 +111,7 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
     </div>
   </div>
 
-  <div id="pgaaf-transcript-drawer" class="pgaaf-transcript-drawer" hidden>
-    <p data-audio-transcript-body>
-      No narration clip is active on this route yet. Narration bundles arrive in Wave 5 with synced WebVTT captions.
-    </p>
-  </div>
+  <NarrationPlayer />
 
   <div class="pgaaf-audio-inner">
     <button
@@ -129,7 +126,10 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
     </button>
 
     <div class="pgaaf-audio-meta">
-      <span class="pgaaf-audio-title" data-audio-title>Narration idle (muted by default)</span>
+      <div class="pgaaf-audio-meta-row">
+        <span class="pgaaf-audio-title" data-audio-title>Narration idle (muted by default)</span>
+        <span class="pgaaf-audio-time" data-audio-time>0:00 / 0:00</span>
+      </div>
       <input
         type="range"
         class="pgaaf-audio-scrub"
@@ -157,7 +157,7 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
         data-audio-mute
         data-sfx-handled="1"
         aria-pressed="true"
-        aria-label="Unmute narration"
+        aria-label="Muted — unmute narration"
       >
         Muted
       </button>
@@ -168,7 +168,7 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
         data-audio-captions
         data-sfx-handled="1"
         aria-pressed="true"
-        aria-label="Toggle captions"
+        aria-label="CC — toggle captions"
       >
         CC
       </button>
@@ -290,7 +290,7 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
       shell!.dataset.muted = String(prefs.narrationMuted);
       if (muteBtn) {
         muteBtn.setAttribute('aria-pressed', String(prefs.narrationMuted));
-        muteBtn.setAttribute('aria-label', prefs.narrationMuted ? 'Unmute narration' : 'Mute narration');
+        muteBtn.setAttribute('aria-label', prefs.narrationMuted ? 'Muted — unmute narration' : 'Sound — mute narration');
         muteBtn.textContent = prefs.narrationMuted ? 'Muted' : 'Sound';
       }
       if (ccBtn) {
@@ -558,6 +558,14 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
     min-width: 120px;
   }
 
+  .pgaaf-audio-meta-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
   .pgaaf-audio-title {
     font-size: 0.78rem;
     font-weight: 600;
@@ -565,6 +573,15 @@ import { SOUND_THEMES } from '../../lib/audio-cues';
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .pgaaf-audio-time {
+    font-family: var(--pgaaf-font-mono);
+    font-size: 0.72rem;
+    color: var(--pgaaf-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .pgaaf-audio-scrub {

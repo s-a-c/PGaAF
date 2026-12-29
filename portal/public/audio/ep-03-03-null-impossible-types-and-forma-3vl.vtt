@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:04.487
+Episode 3: Null-Impossible Types and Forma 3VL Linting.
+
+2
+00:00:04.487 --> 00:00:07.675
+Step 1: Author declarative TOML models.
+
+3
+00:00:07.675 --> 00:00:13.937
+Authors define entities, enums, domains, and invariants in TOML files under forma/.
+
+4
+00:00:13.937 --> 00:00:16.662
+They avoid boilerplate DDL by hand.
+
+5
+00:00:16.662 --> 00:00:20.250
+Every domain attribute requires a concrete NOT NULL type.
+
+6
+00:00:20.250 --> 00:00:23.362
+Step 2: Resolve FormaTypeRef taxonomy.
+
+7
+00:00:23.362 --> 00:00:27.375
+Forma classifies each field as Builtin, Domain, or Enum.
+
+8
+00:00:27.375 --> 00:00:31.687
+It models optional fields through explicit 1:1 extension tables.
+
+9
+00:00:31.687 --> 00:00:36.637
+Domain schemas and migration_staging tables hold zero nullable columns.
+
+10
+00:00:36.637 --> 00:00:40.737
+Step 3: Lint SQL AST for three-valued logic traps.
+
+11
+00:00:40.737 --> 00:00:45.100
+The compiler scans SQL AST nodes for three-valued logic traps.
+
+12
+00:00:45.100 --> 00:00:49.012
+It rejects unsafe NOT IN subqueries and unguarded NULL checks.
+
+13
+00:00:49.012 --> 00:00:55.525
+The plpgsql_check extension checks every PL/pgSQL routine before release.
+
+14
+00:00:55.525 --> 00:00:59.212
+Step 4: Emit five-file FormaPackage DDL.
+
+15
+00:00:59.212 --> 00:01:04.575
+Forma emits 01_types.sql through 05 SQL package files.
+
+16
+00:01:04.575 --> 00:01:11.187
+The package includes the runtime.strict_command_receipt_v1 composite type.
+
+17
+00:01:11.187 --> 00:01:14.362
+Transaction 1 commits new enum values alone.
+
+18
+00:01:14.362 --> 00:01:18.412
+Transaction 2 binds those enum values in tables and functions.
+
+19
+00:01:18.412 --> 00:01:22.737
+Step 5: Project identical shapes to Rust and wire schemas.
+
+20
+00:01:22.737 --> 00:01:31.437
+Foundation projects Option, Result, OpenAPI 3.1, and TypeCatalog JSON Schema definitions from one catalog source.
+
+21
+00:01:31.437 --> 00:01:35.450
+Any catalog drift fails the discover_surface parity check.

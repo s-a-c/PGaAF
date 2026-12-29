@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:04.512
+Episode 6: Core A8 vs Gate 5 Optional Seams.
+
+2
+00:00:04.512 --> 00:00:08.550
+Step 1: Lock the Core PostgreSQL 19 extension set.
+
+3
+00:00:08.550 --> 00:00:11.437
+The core extension set holds six extensions.
+
+4
+00:00:11.437 --> 00:00:21.637
+They are btree_gist, pg_stat_statements, pg_trgm, pgstattuple, amcheck, and plpgsql_check.
+
+5
+00:00:21.637 --> 00:00:28.375
+The similarity_op function uses LEAKPROOF so FORCE RLS pushes down GiST indexes.
+
+6
+00:00:28.375 --> 00:00:31.875
+Step 2: Keep headless Axiom A8 CI minimal.
+
+7
+00:00:31.875 --> 00:00:37.987
+The Axiom A8 CI image installs only Rust, cargo-deny, and PostgreSQL 19.
+
+8
+00:00:37.987 --> 00:00:42.050
+It excludes GUI libraries, Node, and Bun toolchains.
+
+9
+00:00:42.050 --> 00:00:49.700
+The verify-a8-isolation script blocks portal references in Cargo.toml and local-ci.sh.
+
+10
+00:00:49.700 --> 00:00:52.750
+Step 3: Contain permissive optional seams.
+
+11
+00:00:52.750 --> 00:00:58.062
+Optional extensions mount under sql/seams behind explicit Gate 5 adapters.
+
+12
+00:00:58.062 --> 00:01:03.937
+These seams include pgcrypto, ltree, pgaudit, pgvector, and pg_partman.
+
+13
+00:01:03.937 --> 00:01:07.762
+When you remove any seam, Tier 1 and Tier 2 checks stay green.
+
+14
+00:01:07.762 --> 00:01:12.287
+Step 4: Isolate GPL-2.0+ PostGIS.
+
+15
+00:01:12.287 --> 00:01:16.675
+PostGIS runs inside its own docker-compose.postgis.yml lane.
+
+16
+00:01:16.675 --> 00:01:20.075
+Copyleft artifacts never enter the core binary image.
+
+17
+00:01:20.075 --> 00:01:24.262
+The deny.toml policy checks license rules on every CI push.
+
+18
+00:01:24.262 --> 00:01:27.887
+Step 5: Run the docs portal in a separate CI lane.
+
+19
+00:01:27.887 --> 00:01:32.875
+The portal.yml workflow runs Astro, Bun, and GitHub Pages checks.
+
+20
+00:01:32.875 --> 00:01:35.612
+It stays separate from all Rust CI lanes.
+
+21
+00:01:35.612 --> 00:01:40.175
+Code and documentation share one repository with zero toolchain leakage.

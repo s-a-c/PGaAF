@@ -9,14 +9,14 @@ const deep = EXPLAINER_EPISODES.filter((ep) => ep.tier === 'Deep-Dive');
 
 <PortalLayout
   title="10-Episode Two-Tier Explainer Series"
-  description="Six Core Arc and four Deep-Dive interactive Explainer Episodes with keyboard step controls, animated diagrams, and Wave 5 Narration Bundle hooks."
+  description="Six Core Arc and four Deep-Dive interactive Explainer Episodes with keyboard step controls, animated diagrams, and pre-rendered STE100 Narration Bundles."
 >
   <header class="ex-hero">
     <h1>10-Episode Two-Tier Explainer Series</h1>
     <p class="ex-lede">
       Start with the six Core Arc episodes to build the PGaAF v3 mental model, then continue through
       four Deep-Dive episodes for migrations, temporal DAGs, PITR drills, and crypto-shredding.
-      Every episode exposes Wave 5 Narration Bundle hooks (<code>Opus</code> / <code>MP3</code> / <code>WebVTT</code>).
+      Every episode ships with a pre-rendered STE100 Narration Bundle (<code>Opus</code> / <code>MP3</code> fallback / <code>WebVTT</code> captions / transcript).
     </p>
   </header>
 
@@ -37,7 +37,7 @@ const deep = EXPLAINER_EPISODES.filter((ep) => ep.tier === 'Deep-Dive');
           </div>
           <h3>{ep.title}</h3>
           <p>{ep.summary}</p>
-          <span class="ex-hook">Hook: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
+          <span class="ex-hook">Audio: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
           <span class="pgaaf-card-arrow" aria-hidden="true">Start episode →</span>
         </a>
       ))}
@@ -55,7 +55,7 @@ const deep = EXPLAINER_EPISODES.filter((ep) => ep.tier === 'Deep-Dive');
           </div>
           <h3>{ep.title}</h3>
           <p>{ep.summary}</p>
-          <span class="ex-hook">Hook: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
+          <span class="ex-hook">Audio: <code>{ep.narration.episodeId}</code> · {ep.steps.length} steps</span>
           <span class="pgaaf-card-arrow" aria-hidden="true">Start episode →</span>
         </a>
       ))}

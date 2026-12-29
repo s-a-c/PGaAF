@@ -1,0 +1,93 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:04.737
+Episode 1: Axiom Core A1 to A8 and Rejection Gate.
+
+2
+00:00:04.737 --> 00:00:07.750
+Step 1: Database owns relational truth.
+
+3
+00:00:07.750 --> 00:00:12.537
+PostgreSQL 19 owns relational truth inside ACID transactions.
+
+4
+00:00:12.537 --> 00:00:19.087
+It checks every rule with CHECK, FOREIGN KEY, UNIQUE, EXCLUDE, and WITHOUT OVERLAPS constraints.
+
+5
+00:00:19.087 --> 00:00:25.287
+A direct psql write that breaks a rule fails with SQLSTATE 23xxx or 22xxx.
+
+6
+00:00:25.287 --> 00:00:29.212
+Step 2: Fail-closed RLS and append-only facts.
+
+7
+00:00:29.212 --> 00:00:33.700
+Runtime roles run with NOSUPERUSER and NOBYPASSRLS.
+
+8
+00:00:33.700 --> 00:00:38.162
+Every governed table uses FORCE ROW LEVEL SECURITY and NOT NULL columns.
+
+9
+00:00:38.162 --> 00:00:45.512
+Immutable fact ledgers raise SQLSTATE P0007 when a caller attempts UPDATE, DELETE, or TRUNCATE.
+
+10
+00:00:45.512 --> 00:00:48.900
+Step 3: Pure decision split and causal reads.
+
+11
+00:00:48.900 --> 00:00:52.575
+Decision crates hold zero async or I/O dependencies.
+
+12
+00:00:52.575 --> 00:00:55.162
+They compute facts from typed inputs alone.
+
+13
+00:00:55.162 --> 00:01:00.612
+Gateways advance reads in monotonic order with the timeline_id and lsn token.
+
+14
+00:01:00.612 --> 00:01:04.312
+Aborted commits leave zero rows in runtime.outbox.
+
+15
+00:01:04.312 --> 00:01:07.887
+Step 4: One-way ownership across 19 crates.
+
+16
+00:01:07.887 --> 00:01:13.025
+Leaf surface crates depend only on foundation with zero PostgreSQL drivers.
+
+17
+00:01:13.025 --> 00:01:16.262
+Eighteen headless crates stay in Cargo default-members.
+
+18
+00:01:16.262 --> 00:01:20.125
+The desktop-slint GUI crate stays outside the headless build.
+
+19
+00:01:20.125 --> 00:01:25.712
+Axiom A8 CI builds only Rust, cargo-deny, and PostgreSQL 19.
+
+20
+00:01:25.712 --> 00:01:29.025
+Step 5: Five-gate mechanical Rejection Gate.
+
+21
+00:01:29.025 --> 00:01:33.362
+Each new crate, C extension, or daemon must pass five gates.
+
+22
+00:01:33.362 --> 00:01:40.737
+The gates check Derivation, Falsifiable Necessity, Binary Minimality, Executable Falsifier, and Containment.
+
+23
+00:01:40.737 --> 00:01:45.000
+When you remove a Gate 5 seam, Tier 1 and Tier 2 checks stay green.

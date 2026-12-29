@@ -1,0 +1,89 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:03.775
+Episode 5: One Contract, Eight Surfaces.
+
+2
+00:00:03.775 --> 00:00:07.950
+Step 1: Join pg_catalog with contract metadata.
+
+3
+00:00:07.950 --> 00:00:11.837
+The discover_surface function runs as SECURITY INVOKER.
+
+4
+00:00:11.837 --> 00:00:17.962
+It joins real pg_catalog facts with runtime.contract_metadata annotations.
+
+5
+00:00:17.962 --> 00:00:22.525
+Unsupported client major versions fail with SQLSTATE P0012.
+
+6
+00:00:22.525 --> 00:00:26.575
+Step 2: Filter visible operations with FORCE RLS.
+
+7
+00:00:26.575 --> 00:00:30.600
+FORCE ROW LEVEL SECURITY filters every catalog row per caller.
+
+8
+00:00:30.600 --> 00:00:36.925
+Each principal receives only operations allowed for its active tenant, instance, and policy epoch.
+
+9
+00:00:36.925 --> 00:00:41.525
+Hidden operations never leak into OpenAPI or MCP manifests.
+
+10
+00:00:41.525 --> 00:00:46.237
+Step 3: Emit version 3.3 manifest and TypeCatalog.
+
+11
+00:00:46.237 --> 00:00:52.800
+Discovery returns version 3.3 with typed inputs, outputs, error codes, and budget weights.
+
+12
+00:00:52.800 --> 00:00:56.875
+It includes reusable JSON Schema definitions in TypeCatalog.
+
+13
+00:00:56.875 --> 00:01:01.637
+Zero diff passes between the emitted manifest and the live SQL catalog.
+
+14
+00:01:01.637 --> 00:01:05.287
+Step 4: Isolate wire models inside foundation.
+
+15
+00:01:05.287 --> 00:01:10.087
+All eight surface crates import wire contracts only from crates/foundation.
+
+16
+00:01:10.087 --> 00:01:13.650
+Surface crates carry zero SQL driver dependencies.
+
+17
+00:01:13.650 --> 00:01:16.962
+Cargo metadata checks enforce this rule automatically.
+
+18
+00:01:16.962 --> 00:01:19.800
+Step 5: Render eight leaf surfaces.
+
+19
+00:01:19.800 --> 00:01:24.050
+Wave 1 ships CLI, HTTP, and MCP surfaces.
+
+20
+00:01:24.050 --> 00:01:28.075
+Wave 2 adds hypermedia Web and Ratatui TUI surfaces.
+
+21
+00:01:28.075 --> 00:01:32.425
+Wave 3 adds A2UI, Rex live panes, and Desktop-Slint.
+
+22
+00:01:32.425 --> 00:01:35.737
+Desktop-Slint stays outside Cargo default-members.

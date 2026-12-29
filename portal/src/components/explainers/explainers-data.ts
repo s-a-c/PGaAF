@@ -23,7 +23,7 @@ export interface NarrationBundleHook {
   audioMp3: string;
   captionsVtt: string;
   scriptSource: string;
-  status: 'pending-wave-5';
+  status: 'ready' | 'pending-wave-5';
 }
 
 export interface ExplainerEpisode {
@@ -55,7 +55,7 @@ function hook(number: number, slug: string, tier: ExplainerTier): NarrationBundl
     audioMp3: `${BASE}/audio/${id}-${slug}.mp3`,
     captionsVtt: `${BASE}/audio/${id}-${slug}.vtt`,
     scriptSource: `portal/narration/${id}-${slug}.md`,
-    status: 'pending-wave-5',
+    status: 'ready',
   };
 }
 

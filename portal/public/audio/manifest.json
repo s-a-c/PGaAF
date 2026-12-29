@@ -1,0 +1,402 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-29T08:54:47.142Z",
+  "voice": "en-US-AndrewNeural",
+  "rate": "+0%",
+  "encoding": {
+    "opus": "32k mono libopus voip",
+    "mp3": "48k mono libmp3lame",
+    "captions": "WebVTT (converted from edge-tts SRT, non-overlapping cues)"
+  },
+  "budgetBytes": 26214400,
+  "totals": {
+    "episodes": 10,
+    "durationSec": 957.64,
+    "opusBytes": 3723319,
+    "mp3Bytes": 5749698,
+    "vttBytes": 20161,
+    "totalBytes": 9493178
+  },
+  "episodes": [
+    {
+      "episodeId": "ep-01",
+      "stem": "ep-01-01-axiom-core-and-rejection-gate",
+      "title": "Episode 1: Axiom Core A1 to A8 and Rejection Gate",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-01-01-axiom-core-and-rejection-gate.opus",
+      "audioMp3": "/PGaAF/audio/ep-01-01-axiom-core-and-rejection-gate.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-01-01-axiom-core-and-rejection-gate.vtt",
+      "scriptSource": "portal/narration/ep-01-01-axiom-core-and-rejection-gate.md",
+      "durationSec": 105.02,
+      "opusBytes": 404772,
+      "mp3Bytes": 630525,
+      "vttBytes": 2227,
+      "wordCount": 222,
+      "sections": [
+        {
+          "heading": "Step 1: Database owns relational truth",
+          "text": "PostgreSQL 19 owns relational truth inside ACID transactions. It checks every rule with CHECK, FOREIGN KEY, UNIQUE, EXCLUDE, and WITHOUT OVERLAPS constraints. A direct psql write that breaks a rule fails with SQLSTATE 23xxx or 22xxx."
+        },
+        {
+          "heading": "Step 2: Fail-closed RLS and append-only facts",
+          "text": "Runtime roles run with NOSUPERUSER and NOBYPASSRLS. Every governed table uses FORCE ROW LEVEL SECURITY and NOT NULL columns. Immutable fact ledgers raise SQLSTATE P0007 when a caller attempts UPDATE, DELETE, or TRUNCATE."
+        },
+        {
+          "heading": "Step 3: Pure decision split and causal reads",
+          "text": "Decision crates hold zero async or I/O dependencies. They compute facts from typed inputs alone. Gateways advance reads in monotonic order with the timeline_id and lsn token. Aborted commits leave zero rows in runtime.outbox."
+        },
+        {
+          "heading": "Step 4: One-way ownership across 19 crates",
+          "text": "Leaf surface crates depend only on foundation with zero PostgreSQL drivers. Eighteen headless crates stay in Cargo default-members. The desktop-slint GUI crate stays outside the headless build. Axiom A8 CI builds only Rust, cargo-deny, and PostgreSQL 19."
+        },
+        {
+          "heading": "Step 5: Five-gate mechanical Rejection Gate",
+          "text": "Each new crate, C extension, or daemon must pass five gates. The gates check Derivation, Falsifiable Necessity, Binary Minimality, Executable Falsifier, and Containment. When you remove a Gate 5 seam, Tier 1 and Tier 2 checks stay green."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-02",
+      "stem": "ep-02-02-gather-decide-commit-and-causal-routing",
+      "title": "Episode 2: Gather-Decide-Commit and Causal Routing",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-02-02-gather-decide-commit-and-causal-routing.opus",
+      "audioMp3": "/PGaAF/audio/ep-02-02-gather-decide-commit-and-causal-routing.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-02-02-gather-decide-commit-and-causal-routing.vtt",
+      "scriptSource": "portal/narration/ep-02-02-gather-decide-commit-and-causal-routing.md",
+      "durationSec": 99.21,
+      "opusBytes": 387136,
+      "mp3Bytes": 595677,
+      "vttBytes": 2081,
+      "wordCount": 198,
+      "sections": [
+        {
+          "heading": "Step 1: Check caller identity and session context",
+          "text": "The gateway checks the OAuth 2.1 bearer token with JWKS keys. It sets app.tenant_id, app.instance_id, and app.principal_id inside the transaction. Local set_config clears every context value when the transaction commits or rolls back."
+        },
+        {
+          "heading": "Step 2: Gather snapshot outside write locks",
+          "text": "Strata reads the DecisionSlice snapshot from PostgreSQL 19. It holds zero row locks while domain logic runs. Read queries never change state or emit outbox events."
+        },
+        {
+          "heading": "Step 3: Run pure Decide logic",
+          "text": "The decision crate evaluates domain rules over typed inputs. It returns new facts and precondition proofs with zero database calls. Rejected commands return SQLSTATE P0001 with zero rollback round trips."
+        },
+        {
+          "heading": "Step 4: Commit with idempotency and row locks",
+          "text": "Commit checks the SHA-256 request digest in runtime.command_idempotency. It locks aggregate heads in ascending key order, appends facts, and writes runtime.outbox. A changed payload hash raises SQLSTATE P0010. A stale ledger_seq raises SQLSTATE P0009."
+        },
+        {
+          "heading": "Step 5: Route follow-up reads with timeline and LSN",
+          "text": "The command receipt returns timeline_id and lsn. Streaming standbys run WAIT FOR LSN with a bounded timeout and NO_THROW. If client_tli differs from server_tli, the gateway routes the read to primary."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-03",
+      "stem": "ep-03-03-null-impossible-types-and-forma-3vl",
+      "title": "Episode 3: Null-Impossible Types and Forma 3VL Linting",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-03-03-null-impossible-types-and-forma-3vl.opus",
+      "audioMp3": "/PGaAF/audio/ep-03-03-null-impossible-types-and-forma-3vl.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-03-03-null-impossible-types-and-forma-3vl.vtt",
+      "scriptSource": "portal/narration/ep-03-03-null-impossible-types-and-forma-3vl.md",
+      "durationSec": 95.47,
+      "opusBytes": 371165,
+      "mp3Bytes": 573213,
+      "vttBytes": 1981,
+      "wordCount": 182,
+      "sections": [
+        {
+          "heading": "Step 1: Author declarative TOML models",
+          "text": "Authors define entities, enums, domains, and invariants in TOML files under forma/. They avoid boilerplate DDL by hand. Every domain attribute requires a concrete NOT NULL type."
+        },
+        {
+          "heading": "Step 2: Resolve FormaTypeRef taxonomy",
+          "text": "Forma classifies each field as Builtin, Domain, or Enum. It models optional fields through explicit 1:1 extension tables. Domain schemas and migration_staging tables hold zero nullable columns."
+        },
+        {
+          "heading": "Step 3: Lint SQL AST for three-valued logic traps",
+          "text": "The compiler scans SQL AST nodes for three-valued logic traps. It rejects unsafe NOT IN subqueries and unguarded NULL checks. The plpgsql_check extension checks every PL/pgSQL routine before release."
+        },
+        {
+          "heading": "Step 4: Emit five-file FormaPackage DDL",
+          "text": "Forma emits 01_types.sql through 05 SQL package files. The package includes the runtime.strict_command_receipt_v1 composite type. Transaction 1 commits new enum values alone. Transaction 2 binds those enum values in tables and functions."
+        },
+        {
+          "heading": "Step 5: Project identical shapes to Rust and wire schemas",
+          "text": "Foundation projects Option, Result, OpenAPI 3.1, and TypeCatalog JSON Schema definitions from one catalog source. Any catalog drift fails the discover_surface parity check."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-04",
+      "stem": "ep-04-04-two-plane-reactivity-and-policy-epoch",
+      "title": "Episode 4: Two-Plane Reactivity and Policy Epoch Eviction",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-04-04-two-plane-reactivity-and-policy-epoch.opus",
+      "audioMp3": "/PGaAF/audio/ep-04-04-two-plane-reactivity-and-policy-epoch.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-04-04-two-plane-reactivity-and-policy-epoch.vtt",
+      "scriptSource": "portal/narration/ep-04-04-two-plane-reactivity-and-policy-epoch.md",
+      "durationSec": 95.52,
+      "opusBytes": 371827,
+      "mp3Bytes": 573501,
+      "vttBytes": 1948,
+      "wordCount": 168,
+      "sections": [
+        {
+          "heading": "Step 1: Emit signals only after commit",
+          "text": "PostgreSQL 19 sends pg_notify payloads only after commit succeeds. It exposes new runtime.outbox rows at that same commit point. Rolled-back transactions never leak phantom events."
+        },
+        {
+          "heading": "Step 2: Coalesce Plane 1 invalidation bursts",
+          "text": "CoalescedEventStream folds rapid invalidations inside a 50 millisecond window. It tracks SseBackfillCursor so reconnecting clients catch up safely. Plane 2 client sync stays deferred under Rejection Gate 2."
+        },
+        {
+          "heading": "Step 3: Deliver durable effects on Plane 3",
+          "text": "The pgaaf_outbox_worker role claims rows with FOR UPDATE SKIP LOCKED. It reads zero non-outbox user tables. The worker runs with NOSUPERUSER and NOBYPASSRLS."
+        },
+        {
+          "heading": "Step 4: Evict revoked streams immediately",
+          "text": "When an operator increments runtime.principal_bindings.policy_epoch, PostgreSQL notifies pgaaf_policy_epoch. The gateway runs match_eviction_epoch against active streams. Stale SSE and MCP streams stop with SQLSTATE P0004."
+        },
+        {
+          "heading": "Step 5: Update Web, MCP, and Rex panes",
+          "text": "Clients reconnect with SseBackfillCursor or refresh discover_surface metadata. Rex terminal panes receive OSC 7501 and OSC 7577 updates. Unauthorized tenants never observe cross-tenant payloads."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-05",
+      "stem": "ep-05-05-one-contract-eight-surfaces",
+      "title": "Episode 5: One Contract, Eight Surfaces",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-05-05-one-contract-eight-surfaces.opus",
+      "audioMp3": "/PGaAF/audio/ep-05-05-one-contract-eight-surfaces.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-05-05-one-contract-eight-surfaces.vtt",
+      "scriptSource": "portal/narration/ep-05-05-one-contract-eight-surfaces.md",
+      "durationSec": 95.76,
+      "opusBytes": 372240,
+      "mp3Bytes": 574941,
+      "vttBytes": 2037,
+      "wordCount": 186,
+      "sections": [
+        {
+          "heading": "Step 1: Join pg_catalog with contract metadata",
+          "text": "The discover_surface function runs as SECURITY INVOKER. It joins real pg_catalog facts with runtime.contract_metadata annotations. Unsupported client major versions fail with SQLSTATE P0012."
+        },
+        {
+          "heading": "Step 2: Filter visible operations with FORCE RLS",
+          "text": "FORCE ROW LEVEL SECURITY filters every catalog row per caller. Each principal receives only operations allowed for its active tenant, instance, and policy epoch. Hidden operations never leak into OpenAPI or MCP manifests."
+        },
+        {
+          "heading": "Step 3: Emit version 3.3 manifest and TypeCatalog",
+          "text": "Discovery returns version 3.3 with typed inputs, outputs, error codes, and budget weights. It includes reusable JSON Schema definitions in TypeCatalog. Zero diff passes between the emitted manifest and the live SQL catalog."
+        },
+        {
+          "heading": "Step 4: Isolate wire models inside foundation",
+          "text": "All eight surface crates import wire contracts only from crates/foundation. Surface crates carry zero SQL driver dependencies. Cargo metadata checks enforce this rule automatically."
+        },
+        {
+          "heading": "Step 5: Render eight leaf surfaces",
+          "text": "Wave 1 ships CLI, HTTP, and MCP surfaces. Wave 2 adds hypermedia Web and Ratatui TUI surfaces. Wave 3 adds A2UI, Rex live panes, and Desktop-Slint. Desktop-Slint stays outside Cargo default-members."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-06",
+      "stem": "ep-06-06-core-a8-vs-gate-5-seams",
+      "title": "Episode 6: Core A8 vs Gate 5 Optional Seams",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-06-06-core-a8-vs-gate-5-seams.opus",
+      "audioMp3": "/PGaAF/audio/ep-06-06-core-a8-vs-gate-5-seams.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-06-06-core-a8-vs-gate-5-seams.vtt",
+      "scriptSource": "portal/narration/ep-06-06-core-a8-vs-gate-5-seams.md",
+      "durationSec": 100.2,
+      "opusBytes": 385764,
+      "mp3Bytes": 601581,
+      "vttBytes": 1975,
+      "wordCount": 191,
+      "sections": [
+        {
+          "heading": "Step 1: Lock the Core PostgreSQL 19 extension set",
+          "text": "The core extension set holds six extensions. They are btree_gist, pg_stat_statements, pg_trgm, pgstattuple, amcheck, and plpgsql_check. The similarity_op function uses LEAKPROOF so FORCE RLS pushes down GiST indexes."
+        },
+        {
+          "heading": "Step 2: Keep headless Axiom A8 CI minimal",
+          "text": "The Axiom A8 CI image installs only Rust, cargo-deny, and PostgreSQL 19. It excludes GUI libraries, Node, and Bun toolchains. The verify-a8-isolation script blocks portal references in Cargo.toml and local-ci.sh."
+        },
+        {
+          "heading": "Step 3: Contain permissive optional seams",
+          "text": "Optional extensions mount under sql/seams behind explicit Gate 5 adapters. These seams include pgcrypto, ltree, pgaudit, pgvector, and pg_partman. When you remove any seam, Tier 1 and Tier 2 checks stay green."
+        },
+        {
+          "heading": "Step 4: Isolate GPL-2.0+ PostGIS",
+          "text": "PostGIS runs inside its own docker-compose.postgis.yml lane. Copyleft artifacts never enter the core binary image. The deny.toml policy checks license rules on every CI push."
+        },
+        {
+          "heading": "Step 5: Run the docs portal in a separate CI lane",
+          "text": "The portal.yml workflow runs Astro, Bun, and GitHub Pages checks. It stays separate from all Rust CI lanes. Code and documentation share one repository with zero toolchain leakage."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-07",
+      "stem": "ep-07-07-atelier-self-upgrade-and-sidecars",
+      "title": "Episode 7: Atelier Self-Upgrade and Expand/Contract Migrations",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-07-07-atelier-self-upgrade-and-sidecars.opus",
+      "audioMp3": "/PGaAF/audio/ep-07-07-atelier-self-upgrade-and-sidecars.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-07-07-atelier-self-upgrade-and-sidecars.vtt",
+      "scriptSource": "portal/narration/ep-07-07-atelier-self-upgrade-and-sidecars.md",
+      "durationSec": 90.53,
+      "opusBytes": 354398,
+      "mp3Bytes": 543549,
+      "vttBytes": 2001,
+      "wordCount": 193,
+      "sections": [
+        {
+          "heading": "Step 1: Commit enum additions in Transaction 1",
+          "text": "PostgreSQL forbids use of new enum values inside the same transaction. Forma therefore commits 01_types.sql first by itself. Compatibility reports compare old and new FormaIR before any DDL runs."
+        },
+        {
+          "heading": "Step 2: Apply facets and bump schema_type_epoch",
+          "text": "Transaction 2 installs tables, functions, and contract facets. It then increments runtime.schema_type_epoch. Clients detect the new epoch and get fresh discover_surface metadata."
+        },
+        {
+          "heading": "Step 3: Expand with a 1:1 NOT NULL sidecar table",
+          "text": "When a new column lacks a static default, Forma creates a sidecar table. The sidecar lives in migration_staging with a 1:1 primary key. Staging tables hold zero nullable columns and need zero CI allowlists."
+        },
+        {
+          "heading": "Step 4: Backfill with dual-write parity",
+          "text": "Atelier updates both the primary row and the sidecar row on each write. Backfill workers copy historical keys in bounded batches. Queries never use LEFT JOIN reads against unbackfilled rows."
+        },
+        {
+          "heading": "Step 5: Cutover, drop staging, and reclaim space",
+          "text": "After 100 percent of rows converge, Forma promotes the extension and removes staging. Operators then run REPACK CONCURRENTLY to reclaim table space. Every remaining table keeps ENABLE and FORCE ROW LEVEL SECURITY."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-08",
+      "stem": "ep-08-08-b3zl-temporal-dag-and-period-constraints",
+      "title": "Episode 8: B3ZL Temporal DAG and Dual PERIOD Constraints",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-08-08-b3zl-temporal-dag-and-period-constraints.opus",
+      "audioMp3": "/PGaAF/audio/ep-08-08-b3zl-temporal-dag-and-period-constraints.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-08-08-b3zl-temporal-dag-and-period-constraints.vtt",
+      "scriptSource": "portal/narration/ep-08-08-b3zl-temporal-dag-and-period-constraints.md",
+      "durationSec": 95.59,
+      "opusBytes": 372970,
+      "mp3Bytes": 573933,
+      "vttBytes": 1972,
+      "wordCount": 177,
+      "sections": [
+        {
+          "heading": "Step 1: Model work items in b3zl.bead",
+          "text": "Each bead row stores identity, ownership, and a monotonic ledger_seq counter. Append-only b3zl.bead_fact rows back every state change. Direct updates against b3zl.bead_fact raise SQLSTATE P0007."
+        },
+        {
+          "heading": "Step 2: Enforce temporal windows in SQL",
+          "text": "The b3zl.warp_window table uses PostgreSQL 19 WITHOUT OVERLAPS constraints. It pairs them with FOREIGN KEY PERIOD references. Invalid range values fail inside SQL with SQLSTATE 22xxx or 23xxx."
+        },
+        {
+          "heading": "Step 3: Connect dependencies with lattice_link",
+          "text": "The b3zl.lattice_link table stores strict directed acyclic graph edges. The b3zl.warp_link table stores temporal associations separately. Unique constraints reject self-loops and duplicate active edges."
+        },
+        {
+          "heading": "Step 4: Serialize cycle checks with advisory locks",
+          "text": "An advisory lock guards recursive CTE cycle checks per tenant graph. PostgreSQL acquires that lock before inserting any new lattice_link edge. Concurrent writes cannot create a hidden cycle."
+        },
+        {
+          "heading": "Step 5: Combine trigram and optional vector search",
+          "text": "Core search uses LEAKPROOF pg_trgm GiST indexes. The optional Gate 5 pgvector seam adds tenant-scoped semantic recall. FORCE ROW LEVEL SECURITY applies identically to both search indexes."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-09",
+      "stem": "ep-09-09-pitr-drills-and-repack-concurrently",
+      "title": "Episode 9: Automated PITR Drills and REPACK CONCURRENTLY",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-09-09-pitr-drills-and-repack-concurrently.opus",
+      "audioMp3": "/PGaAF/audio/ep-09-09-pitr-drills-and-repack-concurrently.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-09-09-pitr-drills-and-repack-concurrently.vtt",
+      "scriptSource": "portal/narration/ep-09-09-pitr-drills-and-repack-concurrently.md",
+      "durationSec": 89.45,
+      "opusBytes": 349283,
+      "mp3Bytes": 537069,
+      "vttBytes": 1994,
+      "wordCount": 185,
+      "sections": [
+        {
+          "heading": "Step 1: Capture durable commits on primary",
+          "text": "The primary database runs with synchronous_commit enabled. Each returned timeline_id and lsn token marks durable WAL state. Readiness checks separate primary write health from standby replay lag."
+        },
+        {
+          "heading": "Step 2: Archive base backups and WAL segments",
+          "text": "Scheduled archives store base backups and WAL segments before recovery drills run. Each drill restores into an isolated sandbox database. Backup credentials stay separate from gateway runtime roles."
+        },
+        {
+          "heading": "Step 3: Run the repeatable PITR drill lane",
+          "text": "The local-ci.sh pitr lane starts docker-compose.pitr.yml. It replays WAL segments to a target LSN and checks schema state. The amcheck extension checks every B-tree index after recovery."
+        },
+        {
+          "heading": "Step 4: Check failover timeline promotion",
+          "text": "Chaos drills promote a standby from timeline T to timeline T plus 1. Gateways fail closed whenever a client sends a stale client_tli value. Zero stale pre-promotion reads pass through the gateway."
+        },
+        {
+          "heading": "Step 5: Reclaim table bloat without write stalls",
+          "text": "The dba-ops binary runs PostgreSQL 19 REPACK CONCURRENTLY inside maintenance windows. Operators check pgstattuple metrics before and after compaction. Direct operator connections require sslmode=verify-full and mTLS."
+        }
+      ]
+    },
+    {
+      "episodeId": "ep-10",
+      "stem": "ep-10-10-crypto-shredding-and-separated-ci",
+      "title": "Episode 10: Crypto-Shredding Offboarding and Separated CI Lanes",
+      "voice": "en-US-AndrewNeural",
+      "rate": "+0%",
+      "audioOpus": "/PGaAF/audio/ep-10-10-crypto-shredding-and-separated-ci.opus",
+      "audioMp3": "/PGaAF/audio/ep-10-10-crypto-shredding-and-separated-ci.mp3",
+      "captionsVtt": "/PGaAF/audio/ep-10-10-crypto-shredding-and-separated-ci.vtt",
+      "scriptSource": "portal/narration/ep-10-10-crypto-shredding-and-separated-ci.md",
+      "durationSec": 90.89,
+      "opusBytes": 353764,
+      "mp3Bytes": 545709,
+      "vttBytes": 1945,
+      "wordCount": 186,
+      "sections": [
+        {
+          "heading": "Step 1: Protect tenant secrets with KekRing",
+          "text": "The runtime.tenant_keys table stores wrapped per-tenant key material. FORCE ROW LEVEL SECURITY isolates each key row by tenant. Gateway restarts never lose key-wrapping audit records."
+        },
+        {
+          "heading": "Step 2: Shred tenant keys and record receipt",
+          "text": "Tenant offboarding removes the tenant key permanently. It appends an immutable row in runtime.tenant_offboarding_receipt. Later requests for that tenant fail with HTTP 410 and SQLSTATE P0016."
+        },
+        {
+          "heading": "Step 3: Gate merges with 7 local CI lanes",
+          "text": "The local-ci.sh script runs static, archify, gui-slint, pg19, seams, chaos, and pitr lanes. Every source file stays under 1500 lines. Every function stays at complexity 25 or lower."
+        },
+        {
+          "heading": "Step 4: Sign distroless OCI images and SBOMs",
+          "text": "The release.yml workflow builds distroless OCI images and CycloneDX SBOMs. It attaches SLSA v1 provenance and cosign signatures to each release. Operators check signatures before they deploy to production."
+        },
+        {
+          "heading": "Step 5: Ship documentation through the Portal CI Lane",
+          "text": "The portal.yml workflow builds Astro 7 and checks internal links and A8 isolation. It deploys static output to GitHub Pages. Rust CI stays free of Bun, Node, and Astro."
+        }
+      ]
+    }
+  ]
+}

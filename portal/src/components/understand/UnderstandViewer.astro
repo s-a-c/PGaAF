@@ -165,7 +165,7 @@ const firstStep = graph.tour[0];
         <svg
           class="ua-svg"
           viewBox={`0 0 ${SVG_W} ${SVG_H}`}
-          role="img"
+          role="group"
           aria-labelledby="ua-svg-title ua-svg-desc"
         >
           <title id="ua-svg-title">PGaAF v3 Architectural Knowledge Graph Layers</title>
@@ -196,15 +196,20 @@ const firstStep = graph.tour[0];
                 {band.layer.name} ({band.boxes.length})
               </text>
 
-              {band.boxes.map((box) => (
+              {band.boxes.map((box, bIdx) => {
+                const displayName = box.node.name.length > 34 ? `${box.node.name.slice(0, 33)}…` : box.node.name;
+                const metaLabel = `${box.node.type} · ${box.node.complexity} · in ${degreeIn.get(box.node.id) ?? 0} / out ${degreeOut.get(box.node.id) ?? 0}`;
+                const descId = `ua-node-desc-${band.layer.id}-${bIdx}`;
+                return (
                 <g
                   class="ua-node"
                   data-ua-node={box.node.id}
                   data-selected={String(box.node.id === firstNode?.id)}
                   tabindex="0"
                   role="button"
-                  aria-label={`${box.node.name} (${box.node.type}): ${box.node.summary}`}
+                  aria-describedby={descId}
                 >
+                  <desc id={descId}>{box.node.summary}</desc>
                   <rect
                     x={box.x}
                     y={box.y}
@@ -225,7 +230,7 @@ const firstStep = graph.tour[0];
                     font-weight="700"
                     font-family="var(--pgaaf-font-sans)"
                   >
-                    {box.node.name.length > 34 ? `${box.node.name.slice(0, 33)}…` : box.node.name}
+                    {displayName}{' '}
                   </text>
                   <text
                     x={box.x + 12}
@@ -234,10 +239,11 @@ const firstStep = graph.tour[0];
                     font-size="9.5"
                     font-family="var(--pgaaf-font-mono)"
                   >
-                    {box.node.type} · {box.node.complexity} · in {degreeIn.get(box.node.id) ?? 0} / out {degreeOut.get(box.node.id) ?? 0}
+                    {metaLabel}
                   </text>
                 </g>
-              ))}
+                );
+              })}
             </g>
           ))}
         </svg>

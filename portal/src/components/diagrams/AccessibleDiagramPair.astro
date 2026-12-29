@@ -103,7 +103,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
     </div>
 
     <div class="adp-btn-group" aria-label="Step navigation">
-      <button type="button" class="pgaaf-chip-btn" data-step-prev aria-label="Previous step">
+      <button type="button" class="pgaaf-chip-btn" data-step-prev aria-label="Prev — previous step">
         Prev
       </button>
       <span class="adp-counter" data-step-counter>
@@ -131,7 +131,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
         class="adp-svg"
         viewBox={`0 0 ${vw} ${vh}`}
         style={`--diagram-ar: ${aspectRatio};`}
-        role="img"
+        role="group"
         aria-labelledby={`${titleId} ${descId}`}
         data-diagram-svg
       >
@@ -217,8 +217,9 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
               data-active={String(isActive)}
               tabindex="0"
               role="button"
-              aria-label={`${n.label}: ${n.sublabel}. ${n.detail}`}
+              aria-describedby={`adp-node-desc-${diagram.slug}-${n.id}`}
             >
+              <desc id={`adp-node-desc-${diagram.slug}-${n.id}`}>{n.detail}</desc>
               <rect
                 x={n.x}
                 y={n.y}
@@ -239,7 +240,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
                 font-weight="700"
                 font-family="var(--pgaaf-font-sans)"
               >
-                {n.label}
+                {n.label}{' '}
               </text>
               <text
                 x={n.x + 14}
@@ -248,7 +249,7 @@ const markerActiveId = `diag-arrow-active-${diagram.slug}`;
                 font-size="10.5"
                 font-family="var(--pgaaf-font-mono)"
               >
-                {n.sublabel}
+                {n.sublabel}{' '}
               </text>
               {n.h >= 68 && (
                 <text

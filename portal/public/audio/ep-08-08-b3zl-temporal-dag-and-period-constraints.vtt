@@ -1,0 +1,85 @@
+WEBVTT
+
+1
+00:00:00.100 --> 00:00:05.187
+Episode 8: B3ZL Temporal DAG and Dual PERIOD Constraints.
+
+2
+00:00:05.187 --> 00:00:08.975
+Step 1: Model work items in b3zl.bead.
+
+3
+00:00:08.975 --> 00:00:14.425
+Each bead row stores identity, ownership, and a monotonic ledger_seq counter.
+
+4
+00:00:14.425 --> 00:00:19.237
+Append-only b3zl.bead_fact rows back every state change.
+
+5
+00:00:19.237 --> 00:00:25.537
+Direct updates against b3zl.bead_fact raise SQLSTATE P0007.
+
+6
+00:00:25.537 --> 00:00:28.575
+Step 2: Enforce temporal windows in SQL.
+
+7
+00:00:28.575 --> 00:00:35.137
+The b3zl.warp_window table uses PostgreSQL 19 WITHOUT OVERLAPS constraints.
+
+8
+00:00:35.137 --> 00:00:38.050
+It pairs them with FOREIGN KEY PERIOD references.
+
+9
+00:00:38.050 --> 00:00:44.275
+Invalid range values fail inside SQL with SQLSTATE 22xxx or 23xxx.
+
+10
+00:00:44.275 --> 00:00:47.900
+Step 3: Connect dependencies with lattice_link.
+
+11
+00:00:47.900 --> 00:00:53.575
+The b3zl.lattice_link table stores strict directed acyclic graph edges.
+
+12
+00:00:53.575 --> 00:00:58.675
+The b3zl.warp_link table stores temporal associations separately.
+
+13
+00:00:58.675 --> 00:01:02.512
+Unique constraints reject self-loops and duplicate active edges.
+
+14
+00:01:02.512 --> 00:01:06.462
+Step 4: Serialize cycle checks with advisory locks.
+
+15
+00:01:06.462 --> 00:01:10.962
+An advisory lock guards recursive CTE cycle checks per tenant graph.
+
+16
+00:01:10.962 --> 00:01:15.912
+PostgreSQL acquires that lock before inserting any new lattice_link edge.
+
+17
+00:01:15.912 --> 00:01:18.650
+Concurrent writes cannot create a hidden cycle.
+
+18
+00:01:18.650 --> 00:01:22.387
+Step 5: Combine trigram and optional vector search.
+
+19
+00:01:22.387 --> 00:01:27.175
+Core search uses LEAKPROOF pg_trgm GiST indexes.
+
+20
+00:01:27.175 --> 00:01:31.262
+The optional Gate 5 pgvector seam adds tenant-scoped semantic recall.
+
+21
+00:01:31.262 --> 00:01:35.562
+FORCE ROW LEVEL SECURITY applies identically to both search indexes.

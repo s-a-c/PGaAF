@@ -48,3 +48,24 @@ const navLinks = [
     <ThemeSwitcher />
   </div>
 </div>
+
+<script is:inline>
+  (() => {
+    const syncSearchLabel = () => {
+      document.querySelectorAll('button[data-open-modal]').forEach((btn) => {
+        btn.querySelectorAll('span[aria-hidden="true"]').forEach((el) => {
+          el.removeAttribute('aria-hidden');
+        });
+        btn.querySelectorAll('kbd').forEach((el) => {
+          el.setAttribute('aria-hidden', 'true');
+        });
+        const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+        if (label) btn.setAttribute('aria-label', label);
+      });
+    };
+    syncSearchLabel();
+    document.addEventListener('DOMContentLoaded', syncSearchLabel);
+    window.addEventListener('load', syncSearchLabel);
+    document.addEventListener('astro:after-swap', syncSearchLabel);
+  })();
+</script>
